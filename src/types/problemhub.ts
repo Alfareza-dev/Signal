@@ -47,15 +47,26 @@ export interface MonitoredAccount {
   lastChecked: string;
 }
 
+export interface KeywordEntry {
+  id: string;
+  query: string;
+  operator?: 'AND' | 'OR';
+  sources: string[];
+  createdAt: string;
+  schedule?: FarmingSchedule;
+  totalScraped: number;
+}
+
 export interface Finding {
   id: string; // e.g., "FND-101"
+  keywordId: string;
+  keywordLabel: string;
   quote: string;
   author: string;
   source: SourcePlatform;
   referenceUrl: string;
   createdAt: string;
   status: FindingStatus;
-  folder: string;
   labels: string[];
   quadrant?: EmpathyQuadrant;
   interactions?: number;
@@ -99,6 +110,8 @@ export interface MoscowItem {
   sourceType: 'Cluster' | 'Rekomendasi' | 'Manual';
   category: MoscowCategory;
   notes?: string;
+  sourcePointId?: string;
+  decisionNote?: string;
 }
 
 export interface ActionComment {
@@ -179,12 +192,25 @@ export interface FinalReport {
 export interface WorkspaceSettings {
   strictZeroAI: boolean;
   localClusteringModel: 'minilm-l12-v2' | 'tfidf-fast';
-  llmProvider: 'gemini-flash-lite' | 'gpt-4o-mini' | 'ollama-qwen';
+  clusteringSimilarityThreshold: number;
+  clusteringConcurrency: 1 | 2;
+  llmProvider:
+    | 'gemini-flash-lite'
+    | 'gemini-flash'
+    | 'gpt-4o-mini'
+    | 'ollama-qwen';
   apiKey: string;
   ollamaBaseUrl: string;
+  temperature: number;
+  synthesisLanguage: 'id' | 'en';
+  strictStructuredJson: boolean;
   monthlyTokenCap: number;
+  quotaWarningPct: number;
+  blockOnQuotaFull: boolean;
   maxQuotesPerCall: number;
+  maxOutputTokens: number;
   enableCache: boolean;
+  cacheTtl: 'permanent' | '30d' | '7d';
   cacheHits: number;
   enabledSources: {
     twitter: boolean;
@@ -193,7 +219,23 @@ export interface WorkspaceSettings {
     openAlex: boolean;
   };
   maxItemsPerScrape: number;
+  requestDelayMs: number;
+  maxRetries: number;
   proxyEndpoint: string;
+  rotateUserAgent: boolean;
+  schedulerTimezone: string;
+  schedulerDefaultTime: string;
+  separateJournalFromEmpathy: boolean;
+  autoHighlightKeywords: boolean;
+  humanTalkAccuracyTarget: number;
+  pdfPaperSize: 'A4' | 'Letter';
+  pdfSections: {
+    keywords: boolean;
+    empathySummary: boolean;
+    humanTalkAccuracy: boolean;
+    researchNotes: boolean;
+    evidenceQuotes: boolean;
+  };
 }
 
 export interface FarmingSchedule {
@@ -209,9 +251,63 @@ export interface FarmingPreset {
   queryPreview: string;
   keywords: string[];
   operator: 'AND' | 'OR';
-  folder: string;
   schedule: FarmingSchedule;
   savedAt: string;
+}
+
+export type HumanValidationStatus =
+  | 'pending'
+  | 'accurate'
+  | 'edited'
+  | 'rejected'
+  | 'manual';
+
+export interface HumanTalkRevision {
+  title?: string;
+  description?: string;
+  suggestedMoscow?: MoscowCategory;
+  decisionSummary?: string;
+  newPointIdea?: {
+    title: string;
+    description: string;
+    suggestedMoscow: MoscowCategory;
+  };
+  applied?: boolean;
+}
+
+export interface HumanTalkReply {
+  id: string;
+  author: 'Anda' | 'Signal AI' | string;
+  isAI?: boolean;
+  text: string;
+  timestamp: string;
+  tokensUsed?: number;
+  suggestedRevision?: HumanTalkRevision;
+}
+
+export interface HumanTalkComment {
+  id: string;
+  pointId: string;
+  author: 'Anda' | string;
+  kind?: 'note' | 'ai_discussion';
+  text: string;
+  timestamp: string;
+  resolved: boolean;
+  tokensUsed?: number;
+  replies: HumanTalkReply[];
+}
+
+export interface ExtractedCandidatePoint {
+  id: string;
+  title: string;
+  description: string;
+  suggestedMoscow: MoscowCategory;
+  evidenceIds: string[];
+  validationStatus: HumanValidationStatus;
+  editedTitle?: string;
+  editedDescription?: string;
+  decisionNote?: string;
+  moscowRevisionApplied?: boolean;
 }
 
 export interface ResearchVersion {
@@ -221,13 +317,15 @@ export interface ResearchVersion {
   createdAt: string;
   notes: string;
   schedule?: FarmingSchedule;
+  keywords: KeywordEntry[];
   findings: Finding[];
   clusters: LocalCluster[];
   brief: ProblemBrief | null;
   finalReport?: FinalReport | null;
+  extractedPoints?: ExtractedCandidatePoint[];
+  humanComments?: HumanTalkComment[];
   aiObjective?: string;
   aiExtraContext?: string;
-  aiChatHistory?: AIChatMessage[];
   moscowItems?: MoscowItem[];
   actionItems?: ActionRecommendation[];
   stickyNotes?: StickyNote[];
@@ -245,8 +343,10 @@ export interface Project {
 }
 
 export type ActiveTab =
-  | 'Overview'
-  | 'Findings'
-  | 'Clustering & AI'
-  | 'Prioritas & Aksi'
-  | 'Empathy Map & Final';
+  | 'Keyword'
+  | 'Hasil Temuan'
+  | 'Empathy Map'
+  | 'AI Synthesis'
+  | 'Human Talk'
+  | 'MoSCoW'
+  | 'Resume';

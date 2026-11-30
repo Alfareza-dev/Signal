@@ -43,7 +43,7 @@ export function HighlightQuote({
         return isMatch ? (
           <mark
             key={idx}
-            className="bg-amber-100 text-[#2D213A] font-semibold px-1 rounded mx-0.5"
+            className="bg-amber-100 text-black font-semibold px-1 rounded mx-0.5"
           >
             {part}
           </mark>

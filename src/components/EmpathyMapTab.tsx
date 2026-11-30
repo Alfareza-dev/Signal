@@ -1,217 +1,573 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
-  Brain,
-  Heart,
-  MessageSquareQuote,
-  MousePointerClick,
+  BookOpen,
+  Check,
+  Plus,
+  Search,
+  StickyNote as StickyIcon,
+  X,
 } from 'lucide-react';
-import { EmpathyQuadrant, Finding } from '@/types/problemhub';
-import { getLabelColorClass, SourceBadge } from './SourceBadge';
+import {
+  EmpathyQuadrant,
+  Finding,
+  KeywordEntry,
+  StickyNote,
+} from '@/types/problemhub';
+import { DotMatrixPenguin } from './DotMatrixPenguin';
+import { SourceBadge } from './SourceBadge';
+import {
+  Badge,
+  Button,
+  Card,
+  Dialog,
+  Input,
+  Select,
+  Tabs,
+  Textarea,
+} from '@/components/ui';
 
 interface EmpathyMapTabProps {
   findings: Finding[];
-  aiReadyCount: number;
+  keywords?: KeywordEntry[];
+  stickyNotes: StickyNote[];
+  separateJournalFromEmpathy?: boolean;
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
+  onUpdateStickyNotes: (notes: StickyNote[]) => void;
   onSelectFinding: (finding: Finding) => void;
-  onGoToFindings: () => void;
   onGoToAISynthesis: () => void;
 }
 
-const QUADRANT_CONFIG: {
+const QUADRANTS: {
   key: EmpathyQuadrant;
   title: string;
   subtitle: string;
-  icon: React.ReactNode;
-  headerBg: string;
-  badgeText: string;
+  defaultColor: StickyNote['color'];
 }[] = [
   {
     key: 'Says',
-    title: 'Says (Diucapkan)',
-    subtitle: 'Apa yang pengguna katakan secara eksplisit di ulasan atau media sosial',
-    icon: <MessageSquareQuote className="w-4 h-4 text-orange-600" />,
-    headerBg: 'bg-orange-50/60 border-orange-200/60',
-    badgeText: 'text-orange-700 bg-orange-100/80',
+    title: 'Says (Dikatakan)',
+    subtitle: 'Kutipan langsung & keluhan eksplisit pengguna',
+    defaultColor: 'peach',
   },
   {
     key: 'Thinks',
     title: 'Thinks (Dipikirkan)',
-    subtitle: 'Asumsi, keraguan, atau ekspektasi mental pengguna',
-    icon: <Brain className="w-4 h-4 text-violet-600" />,
-    headerBg: 'bg-violet-50/60 border-violet-200/60',
-    badgeText: 'text-violet-700 bg-violet-100/80',
+    subtitle: 'Asumsi, kekhawatiran, & ekspektasi tersembunyi',
+    defaultColor: 'lavender',
   },
   {
     key: 'Feels',
     title: 'Feels (Dirasakan)',
-    subtitle: 'Emosi, frustrasi, cemas, atau kepuasan yang dialami pengguna',
-    icon: <Heart className="w-4 h-4 text-rose-600" />,
-    headerBg: 'bg-rose-50/60 border-rose-200/60',
-    badgeText: 'text-rose-700 bg-rose-100/80',
+    subtitle: 'Emosi pengguna: frustrasi, cemas, atau puas',
+    defaultColor: 'butter',
   },
   {
     key: 'Does',
     title: 'Does (Dilakukan)',
-    subtitle: 'Tindakan nyata atau workaround yang dilakukan pengguna',
-    icon: <MousePointerClick className="w-4 h-4 text-emerald-600" />,
-    headerBg: 'bg-emerald-50/60 border-emerald-200/60',
-    badgeText: 'text-emerald-700 bg-emerald-100/80',
+    subtitle: 'Aksi nyata & workaround pengguna sehari-hari',
+    defaultColor: 'mint',
+  },
+];
+
+const STICKY_COLORS: {
+  id: StickyNote['color'];
+  label: string;
+  dot: string;
+  cls: string;
+}[] = [
+  {
+    id: 'peach',
+    label: 'Coral',
+    dot: 'bg-[#FF5A1F]',
+    cls: 'bg-orange-50/70 border-orange-200 text-[#111111]',
+  },
+  {
+    id: 'butter',
+    label: 'Amber',
+    dot: 'bg-[#E9B949]',
+    cls: 'bg-amber-50/70 border-amber-200 text-[#111111]',
+  },
+  {
+    id: 'lavender',
+    label: 'Cobalt',
+    dot: 'bg-[#0000FF]',
+    cls: 'bg-indigo-50/60 border-indigo-200 text-[#111111]',
+  },
+  {
+    id: 'mint',
+    label: 'Emerald',
+    dot: 'bg-emerald-500',
+    cls: 'bg-emerald-50/70 border-emerald-200 text-[#111111]',
   },
 ];
 
 export function EmpathyMapTab({
   findings,
-  aiReadyCount,
+  keywords = [],
+  stickyNotes,
+  separateJournalFromEmpathy = true,
   onUpdateFinding,
+  onUpdateStickyNotes,
   onSelectFinding,
-  onGoToFindings,
   onGoToAISynthesis,
 }: EmpathyMapTabProps) {
-  const activeFindings = findings.filter((f) => f.status !== 'Noise / Archived');
-  const unassignedCodedCount = activeFindings.filter(
-    (f) =>
-      (f.status === 'Pain Point' || f.status === 'Workaround') && !f.quadrant
-  ).length;
+  const [modalQuad, setModalQuad] = useState<EmpathyQuadrant | null>(null);
+  const [modalTab, setModalTab] = useState<'findings' | 'manual'>('findings');
+  const [postSearch, setPostSearch] = useState('');
+  const [postKeywordFilter, setPostKeywordFilter] = useState<string>('All');
+  const [postStatusFilter, setPostStatusFilter] = useState<string>('All');
+  const [selectedPostIds, setSelectedPostIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [draftText, setDraftText] = useState('');
+  const [draftColor, setDraftColor] = useState<StickyNote['color']>('peach');
+
+  const activeFindings = findings.filter(
+    (f) => f.status !== 'Noise / Archived'
+  );
+  const userVoiceFindings = separateJournalFromEmpathy
+    ? activeFindings.filter((f) => f.source !== 'Jurnal (OpenAlex)')
+    : activeFindings;
+  const academicFindings = separateJournalFromEmpathy
+    ? activeFindings.filter((f) => f.source === 'Jurnal (OpenAlex)')
+    : [];
+
+  const openModal = (quad: EmpathyQuadrant, defaultColor: StickyNote['color']) => {
+    setModalQuad(quad);
+    setModalTab('findings');
+    setPostSearch('');
+    setPostKeywordFilter('All');
+    setPostStatusFilter('All');
+    setSelectedPostIds(new Set());
+    setDraftText('');
+    setDraftColor(defaultColor);
+  };
+
+  const availableFindingsForModal = useMemo(() => {
+    if (!modalQuad) return [];
+    const q = postSearch.toLowerCase().trim();
+    return userVoiceFindings.filter((f) => {
+      if (f.quadrant === modalQuad) return false;
+      if (postKeywordFilter !== 'All' && f.keywordId !== postKeywordFilter) {
+        return false;
+      }
+      if (postStatusFilter !== 'All' && f.status !== postStatusFilter) {
+        return false;
+      }
+      if (
+        q &&
+        !f.quote.toLowerCase().includes(q) &&
+        !f.id.toLowerCase().includes(q) &&
+        !f.author.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    modalQuad,
+    userVoiceFindings,
+    postSearch,
+    postKeywordFilter,
+    postStatusFilter,
+  ]);
+
+  const handleAssignFinding = (findingId: string, quad: EmpathyQuadrant) => {
+    onUpdateFinding(findingId, { quadrant: quad });
+  };
+
+  const handleAssignSelected = () => {
+    if (!modalQuad || selectedPostIds.size === 0) return;
+    selectedPostIds.forEach((id) => {
+      onUpdateFinding(id, { quadrant: modalQuad });
+    });
+    setSelectedPostIds(new Set());
+    setModalQuad(null);
+  };
+
+  const handleAddSticky = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!modalQuad || !draftText.trim()) return;
+    const newNote: StickyNote = {
+      id: `stk-${Date.now()}`,
+      quadrant: modalQuad,
+      text: draftText.trim(),
+      color: draftColor,
+      createdAt: new Date().toLocaleDateString('id-ID'),
+    };
+    onUpdateStickyNotes([...stickyNotes, newNote]);
+    setDraftText('');
+    setModalQuad(null);
+  };
+
+  const handleDeleteSticky = (noteId: string) => {
+    onUpdateStickyNotes(stickyNotes.filter((n) => n.id !== noteId));
+  };
 
   return (
-    <div className="p-6 space-y-4 overflow-y-auto h-full bg-white">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="h-full overflow-y-auto p-6 space-y-5 bg-[#F8F8F6] animate-fade-slide">
+      {/* Clean Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#E4E4E7]">
         <div>
-          <h2 className="text-sm font-semibold text-gray-900">
-            Quadrant Empathy Mapping (0% AI · Sinkronisasi Otomatis)
+          <h2 className="text-lg font-bold tracking-[-0.02em] text-[#111111]">
+            Empathy Map
           </h2>
-          <p className="text-xs text-gray-500 mt-0.5">
-            Menampilkan temuan aktif yang sudah dipetakan ke kuadran. Data berstatus{' '}
-            <span className="font-medium text-gray-700">Noise / Archived</span>{' '}
-            otomatis disembunyikan.
+          <p className="text-xs text-[#52525B] mt-0.5">
+            Petakan suara pengguna langsung ke 4 kuadran empati atau tambahkan catatan manual sebelum tahap AI Synthesis.
           </p>
-          {unassignedCodedCount > 0 && (
-            <p className="mt-1.5 text-xs text-amber-700 flex items-center gap-1.5">
-              <span>
-                Ada <span className="font-semibold">{unassignedCodedCount}</span>{' '}
-                temuan Pain Point / Workaround belum masuk kuadran —
-              </span>
-              <button
-                type="button"
-                onClick={onGoToFindings}
-                className="font-semibold underline hover:text-amber-900 cursor-pointer"
-              >
-                Lengkapi di Findings
-              </button>
-            </p>
-          )}
         </div>
 
-        <button
-          type="button"
+        <Button
+          variant="primary"
           onClick={onGoToAISynthesis}
-          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-[#FFF0EA] hover:bg-[#FFE4DA]/80 text-[#D9534F] border border-[#FF7B7B]/35/80 text-xs font-medium transition-colors cursor-pointer shrink-0"
+          trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
         >
-          <span>
-            Lanjut ke AI Synthesis{aiReadyCount > 0 ? ` (${aiReadyCount} siap)` : ''}
-          </span>
-          <ArrowRight className="w-3.5 h-3.5" />
-        </button>
+          <span>Lanjut ke AI Synthesis</span>
+        </Button>
       </div>
 
-      {/* 2x2 Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {QUADRANT_CONFIG.map((q) => {
-          const cards = activeFindings.filter((f) => f.quadrant === q.key);
+      {/* 4 Quadrants */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {QUADRANTS.map((q) => {
+          const cards = userVoiceFindings.filter((f) => f.quadrant === q.key);
+          const stickies = stickyNotes.filter((n) => n.quadrant === q.key);
 
           return (
-            <div
-              key={q.key}
-              className="rounded-lg border border-[#E5E7EB] bg-[#FAFAFA] flex flex-col min-h-[280px]"
-            >
+            <Card key={q.key} className="p-5 space-y-3.5">
               {/* Quadrant Header */}
-              <div
-                className={`px-4 py-3 border-b flex items-start justify-between gap-2 rounded-t-lg ${q.headerBg}`}
-              >
-                <div className="flex items-start gap-2.5">
-                  <div className="mt-0.5">{q.icon}</div>
-                  <div>
-                    <h3 className="text-[13px] font-semibold text-gray-900">
-                      {q.title}
-                    </h3>
-                    <p className="text-[11px] text-gray-500">{q.subtitle}</p>
-                  </div>
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-bold text-[#111111] flex items-center gap-2">
+                    <span>{q.title}</span>
+                    <Badge variant="neutral" className="font-mono tabular-nums">
+                      {cards.length + stickies.length}
+                    </Badge>
+                  </h3>
+                  <p className="text-[11px] text-[#52525B] mt-0.5">
+                    {q.subtitle}
+                  </p>
                 </div>
-                <span
-                  className={`text-[11px] font-semibold px-2 py-0.5 rounded-full tabular-nums ${q.badgeText}`}
+
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<Plus className="w-3 h-3" />}
+                  onClick={() => openModal(q.key, q.defaultColor)}
                 >
-                  {cards.length}
-                </span>
+                  Tambah
+                </Button>
               </div>
 
-              {/* Cards */}
-              <div className="p-3 space-y-2.5 flex-1">
-                {cards.length === 0 ? (
-                  <div className="h-full min-h-[160px] flex items-center justify-center text-xs text-gray-400 italic text-center px-4">
-                    Belum ada temuan di kuadran {q.key}. Pilih kuadran pada tab
-                    Findings untuk memasukkannya ke sini.
-                  </div>
-                ) : (
-                  cards.map((card) => (
-                    <div
-                      key={card.id}
-                      onClick={() => onSelectFinding(card)}
-                      className="p-3.5 rounded-md bg-white border border-[#E5E7EB] hover:border-[#FF7B7B]/50 transition-colors cursor-pointer space-y-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
-                    >
-                      <p className="text-[12.5px] leading-relaxed text-gray-800">
-                        “{card.quote}”
-                      </p>
-
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="text-[11px] font-mono text-gray-400">
-                            {card.id}
+              {/* Sticky Notes + Finding Cards */}
+              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                <AnimatePresence initial={false}>
+                  {stickies.map((note) => {
+                    const colorCls =
+                      STICKY_COLORS.find((c) => c.id === note.color)?.cls ||
+                      STICKY_COLORS[0].cls;
+                    return (
+                      <motion.div
+                        key={note.id}
+                        layout
+                        initial={{ opacity: 0, scale: 0.97 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        exit={{ opacity: 0, scale: 0.96 }}
+                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                        className={`p-3 rounded-xl border text-xs space-y-1 ${colorCls}`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-[#52525B]">
+                            <StickyIcon className="w-3 h-3" />
+                            Manual Note
                           </span>
-                          <SourceBadge source={card.source} />
-                          {card.labels.map((lbl) => (
-                            <span
-                              key={lbl}
-                              className={`px-1.5 py-0.5 rounded text-[10.5px] font-medium border ${getLabelColorClass(
-                                lbl
-                              )}`}
-                            >
-                              {lbl}
-                            </span>
-                          ))}
-                        </div>
-
-                        <div onClick={(e) => e.stopPropagation()}>
-                          <select
-                            value={card.quadrant || ''}
-                            onChange={(e) =>
-                              onUpdateFinding(card.id, {
-                                quadrant: (e.target.value || undefined) as
-                                  | EmpathyQuadrant
-                                  | undefined,
-                              })
-                            }
-                            aria-label="Pindah kuadran"
-                            className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded px-2 py-0.5 focus:outline-none focus:border-[#E9B949] cursor-pointer"
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteSticky(note.id)}
+                            title="Hapus catatan"
+                            className="text-[#52525B] hover:text-rose-600 cursor-pointer"
                           >
-                            <option value="Says">Says</option>
-                            <option value="Thinks">Thinks</option>
-                            <option value="Feels">Feels</option>
-                            <option value="Does">Does</option>
-                            <option value="">Lepas Kuadran</option>
-                          </select>
+                            <X className="w-3.5 h-3.5" />
+                          </button>
                         </div>
+                        <p className="text-[12.5px] leading-relaxed font-medium">
+                          {note.text}
+                        </p>
+                      </motion.div>
+                    );
+                  })}
+
+                  {cards.map((f) => (
+                    <motion.div
+                      key={f.id}
+                      layout
+                      initial={{ opacity: 0, scale: 0.97 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.96 }}
+                      transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                      onClick={() => onSelectFinding(f)}
+                      className="group p-3 rounded-xl bg-[#FAFAFA] border border-[#E4E4E7] hover:border-zinc-300 cursor-pointer transition-colors duration-150 space-y-1.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-[10.5px] font-mono font-bold text-[#52525B]">
+                            {f.id}
+                          </span>
+                          <SourceBadge source={f.source} />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateFinding(f.id, { quadrant: undefined });
+                          }}
+                          title={`Keluarkan dari ${q.key}`}
+                          className="opacity-60 group-hover:opacity-100 text-[#52525B] hover:text-rose-600 transition-opacity cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                    </div>
-                  ))
+                      <p className="text-xs text-[#111111] leading-relaxed">
+                        “{f.quote}”
+                      </p>
+                      <div className="flex items-center justify-between text-[10.5px] text-[#52525B]">
+                        <span>{f.author}</span>
+                        <span className="font-semibold">{f.status}</span>
+                      </div>
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
+
+                {cards.length === 0 && stickies.length === 0 && (
+                  <div className="py-7 px-4 flex flex-col items-center text-center gap-2">
+                    <DotMatrixPenguin mode="outline" size={40} />
+                    <p className="text-xs text-[#71717A] max-w-[240px]">
+                      Belum ada suara pengguna di sini — klik Tambah untuk memasukkan kutipan atau catatan.
+                    </p>
+                  </div>
                 )}
               </div>
-            </div>
+            </Card>
           );
         })}
       </div>
+
+      {/* Separated Academic Literature Validation */}
+      {academicFindings.length > 0 && (
+        <Card className="p-5 space-y-3 bg-[#FAFAFA]">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-[#18181B]" />
+              <h3 className="text-sm font-bold text-[#111111]">
+                Validasi Akademik Terpisah (Jurnal OpenAlex)
+              </h3>
+            </div>
+            <Badge variant="outline" className="font-mono tabular-nums">
+              {academicFindings.length} Literatur
+            </Badge>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {academicFindings.map((f) => (
+              <div
+                key={f.id}
+                onClick={() => onSelectFinding(f)}
+                className="p-3.5 rounded-xl bg-white border border-[#E4E4E7] hover:border-[#18181B]/40 cursor-pointer space-y-1.5"
+              >
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-mono font-bold text-[#52525B]">
+                    {f.id}
+                  </span>
+                  <span className="text-[#52525B]">{f.author}</span>
+                </div>
+                <p className="text-xs text-[#111111] leading-relaxed">
+                  “{f.quote}”
+                </p>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Dual-Mode Add Modal (Ambil dari Postingan | Tulis Manual) */}
+      <Dialog
+        open={Boolean(modalQuad)}
+        onClose={() => setModalQuad(null)}
+        title={`Tambah ke Kuadran ${modalQuad || ''}`}
+        subtitle="Pilih postingan dari Hasil Temuan atau tulis catatan manual."
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="p-6 space-y-4">
+          <Tabs
+            value={modalTab}
+            onChange={setModalTab}
+            options={[
+              {
+                id: 'findings',
+                label: 'Ambil dari Postingan',
+                count: availableFindingsForModal.length,
+              },
+              { id: 'manual', label: 'Tulis Manual (Sticky Note)' },
+            ]}
+          />
+
+          {modalTab === 'findings' ? (
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <Input
+                  value={postSearch}
+                  onChange={(e) => setPostSearch(e.target.value)}
+                  placeholder="Cari kutipan / ID..."
+                  leadingIcon={<Search className="w-3.5 h-3.5" />}
+                />
+                <Select
+                  value={postKeywordFilter}
+                  onChange={(e) => setPostKeywordFilter(e.target.value)}
+                >
+                  <option value="All">Semua Keyword</option>
+                  {keywords.map((kw) => (
+                    <option key={kw.id} value={kw.id}>
+                      {kw.query}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  value={postStatusFilter}
+                  onChange={(e) => setPostStatusFilter(e.target.value)}
+                >
+                  <option value="All">Semua Status</option>
+                  <option value="Pain Point">Pain Point</option>
+                  <option value="Workaround">Workaround</option>
+                  <option value="Positif / Delighter">Positif / Delighter</option>
+                  <option value="Raw / Perlu Triage">Raw / Perlu Triage</option>
+                </Select>
+              </div>
+
+              <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+                {availableFindingsForModal.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-[#71717A] italic">
+                    Tidak ada postingan yang tersedia atau cocok dengan filter.
+                  </p>
+                ) : (
+                  availableFindingsForModal.map((f) => {
+                    const checked = selectedPostIds.has(f.id);
+                    return (
+                      <div
+                        key={f.id}
+                        className={`p-3 rounded-xl border transition-colors flex items-start gap-3 ${
+                          checked
+                            ? 'border-[#18181B] bg-zinc-50'
+                            : 'border-[#E4E4E7] bg-white'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            setSelectedPostIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(f.id)) next.delete(f.id);
+                              else next.add(f.id);
+                              return next;
+                            });
+                          }}
+                          className="mt-1 accent-[#18181B] cursor-pointer"
+                        />
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2">
+                              <span className="font-mono text-[11px] font-bold text-[#52525B]">
+                                {f.id}
+                              </span>
+                              <SourceBadge source={f.source} />
+                              <Badge variant="outline">{f.status}</Badge>
+                            </div>
+                            {modalQuad && (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                leadingIcon={<Plus className="w-3 h-3" />}
+                                onClick={() =>
+                                  handleAssignFinding(f.id, modalQuad)
+                                }
+                              >
+                                Masukkan ke {modalQuad}
+                              </Button>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#111111] leading-relaxed">
+                            “{f.quote}”
+                          </p>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {selectedPostIds.size > 0 && (
+                <div className="flex items-center justify-between pt-2 border-t border-[#E4E4E7]">
+                  <span className="text-xs text-[#52525B]">
+                    {selectedPostIds.size} postingan dipilih
+                  </span>
+                  <Button
+                    variant="primary"
+                    leadingIcon={<Check className="w-3.5 h-3.5" />}
+                    onClick={handleAssignSelected}
+                  >
+                    Masukkan Terpilih ke {modalQuad}
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <form onSubmit={handleAddSticky} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-[#111111] mb-1.5">
+                  Catatan / Kutipan Manual
+                </label>
+                <Textarea
+                  rows={3}
+                  required
+                  autoFocus
+                  value={draftText}
+                  onChange={(e) => setDraftText(e.target.value)}
+                  placeholder={`Tulis catatan untuk kuadran ${modalQuad || ''}...`}
+                />
+              </div>
+
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-[#52525B]">Warna Aksen:</span>
+                  {STICKY_COLORS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => setDraftColor(c.id)}
+                      title={c.label}
+                      className={`w-5 h-5 rounded-full ${c.dot} border-2 transition-transform cursor-pointer ${
+                        draftColor === c.id
+                          ? 'border-[#18181B] scale-110'
+                          : 'border-white'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button variant="ghost" onClick={() => setModalQuad(null)}>
+                    Batal
+                  </Button>
+                  <Button type="submit" variant="primary">
+                    Simpan ke {modalQuad}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          )}
+        </div>
+      </Dialog>
     </div>
   );
 }

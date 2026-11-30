@@ -1,9 +1,12 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
   CalendarClock,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   GitBranch,
   History,
@@ -12,6 +15,7 @@ import {
   PanelLeft,
   RefreshCw,
 } from 'lucide-react';
+import { Badge, Button, DropdownMenu } from '@/components/ui';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLD_CONFIG,
@@ -21,12 +25,13 @@ import {
 } from '@/data/mockData';
 import {
   ActiveTab,
-  AIChatMessage,
-  ActionRecommendation,
+  ExtractedCandidatePoint,
   FarmingPreset,
   FarmingSchedule,
-  FinalReport,
   Finding,
+  FindingStatus,
+  HumanTalkComment,
+  KeywordEntry,
   LocalCluster,
   MonitoredAccount,
   MoscowItem,
@@ -38,23 +43,26 @@ import {
   WorkspaceSettings,
 } from '@/types/problemhub';
 import { AdminView, Sidebar } from '@/components/Sidebar';
+import { KeywordTab } from '@/components/KeywordTab';
 import { FindingsTab } from '@/components/FindingsTab';
+import { EmpathyMapTab } from '@/components/EmpathyMapTab';
 import { AISynthesisTab } from '@/components/AISynthesisTab';
-import { PriorityActionTab } from '@/components/PriorityActionTab';
-import { FinalResultTab } from '@/components/FinalResultTab';
-import { OverviewTab } from '@/components/OverviewTab';
+import { HumanTalkTab } from '@/components/HumanTalkTab';
+import { MoscowFinalTab } from '@/components/MoscowFinalTab';
+import { ResumeTab } from '@/components/ResumeTab';
+import { PenguinAnalystBar } from '@/components/PenguinAnalystBar';
+import { PenguinActionType } from '@/utils/penguinInsights';
 import { ThresholdPage } from '@/components/ThresholdPage';
 import { MonitoredAccountsView } from '@/components/MonitoredAccountsView';
-import { SiggyMascot } from '@/components/SiggyMascot';
+import { SettingsPage } from '@/components/SettingsPage';
 import { FindingDrawer } from '@/components/FindingDrawer';
 import { IntakeModal } from '@/components/IntakeModal';
 import { NewProjectModal } from '@/components/NewProjectModal';
 import { NewVersionModal } from '@/components/NewVersionModal';
 import { VersionHistoryDrawer } from '@/components/VersionHistoryDrawer';
-import { SettingsModal } from '@/components/SettingsModal';
 import { LoginScreen } from '@/components/LoginScreen';
 
-const STORAGE_KEY_PROJECTS = 'signal_uxr_workspace_v3';
+const STORAGE_KEY_PROJECTS = 'signal_uxr_workspace_v4';
 const STORAGE_KEY_ACTIVE_ID = 'signal_uxr_active_project_v1';
 const STORAGE_KEY_AUTH = 'signal_uxr_auth_v2';
 const STORAGE_KEY_SETTINGS = 'signal_uxr_settings_v1';
@@ -62,11 +70,13 @@ const STORAGE_KEY_THRESHOLD = 'signal_uxr_threshold_v1';
 const STORAGE_KEY_ACCOUNTS = 'signal_uxr_accounts_v1';
 
 const TABS: ActiveTab[] = [
-  'Overview',
-  'Findings',
-  'Clustering & AI',
-  'Prioritas & Aksi',
-  'Empathy Map & Final',
+  'Keyword',
+  'Hasil Temuan',
+  'Empathy Map',
+  'AI Synthesis',
+  'Human Talk',
+  'MoSCoW',
+  'Resume',
 ];
 
 export default function SignalWorkspace() {
@@ -74,7 +84,13 @@ export default function SignalWorkspace() {
   const [activeProjectId, setActiveProjectId] = useState<string>(
     INITIAL_PROJECTS[0].id
   );
-  const [activeTab, setActiveTab] = useState<ActiveTab>('Overview');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('Keyword');
+  const [selectedKeywordId, setSelectedKeywordId] = useState<string | 'All'>(
+    'All'
+  );
+  const [findingsStatusFilter, setFindingsStatusFilter] = useState<
+    'All' | FindingStatus
+  >('All');
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [findingsSearchQuery, setFindingsSearchQuery] = useState('');
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(
@@ -84,7 +100,7 @@ export default function SignalWorkspace() {
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   const [isNewVersionOpen, setIsNewVersionOpen] = useState(false);
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
-  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isReaderMode, setIsReaderMode] = useState(false);
   const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
   const [thresholdConfig, setThresholdConfig] = useState<ThresholdConfig>(
     DEFAULT_THRESHOLD_CONFIG
@@ -98,6 +114,12 @@ export default function SignalWorkspace() {
   const [userEmail, setUserEmail] = useState('researcher@signal.local');
   const [isHydrated, setIsHydrated] = useState(false);
   const [newFindingIds, setNewFindingIds] = useState<Set<string>>(new Set());
+  const [syncingKeywordIds, setSyncingKeywordIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [keywordDeltas, setKeywordDeltas] = useState<Record<string, number>>(
+    {}
+  );
   const [toast, setToast] = useState<{
     message: string;
     actionLabel?: string;
@@ -222,14 +244,6 @@ export default function SignalWorkspace() {
     return Array.from(set);
   }, [activeVersion]);
 
-  const existingFolders = useMemo(() => {
-    const set = new Set<string>();
-    for (const f of activeVersion.findings) {
-      if (f.folder) set.add(f.folder);
-    }
-    return Array.from(set);
-  }, [activeVersion]);
-
   const findingsCount = activeVersion.findings.length;
   const empathyMapCount = useMemo(
     () =>
@@ -278,6 +292,7 @@ export default function SignalWorkspace() {
     setActiveProjectId(projectId);
     setSelectedFindingId(null);
     setFindingsSearchQuery('');
+    setIsReaderMode(false);
   };
 
   const updateActiveVersion = (
@@ -307,12 +322,12 @@ export default function SignalWorkspace() {
       ),
     }));
 
-    if (updates.quadrant && activeTab === 'Findings') {
+    if (updates.quadrant && activeTab === 'Hasil Temuan') {
       showToast(
         `${findingId} dipetakan ke Kuadran ${updates.quadrant}`,
         'Lihat Empathy Map →',
         () => {
-          setActiveTab('Empathy Map & Final');
+          setActiveTab('Empathy Map');
           setToast(null);
         }
       );
@@ -323,14 +338,50 @@ export default function SignalWorkspace() {
 
   const handleAddFindings = (
     newFindings: Finding[],
-    meta?: { keywordQuery: string; schedule?: FarmingSchedule }
+    meta?: {
+      keywordId: string;
+      keywordQuery: string;
+      operator: 'AND' | 'OR';
+      sources: string[];
+      schedule?: FarmingSchedule;
+    }
   ) => {
-    updateActiveVersion((ver) => ({
-      ...ver,
-      keywordQuery: meta?.keywordQuery || ver.keywordQuery,
-      schedule: meta?.schedule ?? ver.schedule,
-      findings: [...newFindings, ...ver.findings],
-    }));
+    updateActiveVersion((ver) => {
+      const existingKeywords = ver.keywords || [];
+      let nextKeywords = existingKeywords;
+
+      if (meta) {
+        const existingIdx = existingKeywords.findIndex(
+          (k) => k.id === meta.keywordId
+        );
+        if (existingIdx >= 0) {
+          nextKeywords = existingKeywords.map((k, idx) =>
+            idx === existingIdx
+              ? { ...k, totalScraped: k.totalScraped + newFindings.length }
+              : k
+          );
+        } else {
+          const newEntry: KeywordEntry = {
+            id: meta.keywordId,
+            query: meta.keywordQuery,
+            operator: meta.operator,
+            sources: meta.sources,
+            createdAt: new Date().toISOString().slice(0, 10),
+            schedule: meta.schedule,
+            totalScraped: newFindings.length,
+          };
+          nextKeywords = [...existingKeywords, newEntry];
+        }
+      }
+
+      return {
+        ...ver,
+        keywordQuery: meta?.keywordQuery || ver.keywordQuery,
+        schedule: meta?.schedule ?? ver.schedule,
+        keywords: nextKeywords,
+        findings: [...newFindings, ...ver.findings],
+      };
+    });
     const addedIds = new Set(newFindings.map((f) => f.id));
     setNewFindingIds(addedIds);
     setTimeout(() => {
@@ -340,25 +391,130 @@ export default function SignalWorkspace() {
         return next;
       });
     }, 8000);
-    setActiveTab('Findings');
+    if (meta?.keywordId) {
+      setSelectedKeywordId(meta.keywordId);
+    }
+    setActiveTab('Hasil Temuan');
     showToast(
-      `Berhasil menarik ${newFindings.length} temuan baru ke ${activeVersion.label}`
+      `Berhasil menambahkan ${newFindings.length} temuan baru ke ${activeVersion.label}`
     );
   };
 
+  const handleReScrapeKeyword = (kw: KeywordEntry) => {
+    setSyncingKeywordIds((prev) => new Set(prev).add(kw.id));
+    setTimeout(() => {
+      const cleanKeyword =
+        kw.query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0] ||
+        activeProject.name;
+      const generated = generateMockIntakeFindings(
+        'all',
+        cleanKeyword.trim(),
+        '',
+        nextCodeStart,
+        settings.enabledSources,
+        kw.id,
+        kw.query,
+        settings.maxItemsPerScrape
+      );
+      updateActiveVersion((ver) => ({
+        ...ver,
+        keywords: (ver.keywords || []).map((k) =>
+          k.id === kw.id
+            ? { ...k, totalScraped: k.totalScraped + generated.length }
+            : k
+        ),
+        findings: [...generated, ...ver.findings],
+      }));
+      setSyncingKeywordIds((prev) => {
+        const next = new Set(prev);
+        next.delete(kw.id);
+        return next;
+      });
+      setKeywordDeltas((prev) => ({ ...prev, [kw.id]: generated.length }));
+      setTimeout(() => {
+        setKeywordDeltas((prev) => {
+          const copy = { ...prev };
+          delete copy[kw.id];
+          return copy;
+        });
+      }, 4000);
+      showToast(`+${generated.length} temuan baru ditambahkan untuk "${kw.query}"`);
+    }, 650);
+  };
+
+  const handleDeleteKeyword = (keywordId: string) => {
+    updateActiveVersion((ver) => ({
+      ...ver,
+      keywords: (ver.keywords || []).filter((k) => k.id !== keywordId),
+      findings: ver.findings.filter((f) => f.keywordId !== keywordId),
+    }));
+    if (selectedKeywordId === keywordId) {
+      setSelectedKeywordId('All');
+    }
+    showToast('Keyword beserta temuannya dihapus dari versi ini');
+  };
+
   const handleReScrape = () => {
-    const cleanKeyword =
-      activeVersion.keywordQuery.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0] ||
-      activeProject.name;
-    const generated = generateMockIntakeFindings(
-      'all',
-      cleanKeyword.trim(),
-      existingFolders[0] || 'Inbox / Riset Baru',
-      '',
-      nextCodeStart,
-      settings.enabledSources
-    );
-    handleAddFindings(generated);
+    const allKeywords = activeVersion.keywords || [];
+    if (allKeywords.length === 0) {
+      setIsIntakeOpen(true);
+      return;
+    }
+
+    const kwIds = new Set(allKeywords.map((k) => k.id));
+    setSyncingKeywordIds(kwIds);
+
+    setTimeout(() => {
+      let cursorCode = nextCodeStart;
+      const allGenerated: Finding[] = [];
+      const addedCountByKw: Record<string, number> = {};
+
+      for (const kw of allKeywords) {
+        const cleanKeyword =
+          kw.query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0] ||
+          activeProject.name;
+        const generated = generateMockIntakeFindings(
+          'all',
+          cleanKeyword.trim(),
+          '',
+          cursorCode,
+          settings.enabledSources,
+          kw.id,
+          kw.query,
+          settings.maxItemsPerScrape
+        );
+        cursorCode += generated.length;
+        allGenerated.push(...generated);
+        addedCountByKw[kw.id] = generated.length;
+      }
+
+      updateActiveVersion((ver) => ({
+        ...ver,
+        keywords: (ver.keywords || []).map((k) => ({
+          ...k,
+          totalScraped: k.totalScraped + (addedCountByKw[k.id] || 0),
+        })),
+        findings: [...allGenerated, ...ver.findings],
+      }));
+
+      setSyncingKeywordIds(new Set());
+      setKeywordDeltas(addedCountByKw);
+      setTimeout(() => setKeywordDeltas({}), 4000);
+
+      const addedIds = new Set(allGenerated.map((f) => f.id));
+      setNewFindingIds(addedIds);
+      setTimeout(() => {
+        setNewFindingIds((prev) => {
+          const next = new Set(prev);
+          for (const id of addedIds) next.delete(id);
+          return next;
+        });
+      }, 8000);
+
+      showToast(
+        `Berhasil menyinkronkan ${allKeywords.length} keyword aktif (+${allGenerated.length} temuan)`
+      );
+    }, 650);
   };
 
   const handleSelectVersion = (versionId: string) => {
@@ -371,6 +527,7 @@ export default function SignalWorkspace() {
     );
     setSelectedFindingId(null);
     setFindingsSearchQuery('');
+    setIsReaderMode(false);
     const target = activeProject.versions.find((v) => v.id === versionId);
     if (target) {
       showToast(`Beralih ke versi ${target.label}`);
@@ -378,24 +535,34 @@ export default function SignalWorkspace() {
   };
 
   const handleCreateVersion = ({
-    keywordQuery,
+    label,
     notes,
-    copyFindings,
+    mode,
   }: {
-    keywordQuery: string;
+    label: string;
     notes: string;
-    copyFindings: boolean;
+    mode: 'empty' | 'continue_keywords';
   }) => {
     const nextNum = activeProject.versions.length + 1;
+    const copiedKeywords =
+      mode === 'continue_keywords'
+        ? (activeVersion.keywords || []).map((k) => ({ ...k }))
+        : [];
     const newVersion: ResearchVersion = {
       id: `v${nextNum}-${Date.now().toString().slice(-4)}`,
-      label: `v${nextNum}`,
-      keywordQuery,
+      label: label || `v${nextNum}`,
+      keywordQuery:
+        mode === 'continue_keywords'
+          ? activeVersion.keywordQuery
+          : activeProject.name,
       createdAt: new Date().toISOString().slice(0, 10),
       notes,
-      findings: copyFindings
-        ? activeVersion.findings.map((f) => ({ ...f }))
-        : [],
+      schedule:
+        mode === 'continue_keywords' && activeVersion.schedule
+          ? { ...activeVersion.schedule }
+          : undefined,
+      keywords: copiedKeywords,
+      findings: [],
       clusters: [],
       brief: null,
       finalReport: null,
@@ -413,8 +580,48 @@ export default function SignalWorkspace() {
       )
     );
     setSelectedFindingId(null);
-    setActiveTab('Findings');
+    setActiveTab('Keyword');
     showToast(`Versi ${newVersion.label} berhasil dibuat & diaktifkan`);
+  };
+
+  const handleUpdateVersion = (
+    versionId: string,
+    updates: { label: string; notes: string }
+  ) => {
+    setProjects((prev) =>
+      prev.map((proj) =>
+        proj.id === activeProject.id
+          ? {
+              ...proj,
+              versions: proj.versions.map((v) =>
+                v.id === versionId ? { ...v, ...updates } : v
+              ),
+            }
+          : proj
+      )
+    );
+    showToast(`Versi "${updates.label}" diperbarui`);
+  };
+
+  const handleDeleteVersion = (versionId: string) => {
+    setProjects((prev) =>
+      prev.map((proj) => {
+        if (proj.id !== activeProject.id || proj.versions.length <= 1) {
+          return proj;
+        }
+        const remaining = proj.versions.filter((v) => v.id !== versionId);
+        const nextActiveId =
+          proj.activeVersionId === versionId
+            ? remaining[remaining.length - 1].id
+            : proj.activeVersionId;
+        return {
+          ...proj,
+          activeVersionId: nextActiveId,
+          versions: remaining,
+        };
+      })
+    );
+    showToast('Versi dihapus dari project');
   };
 
   const handleSavePreset = (preset: FarmingPreset) => {
@@ -433,14 +640,6 @@ export default function SignalWorkspace() {
 
   const handleUpdateClusters = (clusters: LocalCluster[]) => {
     updateActiveVersion((ver) => ({ ...ver, clusters }));
-  };
-
-  const handleUpdateBrief = (brief: ProblemBrief | null) => {
-    updateActiveVersion((ver) => ({ ...ver, brief }));
-  };
-
-  const handleUpdateFinalReport = (finalReport: FinalReport | null) => {
-    updateActiveVersion((ver) => ({ ...ver, finalReport }));
   };
 
   const handleSaveSettings = (newSettings: WorkspaceSettings) => {
@@ -469,8 +668,11 @@ export default function SignalWorkspace() {
         (sum, p) =>
           sum +
           p.versions.reduce((vSum, v) => {
-            const chatTokens = (v.aiChatHistory || []).reduce(
-              (cSum, m) => cSum + (m.tokensUsed || 0),
+            const humanTalkTokens = (v.humanComments || []).reduce(
+              (cSum, c) =>
+                cSum +
+                (c.tokensUsed || 0) +
+                c.replies.reduce((rSum, r) => rSum + (r.tokensUsed || 0), 0),
               0
             );
             const actionCommentTokens = (v.actionItems || []).reduce(
@@ -486,7 +688,7 @@ export default function SignalWorkspace() {
               vSum +
               (v.brief?.tokensUsed || 0) +
               (v.finalReport?.tokensUsed || 0) +
-              chatTokens +
+              humanTalkTokens +
               actionCommentTokens
             );
           }, 0),
@@ -511,6 +713,7 @@ export default function SignalWorkspace() {
           keywordQuery: name,
           createdAt: new Date().toISOString().slice(0, 10),
           notes: description || 'Versi awal riset',
+          keywords: [],
           findings: [],
           clusters: [],
           brief: null,
@@ -520,7 +723,7 @@ export default function SignalWorkspace() {
     };
     setProjects((prev) => [...prev, newProj]);
     setActiveProjectId(newProj.id);
-    setActiveTab('Findings');
+    setActiveTab('Keyword');
     setSelectedFindingId(null);
   };
 
@@ -534,6 +737,7 @@ export default function SignalWorkspace() {
   const handleLogout = () => {
     setSelectedFindingId(null);
     setActiveAdminView(null);
+    setIsReaderMode(false);
     setIsAuthenticated(false);
   };
 
@@ -553,7 +757,9 @@ export default function SignalWorkspace() {
     setThresholdConfig(DEFAULT_THRESHOLD_CONFIG);
     setMonitoredAccounts(INITIAL_MONITORED_ACCOUNTS);
     setActiveAdminView(null);
-    setActiveTab('Overview');
+    setIsReaderMode(false);
+    setActiveTab('Keyword');
+    setSelectedKeywordId('All');
     setSelectedFindingId(null);
     setFindingsSearchQuery('');
     showToast('Workspace berhasil dikembalikan ke data demo awal');
@@ -580,172 +786,259 @@ export default function SignalWorkspace() {
     return <LoginScreen onLogin={handleLogin} />;
   }
 
-  return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[#FDECE8]/60 p-3 gap-3 text-[#2D213A] print-reset-shell">
-      {/* Left Floating Sidebar */}
-      <Sidebar
-        projects={projects}
-        activeProjectId={activeProject.id}
-        activeAdminView={activeAdminView}
-        sidebarSearch={sidebarSearch}
-        userName={userName}
-        userEmail={userEmail}
-        settings={settings}
-        onSidebarSearchChange={setSidebarSearch}
-        onSelectProject={handleSelectProject}
-        onSelectAdminView={setActiveAdminView}
-        onOpenNewProjectModal={() => setIsNewProjectOpen(true)}
-        onDeleteProject={handleDeleteProject}
-        onOpenSettings={() => setIsSettingsOpen(true)}
-        onLogout={handleLogout}
-        onResetDemoData={handleResetDemoData}
-      />
+  const showFullReader =
+    isReaderMode && activeAdminView === null && activeTab === 'Resume';
 
-      {/* Main Floating Canvas */}
-      <main className="flex-1 flex flex-col min-w-0 rounded-3xl bg-white border border-[#F4DFDA] shadow-[0_8px_30px_rgb(180,110,100,0.08)] overflow-hidden print-reset-main">
+  return (
+    <MotionConfig reducedMotion="user">
+    <div className="flex h-screen w-screen overflow-hidden bg-white text-[#111111] print-reset-shell">
+      {/* Left Floating Sidebar */}
+      {!showFullReader && (
+        <Sidebar
+          projects={projects}
+          activeProjectId={activeProject.id}
+          activeAdminView={activeAdminView}
+          sidebarSearch={sidebarSearch}
+          userName={userName}
+          userEmail={userEmail}
+          isSyncing={syncingKeywordIds.size > 0}
+          onSidebarSearchChange={setSidebarSearch}
+          onSelectProject={handleSelectProject}
+          onSelectAdminView={(view) => {
+            setActiveAdminView(view);
+            setIsReaderMode(false);
+          }}
+          onOpenNewProjectModal={() => setIsNewProjectOpen(true)}
+          onDeleteProject={handleDeleteProject}
+          onLogout={handleLogout}
+        />
+      )}
+
+      {/* Main Editorial Canvas */}
+      <main className="flex-1 flex flex-col min-w-0 bg-white overflow-hidden print-reset-main">
         {/* Top Header */}
-        <header className="border-b border-[#F2E4E0] bg-white shrink-0 print:hidden">
-          {/* Breadcrumb, Siggy Welcome Pill & Primary Action */}
+        {!showFullReader && (
+        <header className="border-b border-[#E4E4E7] bg-white shrink-0 print:hidden">
+          {/* Breadcrumb & Primary Action */}
           <div className="h-14 px-6 flex items-center justify-between gap-4">
             <div className="flex items-center gap-2 text-sm min-w-0">
-              <PanelLeft className="w-4 h-4 text-[#7A6B84] shrink-0" />
-              <span className="text-[#7A6B84] font-medium">
+              <PanelLeft className="w-4 h-4 text-[#52525B] shrink-0" />
+              <span className="text-[#52525B] font-medium">
                 {activeAdminView ? 'Konfigurasi' : 'Projects'}
               </span>
-              <ChevronRight className="w-4 h-4 text-[#CBBFB0] shrink-0" />
-              <span className="font-bold text-[#2D213A] truncate flex items-center gap-2">
-                <LayoutGrid className="w-4 h-4 text-[#FF7B7B] shrink-0" />
+              <ChevronRight className="w-4 h-4 text-neutral-400 shrink-0" />
+              <span className="font-bold text-[#18181B] truncate flex items-center gap-2">
+                <LayoutGrid className="w-4 h-4 text-[#52525B] shrink-0" />
                 <span className="truncate">
                   {activeAdminView === 'threshold'
                     ? 'Threshold & Parameter'
                     : activeAdminView === 'accounts'
                     ? 'Akun Pantauan'
+                    : activeAdminView === 'settings'
+                    ? 'Pengaturan Workspace'
                     : activeProject.name}
                 </span>
               </span>
 
-              {/* Version Switcher & Schedule Indicator */}
+              {/* Version Switcher Dropdown */}
               {activeAdminView === null && (
-                <div className="hidden md:flex items-center gap-1.5 ml-2 pl-2.5 border-l border-[#F2E4E0]">
-                  <div className="inline-flex items-center rounded-xl bg-[#FFF7F5] border border-[#F2E4E0] p-0.5">
-                    {activeProject.versions.map((ver) => {
-                      const isCurr = ver.id === activeVersion.id;
-                      return (
-                        <button
-                          key={ver.id}
-                          type="button"
-                          onClick={() => handleSelectVersion(ver.id)}
-                          title={`${ver.label}: ${ver.keywordQuery}`}
-                          className={`px-2 py-0.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer ${
-                            isCurr
-                              ? 'bg-[#9B85D6] text-white shadow-2xs'
-                              : 'text-[#7A6B84] hover:text-[#2D213A]'
-                          }`}
+                <div className="hidden md:flex items-center gap-2 ml-2 pl-2.5 border-l border-[#E4E4E7]">
+                  <DropdownMenu
+                    trigger={(open, toggle) => (
+                      <button
+                        type="button"
+                        onClick={toggle}
+                        className="inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#F8F8F6] hover:bg-zinc-100 border border-[#E4E4E7] text-xs font-semibold text-[#18181B] transition-colors cursor-pointer"
+                      >
+                        <GitBranch className="w-3.5 h-3.5 text-[#52525B]" />
+                        <span className="truncate max-w-[180px]">
+                          {activeVersion.label}
+                        </span>
+                        <Badge
+                          variant="neutral"
+                          className="font-mono text-[10px] px-1.5 py-0 tabular-nums"
                         >
-                          {ver.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setIsNewVersionOpen(true)}
-                    title="Simpan Versi Baru"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-[#F4F0FB] hover:bg-[#EAE2F8] text-[#6953A8] text-[11px] font-bold border border-[#DFD5F5] transition-colors cursor-pointer"
+                          {findingsCount}
+                        </Badge>
+                        <ChevronDown
+                          className={`w-3.5 h-3.5 text-[#52525B] transition-transform ${
+                            open ? 'rotate-180' : ''
+                          }`}
+                        />
+                      </button>
+                    )}
                   >
-                    <GitBranch className="w-3 h-3" />
-                    <span className="hidden lg:inline">+ Versi</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsVersionHistoryOpen(true)}
-                    title="Riwayat Versi"
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-xl bg-white hover:bg-[#FFF7F5] text-[#5F506B] text-[11px] font-semibold border border-[#F2E4E0] transition-colors cursor-pointer"
-                  >
-                    <History className="w-3 h-3" />
-                    <span className="hidden xl:inline">Riwayat</span>
-                  </button>
+                    {(close) => (
+                      <div className="w-72 divide-y divide-[#E4E4E7]">
+                        <div className="p-1.5 max-h-64 overflow-y-auto space-y-0.5">
+                          <p className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+                            Pilih Versi ({activeProject.versions.length})
+                          </p>
+                          {activeProject.versions.map((ver) => {
+                            const isCurr = ver.id === activeVersion.id;
+                            const kwCount = ver.keywords?.length ?? 0;
+                            const dataCount = ver.findings.length;
+                            return (
+                              <button
+                                key={ver.id}
+                                type="button"
+                                onClick={() => {
+                                  handleSelectVersion(ver.id);
+                                  close();
+                                }}
+                                className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  isCurr
+                                    ? 'bg-zinc-100 text-[#111111]'
+                                    : 'hover:bg-zinc-50 text-[#52525B]'
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs font-semibold text-[#111111] truncate">
+                                      {ver.label}
+                                    </span>
+                                    <span className="text-[10.5px] font-mono text-[#71717A]">
+                                      {ver.createdAt}
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] font-mono text-[#71717A]">
+                                    {kwCount} kw · {dataCount} data
+                                  </p>
+                                </div>
+                                {isCurr && (
+                                  <Check className="w-3.5 h-3.5 text-[#0000FF] shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="p-1.5 bg-[#FAFAFA] space-y-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              close();
+                              setIsNewVersionOpen(true);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold text-[#111111] hover:bg-zinc-100 flex items-center gap-2 cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5 text-[#52525B]" />
+                            <span>Buat Versi Baru</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              close();
+                              setIsVersionHistoryOpen(true);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#52525B] hover:text-[#111111] hover:bg-zinc-100 flex items-center gap-2 cursor-pointer"
+                          >
+                            <History className="w-3.5 h-3.5" />
+                            <span>Kelola &amp; Riwayat Versi</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </DropdownMenu>
+
                   {activeVersion.schedule?.enabled && (
-                    <span
+                    <Badge
+                      variant="warning"
+                      className="hidden 2xl:inline-flex text-[10.5px]"
                       title={`Auto-Farming ${activeVersion.schedule.frequency} pukul ${activeVersion.schedule.time}`}
-                      className="hidden 2xl:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-semibold"
                     >
                       <CalendarClock className="w-3 h-3" />
-                      {activeVersion.schedule.frequency} · {activeVersion.schedule.time}
-                    </span>
+                      <span>
+                        {activeVersion.schedule.frequency} · {activeVersion.schedule.time}
+                      </span>
+                    </Badge>
                   )}
                 </div>
               )}
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              <div className="hidden 2xl:flex items-center gap-2 px-3 py-1 rounded-full bg-[#FFF0EA] border border-[#F2E4E0]">
-                <SiggyMascot variant="avatar" size={24} />
-                <span className="text-[11px] font-semibold text-[#2D213A]">
-                  Siggy siap bantu riset!
-                </span>
-              </div>
-
+            <div className="flex items-center gap-2 shrink-0">
               {activeAdminView === null && (
                 <>
                   <button
                     type="button"
                     onClick={handleReScrape}
-                    title={`Ambil ulang data untuk ${activeVersion.keywordQuery}`}
-                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-2 rounded-2xl bg-[#FFF7F5] hover:bg-[#FFEAE3] border border-[#F2E4E0] border-b-3 border-b-[#E5CFC9] active:border-b-0 active:translate-y-0.5 text-[#2D213A] text-[12px] font-bold transition-all cursor-pointer shrink-0"
+                    disabled={syncingKeywordIds.size > 0}
+                    title={`Sync ulang data untuk semua keyword`}
+                    className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-50 border border-[#E4E4E7] text-[#18181B] text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60"
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-[#9B85D6]" />
-                    <span>Ambil Ulang</span>
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 text-[#52525B] ${
+                        syncingKeywordIds.size > 0 ? 'animate-spin text-[#0000FF]' : ''
+                      }`}
+                    />
+                    <span>
+                      {syncingKeywordIds.size > 0 ? 'Menyinkronkan...' : 'Sync Semua'}
+                    </span>
                   </button>
                   <button
                     onClick={() => setIsIntakeOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-2xl bg-[#FF7B7B] hover:bg-[#F26666] border-b-4 border-[#DF5656] active:border-b-0 active:translate-y-1 text-white text-[13px] font-bold shadow-xs transition-all cursor-pointer shrink-0"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
-                    <span>Ambil Data</span>
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Keyword</span>
                   </button>
                 </>
               )}
             </div>
           </div>
 
-          {/* 5 Navigation Tabs (hidden when viewing Admin pages) */}
+          {/* 6 Navigation Tabs (hidden when viewing Konfigurasi pages) */}
           {activeAdminView === null && (
-            <div className="px-6 flex items-center gap-6">
+            <div className="px-6 flex items-center gap-5 overflow-x-auto">
               {TABS.map((tab) => {
                 const isActive = activeTab === tab;
                 const badgeCount =
-                  tab === 'Findings'
+                  tab === 'Keyword'
+                    ? (activeVersion.keywords?.length ?? 0)
+                    : tab === 'Hasil Temuan'
                     ? findingsCount
-                    : tab === 'Clustering & AI'
-                    ? aiReadyCount
-                    : tab === 'Prioritas & Aksi'
-                    ? (activeVersion.moscowItems?.length ?? 0) || null
-                    : tab === 'Empathy Map & Final'
+                    : tab === 'Empathy Map'
                     ? empathyMapCount
+                    : tab === 'AI Synthesis'
+                    ? aiReadyCount
+                    : tab === 'Human Talk'
+                    ? (activeVersion.extractedPoints?.length ?? 0) || null
+                    : tab === 'MoSCoW'
+                    ? (activeVersion.moscowItems?.length ?? 0) || null
                     : null;
 
                 return (
                   <button
                     key={tab}
                     onClick={() => setActiveTab(tab)}
-                    className={`pb-2.5 pt-1 text-[13.5px] border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                    className={`relative pb-2.5 pt-1 text-[13.5px] transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
                       isActive
-                        ? 'border-[#FF7B7B] text-[#2D213A] font-bold'
-                        : 'border-transparent text-[#7A6B84] hover:text-[#2D213A]'
+                        ? 'text-[#18181B] font-bold'
+                        : 'text-[#52525B] hover:text-[#18181B]'
                     }`}
                   >
                     <span>{tab}</span>
                     {badgeCount !== null && (
                       <span
-                        className={`text-[11px] px-1.5 py-0.5 rounded-full tabular-nums leading-none ${
+                        className={`text-[11px] px-1.5 py-0.5 rounded-md tabular-nums leading-none ${
                           isActive
-                            ? 'bg-[#FFF0EA] text-[#FF7B7B] font-bold'
-                            : 'bg-[#FFF7F5] text-[#7A6B84] font-medium'
+                            ? 'bg-zinc-100 text-[#18181B] font-semibold'
+                            : 'bg-[#F8F8F6] text-[#52525B] font-medium'
                         }`}
                       >
                         {badgeCount}
                       </span>
+                    )}
+                    {isActive && (
+                      <motion.div
+                        layoutId="active-main-tab"
+                        transition={{
+                          type: 'spring',
+                          stiffness: 380,
+                          damping: 32,
+                        }}
+                        className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#0000FF]"
+                      />
                     )}
                   </button>
                 );
@@ -753,9 +1046,54 @@ export default function SignalWorkspace() {
             </div>
           )}
         </header>
+        )}
+
+        {/* Penguin Analyst Bar (below active tab, hidden in Full Reader & Print) */}
+        {activeAdminView === null && (
+          <PenguinAnalystBar
+            activeTab={activeTab}
+            version={activeVersion}
+            settings={settings}
+            thresholdConfig={thresholdConfig}
+            monitoredAccounts={monitoredAccounts}
+            isReaderMode={isReaderMode}
+            onAction={(actionType: PenguinActionType) => {
+              if (actionType === 'open_intake') setIsIntakeOpen(true);
+              else if (actionType === 'go_findings_raw') {
+                setSelectedKeywordId('All');
+                setFindingsStatusFilter('Raw / Perlu Triage');
+                setActiveTab('Hasil Temuan');
+              } else if (actionType === 'go_findings_keyword') {
+                setFindingsStatusFilter('All');
+                setActiveTab('Hasil Temuan');
+              } else if (actionType === 'go_empathy') {
+                setActiveTab('Empathy Map');
+              } else if (actionType === 'go_ai_synthesis') {
+                setActiveTab('AI Synthesis');
+              } else if (actionType === 'go_human_talk') {
+                setActiveTab('Human Talk');
+              } else if (actionType === 'go_moscow') {
+                setActiveTab('MoSCoW');
+              } else if (actionType === 'go_resume') {
+                setActiveTab('Resume');
+              } else if (actionType === 'toggle_reader_mode') {
+                setIsReaderMode((v) => !v);
+              }
+            }}
+          />
+        )}
 
         {/* Tab / Admin View Body */}
-        <div className="flex-1 min-h-0 overflow-hidden">
+        <div className="flex-1 min-h-0 overflow-hidden bg-[#FAFAFA]">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={activeAdminView || activeTab}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              className="h-full"
+            >
           {activeAdminView === 'threshold' ? (
             <ThresholdPage
               config={thresholdConfig}
@@ -766,144 +1104,185 @@ export default function SignalWorkspace() {
               accounts={monitoredAccounts}
               onUpdateAccounts={setMonitoredAccounts}
             />
+          ) : activeAdminView === 'settings' ? (
+            <SettingsPage
+              settings={settings}
+              projects={projects}
+              totalTokensUsed={totalTokensUsed}
+              onSaveSettings={handleSaveSettings}
+              onClearAICache={handleClearAICache}
+              onResetDemoData={handleResetDemoData}
+            />
           ) : (
             <>
-              {activeTab === 'Overview' && (
-                <OverviewTab
-                  projectName={`${activeProject.name} · ${activeVersion.label}`}
-                  projectDescription={activeProject.description}
-                  versionLabel={activeVersion.label}
-                  keywordQuery={activeVersion.keywordQuery}
-                  schedule={activeVersion.schedule}
-                  researchNotes={activeVersion.researchNotes || ''}
-                  findings={activeVersion.findings}
-                  brief={activeVersion.brief}
-                  finalReport={activeVersion.finalReport || null}
-                  chatTokensUsed={
-                    (activeVersion.aiChatHistory || []).reduce(
-                      (s, m) => s + (m.tokensUsed || 0),
-                      0
-                    ) +
-                    (activeVersion.actionItems || []).reduce(
-                      (s, a) =>
-                        s +
-                        a.comments.reduce(
-                          (cs, c) => cs + (c.tokensUsed || 0),
-                          0
-                        ),
-                      0
-                    )
-                  }
-                  onUpdateResearchNotes={(notes: string) =>
-                    updateActiveVersion((ver) => ({
-                      ...ver,
-                      researchNotes: notes,
-                    }))
-                  }
-                  onGoToFindings={(filterTheme) => {
-                    setFindingsSearchQuery(filterTheme || '');
-                    setActiveTab('Findings');
-                  }}
-                  onGoToEmpathyMap={() => setActiveTab('Empathy Map & Final')}
-                  onGoToAISynthesis={() => setActiveTab('Clustering & AI')}
-                  onGoToFinalResult={() => setActiveTab('Empathy Map & Final')}
+              {activeTab === 'Keyword' && (
+                <KeywordTab
+                  version={activeVersion}
+                  thresholdConfig={thresholdConfig}
+                  monitoredAccounts={monitoredAccounts}
+                  totalTokensUsed={totalTokensUsed}
+                  syncingKeywordIds={syncingKeywordIds}
+                  keywordDeltas={keywordDeltas}
                   onOpenIntakeModal={() => setIsIntakeOpen(true)}
+                  onReScrapeKeyword={handleReScrapeKeyword}
+                  onDeleteKeyword={handleDeleteKeyword}
+                  onSelectKeywordDetail={(kwId) => {
+                    setSelectedKeywordId(kwId);
+                    setFindingsStatusFilter('All');
+                    setActiveTab('Hasil Temuan');
+                  }}
+                  onSelectStatusFilter={(status) => {
+                    setSelectedKeywordId('All');
+                    setFindingsStatusFilter(status);
+                    setActiveTab('Hasil Temuan');
+                  }}
                 />
               )}
 
-              {activeTab === 'Findings' && (
+              {activeTab === 'Hasil Temuan' && (
                 <FindingsTab
                   findings={activeVersion.findings}
+                  keywords={activeVersion.keywords || []}
+                  selectedKeywordId={selectedKeywordId}
+                  statusFilter={findingsStatusFilter}
+                  nextCodeStart={nextCodeStart}
                   newFindingIds={newFindingIds}
                   empathyMapCount={empathyMapCount}
                   searchQuery={findingsSearchQuery}
                   thresholdConfig={thresholdConfig}
                   monitoredAccounts={monitoredAccounts}
+                  autoHighlightKeywords={settings.autoHighlightKeywords}
+                  separateJournalFromEmpathy={
+                    settings.separateJournalFromEmpathy
+                  }
+                  onSelectKeywordId={setSelectedKeywordId}
+                  onStatusFilterChange={setFindingsStatusFilter}
                   onSearchQueryChange={setFindingsSearchQuery}
                   onUpdateFinding={handleUpdateFinding}
+                  onAddManualFinding={(newFnd) => {
+                    updateActiveVersion((ver) => ({
+                      ...ver,
+                      findings: [newFnd, ...ver.findings],
+                    }));
+                    showToast(`${newFnd.id} ditambahkan secara manual`);
+                  }}
                   onSelectFinding={(f) => setSelectedFindingId(f.id)}
                   onOpenIntakeModal={() => setIsIntakeOpen(true)}
-                  onGoToEmpathyMap={() => setActiveTab('Empathy Map & Final')}
+                  onGoToEmpathyMap={() => setActiveTab('Empathy Map')}
                 />
               )}
 
-              {activeTab === 'Clustering & AI' && (
-                <AISynthesisTab
-                  projectName={`${activeProject.name} (${activeVersion.label})`}
+              {activeTab === 'Empathy Map' && (
+                <EmpathyMapTab
                   findings={activeVersion.findings}
-                  clusters={activeVersion.clusters}
-                  brief={activeVersion.brief}
-                  settings={settings}
-                  thresholdConfig={thresholdConfig}
-                  aiObjective={activeVersion.aiObjective || ''}
-                  aiExtraContext={activeVersion.aiExtraContext || ''}
-                  aiChatHistory={activeVersion.aiChatHistory || []}
-                  onUpdateClusters={handleUpdateClusters}
-                  onUpdateBrief={handleUpdateBrief}
-                  onUpdateAiObjective={(val: string) =>
-                    updateActiveVersion((ver) => ({ ...ver, aiObjective: val }))
+                  keywords={activeVersion.keywords || []}
+                  stickyNotes={activeVersion.stickyNotes || []}
+                  separateJournalFromEmpathy={
+                    settings.separateJournalFromEmpathy
                   }
-                  onUpdateAiExtraContext={(val: string) =>
-                    updateActiveVersion((ver) => ({
-                      ...ver,
-                      aiExtraContext: val,
-                    }))
-                  }
-                  onUpdateAiChatHistory={(msgs: AIChatMessage[]) =>
-                    updateActiveVersion((ver) => ({
-                      ...ver,
-                      aiChatHistory: msgs,
-                    }))
-                  }
-                  onOpenSettings={() => setIsSettingsOpen(true)}
-                />
-              )}
-
-              {activeTab === 'Prioritas & Aksi' && (
-                <PriorityActionTab
-                  projectName={activeProject.name}
-                  version={activeVersion}
-                  settings={settings}
-                  onUpdateMoscowItems={(items: MoscowItem[]) =>
-                    updateActiveVersion((ver) => ({
-                      ...ver,
-                      moscowItems: items,
-                    }))
-                  }
-                  onUpdateActionItems={(items: ActionRecommendation[]) =>
-                    updateActiveVersion((ver) => ({
-                      ...ver,
-                      actionItems: items,
-                    }))
-                  }
-                  onOpenSettings={() => setIsSettingsOpen(true)}
-                />
-              )}
-
-              {activeTab === 'Empathy Map & Final' && (
-                <FinalResultTab
-                  projectName={activeProject.name}
-                  version={activeVersion}
-                  settings={settings}
-                  onUpdateFinalReport={handleUpdateFinalReport}
+                  onUpdateFinding={handleUpdateFinding}
                   onUpdateStickyNotes={(notes: StickyNote[]) =>
                     updateActiveVersion((ver) => ({
                       ...ver,
                       stickyNotes: notes,
                     }))
                   }
+                  onSelectFinding={(f) => setSelectedFindingId(f.id)}
+                  onGoToAISynthesis={() => setActiveTab('AI Synthesis')}
+                />
+              )}
+
+              {activeTab === 'AI Synthesis' && (
+                <AISynthesisTab
+                  projectName={`${activeProject.name} (${activeVersion.label})`}
+                  findings={activeVersion.findings}
+                  clusters={activeVersion.clusters}
+                  brief={activeVersion.brief}
+                  extractedPoints={activeVersion.extractedPoints || []}
+                  settings={settings}
+                  totalTokensUsed={totalTokensUsed}
+                  onUpdateClusters={handleUpdateClusters}
+                  onUpdateBriefAndPoints={(
+                    brief: ProblemBrief | null,
+                    points: ExtractedCandidatePoint[]
+                  ) =>
+                    updateActiveVersion((ver) => ({
+                      ...ver,
+                      brief,
+                      extractedPoints: points,
+                    }))
+                  }
+                  onOpenSettings={() => setActiveAdminView('settings')}
+                  onGoToHumanTalk={() => setActiveTab('Human Talk')}
+                />
+              )}
+
+              {activeTab === 'Human Talk' && (
+                <HumanTalkTab
+                  extractedPoints={activeVersion.extractedPoints || []}
+                  humanComments={activeVersion.humanComments || []}
+                  findings={activeVersion.findings}
+                  settings={settings}
+                  totalTokensUsed={totalTokensUsed}
+                  onOpenSettings={() => setActiveAdminView('settings')}
+                  onUpdateExtractedPoints={(points: ExtractedCandidatePoint[]) =>
+                    updateActiveVersion((ver) => ({
+                      ...ver,
+                      extractedPoints: points,
+                    }))
+                  }
+                  onUpdateHumanComments={(comments: HumanTalkComment[]) =>
+                    updateActiveVersion((ver) => ({
+                      ...ver,
+                      humanComments: comments,
+                    }))
+                  }
+                  onAppendResearchNote={(noteLine: string) => {
+                    updateActiveVersion((ver) => ({
+                      ...ver,
+                      researchNotes: ver.researchNotes?.trim()
+                        ? `${ver.researchNotes.trim()}\n• ${noteLine}`
+                        : `• ${noteLine}`,
+                    }));
+                    showToast('Kesimpulan diskusi ditambahkan ke Research Notes');
+                  }}
+                  onGoToMoscow={() => setActiveTab('MoSCoW')}
+                />
+              )}
+
+              {activeTab === 'MoSCoW' && (
+                <MoscowFinalTab
+                  version={activeVersion}
+                  onUpdateMoscowItems={(items: MoscowItem[]) =>
+                    updateActiveVersion((ver) => ({
+                      ...ver,
+                      moscowItems: items,
+                    }))
+                  }
                   onUpdateResearchNotes={(notes: string) =>
                     updateActiveVersion((ver) => ({
                       ...ver,
                       researchNotes: notes,
                     }))
                   }
-                  onGoToAISynthesis={() => setActiveTab('Clustering & AI')}
-                  onOpenSettings={() => setIsSettingsOpen(true)}
+                  onGoToResume={() => setActiveTab('Resume')}
+                />
+              )}
+
+              {activeTab === 'Resume' && (
+                <ResumeTab
+                  projectName={activeProject.name}
+                  projectDescription={activeProject.description}
+                  version={activeVersion}
+                  settings={settings}
+                  isReaderMode={isReaderMode}
+                  onToggleReaderMode={() => setIsReaderMode((v) => !v)}
                 />
               )}
             </>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </main>
 
@@ -919,11 +1298,10 @@ export default function SignalWorkspace() {
       <IntakeModal
         isOpen={isIntakeOpen}
         projectName={`${activeProject.name} (${activeVersion.label})`}
-        existingFolders={existingFolders}
         nextCodeStart={nextCodeStart}
         enabledSources={settings.enabledSources}
+        maxItemsPerScrape={settings.maxItemsPerScrape}
         farmingPresets={activeProject.farmingPresets || []}
-        defaultSchedule={activeVersion.schedule}
         onClose={() => setIsIntakeOpen(false)}
         onAddFindings={handleAddFindings}
         onSavePreset={handleSavePreset}
@@ -934,7 +1312,8 @@ export default function SignalWorkspace() {
         onClose={() => setIsNewVersionOpen(false)}
         nextLabel={`v${activeProject.versions.length + 1}`}
         projectName={activeProject.name}
-        defaultKeyword={activeVersion.keywordQuery}
+        activeVersionLabel={activeVersion.label}
+        activeKeywordsCount={(activeVersion.keywords || []).length}
         onCreateVersion={handleCreateVersion}
       />
 
@@ -945,6 +1324,8 @@ export default function SignalWorkspace() {
         versions={activeProject.versions}
         activeVersionId={activeVersion.id}
         onSelectVersion={handleSelectVersion}
+        onUpdateVersion={handleUpdateVersion}
+        onDeleteVersion={handleDeleteVersion}
         onOpenNewVersionModal={() => setIsNewVersionOpen(true)}
       />
 
@@ -957,7 +1338,7 @@ export default function SignalWorkspace() {
             <button
               type="button"
               onClick={toast.onAction}
-              className="text-[#FF9E9E] hover:text-[#FFD0D0] font-semibold underline-offset-2 hover:underline cursor-pointer shrink-0"
+              className="text-[#6C7CF5] hover:text-white font-semibold underline-offset-2 hover:underline cursor-pointer shrink-0"
             >
               {toast.actionLabel}
             </button>
@@ -970,15 +1351,7 @@ export default function SignalWorkspace() {
         onClose={() => setIsNewProjectOpen(false)}
         onCreateProject={handleCreateProject}
       />
-
-      <SettingsModal
-        isOpen={isSettingsOpen}
-        settings={settings}
-        totalTokensUsed={totalTokensUsed}
-        onClose={() => setIsSettingsOpen(false)}
-        onSaveSettings={handleSaveSettings}
-        onClearAICache={handleClearAICache}
-      />
     </div>
+    </MotionConfig>
   );
 }

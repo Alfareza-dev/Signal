@@ -128,7 +128,7 @@ export function StatusIcon({
       );
     case 'Pain Point':
       return (
-        <svg viewBox="0 0 16 16" fill="none" className={`${className} text-[#FF7B7B]`} aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" className={`${className} text-[#0000FF]`} aria-hidden="true">
           <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
           <path d="M8 2 A6 6 0 0 1 8 14 Z" fill="currentColor" />
         </svg>
@@ -159,7 +159,7 @@ export function StatusIcon({
 
 export function getLabelColorClass(label: string): string {
   const palette = [
-    'bg-[#FFF0EA] text-[#D9534F] border-[#FF7B7B]/35/60',
+    'bg-[#F8F8F6] text-[#0000FF] border-[#0000FF]/35/60',
     'bg-amber-50 text-amber-700 border-amber-200/60',
     'bg-purple-50 text-purple-700 border-purple-200/60',
     'bg-emerald-50 text-emerald-700 border-emerald-200/60',

@@ -1,18 +1,20 @@
 'use client';
 
-import React, { useState } from 'react';
-import { GitBranch, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { GitBranch, Layers, Sparkles } from 'lucide-react';
+import { Button, Dialog, Input, Textarea } from '@/components/ui';
 
 interface NewVersionModalProps {
   isOpen: boolean;
   onClose: () => void;
   nextLabel: string;
   projectName: string;
-  defaultKeyword: string;
+  activeVersionLabel: string;
+  activeKeywordsCount: number;
   onCreateVersion: (payload: {
-    keywordQuery: string;
+    label: string;
     notes: string;
-    copyFindings: boolean;
+    mode: 'empty' | 'continue_keywords';
   }) => void;
 }
 
@@ -21,119 +23,143 @@ export function NewVersionModal({
   onClose,
   nextLabel,
   projectName,
-  defaultKeyword,
+  activeVersionLabel,
+  activeKeywordsCount,
   onCreateVersion,
 }: NewVersionModalProps) {
-  const [keywordQuery, setKeywordQuery] = useState(defaultKeyword);
+  const [versionName, setVersionName] = useState(nextLabel);
   const [notes, setNotes] = useState('');
-  const [copyFindings, setCopyFindings] = useState(false);
+  const [mode, setMode] = useState<'empty' | 'continue_keywords'>(
+    'continue_keywords'
+  );
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    if (isOpen) {
+      setVersionName(nextLabel);
+      setNotes('');
+    }
+  }, [isOpen, nextLabel]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!keywordQuery.trim()) return;
     onCreateVersion({
-      keywordQuery: keywordQuery.trim(),
-      notes: notes.trim() || `Iterasi riset ${nextLabel} untuk ${projectName}`,
-      copyFindings,
+      label: versionName.trim() || nextLabel,
+      notes: notes.trim() || `Iterasi riset ${versionName.trim() || nextLabel}`,
+      mode,
     });
-    setNotes('');
     onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#2D213A]/35 backdrop-blur-[2px] p-4">
-      <div className="bg-white rounded-3xl border border-[#F2E4E0] shadow-xl w-full max-w-md overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-        <div className="px-6 py-4 border-b border-[#F2E4E0] bg-[#FFF7F5] flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-2xl bg-[#9B85D6]/15 border border-[#9B85D6]/30 flex items-center justify-center">
-              <GitBranch className="w-4 h-4 text-[#7D66BD]" />
-            </div>
-            <div>
-              <h3 className="text-[15px] font-bold text-[#2D213A]">
-                Simpan Versi Baru ({nextLabel})
-              </h3>
-              <p className="text-[12px] text-[#7A6B84] truncate max-w-[260px]">
-                {projectName}
-              </p>
-            </div>
-          </div>
+    <Dialog
+      open={isOpen}
+      onClose={onClose}
+      title={`Buat Versi Baru (${nextLabel})`}
+      subtitle={projectName}
+      maxWidthClass="max-w-md"
+    >
+      <form onSubmit={handleSubmit} className="p-6 space-y-4">
+        <div>
+          <label className="block text-xs font-semibold text-[#111111] mb-1.5">
+            Nama / Fokus Versi
+          </label>
+          <Input
+            type="text"
+            required
+            value={versionName}
+            onChange={(e) => setVersionName(e.target.value)}
+            placeholder={`Misal: ${nextLabel} — Uji Fitur Split Bill`}
+            leadingIcon={<GitBranch className="w-3.5 h-3.5" />}
+          />
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[#111111] mb-1.5">
+            Deskripsi Singkat
+          </label>
+          <Textarea
+            rows={2}
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+            placeholder="Misal: Fokus validasi pasca-rilis fitur transparansi biaya admin..."
+            className="resize-none"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <label className="block text-xs font-semibold text-[#111111]">
+            Mode Awal Versi
+          </label>
+
           <button
             type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-xl text-[#7A6B84] hover:text-[#2D213A] hover:bg-white transition-colors cursor-pointer"
+            onClick={() => setMode('empty')}
+            className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+              mode === 'empty'
+                ? 'border-[#18181B] bg-zinc-50'
+                : 'border-[#E4E4E7] bg-white hover:bg-zinc-50'
+            }`}
           >
-            <X className="w-4 h-4" />
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#111111]">
+                Mulai Kosong
+              </span>
+              <span
+                className={`w-3.5 h-3.5 rounded-full border ${
+                  mode === 'empty'
+                    ? 'border-4 border-[#18181B]'
+                    : 'border-[#E4E4E7]'
+                }`}
+              />
+            </div>
+            <p className="text-[11px] text-[#52525B] mt-0.5">
+              Versi baru bersih untuk menambah keyword dan temuan dari awal.
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMode('continue_keywords')}
+            className={`w-full text-left p-3 rounded-xl border transition-colors cursor-pointer ${
+              mode === 'continue_keywords'
+                ? 'border-[#18181B] bg-zinc-50'
+                : 'border-[#E4E4E7] bg-white hover:bg-zinc-50'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-[#111111] inline-flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-[#52525B]" />
+                <span>
+                  Lanjutkan Keyword dari {activeVersionLabel} ({activeKeywordsCount} kw)
+                </span>
+              </span>
+              <span
+                className={`w-3.5 h-3.5 rounded-full border ${
+                  mode === 'continue_keywords'
+                    ? 'border-4 border-[#18181B]'
+                    : 'border-[#E4E4E7]'
+                }`}
+              />
+            </div>
+            <p className="text-[11px] text-[#52525B] mt-0.5">
+              Menyalin daftar keyword &amp; jadwal aktif tanpa perlu mengetik ulang.
+            </p>
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div>
-            <label className="block text-[12px] font-bold text-[#2D213A] mb-1.5">
-              Keyword / Query Pencarian ({nextLabel})
-            </label>
-            <input
-              type="text"
-              value={keywordQuery}
-              onChange={(e) => setKeywordQuery(e.target.value)}
-              placeholder='Contoh: ("qris" OR "transfer") AND ("gagal" OR "pending")'
-              className="w-full px-3.5 py-2.5 text-[13px] rounded-2xl border border-[#EEDCD7] bg-[#FFFDFC] text-[#2D213A] focus:outline-none focus:ring-2 focus:ring-[#E9B949]/60 focus:border-[#E9B949]"
-              required
-            />
-            <p className="text-[11.5px] text-[#7A6B84] mt-1">
-              Gunakan operator <code className="px-1 py-0.5 rounded bg-[#FFF0EA] text-[#2D213A]">AND</code> / <code className="px-1 py-0.5 rounded bg-[#FFF0EA] text-[#2D213A]">OR</code> untuk iterasi keyword baru.
-            </p>
-          </div>
-
-          <div>
-            <label className="block text-[12px] font-bold text-[#2D213A] mb-1.5">
-              Catatan Fokus Versi
-            </label>
-            <textarea
-              rows={2}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Misal: Fokus validasi pasca-rilis fitur transparansi biaya admin..."
-              className="w-full px-3.5 py-2.5 text-[13px] rounded-2xl border border-[#EEDCD7] bg-[#FFFDFC] text-[#2D213A] focus:outline-none focus:ring-2 focus:ring-[#E9B949]/60 focus:border-[#E9B949] resize-none"
-            />
-          </div>
-
-          <label className="flex items-start gap-2.5 p-3 rounded-2xl bg-[#FFF7F5] border border-[#F2E4E0] cursor-pointer">
-            <input
-              type="checkbox"
-              checked={copyFindings}
-              onChange={(e) => setCopyFindings(e.target.checked)}
-              className="mt-0.5 rounded border-[#EEDCD7] text-[#FF7B7B] focus:ring-[#FF7B7B]"
-            />
-            <div>
-              <span className="block text-[12.5px] font-semibold text-[#2D213A]">
-                Bawa temuan dari versi aktif sebelumnya
-              </span>
-              <span className="block text-[11.5px] text-[#7A6B84]">
-                Nonaktifkan jika ingin memulai {nextLabel} dengan kanvas temuan bersih.
-              </span>
-            </div>
-          </label>
-
-          <div className="flex items-center justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="px-4 py-2 text-[13px] font-semibold text-[#5F506B] hover:text-[#2D213A] rounded-2xl hover:bg-[#FFF7F5] transition-colors cursor-pointer"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-[13px] font-bold text-white bg-[#FF7B7B] hover:bg-[#F26666] rounded-2xl border-b-4 border-[#DC5353] active:border-b-0 active:translate-y-[2px] transition-all cursor-pointer"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              Buat Versi {nextLabel}
-            </button>
-          </div>
-        </form>
-      </div>
-    </div>
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <Button variant="ghost" onClick={onClose}>
+            Batal
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            leadingIcon={<Sparkles className="w-3.5 h-3.5" />}
+          >
+            Buat Versi
+          </Button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

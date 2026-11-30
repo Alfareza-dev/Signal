@@ -154,7 +154,7 @@ export function FindingDrawer({
               href={finding.referenceUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs text-[#FF7B7B] hover:text-[#D9534F] hover:underline break-all"
+              className="inline-flex items-center gap-1.5 text-xs text-[#0000FF] hover:text-[#0000FF] hover:underline break-all"
             >
               <ExternalLink className="w-3.5 h-3.5 shrink-0" />
               <span>{finding.referenceUrl}</span>
@@ -173,10 +173,10 @@ export function FindingDrawer({
                   <button
                     key={status}
                     onClick={() => onUpdateFinding(finding.id, { status })}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-md border text-xs font-medium text-left transition-colors ${
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
                       active
-                        ? 'border-[#E9B949] bg-[#FFF0EA]/70 text-[#9E3B3B]'
-                        : 'border-[#E5E7EB] bg-white text-gray-600 hover:bg-gray-50'
+                        ? 'border-[#18181B] bg-[#18181B] text-white'
+                        : 'border-[#E4E4E7] bg-white text-gray-600 hover:bg-zinc-50'
                     }`}
                   >
                     <StatusIcon status={status} className="w-3.5 h-3.5 shrink-0" />
@@ -195,10 +195,10 @@ export function FindingDrawer({
             {finding.source === 'Jurnal (OpenAlex)' ? (
               <div
                 title="Literatur sekunder dipisahkan dari 4 kuadran suara pengguna"
-                className="p-3 rounded-2xl bg-[#F4F0FB] border border-[#DFD5F5] text-xs text-[#6953A8]"
+                className="p-3 rounded-lg bg-[#F8F8F6] border border-[#E4E4E7] text-xs text-[#18181B]"
               >
                 <span className="font-bold block mb-0.5">Validasi Akademik</span>
-                <span className="text-[11px] opacity-85">
+                <span className="text-[11px] text-[#52525B]">
                   Literatur sekunder (OpenAlex) dipisahkan dari 4 kuadran suara pengguna langsung.
                 </span>
               </div>
@@ -214,10 +214,10 @@ export function FindingDrawer({
                           quadrant: active ? undefined : q.value,
                         })
                       }
-                      className={`px-3 py-2 rounded-xl border text-xs font-medium text-left transition-colors ${
+                      className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
                         active
                           ? getQuadrantBadgeClass(q.value)
-                          : 'border-[#F2E4E0] bg-white text-gray-600 hover:bg-[#FFF7F5]'
+                          : 'border-[#E4E4E7] bg-white text-gray-600 hover:bg-[#F8F8F6]'
                       }`}
                     >
                       {q.label}

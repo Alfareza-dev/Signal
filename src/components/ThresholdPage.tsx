@@ -87,18 +87,18 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
   const highMin = config.scoreThreshold;
 
   return (
-    <div className="h-full overflow-y-auto bg-[#FFF7F5] p-6 space-y-5 animate-fade-slide">
+    <div className="h-full overflow-y-auto bg-[#F8F8F6] p-6 space-y-5 animate-fade-slide">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#FFF0EA] border border-[#F2E4E0] text-[#FF7B7B] text-[11px] font-semibold mb-1.5">
+          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#F8F8F6] border border-[#E4E4E7] text-[#18181B] text-[11px] font-semibold mb-1.5">
             <Sliders className="w-3 h-3" />
             <span>Sistem Poin & Prioritas Otomatis</span>
           </div>
-          <h1 className="text-lg font-bold text-[#2D213A]">
+          <h1 className="text-lg font-bold text-black">
             Threshold & Parameter Penilaian
           </h1>
-          <p className="text-xs text-[#7A6B84] mt-0.5">
+          <p className="text-xs text-[#52525B] mt-0.5">
             Atur bobot poin tiap sinyal keluhan. Perubahan langsung menghitung ulang
             skor seluruh temuan di tab Findings secara real-time.
           </p>
@@ -107,9 +107,9 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
         <button
           type="button"
           onClick={() => onUpdateConfig(DEFAULT_THRESHOLD_CONFIG)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#F2E4E0] hover:bg-[#FFF0EA] text-xs font-semibold text-[#2D213A] shadow-2xs transition-colors cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-[#E4E4E7] hover:bg-[#F8F8F6] text-xs font-semibold text-black shadow-2xs transition-colors cursor-pointer"
         >
-          <RotateCcw className="w-3.5 h-3.5 text-[#7A6B84]" />
+          <RotateCcw className="w-3.5 h-3.5 text-[#52525B]" />
           <span>Reset Default</span>
         </button>
       </div>
@@ -117,23 +117,23 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
       {/* 3-Column Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
         {/* Column 1: Daftar Parameter Tersedia */}
-        <section className="rounded-2xl border border-[#F2E4E0] bg-white p-5 space-y-4 shadow-[0_4px_20px_rgba(255,123,123,0.05)]">
-          <div className="flex items-center justify-between border-b border-[#F2E4E0] pb-3">
+        <section className="rounded-xl border border-[#E4E4E7] bg-white p-5 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
             <div>
-              <h2 className="text-sm font-bold text-[#2D213A]">
+              <h2 className="text-sm font-bold text-black">
                 1. Parameter Tersedia
               </h2>
-              <p className="text-[11px] text-[#7A6B84]">
+              <p className="text-[11px] text-[#52525B]">
                 Kriteria tambahan yang siap diaktifkan
               </p>
             </div>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#FFF0EA] text-[#2D213A] tabular-nums">
+            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#F8F8F6] text-black tabular-nums">
               {availableParams.length}
             </span>
           </div>
 
           {availableParams.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#7A6B84] italic">
+            <div className="py-10 text-center text-xs text-[#52525B] italic">
               Semua parameter sudah aktif di kolom tengah.
             </div>
           ) : (
@@ -141,18 +141,18 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               {availableParams.map((param) => (
                 <div
                   key={param.id}
-                  className="p-4 rounded-2xl border border-[#F2E4E0] bg-[#FFF7F5] space-y-2.5 hover:border-[#FF7B7B]/60 transition-colors"
+                  className="p-4 rounded-xl border border-[#E4E4E7] bg-[#F8F8F6] space-y-2.5 hover:border-[#18181B]/60 transition-colors"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-xs font-bold text-[#2D213A]">
+                      <h3 className="text-xs font-bold text-black">
                         {param.title}
                       </h3>
-                      <p className="text-[11px] text-[#7A6B84] mt-0.5 leading-relaxed">
+                      <p className="text-[11px] text-[#52525B] mt-0.5 leading-relaxed">
                         {param.description}
                       </p>
                     </div>
-                    <span className="text-xs font-bold text-[#FF7B7B] bg-white border border-[#F2E4E0] px-2 py-0.5 rounded-full shrink-0 tabular-nums">
+                    <span className="text-xs font-bold text-[#18181B] bg-white border border-[#E4E4E7] px-2 py-0.5 rounded-full shrink-0 tabular-nums">
                       +{param.points} poin
                     </span>
                   </div>
@@ -160,7 +160,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                   <button
                     type="button"
                     onClick={() => updateParameter(param.id, { active: true })}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#FF7B7B]/50 text-[#FF7B7B] hover:bg-[#FF7B7B] hover:text-white text-xs font-semibold transition-colors cursor-pointer"
+                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white border border-[#E4E4E7] text-[#18181B] hover:bg-[#18181B] hover:text-white text-xs font-semibold transition-colors cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     <span>Aktifkan</span>
@@ -172,13 +172,13 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
         </section>
 
         {/* Column 2: Parameter Aktif (Editable) */}
-        <section className="rounded-2xl border border-[#F2E4E0] bg-white p-5 space-y-4 shadow-[0_4px_20px_rgba(255,123,123,0.05)]">
-          <div className="flex items-center justify-between border-b border-[#F2E4E0] pb-3">
+        <section className="rounded-xl border border-[#E4E4E7] bg-white p-5 space-y-4 shadow-sm">
+          <div className="flex items-center justify-between border-b border-[#E4E4E7] pb-3">
             <div>
-              <h2 className="text-sm font-bold text-[#2D213A]">
+              <h2 className="text-sm font-bold text-black">
                 2. Parameter Aktif
               </h2>
-              <p className="text-[11px] text-[#7A6B84]">
+              <p className="text-[11px] text-[#52525B]">
                 Atur bobot poin & aturan tiap kriteria
               </p>
             </div>
@@ -188,7 +188,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           </div>
 
           {activeParams.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#7A6B84] italic">
+            <div className="py-10 text-center text-xs text-[#52525B] italic">
               Belum ada parameter aktif. Aktifkan dari Kolom 1.
             </div>
           ) : (
@@ -196,14 +196,14 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               {activeParams.map((param) => (
                 <div
                   key={param.id}
-                  className="p-4 rounded-2xl border border-[#F2E4E0] bg-white space-y-3 shadow-2xs"
+                  className="p-4 rounded-xl border border-[#E4E4E7] bg-white space-y-3 shadow-2xs"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <h3 className="text-xs font-bold text-[#2D213A]">
+                      <h3 className="text-xs font-bold text-black">
                         {param.title}
                       </h3>
-                      <p className="text-[11px] text-[#7A6B84] mt-0.5">
+                      <p className="text-[11px] text-[#52525B] mt-0.5">
                         {param.description}
                       </p>
                     </div>
@@ -213,7 +213,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                         updateParameter(param.id, { active: false })
                       }
                       title="Nonaktifkan parameter"
-                      className="p-1 rounded-lg text-[#7A6B84] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+                      className="p-1 rounded-lg text-[#52525B] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
@@ -221,7 +221,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
 
                   {/* Keyword Tags Editor */}
                   {param.type === 'keyword' && (
-                    <div className="p-2.5 rounded-xl bg-[#FFF7F5] border border-[#F2E4E0] space-y-2">
+                    <div className="p-2.5 rounded-xl bg-[#F8F8F6] border border-[#E4E4E7] space-y-2">
                       <div className="flex flex-wrap gap-1.5">
                         {(param.keywords || []).map((kw) => (
                           <span
@@ -256,12 +256,12 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                             }
                           }}
                           placeholder="Tambah kata kunci..."
-                          className="flex-1 min-w-0 bg-white border border-[#F2E4E0] rounded-lg px-2.5 py-1 text-[11px] text-[#2D213A] focus:outline-none focus:border-[#E9B949] focus:ring-2 focus:ring-[#E9B949]/20"
+                          className="flex-1 min-w-0 bg-white border border-[#E4E4E7] rounded-lg px-2.5 py-1 text-[11px] text-black focus:outline-none focus:border-[#18181B] focus:ring-2 focus:ring-[#18181B]/10"
                         />
                         <button
                           type="button"
                           onClick={() => handleAddKeyword(param)}
-                          className="px-2.5 py-1 rounded-lg bg-[#FF7B7B] hover:bg-[#F26666] text-white text-[11px] font-semibold cursor-pointer"
+                          className="px-2.5 py-1 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-[11px] font-semibold cursor-pointer"
                         >
                           Tambah
                         </button>
@@ -271,8 +271,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
 
                   {/* Min Interactions Input */}
                   {param.type === 'interactions' && (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#FFF7F5] border border-[#F2E4E0]">
-                      <span className="text-[11px] font-medium text-[#2D213A]">
+                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F8F8F6] border border-[#E4E4E7]">
+                      <span className="text-[11px] font-medium text-black">
                         Minimal interaksi:
                       </span>
                       <input
@@ -288,14 +288,14 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                             ),
                           })
                         }
-                        className="w-24 bg-white border border-[#F2E4E0] rounded-lg px-2.5 py-1 text-xs font-bold text-[#2D213A] text-right tabular-nums focus:outline-none focus:border-[#E9B949] focus:ring-2 focus:ring-[#E9B949]/20"
+                        className="w-24 bg-white border border-[#E4E4E7] rounded-lg px-2.5 py-1 text-xs font-bold text-black text-right tabular-nums focus:outline-none focus:border-[#18181B] focus:ring-2 focus:ring-[#18181B]/10"
                       />
                     </div>
                   )}
 
                   {/* Point Stepper */}
-                  <div className="flex items-center justify-between pt-1.5 border-t border-[#F2E4E0]">
-                    <span className="text-[11px] font-medium text-[#7A6B84]">
+                  <div className="flex items-center justify-between pt-1.5 border-t border-[#E4E4E7]">
+                    <span className="text-[11px] font-medium text-[#52525B]">
                       Bobot Poin
                     </span>
                     <div className="inline-flex items-center gap-2">
@@ -306,11 +306,11 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                             points: Math.max(1, param.points - 1),
                           })
                         }
-                        className="w-7 h-7 rounded-xl border border-[#F2E4E0] border-b-2 bg-[#FFF7F5] hover:bg-[#FFF0EA] active:border-b-0 active:translate-y-0.5 flex items-center justify-center text-[#2D213A] transition-all cursor-pointer"
+                        className="w-7 h-7 rounded-xl border border-[#E4E4E7] bg-[#F8F8F6] hover:bg-zinc-200 flex items-center justify-center text-black transition-all cursor-pointer"
                       >
                         <Minus className="w-3 h-3" />
                       </button>
-                      <span className="text-xs font-bold text-[#FF7B7B] tabular-nums w-14 text-center">
+                      <span className="text-xs font-bold text-[#18181B] tabular-nums w-14 text-center">
                         +{param.points} poin
                       </span>
                       <button
@@ -320,7 +320,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                             points: Math.min(20, param.points + 1),
                           })
                         }
-                        className="w-7 h-7 rounded-xl border border-[#F2E4E0] border-b-2 bg-[#FFF7F5] hover:bg-[#FFF0EA] active:border-b-0 active:translate-y-0.5 flex items-center justify-center text-[#2D213A] transition-all cursor-pointer"
+                        className="w-7 h-7 rounded-xl border border-[#E4E4E7] bg-[#F8F8F6] hover:bg-zinc-200 flex items-center justify-center text-black transition-all cursor-pointer"
                       >
                         <Plus className="w-3 h-3" />
                       </button>
@@ -333,26 +333,26 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
         </section>
 
         {/* Column 3: Batas Skor, Level Urgensi & Simulasi Mention Live */}
-        <section className="rounded-2xl border border-[#F2E4E0] bg-white p-5 space-y-5 shadow-[0_4px_20px_rgba(255,123,123,0.05)]">
-          <div className="border-b border-[#F2E4E0] pb-3">
-            <h2 className="text-sm font-bold text-[#2D213A]">
+        <section className="rounded-xl border border-[#E4E4E7] bg-white p-5 space-y-5 shadow-sm">
+          <div className="border-b border-[#E4E4E7] pb-3">
+            <h2 className="text-sm font-bold text-black">
               3. Batas Skor & Simulasi Live
             </h2>
-            <p className="text-[11px] text-[#7A6B84]">
+            <p className="text-[11px] text-[#52525B]">
               Kalibrasi ambang batas & uji kelayakan postingan
             </p>
           </div>
 
           {/* Batas Skor Input + Max Active Score */}
-          <div className="p-4 rounded-2xl bg-[#FFF0EA] border border-[#FF7B7B]/30 space-y-2">
+          <div className="p-4 rounded-xl bg-[#F8F8F6] border border-[#E4E4E7] space-y-2">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <label className="text-xs font-bold text-[#2D213A] block">
+                <label className="text-xs font-bold text-black block">
                   Batas Skor
                 </label>
-                <span className="text-[11px] text-[#7A6B84]">
+                <span className="text-[11px] text-[#52525B]">
                   Maks. skor aktif:{' '}
-                  <span className="font-semibold text-[#2D213A] tabular-nums">
+                  <span className="font-semibold text-black tabular-nums">
                     {maxActiveScore} poin
                   </span>
                 </span>
@@ -368,16 +368,16 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                     scoreThreshold: Math.max(1, Number(e.target.value) || 1),
                   })
                 }
-                className="w-20 bg-white border border-[#E9B949] rounded-xl px-2.5 py-1.5 text-sm font-bold text-[#2D213A] text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-[#E9B949]/30"
+                className="w-20 bg-white border border-[#E9B949] rounded-xl px-2.5 py-1.5 text-sm font-bold text-black text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-[#18181B]/10"
               />
             </div>
-            <p className="text-[11px] text-[#5F506B] leading-relaxed">
+            <p className="text-[11px] text-[#52525B] leading-relaxed">
               Temuan dengan skor{' '}
-              <span className="font-bold text-[#2D213A]">
+              <span className="font-bold text-black">
                 ≥ {config.scoreThreshold}
               </span>{' '}
               otomatis masuk ke{' '}
-              <span className="font-bold text-[#FF7B7B]">
+              <span className="font-bold text-[#18181B]">
                 Mention Collection
               </span>
               .
@@ -387,37 +387,37 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           {/* Rentang Level Urgensi */}
           <div className="space-y-2">
             <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-[#2D213A]">
+              <span className="font-bold text-black">
                 Rentang Level Urgensi
               </span>
-              <span className="text-[11px] text-[#7A6B84]">
+              <span className="text-[11px] text-[#52525B]">
                 Mint · Honey · Coral
               </span>
             </div>
-            <div className="h-3 w-full rounded-full bg-gradient-to-r from-[#34D399] via-[#E9B949] to-[#FF7B7B] shadow-inner" />
+            <div className="h-3 w-full rounded-xl bg-gradient-to-r from-[#34D399] via-[#E9B949] to-[#0000FF] shadow-inner" />
             <div className="grid grid-cols-3 text-[11px] pt-0.5">
               <div className="text-left">
                 <span className="font-bold text-emerald-700 block">Rendah</span>
-                <span className="text-[#7A6B84] tabular-nums">0–{lowMax} pt</span>
+                <span className="text-[#52525B] tabular-nums">0–{lowMax} pt</span>
               </div>
               <div className="text-center">
                 <span className="font-bold text-amber-700 block">Sedang</span>
-                <span className="text-[#7A6B84] tabular-nums">
+                <span className="text-[#52525B] tabular-nums">
                   {medMin}–{medMax} pt
                 </span>
               </div>
               <div className="text-right">
                 <span className="font-bold text-rose-600 block">Tinggi</span>
-                <span className="text-[#7A6B84] tabular-nums">≥ {highMin} pt</span>
+                <span className="text-[#52525B] tabular-nums">≥ {highMin} pt</span>
               </div>
             </div>
           </div>
 
           {/* Kotak Simulasi Mention Live */}
-          <div className="p-4 rounded-2xl border border-[#F2E4E0] bg-[#FFF7F5] space-y-3">
+          <div className="p-4 rounded-xl border border-[#E4E4E7] bg-[#F8F8F6] space-y-3">
             <div className="flex items-center gap-1.5">
-              <FlaskConical className="w-4 h-4 text-[#9B85D6]" />
-              <h3 className="text-xs font-bold text-[#2D213A]">
+              <FlaskConical className="w-4 h-4 text-[#18181B]" />
+              <h3 className="text-xs font-bold text-black">
                 Simulasi Mention Live
               </h3>
             </div>
@@ -427,11 +427,11 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               value={simText}
               onChange={(e) => setSimText(e.target.value)}
               placeholder="Ketik contoh postingan pengguna..."
-              className="w-full bg-white border border-[#F2E4E0] rounded-xl px-3 py-2 text-xs text-[#2D213A] focus:outline-none focus:border-[#E9B949] focus:ring-2 focus:ring-[#E9B949]/20"
+              className="w-full bg-white border border-[#E4E4E7] rounded-xl px-3 py-2 text-xs text-black focus:outline-none focus:border-[#18181B] focus:ring-2 focus:ring-[#18181B]/10"
             />
 
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#2D213A] font-medium">
+              <span className="text-[11px] text-black font-medium">
                 Angka Interaksi:
               </span>
               <input
@@ -442,48 +442,48 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                 onChange={(e) =>
                   setSimInteractions(Math.max(0, Number(e.target.value) || 0))
                 }
-                className="w-24 bg-white border border-[#F2E4E0] rounded-xl px-2.5 py-1 text-xs font-bold text-[#2D213A] text-right tabular-nums focus:outline-none focus:border-[#E9B949]"
+                className="w-24 bg-white border border-[#E4E4E7] rounded-xl px-2.5 py-1 text-xs font-bold text-black text-right tabular-nums focus:outline-none focus:border-[#18181B]"
               />
             </div>
 
             <div className="flex flex-wrap gap-2 text-[11px]">
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-[#F2E4E0] cursor-pointer text-[#2D213A]">
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-[#E4E4E7] cursor-pointer text-black">
                 <input
                   type="checkbox"
                   checked={simVerified}
                   onChange={(e) => setSimVerified(e.target.checked)}
-                  className="accent-[#FF7B7B]"
+                  className="accent-[#0000FF]"
                 />
                 <span>Akun terverifikasi</span>
               </label>
 
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-[#F2E4E0] cursor-pointer text-[#2D213A]">
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-[#E4E4E7] cursor-pointer text-black">
                 <input
                   type="checkbox"
                   checked={simHasMedia}
                   onChange={(e) => setSimHasMedia(e.target.checked)}
-                  className="accent-[#FF7B7B]"
+                  className="accent-[#0000FF]"
                 />
                 <span>Ada media</span>
               </label>
 
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-[#F2E4E0] cursor-pointer text-[#2D213A]">
+              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-[#E4E4E7] cursor-pointer text-black">
                 <input
                   type="checkbox"
                   checked={simDirectTag}
                   onChange={(e) => setSimDirectTag(e.target.checked)}
-                  className="accent-[#FF7B7B]"
+                  className="accent-[#0000FF]"
                 />
                 <span>Tag langsung</span>
               </label>
             </div>
 
             {/* Live Result Box with Animated Score Gauge */}
-            <div className="p-3.5 rounded-xl bg-white border border-[#F2E4E0] space-y-2.5">
+            <div className="p-3.5 rounded-xl bg-white border border-[#E4E4E7] space-y-2.5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Sparkles className="w-3.5 h-3.5 text-[#FF7B7B]" />
-                  <span className="text-xs font-bold text-[#2D213A]">
+                  <Sparkles className="w-3.5 h-3.5 text-[#18181B]" />
+                  <span className="text-xs font-bold text-black">
                     Total Skor: {simResult.totalScore} Poin
                   </span>
                 </div>
@@ -502,11 +502,11 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
 
               {/* Animated Score Gauge toward Threshold Marker */}
               <div className="space-y-1">
-                <div className="relative w-full h-3 bg-[#FFF7F5] border border-[#F2E4E0] rounded-full overflow-hidden">
+                <div className="relative w-full h-3 bg-[#F8F8F6] border border-[#E4E4E7] rounded-full overflow-hidden">
                   <motion.div
                     className={`h-full rounded-full ${
                       simResult.passedThreshold
-                        ? 'bg-gradient-to-r from-[#34D399] via-[#E9B949] to-[#FF7B7B]'
+                        ? 'bg-gradient-to-r from-[#34D399] via-[#E9B949] to-[#0000FF]'
                         : 'bg-gradient-to-r from-[#34D399] to-[#E9B949]'
                     }`}
                     initial={{ width: 0 }}
@@ -535,10 +535,10 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                         )
                       )}%`,
                     }}
-                    className="absolute top-0 bottom-0 w-0.5 bg-[#2D213A]/70"
+                    className="absolute top-0 bottom-0 w-0.5 bg-black/70"
                   />
                 </div>
-                <div className="flex justify-between text-[10px] text-[#7A6B84] tabular-nums">
+                <div className="flex justify-between text-[10px] text-[#52525B] tabular-nums">
                   <span>0 pt</span>
                   <span>Batas: {config.scoreThreshold} pt</span>
                   <span>Maks: {Math.max(maxActiveScore, config.scoreThreshold)} pt</span>
@@ -550,14 +550,14 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                   {simResult.breakdown.map((b, i) => (
                     <span
                       key={i}
-                      className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#F5F3FF] border border-[#9B85D6]/30 text-[#5B459E] font-medium"
+                      className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#F8F8F6] border border-[#E4E4E7] text-[#18181B] font-medium"
                     >
                       +{b.points} · {b.label}
                     </span>
                   ))}
                 </div>
               ) : (
-                <p className="text-[11px] text-[#7A6B84] italic">
+                <p className="text-[11px] text-[#52525B] italic">
                   Tidak ada parameter aktif yang terpenuhi.
                 </p>
               )}

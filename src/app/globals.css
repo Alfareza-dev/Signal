@@ -1,50 +1,24 @@
 @import "tailwindcss";
 
 @theme {
-  --font-sans: var(--font-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-sans: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 @layer base {
   body {
-    background-color: #FFF7F5;
-    color: #2D213A;
-    font-family: var(--font-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: #FFFFFF;
+    color: #111111;
+    font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-  }
-}
-
-@keyframes siggy-float {
-  0%, 100% {
-    transform: translateY(0px);
-  }
-  50% {
-    transform: translateY(-6px);
-  }
-}
-
-@keyframes siggy-float-slow {
-  0%, 100% {
-    transform: translateY(0px) rotate(-3deg);
-  }
-  50% {
-    transform: translateY(-7px) rotate(1deg);
-  }
-}
-
-@keyframes siggy-blink {
-  0%, 44%, 48%, 100% {
-    transform: scaleY(1);
-  }
-  46% {
-    transform: scaleY(0.12);
   }
 }
 
 @keyframes fade-slide-up {
   from {
     opacity: 0;
-    transform: translateY(6px);
+    transform: translateY(4px);
   }
   to {
     opacity: 1;
@@ -52,25 +26,11 @@
   }
 }
 
-.animate-siggy-float {
-  animation: siggy-float 3.4s ease-in-out infinite;
-}
-
-.animate-siggy-float-slow {
-  animation: siggy-float-slow 4.2s ease-in-out infinite;
-}
-
-.animate-siggy-blink {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: siggy-blink 4.5s ease-in-out infinite;
-}
-
 .animate-fade-slide {
-  animation: fade-slide-up 0.25s ease-out;
+  animation: fade-slide-up 0.2s ease-out;
 }
 
-/* Warm blush scrollbars */
+/* Crisp Editorial Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -81,12 +41,11 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #F2E4E0;
-  border-radius: 9999px;
+  background: #D4D4D4;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #E0C9C2;
+  background: #141414;
 }
 
 @media print {
@@ -98,7 +57,7 @@
   html,
   body {
     background: #ffffff !important;
-    color: #2D213A !important;
+    color: #111111 !important;
     height: auto !important;
     overflow: visible !important;
     -webkit-print-color-adjust: exact !important;
@@ -108,6 +67,10 @@
   * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 
   .print-reset-shell {
