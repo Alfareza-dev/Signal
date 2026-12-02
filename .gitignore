@@ -6,6 +6,7 @@ node_modules/
 # monorepo & build outputs
 .turbo/
 .next/
+/public
 dist/
 out/
 build/

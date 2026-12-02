@@ -150,17 +150,23 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
               Signal
             </span>
             <span className="inline-flex items-center gap-1.5 h-[26px] px-2.5 rounded-full border-[1.2px] border-[#FBF8F0] font-mono text-xs font-medium text-[#FBF8F0] whitespace-nowrap">
-              v2.1 · UXR Problem Discovery
+              Riset Produk & UXR
             </span>
           </header>
 
-          <h1 className="disp mt-5 mx-7 sm:mx-14 text-[clamp(36px,4.5vw,66px)] leading-[0.95] tracking-[-0.04em] font-bold max-w-[540px] text-[#FBF8F0]">
-            Dari data mentah ke prioritas produk.
+          <h1 className="disp mt-5 mx-7 sm:mx-14 text-[clamp(34px,4.2vw,62px)] leading-[0.96] tracking-[-0.04em] font-bold max-w-[540px] text-[#FBF8F0]">
+            Saring suara pengguna jadi prioritas produk.
           </h1>
+
+          <p className="mt-4 mx-7 sm:mx-14 text-[14.5px] sm:text-[15.5px] leading-[1.55] max-w-[470px] text-[#FBF8F0]/85">
+            Tarik keluhan dan ulasan dari Play Store, X, TikTok, Instagram,
+            Threads, hingga jurnal riset, lalu petakan bukti nyata ke keputusan
+            MoSCoW.
+          </p>
         </div>
 
         {/* Mascot Stage */}
-        <div className="relative flex-1 flex items-end justify-center overflow-hidden pt-12 min-h-[280px]">
+        <div className="relative flex-1 flex items-end justify-center overflow-hidden pt-8 min-h-[260px]">
           <div className="relative w-[min(430px,74%)] xl:w-[min(520px,78%)] -mb-[13%] z-[1]">
             <LoginFaceSvg
               svgRef={svgRef}
@@ -187,10 +193,11 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
         >
           <div className="flex flex-col gap-2">
             <h2 className="disp text-[34px] leading-[1.1] font-bold tracking-[-0.02em] text-[#121224]">
-              Masuk
+              Masuk ke Signal
             </h2>
             <p className="text-[15px] leading-[1.5] text-[#5B5A6E]">
-              Gunakan email dan password workspace.
+              Lanjutkan proyek riset, triage temuan, dan penyusunan prioritas
+              tim Anda.
             </p>
           </div>
 
@@ -292,8 +299,8 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
                 transition={{ duration: 0.16 }}
                 className="rounded-xl border border-[#D6D3CD] bg-white/90 px-3.5 py-2.5 text-xs text-[#5B5A6E] leading-relaxed"
               >
-                Gunakan kredensial workspace lokal atau hubungi admin tim untuk
-                reset akses.
+                Hubungi admin workspace tim Anda untuk mereset password atau
+                memperbarui akses akun.
               </motion.div>
             )}
           </AnimatePresence>
@@ -305,7 +312,9 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
             onMouseLeave={() => setIsSubmitHovered(false)}
             className="inline-flex items-center justify-center gap-2 h-[52px] px-4 rounded-xl border-[1.5px] border-[#1A1AFF] bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] font-semibold text-[15px] shadow-[3px_3px_0_#121224] cursor-pointer transition-colors disabled:opacity-60"
           >
-            <span>{loginMutation.isPending ? 'Memeriksa...' : 'Masuk'}</span>
+            <span>
+              {loginMutation.isPending ? 'Memverifikasi akses...' : 'Masuk ke Workspace'}
+            </span>
             <ArrowRight className="w-[18px] h-[18px]" />
           </button>
 
@@ -317,7 +326,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
         </form>
 
         <p className="text-[11px] text-zinc-400">
-          Signal · Private Research Workspace
+          Signal · Ruang Kerja Riset Produk & UXR Tim
         </p>
       </section>
     </div>

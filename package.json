@@ -3,19 +3,26 @@
   "version": "2.1.0",
   "private": true,
   "packageManager": "pnpm@10.17.1",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
     "dev": "turbo run dev",
     "dev:worker": "pnpm --filter @signal/worker dev",
-    "build": "turbo run build",
+    "build": "node scripts/build.mjs",
+    "start": "node scripts/start.mjs",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "db:generate": "pnpm --filter @signal/api db:generate",
+    "db:generate": "prisma generate --schema=apps/api/prisma/schema.prisma",
     "db:migrate": "pnpm --filter @signal/api db:migrate",
     "db:seed": "pnpm --filter @signal/api db:seed"
   },
-  "devDependencies": {
+  "dependencies": {
     "turbo": "^2.5.4",
-    "typescript": "^5.8.3",
+    "typescript": "^5.8.3"
+  },
+  "devDependencies": {
     "vitest": "^5.1.2"
   }
 }
