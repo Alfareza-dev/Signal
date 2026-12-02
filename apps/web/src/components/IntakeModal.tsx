@@ -1,0 +1,738 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BookmarkPlus,
+  CalendarClock,
+  CheckCircle2,
+  Layers,
+  Loader2,
+  Plus,
+  X,
+} from 'lucide-react';
+import {
+  FarmingPreset,
+  FarmingSchedule,
+  Finding,
+  SourcePlatform,
+  WorkspaceSettings,
+} from '@/types/problemhub';
+import { generateMockIntakeFindings } from '@/data/mockData';
+import { SourceIcon } from './SourceBadge';
+
+interface IntakeModalProps {
+  isOpen: boolean;
+  projectName: string;
+  nextCodeStart: number;
+  enabledSources: WorkspaceSettings['enabledSources'];
+  maxItemsPerScrape?: number;
+  farmingPresets: FarmingPreset[];
+  onClose: () => void;
+  onAddFindings: (
+    newFindings: Finding[],
+    meta?: {
+      keywordId: string;
+      keywordQuery: string;
+      operator: 'AND' | 'OR';
+      sources: string[];
+      schedule?: FarmingSchedule;
+    }
+  ) => void;
+  onSavePreset: (preset: FarmingPreset) => void;
+}
+
+type IntakeSourceTab = 'all' | 'social' | 'openalex' | 'csv';
+
+const ALL_SCRAPE_SOURCES: SourcePlatform[] = [
+  'X / Twitter',
+  'Instagram',
+  'TikTok',
+  'Threads',
+  'Play Store',
+  'Jurnal (OpenAlex)',
+];
+
+export function IntakeModal({
+  isOpen,
+  projectName,
+  nextCodeStart,
+  enabledSources,
+  maxItemsPerScrape = 50,
+  farmingPresets,
+  onClose,
+  onAddFindings,
+  onSavePreset,
+}: IntakeModalProps) {
+  const [sourceTab, setSourceTab] = useState<IntakeSourceTab>('all');
+  const [keywordInput, setKeywordInput] = useState('');
+  const [keywordTerms, setKeywordTerms] = useState<string[]>([]);
+  const [operator, setOperator] = useState<'AND' | 'OR'>('OR');
+  const [secondaryTerms, setSecondaryTerms] = useState<string[]>([]);
+  const [secondaryInput, setSecondaryInput] = useState('');
+
+  const [rawCsvText, setRawCsvText] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [progressStep, setProgressStep] = useState(0);
+
+  // Jadwal Otomatis: collapsed OFF by default
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleDate, setScheduleDate] = useState(
+    new Date().toISOString().slice(0, 10)
+  );
+  const [scheduleTime, setScheduleTime] = useState('09:00');
+  const [scheduleFreq, setScheduleFreq] = useState<
+    'Sekali' | 'Harian' | 'Mingguan'
+  >('Harian');
+
+  const [presetSavedToast, setPresetSavedToast] = useState(false);
+
+  const activeScrapeSources = ALL_SCRAPE_SOURCES.filter((src) => {
+    if (src === 'X / Twitter') return enabledSources.twitter;
+    if (src === 'Instagram') return enabledSources.instagram;
+    if (src === 'TikTok') return enabledSources.tiktok !== false;
+    if (src === 'Threads') return enabledSources.threads !== false;
+    if (src === 'Play Store') return enabledSources.playStore;
+    if (src === 'Jurnal (OpenAlex)') return enabledSources.openAlex;
+    return false;
+  });
+
+  useEffect(() => {
+    if (!isOpen) {
+      setIsLoading(false);
+      setProgressStep(0);
+      setPresetSavedToast(false);
+    }
+  }, [isOpen]);
+
+  const builtQuery = useMemo(() => {
+    const primaryList = [...keywordTerms];
+    if (keywordInput.trim() && !primaryList.includes(keywordInput.trim())) {
+      primaryList.push(keywordInput.trim());
+    }
+    const secList = [...secondaryTerms];
+    if (secondaryInput.trim() && !secList.includes(secondaryInput.trim())) {
+      secList.push(secondaryInput.trim());
+    }
+
+    if (primaryList.length === 0 && secList.length === 0) return '';
+
+    const formatGroup = (items: string[], op: 'AND' | 'OR') => {
+      if (items.length === 0) return '';
+      if (items.length === 1) return `"${items[0]}"`;
+      return `(${items.map((t) => `"${t}"`).join(` ${op} `)})`;
+    };
+
+    const g1 = formatGroup(primaryList, operator);
+    const g2 = formatGroup(secList, 'OR');
+
+    if (g1 && g2) return `${g1} AND ${g2}`;
+    return g1 || g2;
+  }, [keywordTerms, keywordInput, operator, secondaryTerms, secondaryInput]);
+
+  const effectiveSingleKeyword = useMemo(() => {
+    if (keywordTerms.length > 0) return keywordTerms[0];
+    return keywordInput.trim();
+  }, [keywordTerms, keywordInput]);
+
+  if (!isOpen) return null;
+
+  const addPrimaryTerm = () => {
+    const clean = keywordInput.trim();
+    if (!clean) return;
+    if (!keywordTerms.includes(clean)) {
+      setKeywordTerms((prev) => [...prev, clean]);
+    }
+    setKeywordInput('');
+  };
+
+  const addSecondaryTerm = () => {
+    const clean = secondaryInput.trim();
+    if (!clean) return;
+    if (!secondaryTerms.includes(clean)) {
+      setSecondaryTerms((prev) => [...prev, clean]);
+    }
+    setSecondaryInput('');
+  };
+
+  const handleLoadPreset = (preset: FarmingPreset) => {
+    setKeywordTerms(preset.keywords);
+    setKeywordInput('');
+    setOperator(preset.operator);
+    setScheduleEnabled(preset.schedule.enabled);
+    setScheduleDate(preset.schedule.date);
+    setScheduleTime(preset.schedule.time);
+    setScheduleFreq(preset.schedule.frequency);
+  };
+
+  const handleSaveToPreset = () => {
+    const allTerms = [
+      ...keywordTerms,
+      ...(keywordInput.trim() ? [keywordInput.trim()] : []),
+    ];
+    if (allTerms.length === 0) return;
+
+    const newPreset: FarmingPreset = {
+      id: `preset-${Date.now()}`,
+      name: allTerms.slice(0, 2).join(` ${operator} `),
+      keywords: allTerms,
+      operator,
+      queryPreview: builtQuery || allTerms.join(` ${operator} `),
+      savedAt: new Date().toISOString().slice(0, 10),
+      schedule: {
+        enabled: scheduleEnabled,
+        date: scheduleDate,
+        time: scheduleTime,
+        frequency: scheduleFreq,
+      },
+    };
+    onSavePreset(newPreset);
+    setPresetSavedToast(true);
+    setTimeout(() => setPresetSavedToast(false), 2200);
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (sourceTab === 'all' && activeScrapeSources.length === 0) return;
+    if (sourceTab !== 'csv' && !builtQuery && !effectiveSingleKeyword) return;
+    if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) return;
+
+    const kwForMock = effectiveSingleKeyword || builtQuery || 'aplikasi';
+    const queryLabel = builtQuery || kwForMock;
+    const newKwId = `kw-${Date.now()}`;
+    const usedSources =
+      sourceTab === 'all'
+        ? activeScrapeSources
+        : sourceTab === 'social'
+        ? ['X / Twitter', 'Instagram', 'TikTok', 'Threads', 'Play Store']
+        : sourceTab === 'openalex'
+        ? ['Jurnal (OpenAlex)']
+        : ['CSV / Manual'];
+    const schedulePayload: FarmingSchedule | undefined = scheduleEnabled
+      ? {
+          enabled: true,
+          date: scheduleDate,
+          time: scheduleTime,
+          frequency: scheduleFreq,
+        }
+      : undefined;
+
+    setIsLoading(true);
+    setProgressStep(1);
+
+    if (sourceTab === 'all') {
+      const t1 = setTimeout(() => setProgressStep(2), 350);
+      const t2 = setTimeout(() => setProgressStep(3), 750);
+      const t3 = setTimeout(() => setProgressStep(4), 1100);
+      const t4 = setTimeout(() => {
+        const generated = generateMockIntakeFindings(
+          'all',
+          kwForMock,
+          rawCsvText,
+          nextCodeStart,
+          enabledSources,
+          newKwId,
+          queryLabel,
+          maxItemsPerScrape
+        );
+        onAddFindings(generated, {
+          keywordId: newKwId,
+          keywordQuery: queryLabel,
+          operator,
+          sources: usedSources,
+          schedule: schedulePayload,
+        });
+        setIsLoading(false);
+        setProgressStep(0);
+        setKeywordInput('');
+        setKeywordTerms([]);
+        setSecondaryInput('');
+        setSecondaryTerms([]);
+        setRawCsvText('');
+        onClose();
+      }, 1500);
+
+      return () => {
+        clearTimeout(t1);
+        clearTimeout(t2);
+        clearTimeout(t3);
+        clearTimeout(t4);
+      };
+    }
+
+    setTimeout(() => {
+      const generated = generateMockIntakeFindings(
+        sourceTab,
+        kwForMock,
+        rawCsvText,
+        nextCodeStart,
+        enabledSources,
+        newKwId,
+        queryLabel
+      );
+      onAddFindings(generated, {
+        keywordId: newKwId,
+        keywordQuery: queryLabel,
+        operator,
+        sources: usedSources,
+        schedule: schedulePayload,
+      });
+      setIsLoading(false);
+      setProgressStep(0);
+      setKeywordInput('');
+      setKeywordTerms([]);
+      setSecondaryInput('');
+      setSecondaryTerms([]);
+      setRawCsvText('');
+      onClose();
+    }, 900);
+  };
+
+  return (
+    <div
+      onClick={() => !isLoading && onClose()}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-xl max-h-[88vh] flex flex-col bg-[#FBF8F0] rounded-2xl border border-[#121224] shadow-2xl overflow-hidden"
+      >
+        {/* Clean Header */}
+        <div className="px-6 py-4 border-b border-[#121224] flex items-center justify-between shrink-0">
+          <div>
+            <h2 className="text-sm font-bold text-[#121224]">
+              Tambah &amp; Scrape Keyword (Smart Farming)
+            </h2>
+            <p className="text-xs text-[#5B5A6E]">
+              Target: <span className="font-semibold text-[#121224]">{projectName}</span>
+            </p>
+          </div>
+          <button
+            onClick={onClose}
+            disabled={isLoading}
+            className="p-1.5 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] disabled:opacity-40 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Underline Source Tabs */}
+        <div className="px-6 border-b border-[#121224] flex gap-4 overflow-x-auto bg-[#F4EFE2] shrink-0">
+          {(
+            [
+              { id: 'all', label: 'Semua Sumber', icon: <Layers className="w-3.5 h-3.5" /> },
+              { id: 'social', label: 'Media Sosial', icon: <SourceIcon source="X / Twitter" className="w-3.5 h-3.5" /> },
+              { id: 'openalex', label: 'Jurnal OpenAlex', icon: <SourceIcon source="Jurnal (OpenAlex)" className="w-3.5 h-3.5" /> },
+              { id: 'csv', label: 'Import CSV', icon: <SourceIcon source="CSV / Manual" className="w-3.5 h-3.5" /> },
+            ] as const
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              disabled={isLoading}
+              onClick={() => setSourceTab(t.id)}
+              className={`inline-flex items-center gap-1.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
+                sourceTab === t.id
+                  ? 'border-[#121224] text-[#121224]'
+                  : 'border-transparent text-[#5B5A6E] hover:text-[#121224]'
+              }`}
+            >
+              {t.icon}
+              <span>{t.label}</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Scrollable Form Body */}
+        <form id="intake-form" onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+          {/* Compact Saved Presets + Active Sources Info */}
+          {!isLoading && (farmingPresets.length > 0 || sourceTab === 'all') && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] text-xs">
+              {farmingPresets.length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold text-[#5B5A6E] inline-flex items-center gap-1 mr-1">
+                    <Layers className="w-3 h-3" />
+                    Preset:
+                  </span>
+                  {farmingPresets.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      onClick={() => handleLoadPreset(preset)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FBF8F0] hover:bg-[#EAE5D6] border border-[#121224] text-[11px] font-medium text-[#121224] cursor-pointer"
+                    >
+                      <span>{preset.name}</span>
+                      {preset.schedule.enabled && (
+                        <CalendarClock className="w-3 h-3 text-amber-600" />
+                      )}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-[11px] text-[#5B5A6E]">
+                  Sumber aktif ({activeScrapeSources.length}):
+                </span>
+              )}
+
+              {sourceTab === 'all' && (
+                <div className="flex items-center gap-2">
+                  {activeScrapeSources.map((src) => (
+                    <span key={src} title={src}>
+                      <SourceIcon source={src} className="w-3.5 h-3.5" />
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* AND / OR Keyword Builder */}
+          {sourceTab !== 'csv' ? (
+            <div className="p-4 rounded-xl bg-[#FBF8F0] border border-[#121224] space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#121224]">
+                  Kombinasi Keyword (AND / OR)
+                </label>
+                <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#121224] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setOperator('OR')}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      operator === 'OR'
+                        ? 'bg-[#1A1AFF] text-white'
+                        : 'text-[#5B5A6E] hover:text-[#121224]'
+                    }`}
+                  >
+                    OR
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOperator('AND')}
+                    className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      operator === 'AND'
+                        ? 'bg-[#1A1AFF] text-white'
+                        : 'text-[#5B5A6E] hover:text-[#121224]'
+                    }`}
+                  >
+                    AND
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={keywordInput}
+                    disabled={isLoading}
+                    onChange={(e) => setKeywordInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && keywordInput.trim()) {
+                        e.preventDefault();
+                        addPrimaryTerm();
+                      }
+                    }}
+                    placeholder="Ketik kata kunci (misal: biaya admin) lalu Enter"
+                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                  />
+                  <button
+                    type="button"
+                    onClick={addPrimaryTerm}
+                    disabled={!keywordInput.trim() || isLoading}
+                    className="px-3 py-2 rounded-lg bg-[#EAE5D6] hover:bg-zinc-200 text-xs font-semibold text-[#121224] disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah
+                  </button>
+                </div>
+
+                {keywordTerms.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    {keywordTerms.map((term, idx) => (
+                      <React.Fragment key={term}>
+                        {idx > 0 && (
+                          <span className="font-mono text-[10px] font-bold text-[#5B5A6E] px-1">
+                            {operator}
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EAE5D6] text-[11.5px] font-medium text-[#121224]">
+                          {term}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setKeywordTerms((prev) =>
+                                prev.filter((t) => t !== term)
+                              )
+                            }
+                            className="text-[#6E6C80] hover:text-rose-600 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Optional AND Context Group */}
+              <div className="pt-2.5 border-t border-[#121224]">
+                <div className="flex items-center gap-2 mb-1.5">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#EAE5D6] text-[#121224] font-mono text-[10px] font-bold">
+                    AND
+                  </span>
+                  <span className="text-[11px] text-[#5B5A6E]">
+                    Konteks Fitur / Topik (Opsional)
+                  </span>
+                </div>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={secondaryInput}
+                    disabled={isLoading}
+                    onChange={(e) => setSecondaryInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && secondaryInput.trim()) {
+                        e.preventDefault();
+                        addSecondaryTerm();
+                      }
+                    }}
+                    placeholder="Misal: qris, transfer, top up"
+                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                  />
+                  <button
+                    type="button"
+                    onClick={addSecondaryTerm}
+                    disabled={!secondaryInput.trim() || isLoading}
+                    className="px-3 py-1.5 rounded-lg bg-[#EAE5D6] hover:bg-zinc-200 text-xs font-semibold text-[#121224] disabled:opacity-40 cursor-pointer"
+                  >
+                    + AND
+                  </button>
+                </div>
+                {secondaryTerms.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                    {secondaryTerms.map((term, idx) => (
+                      <React.Fragment key={term}>
+                        {idx > 0 && (
+                          <span className="font-mono text-[10px] font-bold text-[#5B5A6E] px-1">
+                            OR
+                          </span>
+                        )}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EAE5D6] text-[11.5px] font-medium text-[#121224]">
+                          {term}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setSecondaryTerms((prev) =>
+                                prev.filter((t) => t !== term)
+                              )
+                            }
+                            className="text-[#6E6C80] hover:text-rose-600 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {builtQuery && (
+                <div className="px-3 py-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#5B5A6E]">
+                    Preview Query
+                  </span>
+                  <code className="text-[11.5px] text-[#121224] font-mono break-all">
+                    {builtQuery}
+                  </code>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                  Topik / Catatan Singkat
+                </label>
+                <input
+                  type="text"
+                  value={keywordInput}
+                  disabled={isLoading}
+                  onChange={(e) => setKeywordInput(e.target.value)}
+                  placeholder="misal: Transkrip Interview / Keluhan CS"
+                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                  Tempel Baris Kutipan / CSV (1 baris = 1 temuan)
+                </label>
+                <textarea
+                  rows={4}
+                  value={rawCsvText}
+                  disabled={isLoading}
+                  onChange={(e) => setRawCsvText(e.target.value)}
+                  placeholder={
+                    'Top up saldo lewat minimarket sering antri lama.\nNotifikasi transfer masuk suka telat 5 menit.'
+                  }
+                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Jadwal Otomatis (Collapsed OFF by default) */}
+          {sourceTab !== 'csv' && !isLoading && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <CalendarClock className="w-4 h-4 text-[#5B5A6E]" />
+                  <span className="text-xs font-semibold text-[#121224]">
+                    Jadwal Otomatis (Auto-Farming)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setScheduleEnabled((v) => !v)}
+                  className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
+                    scheduleEnabled ? 'bg-[#1A1AFF]' : 'bg-zinc-300'
+                  }`}
+                >
+                  <div
+                    className={`w-4 h-4 rounded-full bg-[#FBF8F0] shadow transition-transform ${
+                      scheduleEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {scheduleEnabled && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#121224]">
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#5B5A6E] mb-1">
+                      Tanggal Mulai
+                    </label>
+                    <input
+                      type="date"
+                      value={scheduleDate}
+                      onChange={(e) => setScheduleDate(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#121224] bg-[#FBF8F0] text-xs text-[#121224]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#5B5A6E] mb-1">
+                      Jam Eksekusi
+                    </label>
+                    <input
+                      type="time"
+                      value={scheduleTime}
+                      onChange={(e) => setScheduleTime(e.target.value)}
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#121224] bg-[#FBF8F0] text-xs text-[#121224]"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-[#5B5A6E] mb-1">
+                      Frekuensi
+                    </label>
+                    <select
+                      value={scheduleFreq}
+                      onChange={(e) =>
+                        setScheduleFreq(
+                          e.target.value as 'Sekali' | 'Harian' | 'Mingguan'
+                        )
+                      }
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#121224] bg-[#FBF8F0] text-xs text-[#121224]"
+                    >
+                      <option value="Sekali">Sekali</option>
+                      <option value="Harian">Harian</option>
+                      <option value="Mingguan">Mingguan</option>
+                    </select>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Scraping Progress */}
+          {isLoading && sourceTab === 'all' && (
+            <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2">
+              <p className="text-xs font-semibold text-[#121224]">
+                Menarik data untuk “{builtQuery || effectiveSingleKeyword}”...
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {activeScrapeSources.map((src, idx) => {
+                  const done = progressStep > idx + 1;
+                  const active = progressStep === idx + 1;
+                  return (
+                    <div
+                      key={src}
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FBF8F0] border border-[#121224] text-[11px]"
+                    >
+                      <span className="flex items-center gap-1.5 text-[#121224] font-medium">
+                        <SourceIcon source={src} className="w-3.5 h-3.5" />
+                        <span>{src}</span>
+                      </span>
+                      {done ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                      ) : active ? (
+                        <Loader2 className="w-3.5 h-3.5 text-[#121224] animate-spin" />
+                      ) : (
+                        <span className="w-2 h-2 rounded-full bg-zinc-200" />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </form>
+
+        {/* Sticky Footer */}
+        <div className="px-6 py-3.5 border-t border-[#121224] bg-[#FBF8F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
+          {sourceTab !== 'csv' ? (
+            <button
+              type="button"
+              onClick={handleSaveToPreset}
+              disabled={(!builtQuery && !effectiveSingleKeyword) || isLoading}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#EAE5D6] hover:bg-zinc-200 text-xs font-medium text-[#121224] disabled:opacity-40 cursor-pointer"
+            >
+              <BookmarkPlus className="w-3.5 h-3.5" />
+              <span>{presetSavedToast ? 'Tersimpan!' : 'Simpan Preset'}</span>
+            </button>
+          ) : (
+            <div />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isLoading}
+              className="px-4 py-2 rounded-lg border border-[#121224] text-xs font-medium text-[#5B5A6E] hover:bg-[#F4EFE2] disabled:opacity-50 cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              form="intake-form"
+              disabled={
+                isLoading ||
+                (sourceTab === 'all' && activeScrapeSources.length === 0)
+              }
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+            >
+              {isLoading ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Menarik Data...</span>
+                </>
+              ) : (
+                <span>Mulai Scraping</span>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

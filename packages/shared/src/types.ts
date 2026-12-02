@@ -1,0 +1,436 @@
+export type SourcePlatform =
+  | 'X / Twitter'
+  | 'Instagram'
+  | 'TikTok'
+  | 'Threads'
+  | 'Play Store'
+  | 'Jurnal (OpenAlex)'
+  | 'CSV / Manual';
+
+export type FindingStatus =
+  | 'Raw / Perlu Triage'
+  | 'Pain Point'
+  | 'Workaround'
+  | 'Positif / Delighter'
+  | 'Noise / Archived';
+
+export type EmpathyQuadrant = 'Says' | 'Thinks' | 'Feels' | 'Does';
+
+export type ScoringParameterType =
+  | 'keyword'
+  | 'interactions'
+  | 'verified'
+  | 'media'
+  | 'direct_tag'
+  | 'repeat_reporter';
+
+export interface ScoringParameter {
+  id: string;
+  type: ScoringParameterType;
+  title: string;
+  description: string;
+  points: number;
+  active: boolean;
+  keywords?: string[];
+  minInteractions?: number;
+}
+
+export interface ThresholdConfig {
+  scoreThreshold: number;
+  parameters: ScoringParameter[];
+}
+
+export interface MonitoredAccount {
+  id: string;
+  handle: string;
+  platform: SourcePlatform;
+  category: string;
+  active: boolean;
+  lastChecked: string;
+}
+
+export interface FarmingSchedule {
+  enabled: boolean;
+  date: string;
+  time: string;
+  frequency: 'Sekali' | 'Harian' | 'Mingguan';
+}
+
+export interface FarmingPreset {
+  id: string;
+  name: string;
+  queryPreview: string;
+  keywords: string[];
+  operator: 'AND' | 'OR';
+  schedule: FarmingSchedule;
+  savedAt: string;
+}
+
+export interface KeywordEntry {
+  id: string;
+  query: string;
+  operator?: 'AND' | 'OR';
+  sources: string[];
+  createdAt: string;
+  schedule?: FarmingSchedule;
+  totalScraped: number;
+}
+
+export type Keyword = KeywordEntry;
+
+export interface Finding {
+  id: string;
+  keywordId: string;
+  keywordLabel: string;
+  quote: string;
+  author: string;
+  source: SourcePlatform;
+  referenceUrl: string;
+  createdAt: string;
+  status: FindingStatus;
+  labels: string[];
+  quadrant?: EmpathyQuadrant;
+  interactions?: number;
+  likes?: number;
+  shares?: number;
+  comments?: number;
+  isVerified?: boolean;
+  hasMedia?: boolean;
+  isDirectTag?: boolean;
+  mentionedAccount?: string;
+}
+
+export interface LocalCluster {
+  id: string;
+  theme: string;
+  description: string;
+  findingIds: string[];
+  frequency: number;
+  selected: boolean;
+  color?: 'coral' | 'amber' | 'lavender' | 'mint' | 'rose';
+  isManual?: boolean;
+}
+
+export type Cluster = LocalCluster;
+
+export interface AIChatMessage {
+  id: string;
+  role: 'user' | 'ai';
+  text: string;
+  timestamp: string;
+  tokensUsed?: number;
+}
+
+export type MoscowCategory =
+  | 'Must-Have'
+  | 'Should-Have'
+  | 'Could-Have'
+  | "Won't-Have";
+
+export interface MoscowItem {
+  id: string;
+  title: string;
+  sourceType: 'Cluster' | 'Rekomendasi' | 'Manual';
+  category: MoscowCategory;
+  notes?: string;
+  sourcePointId?: string;
+  decisionNote?: string;
+}
+
+export interface ActionComment {
+  id: string;
+  role: 'user' | 'ai';
+  text: string;
+  timestamp: string;
+  tokensUsed?: number;
+}
+
+export interface ActionRecommendation {
+  id: string;
+  title: string;
+  impact: 'Tinggi' | 'Sedang' | 'Rendah';
+  effort: 'Rendah' | 'Sedang' | 'Tinggi';
+  comments: ActionComment[];
+}
+
+export interface StickyNote {
+  id: string;
+  quadrant: EmpathyQuadrant;
+  text: string;
+  color: 'peach' | 'butter' | 'lavender' | 'mint';
+  createdAt: string;
+}
+
+export interface ProblemBrief {
+  id: string;
+  generatedAt: string;
+  clusterThemes: string[];
+  problemStatement: string;
+  dominantClassification: 'Pain Point' | 'Workaround — Goldmine Ide Fitur';
+  impactMatrix: {
+    reach: number;
+    severity: number;
+    virality: number;
+  };
+  impactScore: string;
+  impactLevel: 'Critical' | 'High' | 'Medium';
+  evidenceQuotes: {
+    id: string;
+    quote: string;
+    source: SourcePlatform;
+  }[];
+  recommendation: string;
+  tokensUsed: number;
+  cached: boolean;
+}
+
+export interface FinalReport {
+  id: string;
+  generatedAt: string;
+  mode: 'ai' | 'local';
+  problemStatement: string;
+  dominantClassification: 'Pain Point' | 'Workaround — Goldmine Ide Fitur';
+  impactMatrix: {
+    reach: number;
+    severity: number;
+    virality: number;
+  };
+  impactScore: string;
+  impactLevel: 'Critical' | 'High' | 'Medium';
+  empathySummary: {
+    says: string[];
+    thinks: string[];
+    feels: string[];
+    does: string[];
+  };
+  evidenceQuotes: {
+    id: string;
+    quote: string;
+    source: SourcePlatform;
+  }[];
+  recommendations: string[];
+  tokensUsed: number;
+}
+
+export interface WorkspaceSettings {
+  strictZeroAI: boolean;
+  localClusteringModel: 'minilm-l12-v2' | 'tfidf-fast';
+  clusteringSimilarityThreshold: number;
+  clusteringConcurrency: 1 | 2;
+  llmProvider:
+    | 'gemini-flash-lite'
+    | 'gemini-flash'
+    | 'gpt-4o-mini'
+    | 'ollama-qwen';
+  apiKey: string;
+  ollamaBaseUrl: string;
+  temperature: number;
+  synthesisLanguage: 'id' | 'en';
+  strictStructuredJson: boolean;
+  monthlyTokenCap: number;
+  quotaWarningPct: number;
+  blockOnQuotaFull: boolean;
+  maxQuotesPerCall: number;
+  maxOutputTokens: number;
+  enableCache: boolean;
+  cacheTtl: 'permanent' | '30d' | '7d';
+  cacheHits: number;
+  enabledSources: {
+    twitter: boolean;
+    instagram: boolean;
+    tiktok: boolean;
+    threads: boolean;
+    playStore: boolean;
+    openAlex: boolean;
+  };
+  scraperProvider: 'builtin' | 'apify';
+  apifyApiToken?: string;
+  sessionCookies?: {
+    twitter?: string;
+    instagram?: string;
+    tiktok?: string;
+    threads?: string;
+  };
+  maxItemsPerScrape: number;
+  requestDelayMs: number;
+  maxRetries: number;
+  proxyEndpoint: string;
+  rotateUserAgent: boolean;
+  schedulerTimezone: string;
+  schedulerDefaultTime: string;
+  separateJournalFromEmpathy: boolean;
+  autoHighlightKeywords: boolean;
+  humanTalkAccuracyTarget: number;
+  pdfPaperSize: 'A4' | 'Letter';
+  pdfSections: {
+    keywords: boolean;
+    empathySummary: boolean;
+    humanTalkAccuracy: boolean;
+    researchNotes: boolean;
+    evidenceQuotes: boolean;
+  };
+}
+
+export type HumanValidationStatus =
+  | 'pending'
+  | 'accurate'
+  | 'edited'
+  | 'rejected'
+  | 'manual';
+
+export interface HumanTalkRevision {
+  title?: string;
+  description?: string;
+  suggestedMoscow?: MoscowCategory;
+  decisionSummary?: string;
+  newPointIdea?: {
+    title: string;
+    description: string;
+    suggestedMoscow: MoscowCategory;
+  };
+  applied?: boolean;
+}
+
+export interface HumanTalkReply {
+  id: string;
+  author: 'Anda' | 'Signal AI' | string;
+  isAI?: boolean;
+  text: string;
+  timestamp: string;
+  tokensUsed?: number;
+  suggestedRevision?: HumanTalkRevision;
+}
+
+export interface HumanTalkComment {
+  id: string;
+  pointId: string;
+  author: 'Anda' | string;
+  kind?: 'note' | 'ai_discussion';
+  text: string;
+  timestamp: string;
+  resolved: boolean;
+  tokensUsed?: number;
+  replies: HumanTalkReply[];
+}
+
+export type DiscussionMessage = HumanTalkComment;
+
+export interface ExtractedCandidatePoint {
+  id: string;
+  title: string;
+  description: string;
+  suggestedMoscow: MoscowCategory;
+  evidenceIds: string[];
+  validationStatus: HumanValidationStatus;
+  editedTitle?: string;
+  editedDescription?: string;
+  decisionNote?: string;
+  moscowRevisionApplied?: boolean;
+}
+
+export type ExtractedPoint = ExtractedCandidatePoint;
+
+export interface ResearchVersion {
+  id: string;
+  label: string;
+  keywordQuery: string;
+  createdAt: string;
+  notes: string;
+  schedule?: FarmingSchedule;
+  keywords: KeywordEntry[];
+  findings: Finding[];
+  clusters: LocalCluster[];
+  brief: ProblemBrief | null;
+  finalReport?: FinalReport | null;
+  extractedPoints?: ExtractedCandidatePoint[];
+  humanComments?: HumanTalkComment[];
+  aiObjective?: string;
+  aiExtraContext?: string;
+  moscowItems?: MoscowItem[];
+  actionItems?: ActionRecommendation[];
+  stickyNotes?: StickyNote[];
+  researchNotes?: string;
+  isAiStale?: boolean;
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  description: string;
+  createdAt: string;
+  activeVersionId: string;
+  versions: ResearchVersion[];
+  farmingPresets?: FarmingPreset[];
+}
+
+export type ActiveTab =
+  | 'Keyword'
+  | 'Hasil Temuan'
+  | 'Empathy Map'
+  | 'AI Synthesis'
+  | 'Human Talk'
+  | 'MoSCoW'
+  | 'Resume';
+
+// ==========================================
+// API Request / Response DTO Contracts
+// ==========================================
+
+export interface LoginRequestDto {
+  email: string;
+  password: string;
+}
+
+export interface UserProfileDto {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+}
+
+export interface AuthResponseDto {
+  accessToken: string;
+  user: UserProfileDto;
+}
+
+export interface HealthResponseDto {
+  status: 'ok' | 'degraded';
+  service: string;
+  database: 'connected' | 'disconnected';
+  timestamp: string;
+}
+
+export type UpdateWorkspaceSettingsDto = Partial<WorkspaceSettings>;
+
+export type UpdateThresholdConfigDto = Partial<ThresholdConfig>;
+
+export interface CreateMonitoredAccountDto {
+  handle: string;
+  platform: SourcePlatform;
+  category: string;
+  active?: boolean;
+}
+
+export interface UpdateMonitoredAccountDto {
+  handle?: string;
+  platform?: SourcePlatform;
+  category?: string;
+  active?: boolean;
+  lastChecked?: string;
+}
+
+export interface TestLlmRequestDto {
+  llmProvider?: WorkspaceSettings['llmProvider'];
+  apiKey?: string;
+  ollamaBaseUrl?: string;
+  temperature?: number;
+  strictStructuredJson?: boolean;
+}
+
+export interface TestLlmResponseDto {
+  ok: boolean;
+  provider: string;
+  model: string;
+  latencyMs: number;
+  message: string;
+}

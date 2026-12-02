@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum FindingStatusEnum {
+  raw
+  pain
+  workaround
+  positive
+  noise
+}
+
+enum DiscussionSenderEnum {
+  user
+  ai
+}
+
+enum DiscussionMessageTypeEnum {
+  note
+  ai_chat
+}
+
+enum MoscowCategoryEnum {
+  must
+  should
+  could
+  wont
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         String   @default("researcher")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model WorkspaceSetting {
+  id                            String   @id @default("default")
+  strictZeroAI                  Boolean  @default(false)
+  localClusteringModel          String   @default("minilm-l12-v2")
+  clusteringSimilarityThreshold Float    @default(0.72)
+  clusteringConcurrency         Int      @default(1)
+  llmProvider                   String   @default("gemini-flash-lite")
+  apiKey                        String   @default("")
+  ollamaBaseUrl                 String   @default("http://localhost:11434")
+  temperature                   Float    @default(0.2)
+  synthesisLanguage             String   @default("id")
+  strictStructuredJson          Boolean  @default(true)
+  monthlyTokenCap               Int      @default(20000)
+  quotaWarningPct               Int      @default(80)
+  blockOnQuotaFull              Boolean  @default(true)
+  maxQuotesPerCall              Int      @default(35)
+  maxOutputTokens               Int      @default(1500)
+  enableCache                   Boolean  @default(true)
+  cacheTtl                      String   @default("30d")
+  cacheHits                     Int      @default(4)
+  enabledSources                Json
+  scraperProvider               String   @default("builtin")
+  apifyApiToken                 String   @default("")
+  sessionCookies                Json     @default("{}")
+  maxItemsPerScrape             Int      @default(50)
+  requestDelayMs                Int      @default(800)
+  maxRetries                    Int      @default(3)
+  proxyEndpoint                 String   @default("")
+  rotateUserAgent               Boolean  @default(true)
+  schedulerTimezone             String   @default("Asia/Jakarta (WIB)")
+  schedulerDefaultTime          String   @default("09:00")
+  separateJournalFromEmpathy    Boolean  @default(true)
+  autoHighlightKeywords         Boolean  @default(true)
+  humanTalkAccuracyTarget       Int      @default(80)
+  pdfPaperSize                  String   @default("A4")
+  pdfSections                   Json
+  updatedAt                     DateTime @updatedAt
+}
+
+model ThresholdConfig {
+  id             String   @id @default("default")
+  scoreThreshold Int      @default(10)
+  parameters     Json
+  updatedAt      DateTime @updatedAt
+}
+
+model MonitoredAccount {
+  id          String   @id @default(cuid())
+  handle      String   @unique
+  platform    String
+  category    String
+  active      Boolean  @default(true)
+  lastChecked String   @default("")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Project {
+  id              String            @id @default(cuid())
+  name            String
+  description     String            @default("")
+  activeVersionId String?
+  farmingPresets  Json?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  versions        ResearchVersion[]
+}
+
+model ResearchVersion {
+  id            String   @id @default(cuid())
+  projectId     String
+  project       Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  label         String
+  keywordQuery  String   @default("")
+  notes         String   @default("")
+  researchNotes String   @default("")
+  isAiStale     Boolean  @default(false)
+  schedule      Json?
+  aiObjective   String?
+  aiExtraContext String?
+  brief         Json?
+  finalReport   Json?
+  stickyNotes   Json?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  keywords        Keyword[]
+  findings        Finding[]
+  clusters        Cluster[]
+  extractedPoints ExtractedPoint[]
+  moscowItems     MoscowItem[]
+
+  @@index([projectId])
+}
+
+model Keyword {
+  id           String          @id @default(cuid())
+  versionId    String
+  version      ResearchVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  query        String
+  operator     String?
+  sources      Json
+  schedule     Json?
+  totalScraped Int             @default(0)
+  lastSyncedAt DateTime?
+  createdAt    DateTime        @default(now())
+
+  findings Finding[]
+
+  @@index([versionId])
+}
+
+model Finding {
+  id                  String            @id @default(cuid())
+  code                String
+  versionId           String
+  version             ResearchVersion   @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  keywordId           String?
+  keyword             Keyword?          @relation(fields: [keywordId], references: [id], onDelete: SetNull)
+  keywordLabel        String            @default("")
+  quote               String
+  author              String
+  source              String
+  referenceUrl        String            @default("")
+  score               Int               @default(0)
+  status              FindingStatusEnum @default(raw)
+  labels              Json
+  empathyQuadrant     String?
+  isMentionCollection Boolean           @default(false)
+  interactions        Int               @default(0)
+  likes               Int               @default(0)
+  shares              Int               @default(0)
+  comments            Int               @default(0)
+  isVerified          Boolean           @default(false)
+  hasMedia            Boolean           @default(false)
+  isDirectTag         Boolean           @default(false)
+  mentionedAccount    String?
+  createdAt           DateTime          @default(now())
+
+  @@unique([versionId, code])
+  @@index([versionId])
+  @@index([keywordId])
+}
+
+model Cluster {
+  id          String          @id @default(cuid())
+  versionId   String
+  version     ResearchVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  theme       String
+  description String          @default("")
+  findingIds  Json
+  frequency   Int             @default(0)
+  selected    Boolean         @default(true)
+  isManual    Boolean         @default(false)
+  createdAt   DateTime        @default(now())
+
+  @@index([versionId])
+}
+
+model ExtractedPoint {
+  id                    String          @id @default(cuid())
+  versionId             String
+  version               ResearchVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  title                 String
+  description           String          @default("")
+  suggestedMoscow       String          @default("Must-Have")
+  evidenceIds           Json
+  validationStatus      String          @default("pending")
+  editedTitle           String?
+  editedDescription     String?
+  decisionNote          String?
+  moscowRevisionApplied Boolean         @default(false)
+  createdAt             DateTime        @default(now())
+  updatedAt             DateTime        @updatedAt
+
+  discussions DiscussionMessage[]
+
+  @@index([versionId])
+}
+
+model DiscussionMessage {
+  id                String                    @id @default(cuid())
+  pointId           String
+  point             ExtractedPoint            @relation(fields: [pointId], references: [id], onDelete: Cascade)
+  sender            DiscussionSenderEnum
+  messageType       DiscussionMessageTypeEnum @default(note)
+  text              String
+  suggestedRevision Json?
+  applied           Boolean                   @default(false)
+  resolved          Boolean                   @default(false)
+  tokensUsed        Int                       @default(0)
+  createdAt         DateTime                  @default(now())
+
+  @@index([pointId])
+}
+
+model MoscowItem {
+  id            String             @id @default(cuid())
+  versionId     String
+  version       ResearchVersion    @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  title         String
+  category      MoscowCategoryEnum
+  sourceType    String             @default("Manual")
+  sourcePointId String?
+  notes         String?
+  decisionNote  String?
+  createdAt     DateTime           @default(now())
+  updatedAt     DateTime           @updatedAt
+
+  @@index([versionId])
+}
+
+model AiInsightCache {
+  id          String   @id @default(cuid())
+  cacheKey    String   @unique
+  payload     Json
+  tokensSaved Int      @default(0)
+  expiresAt   DateTime
+  createdAt   DateTime @default(now())
+}

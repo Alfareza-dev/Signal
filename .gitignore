@@ -1,18 +1,23 @@
 # dependencies
-/node_modules
-/.pnp
+node_modules/
+.pnp
 .pnp.*
 
-# next.js
-/.next/
-/out/
-
-# build & typescript
-/build
+# monorepo & build outputs
+.turbo/
+.next/
+dist/
+out/
+build/
+coverage/
 *.tsbuildinfo
 next-env.d.ts
+
+# environment & secrets
+.env
+.env.*
+!.env.example
 
 # misc
 .DS_Store
 *.pem
-.env*.local

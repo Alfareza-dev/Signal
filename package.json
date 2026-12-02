@@ -1,29 +1,21 @@
 {
-  "name": "uxr-app",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "name": "signal-monorepo",
+  "version": "2.1.0",
+  "private": true,
+  "packageManager": "pnpm@10.17.1",
   "scripts": {
-    "dev": "next dev",
-    "build": "next build",
-    "start": "next start"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
-  "dependencies": {
-    "framer-motion": "^14.14.0",
-    "lucide-react": "^1.80.0",
-    "next": "^16.4.6",
-    "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "dev": "turbo run dev",
+    "dev:worker": "pnpm --filter @signal/worker dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:generate": "pnpm --filter @signal/api db:generate",
+    "db:migrate": "pnpm --filter @signal/api db:migrate",
+    "db:seed": "pnpm --filter @signal/api db:seed"
   },
   "devDependencies": {
-    "@tailwindcss/postcss": "^4.3.5",
-    "@types/node": "^26.6.11",
-    "@types/react": "^19.3.3",
-    "@types/react-dom": "^19.3.0",
-    "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2"
+    "turbo": "^2.5.4",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
   }
 }

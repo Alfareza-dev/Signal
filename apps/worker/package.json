@@ -1,0 +1,28 @@
+{
+  "name": "@signal/worker",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/main.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:live-scrape": "tsx src/scripts/liveScrapeCheck.ts",
+    "db:generate": "prisma generate --schema=../api/prisma/schema.prisma"
+  },
+  "dependencies": {
+    "@prisma/client": "^6.6.0",
+    "@signal/shared": "workspace:*",
+    "bullmq": "^5.40.0",
+    "google-play-scraper": "^10.1.4",
+    "ioredis": "^5.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "prisma": "^6.6.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^5.1.2"
+  }
+}
