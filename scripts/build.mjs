@@ -10,16 +10,26 @@ const binExt = process.platform === 'win32' ? '.cmd' : '';
 
 function resolveBin(name, subPkgDir) {
   const candidates = [
-    path.join(rootDir, 'node_modules', '.bin', `${name}${binExt}`),
     subPkgDir
       ? path.join(rootDir, subPkgDir, 'node_modules', '.bin', `${name}${binExt}`)
       : null,
+    path.join(rootDir, 'node_modules', '.bin', `${name}${binExt}`),
   ].filter(Boolean);
 
   for (const candidate of candidates) {
     if (fs.existsSync(candidate)) return candidate;
   }
   return name;
+}
+
+function runStep(label, bin, args, cwd) {
+  console.log(`\n[signal-build] ${label}...`);
+  execFileSync(bin, args, {
+    cwd,
+    stdio: 'inherit',
+    env: process.env,
+    shell: process.platform === 'win32',
+  });
 }
 
 // Fallback DATABASE_URL agar prisma generate tetap lulus walau server belum memiliki file .env
@@ -38,27 +48,52 @@ for (const target of ['.next', 'public']) {
   }
 }
 
+// 1. Prisma Client generation (offline-safe)
 const prismaBin = resolveBin('prisma', path.join('apps', 'api'));
-console.log('[signal-build] Generating Prisma client (offline-safe)...');
-execFileSync(
+runStep(
+  'Generating Prisma client (offline-safe)',
   prismaBin,
   ['generate', '--schema=apps/api/prisma/schema.prisma'],
-  {
-    stdio: 'inherit',
-    env: process.env,
-    shell: process.platform === 'win32',
-  }
+  rootDir
 );
 
-const turboBin = resolveBin('turbo');
-console.log('[signal-build] Building monorepo packages via Turbo...');
-execFileSync(turboBin, ['run', 'build'], {
-  stdio: 'inherit',
-  env: process.env,
-  shell: process.platform === 'win32',
-});
+// 2. Build @signal/shared (wajib selesai lebih dulu karena dipakai web, api, dan worker)
+const sharedDir = path.join(rootDir, 'packages', 'shared');
+runStep(
+  'Building @signal/shared',
+  resolveBin('tsc', path.join('packages', 'shared')),
+  ['-p', 'tsconfig.build.json'],
+  sharedDir
+);
 
-// Buat symlink .next -> apps/web/.next & public -> apps/web/public di root
+// 3. Build @signal/web (Next.js production build)
+const webDir = path.join(rootDir, 'apps', 'web');
+runStep(
+  'Building @signal/web (Next.js)',
+  resolveBin('next', path.join('apps', 'web')),
+  ['build'],
+  webDir
+);
+
+// 4. Build @signal/api (NestJS)
+const apiDir = path.join(rootDir, 'apps', 'api');
+runStep(
+  'Building @signal/api (NestJS)',
+  resolveBin('nest', path.join('apps', 'api')),
+  ['build'],
+  apiDir
+);
+
+// 5. Build @signal/worker (Worker TypeScript)
+const workerDir = path.join(rootDir, 'apps', 'worker');
+runStep(
+  'Building @signal/worker',
+  resolveBin('tsc', path.join('apps', 'worker')),
+  ['-p', 'tsconfig.build.json'],
+  workerDir
+);
+
+// 6. Buat symlink .next -> apps/web/.next & public -> apps/web/public di root
 // agar PM2 yang menjalankan `npm start` maupun `next start` langsung di /var/www/Signal keduanya berjalan normal.
 const links = [
   { link: path.join(rootDir, '.next'), target: path.join('apps', 'web', '.next') },
@@ -80,4 +115,4 @@ for (const { link, target } of links) {
   }
 }
 
-console.log('[signal-build] Build complete and root Next.js artifacts synced.');
+console.log('\n[signal-build] All 4 packages built & root Next.js artifacts synced.');
