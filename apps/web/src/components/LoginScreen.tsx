@@ -155,7 +155,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
           </header>
 
           <h1 className="disp mt-5 mx-7 sm:mx-14 text-[clamp(34px,4.2vw,62px)] leading-[0.96] tracking-[-0.04em] font-bold max-w-[540px] text-[#FBF8F0]">
-            Saring suara pengguna jadi prioritas produk.
+            Olah suara pengguna jadi prioritas produk.
           </h1>
 
           <p className="mt-4 mx-7 sm:mx-14 text-[14.5px] sm:text-[15.5px] leading-[1.55] max-w-[470px] text-[#FBF8F0]/85">
