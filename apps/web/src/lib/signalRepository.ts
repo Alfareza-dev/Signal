@@ -2,26 +2,31 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AdminUserItemDto,
   AuthResponseDto,
+  ChangePasswordRequestDto,
+  CreateAdminUserRequestDto,
   deduplicateFindings,
-  Finding,
   LoginRequestDto,
   MonitoredAccount,
-  MoscowCategory,
-  MoscowItem,
   Project,
-  ResearchVersion,
   ThresholdConfig,
+  UserProfileDto,
   WorkspaceSettings,
 } from '@signal/shared';
 import {
-  INITIAL_MONITORED_ACCOUNTS,
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLD_CONFIG,
-  getEffectiveMoscowItems,
+  INITIAL_MONITORED_ACCOUNTS,
   INITIAL_PROJECTS,
 } from '@/data/mockData';
-import { apiFetch, DATA_MODE, DataMode, setAuthToken } from './apiClient';
+import {
+  apiFetch,
+  DATA_MODE,
+  DataMode,
+  getAuthToken,
+  setAuthToken,
+} from './apiClient';
 
 export const STORAGE_KEYS = {
   projects: 'signal_uxr_workspace_v4',
@@ -30,6 +35,7 @@ export const STORAGE_KEYS = {
   settings: 'signal_uxr_settings_v1',
   threshold: 'signal_uxr_threshold_v1',
   accounts: 'signal_uxr_accounts_v1',
+  localUsers: 'signal_uxr_local_users_v1',
 } as const;
 
 export interface WorkspaceBootstrapData {
@@ -38,6 +44,69 @@ export interface WorkspaceBootstrapData {
   settings: WorkspaceSettings;
   thresholdConfig: ThresholdConfig;
   monitoredAccounts: MonitoredAccount[];
+}
+
+const DEFAULT_LOCAL_USERS: AdminUserItemDto[] = [
+  {
+    id: 'local-admin-1',
+    email: 'admin@signal.local',
+    name: 'Super Admin',
+    role: 'super_admin',
+    mustChangePassword: false,
+    createdAt: '2026-12-01T00:00:00.000Z',
+  },
+  {
+    id: 'local-member-1',
+    email: 'researcher@signal.local',
+    name: 'UX Researcher',
+    role: 'member',
+    mustChangePassword: false,
+    createdAt: '2026-12-01T00:00:00.000Z',
+  },
+];
+
+function loadLocalUsers(): AdminUserItemDto[] {
+  if (typeof window === 'undefined') return DEFAULT_LOCAL_USERS;
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.localUsers);
+    if (!raw) return DEFAULT_LOCAL_USERS;
+    const parsed = JSON.parse(raw) as AdminUserItemDto[];
+    return Array.isArray(parsed) && parsed.length > 0
+      ? parsed
+      : DEFAULT_LOCAL_USERS;
+  } catch {
+    return DEFAULT_LOCAL_USERS;
+  }
+}
+
+function saveLocalUsers(users: AdminUserItemDto[]) {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(STORAGE_KEYS.localUsers, JSON.stringify(users));
+  } catch {
+    // ignore
+  }
+}
+
+export function extractApiErrorMessage(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  const raw = err.message.trim();
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as {
+      message?: string | string[];
+      error?: string;
+    };
+    if (Array.isArray(parsed.message) && parsed.message.length > 0) {
+      return parsed.message[0];
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message;
+    }
+  } catch {
+    // plain string message
+  }
+  return raw;
 }
 
 export function loadLocalWorkspaceData(): WorkspaceBootstrapData {
@@ -100,128 +169,6 @@ export function loadLocalWorkspaceData(): WorkspaceBootstrapData {
   };
 }
 
-export function createLocalResearchVersion(
-  project: Project,
-  params: {
-    label: string;
-    notes: string;
-    mode: 'empty' | 'continue_keywords';
-  }
-): Project {
-  const activeVersion =
-    project.versions.find((v) => v.id === project.activeVersionId) ||
-    project.versions[project.versions.length - 1];
-  const nextNum = project.versions.length + 1;
-
-  const copiedKeywords =
-    params.mode === 'continue_keywords' && activeVersion
-      ? (activeVersion.keywords || []).map((k) => ({
-          ...k,
-          id: `${k.id}-v${nextNum}`,
-          totalScraped: 0,
-        }))
-      : [];
-
-  const newVersion: ResearchVersion = {
-    id: `v${nextNum}-${Date.now().toString().slice(-4)}`,
-    label: params.label.trim() || `v${nextNum}`,
-    keywordQuery:
-      params.mode === 'continue_keywords' && activeVersion
-        ? activeVersion.keywordQuery
-        : project.name,
-    createdAt: new Date().toISOString().slice(0, 10),
-    notes: params.notes,
-    schedule:
-      params.mode === 'continue_keywords' && activeVersion?.schedule
-        ? { ...activeVersion.schedule }
-        : undefined,
-    keywords: copiedKeywords,
-    findings: [],
-    clusters: [],
-    extractedPoints: [],
-    moscowItems: [],
-    brief: null,
-    finalReport: null,
-  };
-
-  return {
-    ...project,
-    activeVersionId: newVersion.id,
-    versions: [...project.versions, newVersion],
-  };
-}
-
-export function updateLocalFindingTriage(
-  version: ResearchVersion,
-  findingId: string,
-  updates: Partial<Finding>
-): ResearchVersion {
-  const target = version.findings.find((f) => f.id === findingId);
-  if (!target) return version;
-
-  const isSynthesisSignal = (status?: Finding['status']) =>
-    status === 'Pain Point' ||
-    status === 'Workaround' ||
-    status === 'Positif / Delighter';
-
-  const statusChangedToValid =
-    updates.status !== undefined &&
-    updates.status !== target.status &&
-    (isSynthesisSignal(target.status) || isSynthesisSignal(updates.status));
-
-  return {
-    ...version,
-    isAiStale: statusChangedToValid ? true : version.isAiStale,
-    findings: version.findings.map((f) =>
-      f.id === findingId ? { ...f, ...updates } : f
-    ),
-  };
-}
-
-export function applyLocalHumanTalkResolution(
-  version: ResearchVersion,
-  pointId: string,
-  resolution: {
-    editedTitle?: string;
-    editedDescription?: string;
-    suggestedMoscow?: MoscowCategory;
-    decisionNote?: string;
-  }
-): { version: ResearchVersion; moscowItems: MoscowItem[] } {
-  const updatedPoints = (version.extractedPoints || []).map((pt) => {
-    if (pt.id !== pointId) return pt;
-    return {
-      ...pt,
-      editedTitle: resolution.editedTitle ?? pt.editedTitle,
-      editedDescription: resolution.editedDescription ?? pt.editedDescription,
-      suggestedMoscow: resolution.suggestedMoscow ?? pt.suggestedMoscow,
-      decisionNote: resolution.decisionNote ?? pt.decisionNote,
-      moscowRevisionApplied:
-        resolution.suggestedMoscow !== undefined
-          ? true
-          : pt.moscowRevisionApplied,
-      validationStatus:
-        resolution.editedTitle || resolution.editedDescription
-          ? ('edited' as const)
-          : ('accurate' as const),
-    };
-  });
-
-  const tempVersion: ResearchVersion = {
-    ...version,
-    extractedPoints: updatedPoints,
-  };
-  const effectiveMoscow = getEffectiveMoscowItems(tempVersion);
-
-  return {
-    version: {
-      ...tempVersion,
-      moscowItems: effectiveMoscow,
-    },
-    moscowItems: effectiveMoscow,
-  };
-}
-
 export async function fetchWorkspaceBootstrapData(
   mode: DataMode = DATA_MODE
 ): Promise<WorkspaceBootstrapData> {
@@ -234,8 +181,8 @@ export async function fetchWorkspaceBootstrapData(
         apiFetch<MonitoredAccount[]>('/monitored-accounts'),
       ]);
     return {
-      projects: projects.length > 0 ? projects : INITIAL_PROJECTS,
-      activeProjectId: projects[0]?.id || INITIAL_PROJECTS[0].id,
+      projects: projects,
+      activeProjectId: projects[0]?.id || '',
       settings: { ...DEFAULT_SETTINGS, ...settings },
       thresholdConfig,
       monitoredAccounts,
@@ -248,26 +195,49 @@ export async function fetchWorkspaceBootstrapData(
 export async function loginWorkspaceSession(
   payload: LoginRequestDto,
   mode: DataMode = DATA_MODE
-): Promise<{ name: string; email: string }> {
+): Promise<UserProfileDto> {
+  const remember = payload.rememberDevice ?? true;
   if (mode === 'api') {
     const res = await apiFetch<AuthResponseDto>('/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
-    setAuthToken(res.accessToken);
-    return { name: res.user.name, email: res.user.email };
+    setAuthToken(res.accessToken, remember);
+    return res.user;
   }
 
+  const normalizedEmail =
+    payload.email.trim().toLowerCase() || 'researcher@signal.local';
+  const localUsers = loadLocalUsers();
+  const matched = localUsers.find(
+    (u) => u.email.toLowerCase() === normalizedEmail
+  );
+  if (matched) return matched;
+
+  const isSuperAdmin = normalizedEmail === 'admin@signal.local';
   return {
-    name: 'UX Researcher',
-    email: payload.email.trim() || 'researcher@signal.local',
+    id: isSuperAdmin ? 'local-admin-1' : 'local-member-custom',
+    name: isSuperAdmin ? 'Super Admin' : 'UX Researcher',
+    email: normalizedEmail,
+    role: isSuperAdmin ? 'super_admin' : 'member',
+    mustChangePassword: false,
   };
+}
+
+export function useCurrentUserQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: ['auth-me', DATA_MODE],
+    enabled: enabled && DATA_MODE === 'api' && Boolean(getAuthToken()),
+    retry: false,
+    queryFn: () => apiFetch<UserProfileDto>('/auth/me'),
+  });
 }
 
 export function useWorkspaceBootstrapQuery(enabled: boolean = true) {
   return useQuery({
     queryKey: ['workspace', DATA_MODE],
-    enabled,
+    enabled:
+      enabled && (DATA_MODE === 'local' || Boolean(getAuthToken())),
     queryFn: () => fetchWorkspaceBootstrapData(DATA_MODE),
   });
 }
@@ -280,6 +250,191 @@ export function useLoginMutation() {
       loginWorkspaceSession(payload, DATA_MODE),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['workspace'] });
+      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+    },
+  });
+}
+
+export function useChangePasswordMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      payload: ChangePasswordRequestDto & { email?: string }
+    ): Promise<UserProfileDto> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<UserProfileDto>('/auth/change-password', {
+          method: 'POST',
+          body: JSON.stringify({
+            currentPassword: payload.currentPassword,
+            newPassword: payload.newPassword,
+          }),
+        });
+      }
+
+      const users = loadLocalUsers().map((u) =>
+        u.email === payload.email ? { ...u, mustChangePassword: false } : u
+      );
+      saveLocalUsers(users);
+      const updated = users.find((u) => u.email === payload.email);
+      return (
+        updated || {
+          id: 'local-member-1',
+          email: payload.email || 'researcher@signal.local',
+          name: 'Workspace Member',
+          role: 'member',
+          mustChangePassword: false,
+        }
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
+export function useAdminUsersQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: ['admin-users', DATA_MODE],
+    enabled,
+    queryFn: async (): Promise<AdminUserItemDto[]> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<AdminUserItemDto[]>('/admin/users');
+      }
+      return loadLocalUsers();
+    },
+  });
+}
+
+export function useCreateAdminUserMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      payload: CreateAdminUserRequestDto
+    ): Promise<AdminUserItemDto> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<AdminUserItemDto>('/admin/users', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+      }
+
+      const existing = loadLocalUsers();
+      const email = payload.email.trim().toLowerCase();
+      if (existing.some((u) => u.email.toLowerCase() === email)) {
+        throw new Error('Email tersebut sudah terdaftar.');
+      }
+      const prefix = email.split('@')[0] || 'member';
+      const derivedName = prefix
+        .split(/[._-]+/)
+        .filter(Boolean)
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(' ');
+
+      const created: AdminUserItemDto = {
+        id: `local-usr-${Date.now()}`,
+        email,
+        name: payload.name?.trim() || derivedName || 'Member',
+        role: 'member',
+        mustChangePassword: true,
+        createdAt: new Date().toISOString(),
+      };
+      saveLocalUsers([...existing, created]);
+      return created;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
+export function useDeleteAdminUserMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (id: string) => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<{ deleted: boolean; id: string }>(`/admin/users/${id}`, {
+          method: 'DELETE',
+        });
+      }
+      const next = loadLocalUsers().filter((u) => u.id !== id);
+      saveLocalUsers(next);
+      return { deleted: true, id };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
+export function useForgotPasswordMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (email: string): Promise<{ ok: boolean; message: string }> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<{ ok: boolean; message: string }>('/auth/forgot-password', {
+          method: 'POST',
+          body: JSON.stringify({ email: email.trim().toLowerCase() }),
+        });
+      }
+
+      const normalized = email.trim().toLowerCase();
+      const next = loadLocalUsers().map((u) =>
+        u.email.toLowerCase() === normalized && u.role !== 'super_admin'
+          ? { ...u, passwordResetRequestedAt: new Date().toISOString() }
+          : u
+      );
+      saveLocalUsers(next);
+      return {
+        ok: true,
+        message:
+          'Permintaan reset password telah dicatat untuk Super Admin workspace.',
+      };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
+export function useAdminResetPasswordMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (payload: {
+      userId: string;
+      newTemporaryPassword: string;
+    }): Promise<AdminUserItemDto> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<AdminUserItemDto>(
+          `/admin/users/${payload.userId}/reset-password`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              newTemporaryPassword: payload.newTemporaryPassword,
+            }),
+          }
+        );
+      }
+
+      const next = loadLocalUsers().map((u) =>
+        u.id === payload.userId
+          ? {
+              ...u,
+              mustChangePassword: true,
+              passwordResetRequestedAt: null,
+            }
+          : u
+      );
+      saveLocalUsers(next);
+      return next.find((u) => u.id === payload.userId)!;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
     },
   });
 }

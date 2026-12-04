@@ -148,10 +148,6 @@ export class HumanTalkService {
     return { deleted: true, id };
   }
 
-  async postMessage(pointId: string, dto: CreateMessageDto) {
-    return this.addMessage(pointId, dto);
-  }
-
   async addMessage(pointId: string, dto: CreateMessageDto) {
     const point = await this.prisma.extractedPoint.findUnique({
       where: { id: pointId },
@@ -208,6 +204,8 @@ export class HumanTalkService {
     const runtimeConfig: LlmRuntimeConfig = {
       llmProvider: provider,
       apiKey: settings?.apiKey || '',
+      llmBaseUrl: settings?.llmBaseUrl || '',
+      llmModelName: settings?.llmModelName || '',
       ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
       temperature: settings?.temperature ?? 0.2,
       maxOutputTokens: settings?.maxOutputTokens ?? 1500,
@@ -231,75 +229,69 @@ export class HumanTalkService {
     const baseTitle = point.editedTitle || point.title;
     const baseDesc = point.editedDescription || point.description;
 
+    if (!this.llmClient.canCallProvider(runtimeConfig)) {
+      await this.prisma.discussionMessage.delete({ where: { id: userMsg.id } });
+      throw new BadRequestException(
+        'API Key / AI Endpoint belum diatur di Pengaturan Workspace. Gunakan tombol Simpan Catatan (0 token) atau isi kredensial LLM terlebih dahulu.'
+      );
+    }
+
     let replyText = '';
     let suggestedRevision: HumanTalkRevision | null = null;
     let tokensUsed = 0;
 
-    if (this.llmClient.canCallProvider(runtimeConfig)) {
-      try {
-        const systemPrompt =
-          lang === 'en'
-            ? 'You are Signal AI, a senior UX Research & Product Strategy co-pilot. Discuss the candidate point grounded in the evidence quotes and chat history. Respond strictly with JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Omit fields in suggestedRevision that do not need changing.'
-            : 'Anda adalah Signal AI, co-pilot riset UX & strategi produk. Diskusikan poin kandidat berdasarkan bukti kutipan dan riwayat percakapan. Balas ketat dalam format JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Kosongkan field pada suggestedRevision yang tidak perlu diubah.';
+    try {
+      const systemPrompt =
+        lang === 'en'
+          ? 'You are Signal AI, a senior UX Research & Product Strategy co-pilot. Discuss the candidate point grounded strictly in the provided real evidence quotes and chat history. Respond strictly with JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Set suggestedRevision to null if no revision is needed.'
+          : 'Anda adalah Signal AI, co-pilot riset UX & strategi produk. Diskusikan poin kandidat berdasarkan kutipan bukti riil dan riwayat percakapan tanpa mengarang data. Balas ketat dalam format JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Isi suggestedRevision dengan null bila tidak ada usulan perubahan.';
 
-        const history = point.discussions.slice(-8).map((d) => ({
-          sender: d.sender,
-          type: d.messageType,
-          text: d.text,
-        }));
+      const history = point.discussions.slice(-8).map((d) => ({
+        sender: d.sender,
+        type: d.messageType,
+        text: d.text,
+      }));
 
-        const userPrompt = JSON.stringify({
-          language: lang,
-          point: {
-            title: baseTitle,
-            description: baseDesc,
-            currentMoscow: point.suggestedMoscow,
-            validationStatus: point.validationStatus,
-          },
-          evidenceQuotes: evidenceFindings,
-          chatHistory: history,
-          researcherMessage: dto.text.trim(),
-        });
+      const userPrompt = JSON.stringify({
+        language: lang,
+        point: {
+          title: baseTitle,
+          description: baseDesc,
+          currentMoscow: point.suggestedMoscow,
+          validationStatus: point.validationStatus,
+        },
+        evidenceQuotes: evidenceFindings,
+        chatHistory: history,
+        researcherMessage: dto.text.trim(),
+      });
 
-        const llmRes =
-          await this.llmClient.completeJson<LlmHumanTalkReplyPayload>(
-            systemPrompt,
-            userPrompt,
-            runtimeConfig
-          );
-
-        if (llmRes.data?.replyText) {
-          replyText = llmRes.data.replyText.trim();
-          suggestedRevision = llmRes.data.suggestedRevision ?? null;
-          tokensUsed = llmRes.tokensUsed;
-        } else if (llmRes.rawText.trim()) {
-          replyText = llmRes.rawText.trim();
-          tokensUsed = llmRes.tokensUsed;
-        }
-      } catch (err) {
-        this.logger.warn(
-          `LLM HumanTalk call failed, using deterministic fallback: ${
-            err instanceof Error ? err.message : ''
-          }`
+      const llmRes =
+        await this.llmClient.completeJson<LlmHumanTalkReplyPayload>(
+          systemPrompt,
+          userPrompt,
+          runtimeConfig
         );
+
+      if (llmRes.data?.replyText) {
+        replyText = llmRes.data.replyText.trim();
+        suggestedRevision = llmRes.data.suggestedRevision ?? null;
+        tokensUsed = llmRes.tokensUsed;
+      } else if (llmRes.rawText.trim()) {
+        replyText = llmRes.rawText.trim();
+        tokensUsed = llmRes.tokensUsed;
       }
+    } catch (err) {
+      await this.prisma.discussionMessage.delete({ where: { id: userMsg.id } });
+      const msg = err instanceof Error ? err.message : 'Koneksi ke LLM gagal';
+      this.logger.warn(`LLM HumanTalk call failed: ${msg}`);
+      throw new BadRequestException(`Gagal menghubungi Signal AI: ${msg}`);
     }
 
     if (!replyText) {
-      const suggestedTitle =
-        lang === 'en'
-          ? `Refine: ${baseTitle}`
-          : `Perjelas solusi: ${baseTitle}`;
-      replyText =
-        lang === 'en'
-          ? `Based on your note ("${dto.text.trim()}") and ${evidenceFindings.length} evidence quote(s), I recommend narrowing the scope and updating the MoSCoW priority if needed.`
-          : `Berdasarkan masukan Anda ("${dto.text.trim()}") serta ${evidenceFindings.length} kutipan bukti, disarankan memperjelas kriteria solusi pada "${baseTitle}" agar siap dieksekusi di MoSCoW.`;
-      suggestedRevision = {
-        title: suggestedTitle,
-        description: `${baseDesc} (Disepakati bersama Signal AI)`,
-        suggestedMoscow: point.suggestedMoscow as HumanTalkRevision['suggestedMoscow'],
-        decisionSummary: dto.text.trim(),
-      };
+      await this.prisma.discussionMessage.delete({ where: { id: userMsg.id } });
+      throw new BadRequestException(
+        'Model AI mengembalikan respons kosong. Silakan coba ulangi.'
+      );
     }
 
     const aiReply = await this.prisma.discussionMessage.create({

@@ -47,6 +47,21 @@ interface HumanTalkTabProps {
   onOpenSettings: () => void;
   onUpdateExtractedPoints: (points: ExtractedCandidatePoint[]) => void;
   onUpdateHumanComments: (comments: HumanTalkComment[]) => void;
+  onCreatePointApi?: (payload: {
+    title: string;
+    description: string;
+    suggestedMoscow: MoscowCategory;
+    evidenceIds?: string[];
+  }) => Promise<string | void>;
+  onUpdatePointApi?: (
+    pointId: string,
+    payload: Record<string, unknown>
+  ) => Promise<void>;
+  onSendMessageApi?: (
+    pointId: string,
+    payload: { messageType: 'note' | 'ai_chat'; text: string }
+  ) => Promise<void>;
+  onApplyRevisionApi?: (pointId: string, messageId: string) => Promise<void>;
   onAppendResearchNote: (noteLine: string) => void;
   onGoToMoscow: () => void;
 }
@@ -195,9 +210,14 @@ export function HumanTalkTab({
   onOpenSettings,
   onUpdateExtractedPoints,
   onUpdateHumanComments,
+  onCreatePointApi,
+  onUpdatePointApi,
+  onSendMessageApi,
+  onApplyRevisionApi,
   onAppendResearchNote,
   onGoToMoscow,
 }: HumanTalkTabProps) {
+  const [aiError, setAiError] = useState<string | null>(null);
   const [selectedPointId, setSelectedPointId] = useState<string | null>(
     extractedPoints[0]?.id || null
   );
@@ -295,6 +315,7 @@ export function HumanTalkTab({
         p.id === pointId ? { ...p, validationStatus: status } : p
       )
     );
+    void onUpdatePointApi?.(pointId, { validationStatus: status });
   };
 
   const handleRejectAndClose = (pointId: string) => {
@@ -308,17 +329,21 @@ export function HumanTalkTab({
         c.pointId === pointId ? { ...c, resolved: true } : c
       )
     );
+    void onUpdatePointApi?.(pointId, { validationStatus: 'rejected' });
   };
 
   const startEditing = (pt: ExtractedCandidatePoint) => {
     setEditingPointId(pt.id);
-    setEditTitle(pt.title);
-    setEditDesc(pt.description);
+    setEditTitle(pt.editedTitle || pt.title);
+    setEditDesc(pt.editedDescription || pt.description);
     setEditMoscow(pt.suggestedMoscow);
   };
 
   const saveEditing = (pointId: string) => {
     if (!editTitle.trim()) return;
+    const target = extractedPoints.find((p) => p.id === pointId);
+    const nextStatus =
+      target?.validationStatus === 'manual' ? 'manual' : 'edited';
     onUpdateExtractedPoints(
       extractedPoints.map((p) =>
         p.id === pointId
@@ -326,25 +351,51 @@ export function HumanTalkTab({
               ...p,
               title: editTitle.trim(),
               description: editDesc.trim(),
+              editedTitle: editTitle.trim(),
+              editedDescription: editDesc.trim(),
               suggestedMoscow: editMoscow,
               moscowRevisionApplied: true,
-              validationStatus:
-                p.validationStatus === 'manual' ? 'manual' : 'edited',
+              validationStatus: nextStatus,
             }
           : p
       )
     );
+    void onUpdatePointApi?.(pointId, {
+      title: editTitle.trim(),
+      description: editDesc.trim(),
+      editedTitle: editTitle.trim(),
+      editedDescription: editDesc.trim(),
+      suggestedMoscow: editMoscow,
+      moscowRevisionApplied: true,
+      validationStatus: nextStatus,
+    });
     setEditingPointId(null);
   };
 
-  const handleAddManualPoint = (e: React.FormEvent) => {
+  const handleAddManualPoint = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualTitle.trim()) return;
+    const desc =
+      manualDesc.trim() || 'Poin ditambahkan manual oleh peneliti.';
+
+    if (onCreatePointApi) {
+      const newId = await onCreatePointApi({
+        title: manualTitle.trim(),
+        description: desc,
+        suggestedMoscow: manualMoscow,
+        evidenceIds: [],
+      });
+      if (newId) setSelectedPointId(newId);
+      setManualTitle('');
+      setManualDesc('');
+      setIsAddingManual(false);
+      return;
+    }
+
     const newPt: ExtractedCandidatePoint = {
       id: `EXT-MAN-${Date.now().toString().slice(-4)}`,
       title: manualTitle.trim(),
-      description:
-        manualDesc.trim() || 'Poin ditambahkan manual oleh peneliti.',
+      description: desc,
       validationStatus: 'manual',
       suggestedMoscow: manualMoscow,
       evidenceIds: [],
@@ -366,14 +417,31 @@ export function HumanTalkTab({
     });
   }, [humanComments, effectiveSelectedId, panelFilter]);
 
-  const handleSaveNote = () => {
+  const handleSaveNote = async () => {
     if (!draftMessage.trim() || !effectiveSelectedId) return;
+    const text = draftMessage.trim();
+    setDraftMessage('');
+
+    if (onSendMessageApi) {
+      try {
+        await onSendMessageApi(effectiveSelectedId, {
+          messageType: 'note',
+          text,
+        });
+      } catch (err) {
+        setAiError(
+          err instanceof Error ? err.message : 'Gagal menyimpan catatan ke server'
+        );
+      }
+      return;
+    }
+
     const noteEntry: HumanTalkComment = {
       id: `NOTE-${Date.now()}`,
       pointId: effectiveSelectedId,
       author: 'Anda',
       kind: 'note',
-      text: draftMessage.trim(),
+      text,
       timestamp: new Date().toLocaleTimeString('id-ID', {
         hour: '2-digit',
         minute: '2-digit',
@@ -383,16 +451,34 @@ export function HumanTalkTab({
       replies: [],
     };
     onUpdateHumanComments([noteEntry, ...humanComments]);
-    setDraftMessage('');
   };
 
-  const handleAskAI = (overridePrompt?: string) => {
+  const handleAskAI = async (overridePrompt?: string) => {
     const promptText = (overridePrompt ?? draftMessage).trim();
     if (!promptText || !selectedPoint || isAIDisabled || isAIThinking) return;
 
     const targetPoint = selectedPoint;
     if (!overridePrompt) setDraftMessage('');
+    setAiError(null);
     setIsAIThinking(true);
+
+    if (onSendMessageApi) {
+      try {
+        await onSendMessageApi(targetPoint.id, {
+          messageType: 'ai_chat',
+          text: promptText,
+        });
+      } catch (err) {
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menghubungi Signal AI. Periksa Endpoint & API Key di Pengaturan.'
+        );
+      } finally {
+        setIsAIThinking(false);
+      }
+      return;
+    }
 
     setTimeout(() => {
       const linkedFindings = findings.filter((f) =>
@@ -436,12 +522,19 @@ export function HumanTalkTab({
     }, 500);
   };
 
-  const handleApplyAndResolve = (
+  const handleApplyAndResolve = async (
     commentId: string,
     replyId: string,
     revision: HumanTalkRevision
   ) => {
     if (!effectiveSelectedId) return;
+
+    if (onApplyRevisionApi) {
+      await onApplyRevisionApi(effectiveSelectedId, replyId);
+      setSyncedPointBanner(effectiveSelectedId);
+      return;
+    }
+
     onUpdateExtractedPoints(
       extractedPoints.map((pt) =>
         pt.id === effectiveSelectedId
@@ -485,11 +578,24 @@ export function HumanTalkTab({
     setSyncedPointBanner(effectiveSelectedId);
   };
 
-  const handleCreatePointFromAI = (
+  const handleCreatePointFromAI = async (
     commentId: string,
     replyId: string,
     idea: NonNullable<HumanTalkRevision['newPointIdea']>
   ) => {
+    if (onCreatePointApi) {
+      const createdId = await onCreatePointApi({
+        title: idea.title,
+        description: idea.description,
+        suggestedMoscow: idea.suggestedMoscow,
+        evidenceIds: selectedPoint?.evidenceIds || [],
+      });
+      if (createdId) {
+        setSelectedPointId(createdId);
+        setSyncedPointBanner(createdId);
+      }
+      return;
+    }
     const newPt: ExtractedCandidatePoint = {
       id: `EXT-AI-${Date.now().toString().slice(-4)}`,
       title: idea.title,
@@ -579,7 +685,21 @@ export function HumanTalkTab({
         </div>
       </div>
 
-      {/* Quota Warning Banner */}
+      {aiError && (
+        <div className="mx-6 mt-3 px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <span className="inline-flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{aiError}</span>
+          </span>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className="underline font-bold cursor-pointer shrink-0"
+          >
+            Atur Endpoint &amp; API Key
+          </button>
+        </div>
+      )}
       {isQuotaWarning && !settings.strictZeroAI && (
         <div className="px-6 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-800 shrink-0">
           <span className="inline-flex items-center gap-1.5 font-medium">

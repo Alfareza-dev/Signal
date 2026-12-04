@@ -6,9 +6,12 @@ import {
   Param,
   Patch,
   Post,
+  UseGuards,
 } from '@nestjs/common';
+import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
   CreateAccountDto,
+  SocialConnectDto,
   TestLlmDto,
   UpdateAccountDto,
   UpdateSettingsDto,
@@ -16,6 +19,7 @@ import {
 } from './config.dto';
 import { ConfigService } from './config.service';
 
+@UseGuards(JwtAuthGuard)
 @Controller()
 export class ConfigController {
   constructor(private readonly configService: ConfigService) {}
@@ -33,6 +37,21 @@ export class ConfigController {
   @Post('settings/test-llm')
   testLlmConnection(@Body() dto: TestLlmDto) {
     return this.configService.testLlmConnection(dto);
+  }
+
+  @Post('settings/social-connect')
+  connectSocialAccount(@Body() dto: SocialConnectDto) {
+    return this.configService.connectSocialAccount(dto);
+  }
+
+  @Post('settings/social-disconnect/:platform')
+  disconnectSocialAccount(@Param('platform') platform: string) {
+    return this.configService.disconnectSocialAccount(platform);
+  }
+
+  @Post('settings/social-test/:platform')
+  testSocialSession(@Param('platform') platform: string) {
+    return this.configService.testSocialSession(platform);
   }
 
   @Get('thresholds')

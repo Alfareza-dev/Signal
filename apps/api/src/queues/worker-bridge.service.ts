@@ -4,15 +4,32 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { Queue } from 'bullmq';
+import { SocialPlatformKey } from '@signal/shared';
+import { Queue, QueueEvents } from 'bullmq';
 import IORedis from 'ioredis';
+
+export interface SocialLoginJobPayload {
+  platform: SocialPlatformKey;
+  username: string;
+  password: string;
+  verificationCode?: string;
+}
+
+export interface SocialLoginJobResult {
+  status: 'connected' | 'requires_verification' | 'error';
+  cookieString?: string;
+  message: string;
+}
 
 @Injectable()
 export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(WorkerBridgeService.name);
   private redis: IORedis | null = null;
+  private eventsRedis: IORedis | null = null;
   private scrapeQueue: Queue | null = null;
   private clusterQueue: Queue | null = null;
+  private socialAuthQueue: Queue | null = null;
+  private socialAuthEvents: QueueEvents | null = null;
 
   async onModuleInit() {
     const redisUrl =
@@ -31,9 +48,24 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     try {
       await client.connect();
       await client.ping();
+      const eventsConn = client.duplicate({
+        maxRetriesPerRequest: null,
+        lazyConnect: false,
+      });
+      eventsConn.on('error', () => {
+        // Handled gracefully
+      });
+
       this.redis = client;
+      this.eventsRedis = eventsConn;
       this.scrapeQueue = new Queue('scrape-queue', { connection: client });
       this.clusterQueue = new Queue('cluster-queue', { connection: client });
+      this.socialAuthQueue = new Queue('social-auth-queue', {
+        connection: client,
+      });
+      this.socialAuthEvents = new QueueEvents('social-auth-queue', {
+        connection: eventsConn,
+      });
       this.logger.log('Redis connected — BullMQ worker bridge active.');
     } catch {
       this.logger.warn(
@@ -48,8 +80,17 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    await this.socialAuthEvents?.close();
+    await this.socialAuthQueue?.close();
     await this.scrapeQueue?.close();
     await this.clusterQueue?.close();
+    if (this.eventsRedis) {
+      try {
+        await this.eventsRedis.quit();
+      } catch {
+        // ignore
+      }
+    }
     if (this.redis) {
       try {
         await this.redis.quit();
@@ -67,7 +108,10 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     const job = await this.scrapeQueue.add(
       'sync-keyword',
       { type: 'sync-keyword', keywordId },
-      { attempts: Math.max(1, attempts), backoff: { type: 'exponential', delay: 2000 } }
+      {
+        attempts: Math.max(1, attempts),
+        backoff: { type: 'exponential', delay: 2000 },
+      }
     );
     return { queued: true, jobId: String(job.id) };
   }
@@ -80,7 +124,10 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     const job = await this.scrapeQueue.add(
       'sync-version',
       { type: 'sync-version', versionId },
-      { attempts: Math.max(1, attempts), backoff: { type: 'exponential', delay: 2000 } }
+      {
+        attempts: Math.max(1, attempts),
+        backoff: { type: 'exponential', delay: 2000 },
+      }
     );
     return { queued: true, jobId: String(job.id) };
   }
@@ -93,5 +140,30 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
       versionId,
     });
     return { queued: true, jobId: String(job.id) };
+  }
+
+  async captureSocialSession(
+    payload: SocialLoginJobPayload
+  ): Promise<SocialLoginJobResult | null> {
+    if (!this.socialAuthQueue || !this.socialAuthEvents) {
+      return null;
+    }
+
+    const job = await this.socialAuthQueue.add(
+      'capture-social-session',
+      payload,
+      {
+        attempts: 1,
+        removeOnComplete: true,
+        removeOnFail: true,
+      }
+    );
+
+    const result = (await job.waitUntilFinished(
+      this.socialAuthEvents,
+      45000
+    )) as SocialLoginJobResult;
+
+    return result;
   }
 }

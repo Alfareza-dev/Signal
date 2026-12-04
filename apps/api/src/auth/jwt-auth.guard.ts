@@ -5,6 +5,7 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
+import { getRequiredJwtSecret } from './jwt-secret';
 
 @Injectable()
 export class JwtAuthGuard implements CanActivate {
@@ -20,9 +21,7 @@ export class JwtAuthGuard implements CanActivate {
     const token = authHeader.slice(7).trim();
     try {
       const payload = await this.jwtService.verifyAsync(token, {
-        secret:
-          process.env.JWT_SECRET ||
-          'signal-dev-jwt-secret-change-in-production',
+        secret: getRequiredJwtSecret(),
       });
       req.user = payload;
       return true;

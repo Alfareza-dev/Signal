@@ -221,8 +221,11 @@ export interface WorkspaceSettings {
     | 'gemini-flash-lite'
     | 'gemini-flash'
     | 'gpt-4o-mini'
+    | 'custom-openai'
     | 'ollama-qwen';
   apiKey: string;
+  llmBaseUrl?: string;
+  llmModelName?: string;
   ollamaBaseUrl: string;
   temperature: number;
   synthesisLanguage: 'id' | 'en';
@@ -376,21 +379,56 @@ export type ActiveTab =
 // API Request / Response DTO Contracts
 // ==========================================
 
+export type UserRole = 'super_admin' | 'member';
+
 export interface LoginRequestDto {
   email: string;
   password: string;
+  rememberDevice?: boolean;
+}
+
+export interface ForgotPasswordRequestDto {
+  email: string;
+}
+
+export interface AdminResetPasswordRequestDto {
+  newTemporaryPassword: string;
 }
 
 export interface UserProfileDto {
   id: string;
   email: string;
   name: string;
-  role: string;
+  role: UserRole;
+  mustChangePassword: boolean;
+  passwordResetRequestedAt?: string | null;
+  createdAt?: string;
 }
 
 export interface AuthResponseDto {
   accessToken: string;
   user: UserProfileDto;
+}
+
+export interface ChangePasswordRequestDto {
+  currentPassword: string;
+  newPassword: string;
+}
+
+export interface CreateAdminUserRequestDto {
+  email: string;
+  password: string;
+  name?: string;
+}
+
+export interface AdminUserItemDto {
+  id: string;
+  email: string;
+  name: string;
+  role: UserRole;
+  mustChangePassword: boolean;
+  passwordResetRequestedAt?: string | null;
+  createdAt: string;
 }
 
 export interface HealthResponseDto {
@@ -422,6 +460,8 @@ export interface UpdateMonitoredAccountDto {
 export interface TestLlmRequestDto {
   llmProvider?: WorkspaceSettings['llmProvider'];
   apiKey?: string;
+  llmBaseUrl?: string;
+  llmModelName?: string;
   ollamaBaseUrl?: string;
   temperature?: number;
   strictStructuredJson?: boolean;
@@ -432,5 +472,29 @@ export interface TestLlmResponseDto {
   provider: string;
   model: string;
   latencyMs: number;
+  message: string;
+}
+
+export type SocialPlatformKey = 'twitter' | 'instagram' | 'tiktok' | 'threads';
+
+export interface SocialConnectRequestDto {
+  platform: SocialPlatformKey;
+  mode: 'credentials' | 'manual_cookie';
+  username?: string;
+  password?: string;
+  verificationCode?: string;
+  manualCookie?: string;
+}
+
+export interface SocialConnectResponseDto {
+  status: 'connected' | 'requires_verification' | 'error';
+  platform: SocialPlatformKey;
+  message: string;
+  settings?: WorkspaceSettings;
+}
+
+export interface SocialTestSessionResponseDto {
+  ok: boolean;
+  platform: SocialPlatformKey;
   message: string;
 }

@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import { motion } from 'framer-motion';
 import {
   CheckCircle2,
   FlaskConical,
@@ -28,15 +27,24 @@ interface ThresholdPageProps {
   onUpdateConfig: (nextConfig: ThresholdConfig) => void;
 }
 
+const SIM_PLATFORMS: SourcePlatform[] = [
+  'X / Twitter',
+  'Play Store',
+  'Instagram',
+  'TikTok',
+  'Threads',
+  'Jurnal (OpenAlex)',
+];
+
 export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
   const [newKeywordMap, setNewKeywordMap] = useState<Record<string, string>>(
     {}
   );
 
-  // Live Mention Simulation State
-  const [simSource, setSimSource] = useState<SourcePlatform>('X / Twitter');
+  // Live Simulator State
+  const [simSource, setSimSource] = useState<SourcePlatform>('Play Store');
   const [simText, setSimText] = useState(
-    'Min @ewallet_care tolong dong ini gagal OTP terus pas mau bayar QRIS, padahal saldo cukup!'
+    'Min @signal_pay tolong perbaiki kenapa pembayaran QRIS gagal OTP terus padahal saldo mencukupi!'
   );
   const [simInteractions, setSimInteractions] = useState<number>(620);
   const [simVerified, setSimVerified] = useState<boolean>(true);
@@ -44,7 +52,6 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
   const [simDirectTag, setSimDirectTag] = useState<boolean>(true);
   const [simRepeatReporter, setSimRepeatReporter] = useState<boolean>(false);
 
-  const availableParams = config.parameters.filter((p) => !p.active);
   const activeParams = config.parameters.filter((p) => p.active);
   const maxActiveScore = activeParams.reduce((sum, p) => sum + p.points, 0);
 
@@ -58,7 +65,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
       isDirectTag: simDirectTag,
     },
     config,
-    [],
+    ['@signal_pay'],
     simRepeatReporter ? { '@sim_user': 2 } : undefined
   );
 
@@ -90,546 +97,472 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
     });
   };
 
-  const lowMax = Math.max(1, Math.floor(config.scoreThreshold * 0.5) - 1);
+  const lowMax = Math.max(0, Math.floor(config.scoreThreshold * 0.5) - 1);
   const medMin = Math.max(1, Math.floor(config.scoreThreshold * 0.5));
   const medMax = Math.max(medMin, config.scoreThreshold - 1);
   const highMin = config.scoreThreshold;
 
   return (
-    <div className="h-full overflow-y-auto bg-[#F4EFE2] p-6 space-y-5 animate-fade-slide">
-      {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="inline-flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-[#F4EFE2] border border-[#121224] text-[#121224] text-[11px] font-semibold mb-1.5">
-            <Sliders className="w-3 h-3" />
-            <span>Sistem Poin & Prioritas Otomatis</span>
-          </div>
-          <h1 className="text-lg font-bold text-black">
-            Threshold & Parameter Penilaian
-          </h1>
-          <p className="text-xs text-[#5B5A6E] mt-0.5">
-            Atur bobot poin tiap sinyal keluhan. Perubahan langsung menghitung ulang
-            skor seluruh temuan di tab Findings secara real-time.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => onUpdateConfig(DEFAULT_THRESHOLD_CONFIG)}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FBF8F0] border border-[#121224] hover:bg-[#F4EFE2] text-xs font-semibold text-black shadow-2xs transition-colors cursor-pointer"
-        >
-          <RotateCcw className="w-3.5 h-3.5 text-[#5B5A6E]" />
-          <span>Reset Default</span>
-        </button>
-      </div>
-
-      {/* 3-Column Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
-        {/* Column 1: Daftar Parameter Tersedia */}
-        <section className="rounded-xl border border-[#121224] bg-[#FBF8F0] p-5 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between border-b border-[#121224] pb-3">
-            <div>
-              <h2 className="text-sm font-bold text-black">
-                1. Parameter Tersedia
-              </h2>
-              <p className="text-[11px] text-[#5B5A6E]">
-                Kriteria tambahan yang siap diaktifkan
-              </p>
+    <div className="h-full overflow-y-auto bg-[#F4EFE2] px-6 py-6">
+      <div className="max-w-6xl mx-auto space-y-6 pb-10">
+        {/* Top Header */}
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b-[1.5px] border-[#121224]">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
+              <Sliders className="w-3.5 h-3.5" />
+              <span>Mesin Skor &amp; Prioritas Sinyal</span>
             </div>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-[#F4EFE2] text-black tabular-nums">
-              {availableParams.length}
-            </span>
-          </div>
-
-          {availableParams.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#5B5A6E] italic">
-              Semua parameter sudah aktif di kolom tengah.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {availableParams.map((param) => (
-                <div
-                  key={param.id}
-                  className="p-4 rounded-xl border border-[#121224] bg-[#F4EFE2] space-y-2.5 hover:border-[#121224]/60 transition-colors"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-bold text-black">
-                        {param.title}
-                      </h3>
-                      <p className="text-[11px] text-[#5B5A6E] mt-0.5 leading-relaxed">
-                        {param.description}
-                      </p>
-                    </div>
-                    <span className="text-xs font-bold text-[#121224] bg-[#FBF8F0] border border-[#121224] px-2 py-0.5 rounded-full shrink-0 tabular-nums">
-                      +{param.points} poin
-                    </span>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => updateParameter(param.id, { active: true })}
-                    className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FBF8F0] border border-[#121224] text-[#121224] hover:bg-[#1A1AFF] hover:text-white text-xs font-semibold transition-colors cursor-pointer"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Aktifkan</span>
-                  </button>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Column 2: Parameter Aktif (Editable) */}
-        <section className="rounded-xl border border-[#121224] bg-[#FBF8F0] p-5 space-y-4 shadow-sm">
-          <div className="flex items-center justify-between border-b border-[#121224] pb-3">
-            <div>
-              <h2 className="text-sm font-bold text-black">
-                2. Parameter Aktif
-              </h2>
-              <p className="text-[11px] text-[#5B5A6E]">
-                Atur bobot poin & aturan tiap kriteria
-              </p>
-            </div>
-            <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/70 tabular-nums">
-              {activeParams.length} Aktif
-            </span>
-          </div>
-
-          {activeParams.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#5B5A6E] italic">
-              Belum ada parameter aktif. Aktifkan dari Kolom 1.
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {activeParams.map((param) => (
-                <div
-                  key={param.id}
-                  className="p-4 rounded-xl border border-[#121224] bg-[#FBF8F0] space-y-3 shadow-2xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h3 className="text-xs font-bold text-black">
-                        {param.title}
-                      </h3>
-                      <p className="text-[11px] text-[#5B5A6E] mt-0.5">
-                        {param.description}
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        updateParameter(param.id, { active: false })
-                      }
-                      title="Nonaktifkan parameter"
-                      className="p-1 rounded-lg text-[#5B5A6E] hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-
-                  {/* Keyword Tags Editor */}
-                  {param.type === 'keyword' && (
-                    <div className="p-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2">
-                      <div className="flex flex-wrap gap-1.5">
-                        {(param.keywords || []).map((kw) => (
-                          <span
-                            key={kw}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFFBEB] text-[#9A6B16] border border-[#E9B949]/50 text-[11px] font-medium"
-                          >
-                            <span>{kw}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveKeyword(param, kw)}
-                              className="hover:text-rose-600 cursor-pointer"
-                            >
-                              <X className="w-2.5 h-2.5" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                      <div className="flex gap-1.5">
-                        <input
-                          type="text"
-                          value={newKeywordMap[param.id] || ''}
-                          onChange={(e) =>
-                            setNewKeywordMap((prev) => ({
-                              ...prev,
-                              [param.id]: e.target.value,
-                            }))
-                          }
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAddKeyword(param);
-                            }
-                          }}
-                          placeholder="Tambah kata kunci..."
-                          className="flex-1 min-w-0 bg-[#FBF8F0] border border-[#121224] rounded-lg px-2.5 py-1 text-[11px] text-black focus:outline-none focus:border-[#121224] focus:ring-2 focus:ring-[#18181B]/10"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleAddKeyword(param)}
-                          className="px-2.5 py-1 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-[11px] font-semibold cursor-pointer"
-                        >
-                          Tambah
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Min Interactions Input */}
-                  {param.type === 'interactions' && (
-                    <div className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224]">
-                      <span className="text-[11px] font-medium text-black">
-                        Minimal interaksi:
-                      </span>
-                      <input
-                        type="number"
-                        min={1}
-                        step={50}
-                        value={param.minInteractions ?? 500}
-                        onChange={(e) =>
-                          updateParameter(param.id, {
-                            minInteractions: Math.max(
-                              1,
-                              Number(e.target.value) || 1
-                            ),
-                          })
-                        }
-                        className="w-24 bg-[#FBF8F0] border border-[#121224] rounded-lg px-2.5 py-1 text-xs font-bold text-black text-right tabular-nums focus:outline-none focus:border-[#121224] focus:ring-2 focus:ring-[#18181B]/10"
-                      />
-                    </div>
-                  )}
-
-                  {/* Point Stepper */}
-                  <div className="flex items-center justify-between pt-1.5 border-t border-[#121224]">
-                    <span className="text-[11px] font-medium text-[#5B5A6E]">
-                      Bobot Poin
-                    </span>
-                    <div className="inline-flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateParameter(param.id, {
-                            points: Math.max(1, param.points - 1),
-                          })
-                        }
-                        className="w-7 h-7 rounded-xl border border-[#121224] bg-[#F4EFE2] hover:bg-zinc-200 flex items-center justify-center text-black transition-all cursor-pointer"
-                      >
-                        <Minus className="w-3 h-3" />
-                      </button>
-                      <span className="text-xs font-bold text-[#121224] tabular-nums w-14 text-center">
-                        +{param.points} poin
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          updateParameter(param.id, {
-                            points: Math.min(20, param.points + 1),
-                          })
-                        }
-                        className="w-7 h-7 rounded-xl border border-[#121224] bg-[#F4EFE2] hover:bg-zinc-200 flex items-center justify-center text-black transition-all cursor-pointer"
-                      >
-                        <Plus className="w-3 h-3" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Column 3: Batas Skor, Level Urgensi & Simulasi Mention Live */}
-        <section className="rounded-xl border border-[#121224] bg-[#FBF8F0] p-5 space-y-5 shadow-sm">
-          <div className="border-b border-[#121224] pb-3">
-            <h2 className="text-sm font-bold text-black">
-              3. Batas Skor & Simulasi Live
-            </h2>
-            <p className="text-[11px] text-[#5B5A6E]">
-              Kalibrasi ambang batas & uji kelayakan postingan
+            <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
+              Threshold &amp; Parameter Penilaian
+            </h1>
+            <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
+              Tentukan ambang skor minimal agar temuan masuk otomatis ke{' '}
+              <span className="font-semibold text-[#121224]">Mention Prioritas</span>, serta
+              aktifkan dan atur bobot poin setiap sinyal tanpa berpindah kolom.
             </p>
           </div>
 
-          {/* Batas Skor Input + Max Active Score */}
-          <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <label className="text-xs font-bold text-black block">
-                  Batas Skor
-                </label>
-                <span className="text-[11px] text-[#5B5A6E]">
-                  Maks. skor aktif:{' '}
-                  <span className="font-semibold text-black tabular-nums">
-                    {maxActiveScore} poin
-                  </span>
-                </span>
+          <button
+            type="button"
+            onClick={() => onUpdateConfig(DEFAULT_THRESHOLD_CONFIG)}
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#FBF8F0] border-[1.5px] border-[#121224] hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-[#5B5A6E]" />
+            <span>Reset ke Default</span>
+          </button>
+        </div>
+
+        {/* 2-Column Comfortable Layout: Left (Rules & Weights) | Right (Sticky Live Simulator) */}
+        <div className="grid grid-cols-1 xl:grid-cols-[1.35fr_1fr] gap-6 items-start">
+          {/* LEFT COLUMN */}
+          <div className="space-y-5">
+            {/* Card 1: Ambang Batas Skor Utama */}
+            <section className="rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div className="space-y-0.5">
+                  <h2 className="disp text-base font-bold text-[#121224]">
+                    Ambang Skor Prioritas (Score Threshold)
+                  </h2>
+                  <p className="text-xs text-[#5B5A6E]">
+                    Maksimal skor dari {activeParams.length} parameter aktif saat ini:{' '}
+                    <span className="font-mono font-bold text-[#121224]">
+                      {maxActiveScore} poin
+                    </span>
+                  </p>
+                </div>
+
+                <div className="inline-flex items-center gap-2 bg-white border-[1.5px] border-[#121224] rounded-xl p-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateConfig({
+                        ...config,
+                        scoreThreshold: Math.max(1, config.scoreThreshold - 1),
+                      })
+                    }
+                    className="w-8 h-8 rounded-lg hover:bg-[#EAE5D6] flex items-center justify-center text-[#121224] cursor-pointer"
+                    aria-label="Kurangi threshold"
+                  >
+                    <Minus className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="px-3 text-center min-w-[72px]">
+                    <span className="font-mono text-lg font-bold text-[#1A1AFF] tabular-nums">
+                      {config.scoreThreshold}
+                    </span>
+                    <span className="text-[11px] text-[#5B5A6E] ml-1">poin</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateConfig({
+                        ...config,
+                        scoreThreshold: Math.min(50, config.scoreThreshold + 1),
+                      })
+                    }
+                    className="w-8 h-8 rounded-lg hover:bg-[#EAE5D6] flex items-center justify-center text-[#121224] cursor-pointer"
+                    aria-label="Tambah threshold"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
+
               <input
-                type="number"
-                min={1}
-                max={50}
+                type="range"
+                min={2}
+                max={Math.max(20, maxActiveScore + 4)}
+                step={1}
                 value={config.scoreThreshold}
                 onChange={(e) =>
                   onUpdateConfig({
                     ...config,
-                    scoreThreshold: Math.max(1, Number(e.target.value) || 1),
+                    scoreThreshold: Number(e.target.value),
                   })
                 }
-                className="w-20 bg-[#FBF8F0] border border-[#E9B949] rounded-xl px-2.5 py-1.5 text-sm font-bold text-black text-center tabular-nums focus:outline-none focus:ring-2 focus:ring-[#18181B]/10"
+                className="w-full accent-[#1A1AFF] cursor-pointer"
               />
-            </div>
-            <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
-              Temuan dengan skor{' '}
-              <span className="font-bold text-black">
-                ≥ {config.scoreThreshold}
-              </span>{' '}
-              otomatis masuk ke{' '}
-              <span className="font-bold text-[#121224]">
-                Mention Collection
-              </span>
-              .
-            </p>
-          </div>
 
-          {/* Rentang Level Urgensi */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-black">
-                Rentang Level Urgensi
-              </span>
-              <span className="text-[11px] text-[#5B5A6E]">
-                Mint · Honey · Coral
-              </span>
-            </div>
-            <div className="h-3 w-full rounded-xl bg-gradient-to-r from-[#34D399] via-[#E9B949] to-[#1A1AFF] shadow-inner" />
-            <div className="grid grid-cols-3 text-[11px] pt-0.5">
-              <div className="text-left">
-                <span className="font-bold text-emerald-700 block">Rendah</span>
-                <span className="text-[#5B5A6E] tabular-nums">0–{lowMax} pt</span>
+              {/* Urgency Scale Legend */}
+              <div className="grid grid-cols-3 gap-2.5 pt-1 text-xs">
+                <div className="rounded-xl bg-white border border-[#D8D3C4] px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#5B5A6E]">
+                    <span className="w-2 h-2 rounded-full bg-zinc-400" />
+                    <span>Urgensi Rendah</span>
+                  </div>
+                  <p className="font-mono text-[11px] text-[#121224] mt-1">
+                    0 – {lowMax} poin
+                  </p>
+                </div>
+                <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-amber-800">
+                    <span className="w-2 h-2 rounded-full bg-amber-500" />
+                    <span>Urgensi Sedang</span>
+                  </div>
+                  <p className="font-mono text-[11px] text-amber-900 mt-1">
+                    {medMin} – {medMax} poin
+                  </p>
+                </div>
+                <div className="rounded-xl bg-[#EDEBFF] border border-[#1A1AFF]/30 px-3 py-2.5">
+                  <div className="flex items-center gap-1.5 font-semibold text-[#1A1AFF]">
+                    <span className="w-2 h-2 rounded-full bg-[#1A1AFF]" />
+                    <span>Prioritas Tinggi</span>
+                  </div>
+                  <p className="font-mono text-[11px] text-[#121224] mt-1">
+                    ≥ {highMin} poin (Auto-Mention)
+                  </p>
+                </div>
               </div>
-              <div className="text-center">
-                <span className="font-bold text-amber-700 block">Sedang</span>
-                <span className="text-[#5B5A6E] tabular-nums">
-                  {medMin}–{medMax} pt
+            </section>
+
+            {/* Card 2: Daftar Terpadu Seluruh Parameter */}
+            <section className="rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] overflow-hidden">
+              <div className="px-5 sm:px-6 py-4 border-b-[1.5px] border-[#121224] flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="disp text-base font-bold text-[#121224]">
+                    Kriteria &amp; Bobot Poin Sinyal
+                  </h2>
+                  <p className="text-xs text-[#5B5A6E]">
+                    Nyalakan parameter yang relevan dengan proyek riset Anda dan sesuaikan bobot poinnya.
+                  </p>
+                </div>
+                <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 shrink-0">
+                  {activeParams.length}/{config.parameters.length} Aktif
                 </span>
               </div>
-              <div className="text-right">
-                <span className="font-bold text-rose-600 block">Tinggi</span>
-                <span className="text-[#5B5A6E] tabular-nums">≥ {highMin} pt</span>
+
+              <div className="divide-y divide-[#121224]/12">
+                {config.parameters.map((param) => (
+                  <div
+                    key={param.id}
+                    className={`px-5 sm:px-6 py-4 transition-colors space-y-3 ${
+                      param.active ? 'bg-[#FBF8F0]' : 'bg-[#F4EFE2]/60 opacity-75'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3 flex-1 min-w-[220px]">
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={param.active}
+                          onClick={() =>
+                            updateParameter(param.id, { active: !param.active })
+                          }
+                          className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors cursor-pointer ${
+                            param.active
+                              ? 'bg-[#1A1AFF] border-[#1A1AFF]'
+                              : 'bg-zinc-300 border-zinc-400'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4.5 w-4.5 my-auto mx-0.5 rounded-full bg-white shadow transform transition-transform ${
+                              param.active ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+
+                        <div className="space-y-0.5">
+                          <h3 className="text-sm font-bold text-[#121224]">
+                            {param.title}
+                          </h3>
+                          <p className="text-xs text-[#5B5A6E] leading-relaxed">
+                            {param.description}
+                          </p>
+                        </div>
+                      </div>
+
+                      {/* Stepper Bobot Poin */}
+                      <div className="inline-flex items-center gap-1.5 bg-white border border-[#121224]/30 rounded-xl p-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={!param.active || param.points <= 1}
+                          onClick={() =>
+                            updateParameter(param.id, {
+                              points: Math.max(1, param.points - 1),
+                            })
+                          }
+                          className="w-7 h-7 rounded-lg hover:bg-[#EAE5D6] flex items-center justify-center text-[#121224] disabled:opacity-35 cursor-pointer"
+                        >
+                          <Minus className="w-3 h-3" />
+                        </button>
+                        <span className="font-mono text-xs font-bold text-[#121224] px-2 tabular-nums">
+                          +{param.points} poin
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!param.active || param.points >= 25}
+                          onClick={() =>
+                            updateParameter(param.id, {
+                              points: Math.min(25, param.points + 1),
+                            })
+                          }
+                          className="w-7 h-7 rounded-lg hover:bg-[#EAE5D6] flex items-center justify-center text-[#121224] disabled:opacity-35 cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Sub-konfigurasi bila aktif */}
+                    {param.active && param.type === 'keyword' && (
+                      <div className="ml-0 sm:ml-14 p-3.5 rounded-xl bg-white border border-[#D8D3C4] space-y-2.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {(param.keywords || []).map((kw) => (
+                            <span
+                              key={kw}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F4EFE2] text-[#121224] border border-[#121224]/25 text-xs font-medium"
+                            >
+                              <span>{kw}</span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveKeyword(param, kw)}
+                                className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            value={newKeywordMap[param.id] || ''}
+                            onChange={(e) =>
+                              setNewKeywordMap((prev) => ({
+                                ...prev,
+                                [param.id]: e.target.value,
+                              }))
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddKeyword(param);
+                              }
+                            }}
+                            placeholder="Ketik kata kunci pemicu lalu tekan Enter..."
+                            className="flex-1 min-w-0 bg-[#FBF8F0] border border-[#121224]/30 rounded-lg px-3 py-1.5 text-xs text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAddKeyword(param)}
+                            className="px-3.5 py-1.5 rounded-lg bg-[#121224] hover:bg-[#1A1AFF] text-white text-xs font-semibold transition-colors cursor-pointer"
+                          >
+                            Tambah
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {param.active && param.type === 'interactions' && (
+                      <div className="ml-0 sm:ml-14 flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white border border-[#D8D3C4]">
+                        <span className="text-xs font-medium text-[#121224]">
+                          Ambang minimum interaksi (Likes + Shares + Komentar):
+                        </span>
+                        <input
+                          type="number"
+                          min={1}
+                          step={25}
+                          value={param.minInteractions ?? 500}
+                          onChange={(e) =>
+                            updateParameter(param.id, {
+                              minInteractions: Math.max(
+                                1,
+                                Number(e.target.value) || 1
+                              ),
+                            })
+                          }
+                          className="w-28 bg-[#FBF8F0] border border-[#121224]/35 rounded-lg px-3 py-1.5 font-mono text-xs font-bold text-[#121224] text-right tabular-nums focus:outline-none focus:border-[#1A1AFF]"
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
-            </div>
+            </section>
           </div>
 
-          {/* Kotak Simulasi Mention Live */}
-          <div className="p-4 rounded-xl border border-[#121224] bg-[#F4EFE2] space-y-3">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <div className="flex items-center gap-1.5">
-                <FlaskConical className="w-4 h-4 text-[#121224]" />
-                <h3 className="text-xs font-bold text-black">
-                  Simulasi Mention Live
-                </h3>
-              </div>
+          {/* RIGHT COLUMN: Sticky Live Simulator */}
+          <aside className="xl:sticky xl:top-6 rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b-[1.5px] border-[#121224]">
               <div className="flex items-center gap-2">
-                <SourceBadge source={simSource} />
-                <select
-                  value={simSource}
-                  onChange={(e) =>
-                    setSimSource(e.target.value as SourcePlatform)
-                  }
-                  aria-label="Pilih kanal simulasi"
-                  className="bg-[#FBF8F0] border border-[#121224] rounded-lg px-2 py-1 text-[11px] font-semibold text-black focus:outline-none cursor-pointer"
-                >
-                  <option value="X / Twitter">X / Twitter</option>
-                  <option value="Instagram">Instagram</option>
-                  <option value="TikTok">TikTok</option>
-                  <option value="Threads">Threads</option>
-                  <option value="Play Store">Play Store</option>
-                  <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
-                </select>
+                <FlaskConical className="w-4 h-4 text-[#1A1AFF]" />
+                <h2 className="disp text-base font-bold text-[#121224]">
+                  Uji Simulasi Skor Langsung
+                </h2>
               </div>
+              <SourceBadge source={simSource} />
             </div>
 
-            <textarea
-              rows={2}
-              value={simText}
-              onChange={(e) => setSimText(e.target.value)}
-              placeholder="Ketik contoh postingan pengguna..."
-              className="w-full bg-[#FBF8F0] border border-[#121224] rounded-xl px-3 py-2 text-xs text-black focus:outline-none focus:border-[#121224] focus:ring-2 focus:ring-[#18181B]/10"
-            />
-
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-black font-medium">
-                Angka Interaksi:
-              </span>
-              <input
-                type="number"
-                min={0}
-                step={50}
-                value={simInteractions}
-                onChange={(e) =>
-                  setSimInteractions(Math.max(0, Number(e.target.value) || 0))
-                }
-                className="w-24 bg-[#FBF8F0] border border-[#121224] rounded-xl px-2.5 py-1 text-xs font-bold text-black text-right tabular-nums focus:outline-none focus:border-[#121224]"
+            {/* Pilih Sumber & Kutipan */}
+            <div className="space-y-2">
+              <label className="block text-xs font-semibold text-[#121224]">
+                Kanal &amp; Contoh Kutipan Pengguna
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {SIM_PLATFORMS.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setSimSource(p)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      simSource === p
+                        ? 'bg-[#121224] text-[#FBF8F0] border-[#121224]'
+                        : 'bg-white text-[#5B5A6E] border-[#D8D3C4] hover:text-[#121224]'
+                    }`}
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={3}
+                value={simText}
+                onChange={(e) => setSimText(e.target.value)}
+                className="w-full rounded-xl bg-white border border-[#121224]/35 p-3 text-xs text-[#121224] leading-relaxed focus:outline-none focus:border-[#1A1AFF]"
               />
             </div>
 
-            <div className="flex flex-wrap gap-2 text-[11px]">
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FBF8F0] border border-[#121224] cursor-pointer text-black">
-                <input
-                  type="checkbox"
-                  checked={simVerified}
-                  onChange={(e) => setSimVerified(e.target.checked)}
-                  className="accent-[#1A1AFF]"
-                />
-                <span>Akun terverifikasi</span>
-              </label>
-
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FBF8F0] border border-[#121224] cursor-pointer text-black">
-                <input
-                  type="checkbox"
-                  checked={simHasMedia}
-                  onChange={(e) => setSimHasMedia(e.target.checked)}
-                  className="accent-[#1A1AFF]"
-                />
-                <span>Ada media</span>
-              </label>
-
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FBF8F0] border border-[#121224] cursor-pointer text-black">
-                <input
-                  type="checkbox"
-                  checked={simDirectTag}
-                  onChange={(e) => setSimDirectTag(e.target.checked)}
-                  className="accent-[#1A1AFF]"
-                />
-                <span>Tag langsung</span>
-              </label>
-
-              <label className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FBF8F0] border border-[#121224] cursor-pointer text-black">
-                <input
-                  type="checkbox"
-                  checked={simRepeatReporter}
-                  onChange={(e) => setSimRepeatReporter(e.target.checked)}
-                  className="accent-[#1A1AFF]"
-                />
-                <span>Pelapor berulang (≥2x)</span>
-              </label>
+            {/* Interaksi Slider */}
+            <div className="space-y-1">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-[#121224]">
+                  Total Interaksi Postingan
+                </span>
+                <span className="font-mono font-bold text-[#121224] tabular-nums">
+                  {simInteractions.toLocaleString('id-ID')}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={2000}
+                step={20}
+                value={simInteractions}
+                onChange={(e) => setSimInteractions(Number(e.target.value))}
+                className="w-full accent-[#1A1AFF] cursor-pointer"
+              />
             </div>
 
-            {/* Live Result Box with Animated Score Gauge */}
-            <div className="p-3.5 rounded-xl bg-[#FBF8F0] border border-[#121224] space-y-2.5">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <Sliders className="w-3.5 h-3.5 text-[#121224]" />
-                  <span className="text-xs font-bold text-black">
-                    Total Skor: {simResult.totalScore} Poin
-                  </span>
-                </div>
-                <span
-                  className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full ${
-                    simResult.urgency === 'Tinggi'
-                      ? 'bg-rose-50 text-rose-700'
-                      : simResult.urgency === 'Sedang'
-                      ? 'bg-amber-50 text-amber-700'
-                      : 'bg-emerald-50 text-emerald-700'
+            {/* Atribut Sinyal */}
+            <div className="grid grid-cols-2 gap-2">
+              {[
+                {
+                  label: 'Akun Verified',
+                  checked: simVerified,
+                  toggle: () => setSimVerified((v) => !v),
+                },
+                {
+                  label: 'Ada Foto/Video',
+                  checked: simHasMedia,
+                  toggle: () => setSimHasMedia((v) => !v),
+                },
+                {
+                  label: 'Mention @Brand',
+                  checked: simDirectTag,
+                  toggle: () => setSimDirectTag((v) => !v),
+                },
+                {
+                  label: 'Pelapor ≥ 2x',
+                  checked: simRepeatReporter,
+                  toggle: () => setSimRepeatReporter((v) => !v),
+                },
+              ].map((attr) => (
+                <button
+                  key={attr.label}
+                  type="button"
+                  onClick={attr.toggle}
+                  className={`px-3 py-2 rounded-xl border text-xs font-semibold text-left flex items-center justify-between transition-colors cursor-pointer ${
+                    attr.checked
+                      ? 'bg-[#EDEBFF] border-[#1A1AFF] text-[#1A1AFF]'
+                      : 'bg-white border-[#D8D3C4] text-[#5B5A6E]'
                   }`}
                 >
-                  Urgensi {simResult.urgency}
-                </span>
-              </div>
+                  <span>{attr.label}</span>
+                  <span className="font-mono text-[10px]">
+                    {attr.checked ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              ))}
+            </div>
 
-              {/* Animated Score Gauge toward Threshold Marker */}
-              <div className="space-y-1">
-                <div className="relative w-full h-3 bg-[#F4EFE2] border border-[#121224] rounded-full overflow-hidden">
-                  <motion.div
-                    className={`h-full rounded-full ${
-                      simResult.passedThreshold
-                        ? 'bg-gradient-to-r from-[#34D399] via-[#E9B949] to-[#1A1AFF]'
-                        : 'bg-gradient-to-r from-[#34D399] to-[#E9B949]'
-                    }`}
-                    initial={{ width: 0 }}
-                    animate={{
-                      width: `${Math.min(
-                        100,
-                        Math.round(
-                          (simResult.totalScore /
-                            Math.max(1, maxActiveScore, config.scoreThreshold)) *
-                            100
-                        )
-                      )}%`,
-                    }}
-                    transition={{ type: 'spring', stiffness: 120, damping: 18 }}
-                  />
-                  {/* Threshold Marker Line */}
-                  <div
-                    title={`Garis Batas Skor: ${config.scoreThreshold}`}
-                    style={{
-                      left: `${Math.min(
-                        96,
-                        Math.round(
-                          (config.scoreThreshold /
-                            Math.max(1, maxActiveScore, config.scoreThreshold)) *
-                            100
-                        )
-                      )}%`,
-                    }}
-                    className="absolute top-0 bottom-0 w-0.5 bg-black/70"
-                  />
+            {/* Hasil Evaluasi Skor */}
+            <div
+              className={`rounded-2xl border-[1.5px] p-4 space-y-3 ${
+                simResult.passedThreshold
+                  ? 'bg-emerald-50/80 border-emerald-500'
+                  : 'bg-white border-[#121224]/30'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-[11px] font-mono uppercase tracking-wider text-[#5B5A6E]">
+                    Skor Terhitung
+                  </p>
+                  <div className="flex items-baseline gap-1.5">
+                    <span className="disp text-3xl font-bold text-[#121224] tabular-nums">
+                      {simResult.totalScore}
+                    </span>
+                    <span className="text-xs text-[#5B5A6E]">
+                      / batas {config.scoreThreshold} poin
+                    </span>
+                  </div>
                 </div>
-                <div className="flex justify-between text-[10px] text-[#5B5A6E] tabular-nums">
-                  <span>0 pt</span>
-                  <span>Batas: {config.scoreThreshold} pt</span>
-                  <span>Maks: {Math.max(maxActiveScore, config.scoreThreshold)} pt</span>
-                </div>
+
+                {simResult.passedThreshold ? (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-600 text-white text-xs font-semibold">
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Lolos Prioritas</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-zinc-200 text-[#5B5A6E] text-xs font-semibold">
+                    <XCircle className="w-3.5 h-3.5" />
+                    <span>Di Bawah Threshold</span>
+                  </span>
+                )}
               </div>
 
               {simResult.breakdown.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5">
+                <div className="pt-2 border-t border-black/10 space-y-1.5">
                   {simResult.breakdown.map((b, i) => (
-                    <span
+                    <div
                       key={i}
-                      className="text-[10.5px] px-2 py-0.5 rounded-full bg-[#F4EFE2] border border-[#121224] text-[#121224] font-medium"
+                      className="flex items-center justify-between text-xs"
                     >
-                      +{b.points} · {b.label}
-                    </span>
+                      <span className="text-[#5B5A6E]">{b.label}</span>
+                      <span className="font-mono font-bold text-[#121224]">
+                        +{b.points}
+                      </span>
+                    </div>
                   ))}
                 </div>
               ) : (
-                <p className="text-[11px] text-[#5B5A6E] italic">
-                  Tidak ada parameter aktif yang terpenuhi.
+                <p className="text-xs text-[#5B5A6E] italic">
+                  Tidak ada parameter aktif yang cocok dengan kutipan di atas.
                 </p>
               )}
-
-              <div
-                className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-semibold ${
-                  simResult.passedThreshold
-                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200/70'
-                    : 'bg-amber-50 text-amber-800 border border-amber-200/70'
-                }`}
-              >
-                {simResult.passedThreshold ? (
-                  <>
-                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Lolos (≥ {config.scoreThreshold}) · Masuk ke Mention
-                      Collection
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <XCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>
-                      Belum Lolos (&lt; {config.scoreThreshold}) · Tetap di Raw
-                    </span>
-                  </>
-                )}
-              </div>
             </div>
-          </div>
-        </section>
+          </aside>
+        </div>
       </div>
     </div>
   );
 }
-

@@ -11,11 +11,13 @@ import {
   Sliders,
   Trash2,
   UserCheck,
+  Users,
 } from 'lucide-react';
+import { UserRole } from '@signal/shared';
 import { Project } from '@/types/problemhub';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 
-export type AdminView = 'threshold' | 'accounts' | 'settings' | null;
+export type AdminView = 'threshold' | 'accounts' | 'settings' | 'users' | null;
 
 interface SidebarProps {
   projects: Project[];
@@ -24,6 +26,7 @@ interface SidebarProps {
   sidebarSearch: string;
   userName: string;
   userEmail: string;
+  userRole: UserRole;
   isSyncing?: boolean;
   onSidebarSearchChange: (val: string) => void;
   onSelectProject: (id: string) => void;
@@ -40,6 +43,7 @@ export function Sidebar({
   sidebarSearch,
   userName,
   userEmail,
+  userRole,
   isSyncing = false,
   onSidebarSearchChange,
   onSelectProject,
@@ -269,6 +273,29 @@ export function Sidebar({
               )}
               <span className="truncate">Pengaturan</span>
             </button>
+
+            {userRole === 'super_admin' && (
+              <button
+                type="button"
+                onClick={() => onSelectAdminView('users')}
+                className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
+                  activeAdminView === 'users'
+                    ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
+                    : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent font-medium'
+                }`}
+              >
+                {activeAdminView === 'users' ? (
+                  <motion.span
+                    layoutId="active-sidebar-item"
+                    transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                    className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
+                  />
+                ) : (
+                  <Users className="w-3.5 h-3.5 shrink-0 text-[#5B5A6E]" />
+                )}
+                <span className="truncate">Kelola User</span>
+              </button>
+            )}
           </nav>
         </div>
       </div>
@@ -281,9 +308,16 @@ export function Sidebar({
               {initials || 'UX'}
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-bold text-[#121224] truncate">
-                {userName}
-              </p>
+              <div className="flex items-center gap-1.5">
+                <p className="text-xs font-bold text-[#121224] truncate">
+                  {userName}
+                </p>
+                {userRole === 'super_admin' && (
+                  <span className="font-mono text-[9.5px] uppercase tracking-wider px-1.5 py-0 rounded bg-[#EDEBFF] text-[#1A1AFF] font-semibold shrink-0">
+                    Admin
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-[#5B5A6E] truncate" title={userEmail}>
                 {userEmail}
               </p>

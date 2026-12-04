@@ -34,6 +34,46 @@ function cosineSimilarity(
   return denom === 0 ? 0 : dot / denom;
 }
 
+type FeatureExtractorFn = (
+  text: string,
+  opts: { pooling: 'mean'; normalize: boolean }
+) => Promise<{ data: Float32Array | number[] }>;
+
+let cachedExtractorPromise: Promise<FeatureExtractorFn> | null = null;
+
+async function getMiniLmExtractor(): Promise<FeatureExtractorFn> {
+  if (!cachedExtractorPromise) {
+    cachedExtractorPromise = (async () => {
+      const dynamicImport = new Function('m', 'return import(m)') as (
+        m: string
+      ) => Promise<{
+        pipeline: (
+          task: string,
+          model: string,
+          opts?: Record<string, unknown>
+        ) => Promise<FeatureExtractorFn>;
+      }>;
+      const { pipeline } = await dynamicImport('@huggingface/transformers');
+      console.log(
+        '[clustering] Loading HuggingFace Xenova/paraphrase-multilingual-MiniLM-L12-v2 (ONNX q8)...'
+      );
+      const extractor = await pipeline(
+        'feature-extraction',
+        'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
+        { dtype: 'q8' }
+      );
+      console.log(
+        '[clustering] Model paraphrase-multilingual-MiniLM-L12-v2 ready.'
+      );
+      return extractor;
+    })().catch((err) => {
+      cachedExtractorPromise = null;
+      throw err;
+    });
+  }
+  return cachedExtractorPromise;
+}
+
 async function computeEmbeddings(
   texts: string[],
   modelPreference: string
@@ -43,32 +83,18 @@ async function computeEmbeddings(
   }
 
   try {
-    // Optional dynamic import: works if @xenova/transformers + ONNX model are present
-    const dynamicImport = new Function('m', 'return import(m)') as (
-      m: string
-    ) => Promise<{
-      pipeline: (
-        task: string,
-        model: string
-      ) => Promise<
-        (
-          text: string,
-          opts: { pooling: string; normalize: boolean }
-        ) => Promise<{ data: Float32Array }>
-      >;
-    }>;
-    const { pipeline } = await dynamicImport('@xenova/transformers');
-    const extractor = await pipeline(
-      'feature-extraction',
-      'Xenova/paraphrase-multilingual-MiniLM-L12-v2'
-    );
+    const extractor = await getMiniLmExtractor();
     const vectors: number[][] = [];
     for (const text of texts) {
       const out = await extractor(text, { pooling: 'mean', normalize: true });
       vectors.push(Array.from(out.data));
     }
-    return { vectors, engine: 'minilm-l12-v2' };
-  } catch {
+    return { vectors, engine: 'paraphrase-multilingual-MiniLM-L12-v2' };
+  } catch (err) {
+    console.warn(
+      '[clustering] Gagal memuat model ONNX MiniLM, beralih ke tfidf-cosine:',
+      err instanceof Error ? err.message : ''
+    );
     return { vectors: null, engine: 'tfidf-cosine-fallback' };
   }
 }
@@ -118,7 +144,7 @@ export async function clusterFindingsLocally(
     return { engine: 'none', clusters: [] };
   }
 
-  const modelPref = options?.modelPreference || 'tfidf-cosine';
+  const modelPref = options?.modelPreference || 'minilm-l12-v2';
   const texts = validFindings.map((f) => {
     const labels = Array.isArray(f.labels) ? f.labels.join(' ') : '';
     return `${labels} ${f.quote}`.trim();
@@ -129,7 +155,7 @@ export async function clusterFindingsLocally(
     ? null
     : texts.map((t) => buildTfVector(tokenize(t)));
 
-  const rawThreshold = options?.similarityThreshold ?? (vectors ? 0.72 : 0.22);
+  const rawThreshold = options?.similarityThreshold ?? (vectors ? 0.68 : 0.22);
   const threshold = vectors ? rawThreshold : Math.min(rawThreshold, 0.28);
 
   const assigned = new Set<number>();
@@ -163,18 +189,44 @@ export async function clusterFindingsLocally(
     groups.push(group);
   }
 
-  const clusters: GeneratedLocalCluster[] = groups.map((idxs) => {
+  const STOPWORDS = new Set([
+    'yang', 'dan', 'di', 'ke', 'dari', 'ini', 'itu', 'untuk', 'pada', 'dengan',
+    'tidak', 'gak', 'nggak', 'aja', 'saja', 'bisa', 'ada', 'sudah', 'udah',
+    'saya', 'aku', 'kami', 'kita', 'nya', 'tapi', 'kalau', 'kalo', 'buat',
+    'atau', 'dalam', 'juga', 'lebih', 'sangat', 'banget', 'terus', 'lagi',
+    'the', 'and', 'for', 'with', 'this', 'that', 'are', 'was', 'from', 'have',
+    'aplikasi', 'app', 'apps',
+  ]);
+
+  const clusters: GeneratedLocalCluster[] = groups.map((idxs, clusterIdx) => {
     const rep = validFindings[idxs[0]];
     const repId = rep.code || rep.id || 'FND-100';
     const repLabels = Array.isArray(rep.labels) ? rep.labels : [];
     const isPositive =
       rep.status?.toLowerCase() === 'positive' ||
       rep.status === 'Positif / Delighter';
-    const theme =
-      repLabels[0] ||
-      (isPositive
-        ? 'Keunggulan & Delighter'
-        : rep.keywordLabel || `Tema ${repId}`);
+
+    const termCounts = new Map<string, number>();
+    for (const idx of idxs) {
+      for (const tok of tokenize(validFindings[idx].quote)) {
+        if (tok.length >= 4 && !STOPWORDS.has(tok) && !/^\d+$/.test(tok)) {
+          termCounts.set(tok, (termCounts.get(tok) || 0) + 1);
+        }
+      }
+    }
+    const topTerms = Array.from(termCounts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([w]) => w.charAt(0).toUpperCase() + w.slice(1));
+
+    const autoTopic =
+      topTerms.length > 0
+        ? `${isPositive ? 'Apresiasi' : 'Pola Masalah'}: ${topTerms.join(', ')}`
+        : rep.keywordLabel
+        ? `${rep.keywordLabel} (#${clusterIdx + 1})`
+        : `Tema ${repId}`;
+
+    const theme = repLabels[0] || autoTopic;
 
     const findingIds = idxs.map(
       (idx) => validFindings[idx].code || validFindings[idx].id || `FND-${idx}`
@@ -182,7 +234,7 @@ export async function clusterFindingsLocally(
 
     return {
       theme,
-      description: `${findingIds.length} temuan dikelompokkan (${engine})`,
+      description: `${findingIds.length} temuan dikelompokkan secara semantik (${engine})`,
       findingIds,
       frequency: findingIds.length,
     };
@@ -235,7 +287,7 @@ export async function runLocalSemanticClustering(versionId: string): Promise<{
       keywordLabel: f.keywordLabel,
     })),
     {
-      similarityThreshold: settings?.clusteringSimilarityThreshold ?? 0.72,
+      similarityThreshold: settings?.clusteringSimilarityThreshold ?? 0.68,
       modelPreference: settings?.localClusteringModel || 'minilm-l12-v2',
     }
   );

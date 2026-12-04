@@ -38,6 +38,15 @@ interface IntakeModalProps {
       schedule?: FarmingSchedule;
     }
   ) => void;
+  onExecuteLiveIntake?: (params: {
+    sourceTab: 'all' | 'social' | 'openalex' | 'csv';
+    query: string;
+    operator: 'AND' | 'OR';
+    sources: SourcePlatform[];
+    schedule?: FarmingSchedule;
+    rawCsvText: string;
+    onStep: (step: number) => void;
+  }) => Promise<void>;
   onSavePreset: (preset: FarmingPreset) => void;
 }
 
@@ -61,8 +70,10 @@ export function IntakeModal({
   farmingPresets,
   onClose,
   onAddFindings,
+  onExecuteLiveIntake,
   onSavePreset,
 }: IntakeModalProps) {
+  const [submitError, setSubmitError] = useState<string | null>(null);
   const [sourceTab, setSourceTab] = useState<IntakeSourceTab>('all');
   const [keywordInput, setKeywordInput] = useState('');
   const [keywordTerms, setKeywordTerms] = useState<string[]>([]);
@@ -190,8 +201,9 @@ export function IntakeModal({
     setTimeout(() => setPresetSavedToast(false), 2200);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitError(null);
     if (sourceTab === 'all' && activeScrapeSources.length === 0) return;
     if (sourceTab !== 'csv' && !builtQuery && !effectiveSingleKeyword) return;
     if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) return;
@@ -199,7 +211,7 @@ export function IntakeModal({
     const kwForMock = effectiveSingleKeyword || builtQuery || 'aplikasi';
     const queryLabel = builtQuery || kwForMock;
     const newKwId = `kw-${Date.now()}`;
-    const usedSources =
+    const usedSources: SourcePlatform[] =
       sourceTab === 'all'
         ? activeScrapeSources
         : sourceTab === 'social'
@@ -218,6 +230,38 @@ export function IntakeModal({
 
     setIsLoading(true);
     setProgressStep(1);
+
+    // Mode API nyata: jalankan scraping sesungguhnya melalui backend API + BullMQ worker (0 dummy)
+    if (onExecuteLiveIntake) {
+      try {
+        await onExecuteLiveIntake({
+          sourceTab,
+          query: queryLabel,
+          operator,
+          sources: usedSources,
+          schedule: schedulePayload,
+          rawCsvText,
+          onStep: (s) => setProgressStep(s),
+        });
+        setIsLoading(false);
+        setProgressStep(0);
+        setKeywordInput('');
+        setKeywordTerms([]);
+        setSecondaryInput('');
+        setSecondaryTerms([]);
+        setRawCsvText('');
+        onClose();
+      } catch (err) {
+        setIsLoading(false);
+        setProgressStep(0);
+        setSubmitError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menjalankan scraping nyata ke server.'
+        );
+      }
+      return;
+    }
 
     if (sourceTab === 'all') {
       const t1 = setTimeout(() => setProgressStep(2), 350);
@@ -344,6 +388,11 @@ export function IntakeModal({
 
         {/* Scrollable Form Body */}
         <form id="intake-form" onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+          {submitError && (
+            <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+              {submitError}
+            </div>
+          )}
           {/* Compact Saved Presets + Active Sources Info */}
           {!isLoading && (farmingPresets.length > 0 || sourceTab === 'all') && (
             <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] text-xs">

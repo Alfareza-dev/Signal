@@ -2,6 +2,7 @@ import { connectPrismaSafely, prisma } from './prisma';
 import { createRedisConnectionSafely } from './queues/connection';
 import { createClusterQueue, createClusterWorker } from './queues/cluster.queue';
 import { createScrapeQueue, createScrapeWorker } from './queues/scrape.queue';
+import { createSocialAuthWorker } from './queues/social-auth.queue';
 import { startKeywordScheduler } from './scheduler';
 
 async function bootstrap() {
@@ -23,6 +24,7 @@ async function bootstrap() {
     const scrapeQueue = createScrapeQueue(redis);
     createClusterWorker(redis);
     createScrapeWorker(redis, clusterQueue);
+    createSocialAuthWorker(redis);
     stopScheduler = startKeywordScheduler(scrapeQueue);
   }
 

@@ -20,6 +20,12 @@ import { Button } from '@/components/ui';
 interface MoscowFinalTabProps {
   version: ResearchVersion;
   onUpdateMoscowItems: (items: MoscowItem[]) => void;
+  onAddItemApi?: (payload: {
+    title: string;
+    category: MoscowCategory;
+  }) => Promise<void>;
+  onMoveItemApi?: (id: string, category: MoscowCategory) => Promise<void>;
+  onDeleteItemApi?: (id: string) => Promise<void>;
   onUpdateResearchNotes: (notes: string) => void;
   onGoToResume: () => void;
 }
@@ -64,6 +70,9 @@ const MOSCOW_COLUMNS: {
 export function MoscowFinalTab({
   version,
   onUpdateMoscowItems,
+  onAddItemApi,
+  onMoveItemApi,
+  onDeleteItemApi,
   onUpdateResearchNotes,
   onGoToResume,
 }: MoscowFinalTabProps) {
@@ -77,17 +86,24 @@ export function MoscowFinalTab({
   );
   const researchNotes = version.researchNotes || '';
 
-  const handleAddItem = (category: MoscowCategory) => {
+  const handleAddItem = async (category: MoscowCategory) => {
     if (!draftTitle.trim()) return;
+    const title = draftTitle.trim();
+    setDraftTitle('');
+    setAddingCol(null);
+
+    if (onAddItemApi) {
+      await onAddItemApi({ title, category });
+      return;
+    }
+
     const newItem: MoscowItem = {
       id: `msc-${Date.now()}`,
-      title: draftTitle.trim(),
+      title,
       sourceType: 'Manual',
       category,
     };
     onUpdateMoscowItems([newItem, ...moscowItems]);
-    setDraftTitle('');
-    setAddingCol(null);
   };
 
   const handleMoveItem = (id: string, category: MoscowCategory) => {
@@ -96,6 +112,7 @@ export function MoscowFinalTab({
         item.id === id ? { ...item, category } : item
       )
     );
+    void onMoveItemApi?.(id, category);
     setMovedItemId(id);
     setTimeout(() => {
       setMovedItemId((prev) => (prev === id ? null : prev));
@@ -104,6 +121,7 @@ export function MoscowFinalTab({
 
   const handleDeleteItem = (id: string) => {
     onUpdateMoscowItems(moscowItems.filter((item) => item.id !== id));
+    void onDeleteItemApi?.(id);
   };
 
   return (

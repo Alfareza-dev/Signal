@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   CheckSquare,
@@ -41,7 +42,17 @@ interface AISynthesisTabProps {
     brief: ProblemBrief | null,
     points: ExtractedCandidatePoint[]
   ) => void;
+  onExecuteLocalClustering?: () => Promise<void>;
+  onExecuteSynthesis?: (selectedClusterIds: string[]) => Promise<void>;
+  onCreateManualClusterApi?: (payload: {
+    theme: string;
+    description: string;
+    findingIds: string[];
+  }) => Promise<void>;
+  onToggleClusterSelectedApi?: (id: string, selected: boolean) => Promise<void>;
+  onDeleteClusterApi?: (id: string) => Promise<void>;
   onOpenSettings: () => void;
+  onGoToFindings?: () => void;
   onGoToHumanTalk: () => void;
 }
 
@@ -87,9 +98,22 @@ export function AISynthesisTab({
   totalTokensUsed,
   onUpdateClusters,
   onUpdateBriefAndPoints,
+  onExecuteLocalClustering,
+  onExecuteSynthesis,
+  onCreateManualClusterApi,
+  onToggleClusterSelectedApi,
+  onDeleteClusterApi,
   onOpenSettings,
+  onGoToFindings,
   onGoToHumanTalk,
 }: AISynthesisTabProps) {
+  const [synthesisError, setSynthesisError] = useState<string | null>(null);
+  const needsLlmCredentials =
+    !settings.strictZeroAI &&
+    ((settings.llmProvider === 'custom-openai' && !settings.llmBaseUrl?.trim()) ||
+      (settings.llmProvider !== 'ollama-qwen' &&
+        settings.llmProvider !== 'custom-openai' &&
+        !settings.apiKey?.trim()));
   const tokenUsagePct = Math.min(
     100,
     Math.round((totalTokensUsed / Math.max(1, settings.monthlyTokenCap)) * 100)
@@ -111,7 +135,10 @@ export function AISynthesisTab({
 
   const totalRaw = findings.length;
   const cleanFindings = findings.filter(
-    (f) => f.status === 'Pain Point' || f.status === 'Workaround'
+    (f) =>
+      f.status === 'Pain Point' ||
+      f.status === 'Workaround' ||
+      f.status === 'Positif / Delighter'
   );
   const cleanCount = cleanFindings.length;
   const excludedCount = totalRaw - cleanCount;
@@ -132,11 +159,24 @@ export function AISynthesisTab({
 
   const selectedClusters = clusters.filter((c) => c.selected);
 
-  const handleRunLocalClustering = () => {
+  const handleRunLocalClustering = async () => {
     setIsClustering(true);
     setProgressStep(1);
-    setTimeout(() => setProgressStep(2), 400);
-    setTimeout(() => setProgressStep(3), 800);
+    const t2 = setTimeout(() => setProgressStep(2), 500);
+    const t3 = setTimeout(() => setProgressStep(3), 1100);
+
+    if (onExecuteLocalClustering) {
+      try {
+        await onExecuteLocalClustering();
+      } finally {
+        clearTimeout(t2);
+        clearTimeout(t3);
+        setIsClustering(false);
+        setProgressStep(0);
+      }
+      return;
+    }
+
     setTimeout(() => {
       const generated = buildLocalClusters(findings);
       const manualOnes = clusters.filter((c) => c.isManual);
@@ -146,15 +186,29 @@ export function AISynthesisTab({
     }, 1200);
   };
 
-  const handleCreateManualCluster = (e: React.FormEvent) => {
+  const handleCreateManualCluster = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!manualTitle.trim()) return;
+    const desc =
+      manualDesc.trim() || 'Cluster masalah manual yang disusun peneliti.';
+
+    if (onCreateManualClusterApi) {
+      await onCreateManualClusterApi({
+        theme: manualTitle.trim(),
+        description: desc,
+        findingIds: manualFindingIds,
+      });
+      setManualTitle('');
+      setManualDesc('');
+      setManualFindingIds([]);
+      setIsAddingCluster(false);
+      return;
+    }
+
     const newCluster: LocalCluster = {
       id: `CLU-M-${Date.now().toString().slice(-4)}`,
       theme: manualTitle.trim(),
-      description:
-        manualDesc.trim() ||
-        'Cluster masalah manual yang disusun peneliti.',
+      description: desc,
       findingIds: manualFindingIds,
       frequency: manualFindingIds.length,
       selected: true,
@@ -168,12 +222,32 @@ export function AISynthesisTab({
     setIsAddingCluster(false);
   };
 
-  const handleExtractAndSynthesize = () => {
+  const handleExtractAndSynthesize = async () => {
     if (settings.strictZeroAI || selectedClusters.length === 0) return;
+    setSynthesisError(null);
     setIsSynthesizing(true);
     setProgressStep(1);
-    setTimeout(() => setProgressStep(2), 400);
-    setTimeout(() => setProgressStep(3), 800);
+    const t2 = setTimeout(() => setProgressStep(2), 500);
+    const t3 = setTimeout(() => setProgressStep(3), 1100);
+
+    if (onExecuteSynthesis) {
+      try {
+        await onExecuteSynthesis(selectedClusters.map((c) => c.id));
+      } catch (err) {
+        setSynthesisError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menjalankan sintesis AI. Periksa Endpoint & API Key di Pengaturan.'
+        );
+      } finally {
+        clearTimeout(t2);
+        clearTimeout(t3);
+        setIsSynthesizing(false);
+        setProgressStep(0);
+      }
+      return;
+    }
+
     setTimeout(() => {
       const newBrief = buildProblemBrief(
         projectName,
@@ -282,7 +356,12 @@ export function AISynthesisTab({
               type="button"
               onClick={handleRunLocalClustering}
               disabled={isClustering || cleanCount === 0}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FBF8F0] border border-[#121224] hover:bg-[#F4EFE2] text-xs font-bold text-[#121224] disabled:opacity-50 cursor-pointer"
+              title={
+                cleanCount === 0
+                  ? 'Belum ada temuan berstatus Pain Point / Workaround. Pilah temuan Raw di tab Hasil Temuan terlebih dahulu.'
+                  : `Kelompokkan ${cleanCount} temuan valid dengan MiniLM-L12-v2 lokal`
+              }
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FBF8F0] border border-[#121224] hover:bg-[#F4EFE2] text-xs font-bold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {isClustering ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#121224]" />
@@ -295,6 +374,31 @@ export function AISynthesisTab({
         </div>
 
         <div className="p-5 space-y-4">
+          {cleanCount === 0 && !isClustering && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div className="space-y-0.5 leading-relaxed">
+                  <p className="font-semibold">
+                    Tombol clustering belum aktif karena semua temuan ({totalRaw} item) masih berstatus Raw / Perlu Triage.
+                  </p>
+                  <p className="text-amber-800">
+                    Pilah minimal 1 temuan menjadi <strong>Pain Point</strong>, <strong>Workaround</strong>, atau <strong>Positif / Delighter</strong> di tab <strong>Hasil Temuan</strong> agar hanya sinyal valid yang masuk ke engine MiniLM.
+                  </p>
+                </div>
+              </div>
+              {onGoToFindings && (
+                <button
+                  type="button"
+                  onClick={onGoToFindings}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121224] hover:bg-[#1A1AFF] text-[#FBF8F0] text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                >
+                  <span>Pilah di Hasil Temuan</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          )}
           {isAddingCluster && (
             <form
               onSubmit={handleCreateManualCluster}
@@ -407,15 +511,20 @@ export function AISynthesisTab({
                 return (
                   <div
                     key={cluster.id}
-                    onClick={() =>
+                    onClick={() => {
+                      const nextSelected = !cluster.selected;
                       onUpdateClusters(
                         clusters.map((c) =>
                           c.id === cluster.id
-                            ? { ...c, selected: !c.selected }
+                            ? { ...c, selected: nextSelected }
                             : c
                         )
-                      )
-                    }
+                      );
+                      void onToggleClusterSelectedApi?.(
+                        cluster.id,
+                        nextSelected
+                      );
+                    }}
                     className={`p-4 rounded-xl border cursor-pointer transition-all ${
                       cluster.selected
                         ? colorSpec?.card ||
@@ -446,6 +555,7 @@ export function AISynthesisTab({
                               onUpdateClusters(
                                 clusters.filter((c) => c.id !== cluster.id)
                               );
+                              void onDeleteClusterApi?.(cluster.id);
                             }}
                             className="p-1 text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
                           >
@@ -523,6 +633,46 @@ export function AISynthesisTab({
         </div>
 
         <div className="p-5 space-y-5">
+          {needsLlmCredentials && (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-semibold">
+                    Kredensial LLM Tier 3 belum diisi (0% Dummy — tidak memakai teks palsu).
+                  </p>
+                  <p className="text-[11px] text-amber-800 mt-0.5">
+                    Masukkan API Key / AI Endpoint URL (Gemini, OpenAI, OpenRouter/DeepSeek/vLLM, atau Ollama) di Pengaturan agar sintesis AI berjalan nyata.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121224] hover:bg-[#1A1AFF] text-[#FBF8F0] text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+              >
+                <span>Atur Endpoint &amp; API Key</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {synthesisError && (
+            <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-900 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>{synthesisError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="underline font-bold shrink-0 cursor-pointer"
+              >
+                Cek Pengaturan AI
+              </button>
+            </div>
+          )}
+
           {settings.strictZeroAI && (
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-3">
               <div>

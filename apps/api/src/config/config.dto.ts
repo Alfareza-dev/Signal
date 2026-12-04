@@ -1,6 +1,7 @@
 import {
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsNumber,
   IsObject,
@@ -8,7 +9,7 @@ import {
   IsString,
   Min,
 } from 'class-validator';
-import { SourcePlatform } from '@signal/shared';
+import { SocialPlatformKey, SourcePlatform } from '@signal/shared';
 
 export class UpdateSettingsDto {
   @IsOptional() @IsBoolean() strictZeroAI?: boolean;
@@ -17,6 +18,8 @@ export class UpdateSettingsDto {
   @IsOptional() @IsInt() clusteringConcurrency?: number;
   @IsOptional() @IsString() llmProvider?: string;
   @IsOptional() @IsString() apiKey?: string;
+  @IsOptional() @IsString() llmBaseUrl?: string;
+  @IsOptional() @IsString() llmModelName?: string;
   @IsOptional() @IsString() ollamaBaseUrl?: string;
   @IsOptional() @IsNumber() temperature?: number;
   @IsOptional() @IsString() synthesisLanguage?: string;
@@ -106,6 +109,14 @@ export class TestLlmDto {
 
   @IsOptional()
   @IsString()
+  llmBaseUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  llmModelName?: string;
+
+  @IsOptional()
+  @IsString()
   ollamaBaseUrl?: string;
 
   @IsOptional()
@@ -115,4 +126,28 @@ export class TestLlmDto {
   @IsOptional()
   @IsBoolean()
   strictStructuredJson?: boolean;
+}
+
+export class SocialConnectDto {
+  @IsIn(['twitter', 'instagram', 'tiktok', 'threads'])
+  platform!: SocialPlatformKey;
+
+  @IsIn(['credentials', 'manual_cookie'])
+  mode!: 'credentials' | 'manual_cookie';
+
+  @IsOptional()
+  @IsString()
+  username?: string;
+
+  @IsOptional()
+  @IsString()
+  password?: string;
+
+  @IsOptional()
+  @IsString()
+  verificationCode?: string;
+
+  @IsOptional()
+  @IsString()
+  manualCookie?: string;
 }

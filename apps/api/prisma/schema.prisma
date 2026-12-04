@@ -33,13 +33,15 @@ enum MoscowCategoryEnum {
 }
 
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  name         String
-  passwordHash String
-  role         String   @default("researcher")
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                       String    @id @default(cuid())
+  email                    String    @unique
+  name                     String
+  passwordHash             String
+  role                     String    @default("member")
+  mustChangePassword       Boolean   @default(false)
+  passwordResetRequestedAt DateTime?
+  createdAt                DateTime  @default(now())
+  updatedAt                DateTime  @updatedAt
 }
 
 model WorkspaceSetting {
@@ -50,6 +52,8 @@ model WorkspaceSetting {
   clusteringConcurrency         Int      @default(1)
   llmProvider                   String   @default("gemini-flash-lite")
   apiKey                        String   @default("")
+  llmBaseUrl                    String   @default("")
+  llmModelName                  String   @default("")
   ollamaBaseUrl                 String   @default("http://localhost:11434")
   temperature                   Float    @default(0.2)
   synthesisLanguage             String   @default("id")

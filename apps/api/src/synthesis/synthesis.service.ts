@@ -11,15 +11,42 @@ import { LlmClientService, LlmRuntimeConfig } from '../ai/llm-client.service';
 import { toMoscowCategoryEnum } from '../common/mappers';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
-import { ExtractSynthesisDto } from './synthesis.dto';
+import {
+  CreateManualClusterDto,
+  ExtractSynthesisDto,
+  UpdateClusterDto,
+} from './synthesis.dto';
 
 interface LlmExtractedPointsPayload {
+  problemBrief?: {
+    problemStatement?: string;
+    impactMatrix?: {
+      reach?: number;
+      severity?: number;
+      virality?: number;
+    };
+  };
   points?: {
     title?: string;
     description?: string;
     suggestedMoscow?: string;
     evidenceIds?: string[];
   }[];
+}
+
+function clampScore(val: unknown, fallback: number): number {
+  const n = typeof val === 'number' ? val : Number(val);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(10, Math.max(1, Math.round(n)));
+}
+
+function normalizeMoscowLabel(val?: string): string {
+  const s = (val || '').toLowerCase();
+  if (s.includes('must')) return 'Must-Have';
+  if (s.includes('should')) return 'Should-Have';
+  if (s.includes('could')) return 'Could-Have';
+  if (s.includes('won') || s.includes('wont')) return "Won't-Have";
+  return 'Should-Have';
 }
 
 @Injectable()
@@ -33,6 +60,19 @@ export class SynthesisService {
   ) {}
 
   async runLocalClustering(versionId: string) {
+    const version = await this.prisma.researchVersion.findUnique({
+      where: { id: versionId },
+      include: { findings: true },
+    });
+    if (!version) {
+      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
+    }
+
+    await this.prisma.researchVersion.update({
+      where: { id: versionId },
+      data: { isAiStale: true },
+    });
+
     const queued = await this.workerBridge.enqueueLocalClustering(versionId);
     if (queued) {
       return {
@@ -40,14 +80,6 @@ export class SynthesisService {
         queued: true,
         jobId: queued.jobId,
       };
-    }
-
-    const version = await this.prisma.researchVersion.findUnique({
-      where: { id: versionId },
-      include: { findings: true },
-    });
-    if (!version) {
-      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
     }
 
     const validFindings = version.findings.filter(
@@ -63,8 +95,8 @@ export class SynthesisService {
       const theme =
         labels[0] ||
         (f.status === FindingStatusEnum.positive
-          ? 'Keunggulan & Delighter'
-          : f.keywordLabel || 'Temuan Umum');
+          ? 'Apresiasi Pengguna'
+          : f.keywordLabel || 'Temuan Valid');
       const list = groups.get(theme) || [];
       list.push(f.code);
       groups.set(theme, list);
@@ -102,8 +134,51 @@ export class SynthesisService {
     };
   }
 
-  async extractPoints(versionId: string, dto: ExtractSynthesisDto) {
-    return this.extractAndSynthesize(versionId, dto);
+  async createManualCluster(versionId: string, dto: CreateManualClusterDto) {
+    const version = await this.prisma.researchVersion.findUnique({
+      where: { id: versionId },
+    });
+    if (!version) {
+      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
+    }
+    const ids = Array.isArray(dto.findingIds) ? dto.findingIds : [];
+    return this.prisma.cluster.create({
+      data: {
+        versionId,
+        theme: dto.theme.trim(),
+        description:
+          dto.description?.trim() ||
+          'Cluster masalah manual yang disusun peneliti.',
+        findingIds: ids as Prisma.InputJsonValue,
+        frequency: ids.length,
+        selected: true,
+        isManual: true,
+      },
+    });
+  }
+
+  async updateCluster(id: string, dto: UpdateClusterDto) {
+    const existing = await this.prisma.cluster.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException(`Cluster ${id} tidak ditemukan.`);
+    }
+    return this.prisma.cluster.update({
+      where: { id },
+      data: {
+        selected: dto.selected,
+        theme: dto.theme,
+        description: dto.description,
+      },
+    });
+  }
+
+  async deleteCluster(id: string) {
+    const existing = await this.prisma.cluster.findUnique({ where: { id } });
+    if (!existing) {
+      throw new NotFoundException(`Cluster ${id} tidak ditemukan.`);
+    }
+    await this.prisma.cluster.delete({ where: { id } });
+    return { deleted: true, id };
   }
 
   async extractAndSynthesize(versionId: string, dto: ExtractSynthesisDto) {
@@ -121,7 +196,7 @@ export class SynthesisService {
 
     if (settings?.strictZeroAI) {
       throw new ForbiddenException(
-        'Strict 0% AI Mode aktif. Matikan di Pengaturan untuk menjalankan ekstraksi AI.'
+        'Strict 0% AI Mode sedang aktif. Matikan di Pengaturan Workspace → AI Engine & Routing untuk menjalankan sintesis AI.'
       );
     }
 
@@ -152,15 +227,36 @@ export class SynthesisService {
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
     const provider = settings?.llmProvider || 'gemini-flash-lite';
+    const modelName = settings?.llmModelName || '';
+
+    const runtimeConfig: LlmRuntimeConfig = {
+      llmProvider: provider,
+      apiKey: settings?.apiKey || '',
+      llmBaseUrl: settings?.llmBaseUrl || '',
+      llmModelName: modelName,
+      ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
+      temperature: settings?.temperature ?? 0.2,
+      maxOutputTokens: settings?.maxOutputTokens ?? 1500,
+      strictStructuredJson: settings?.strictStructuredJson ?? true,
+    };
+
+    if (!this.llmClient.canCallProvider(runtimeConfig)) {
+      throw new BadRequestException(
+        'Provider AI belum memiliki kredensial aktif. Buka Pengaturan Workspace → AI Engine & Routing untuk mengisi API Key / AI Endpoint URL terlebih dahulu.'
+      );
+    }
+
     const cacheKey = createHash('sha256')
       .update(
         JSON.stringify({
           versionId,
-          clusterIds: selectedClusters.map((c) => c.id),
+          clusterIds: selectedClusters.map((c) => c.id).sort(),
+          findingCounts: selectedClusters.map((c) => c.frequency),
           objective: dto.objective || '',
           extraContext: dto.extraContext || '',
           lang,
           provider,
+          modelName,
         })
       )
       .digest('hex');
@@ -170,6 +266,22 @@ export class SynthesisService {
         where: { cacheKey },
       });
       if (cached && cached.expiresAt > new Date()) {
+        const cachedPayload = cached.payload as {
+          brief?: Record<string, unknown>;
+          points?: unknown[];
+        };
+        if (cachedPayload?.brief) {
+          await this.prisma.researchVersion.update({
+            where: { id: versionId },
+            data: {
+              brief: {
+                ...cachedPayload.brief,
+                cached: true,
+                tokensUsed: 0,
+              } as Prisma.InputJsonValue,
+            },
+          });
+        }
         await this.prisma.workspaceSetting.update({
           where: { id: 'default' },
           data: { cacheHits: { increment: 1 } },
@@ -182,137 +294,138 @@ export class SynthesisService {
       }
     }
 
-    const runtimeConfig: LlmRuntimeConfig = {
-      llmProvider: provider,
-      apiKey: settings?.apiKey || '',
-      ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
-      temperature: settings?.temperature ?? 0.2,
-      maxOutputTokens: settings?.maxOutputTokens ?? 1500,
-      strictStructuredJson: settings?.strictStructuredJson ?? true,
-    };
-
     const maxQuotes = settings?.maxQuotesPerCall ?? 35;
     const findingByCode = new Map(version.findings.map((f) => [f.code, f]));
 
-    let generatedPoints: {
-      title: string;
-      description: string;
-      suggestedMoscow: string;
-      evidenceIds: string[];
-    }[] = [];
-    let tokensUsed = 0;
-    let modeUsed: 'live-llm' | 'deterministic-fallback' =
-      'deterministic-fallback';
-
-    if (this.llmClient.canCallProvider(runtimeConfig)) {
-      try {
-        let quoteBudget = maxQuotes;
-        const clustersContext = selectedClusters.map((c) => {
-          const codes = Array.isArray(c.findingIds)
-            ? (c.findingIds as string[])
-            : [];
-          const quotes: { id: string; quote: string; source: string }[] = [];
-          for (const code of codes) {
-            if (quoteBudget <= 0) break;
-            const found = findingByCode.get(code);
-            if (found) {
-              quotes.push({
-                id: found.code,
-                quote: found.quote,
-                source: found.source,
-              });
-              quoteBudget -= 1;
-            }
-          }
-          return {
-            theme: c.theme,
-            frequency: c.frequency,
-            evidenceQuotes: quotes,
-          };
-        });
-
-        const systemPrompt =
-          lang === 'en'
-            ? 'You are Signal UXR Synthesis AI. Synthesize user research clusters into actionable MoSCoW candidate points. Respond strictly with JSON: {"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
-            : 'Anda adalah Signal UXR Synthesis AI. Ekstrak klaster riset pengguna menjadi kandidat poin aksi prioritas MoSCoW. Balas ketat dalam format JSON: {"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
-
-        const userPrompt = JSON.stringify({
-          language: lang,
-          objective: dto.objective || '',
-          extraContext: dto.extraContext || '',
-          clusters: clustersContext,
-        });
-
-        const llmRes =
-          await this.llmClient.completeJson<LlmExtractedPointsPayload>(
-            systemPrompt,
-            userPrompt,
-            runtimeConfig
-          );
-
-        const rawPoints = llmRes.data?.points;
-        if (Array.isArray(rawPoints) && rawPoints.length > 0) {
-          generatedPoints = rawPoints.map((pt, idx) => {
-            const fallbackCluster =
-              selectedClusters[idx % selectedClusters.length];
-            const fallbackEvidence = Array.isArray(fallbackCluster.findingIds)
-              ? (fallbackCluster.findingIds as string[])
-              : [];
-            return {
-              title: (pt.title || fallbackCluster.theme).trim(),
-              description: (pt.description || fallbackCluster.description).trim(),
-              suggestedMoscow: pt.suggestedMoscow || 'Should-Have',
-              evidenceIds:
-                Array.isArray(pt.evidenceIds) && pt.evidenceIds.length > 0
-                  ? pt.evidenceIds
-                  : fallbackEvidence,
-            };
+    let quoteBudget = maxQuotes;
+    const clustersContext = selectedClusters.map((c) => {
+      const codes = Array.isArray(c.findingIds)
+        ? (c.findingIds as string[])
+        : [];
+      const quotes: { id: string; quote: string; source: string }[] = [];
+      for (const code of codes) {
+        if (quoteBudget <= 0) break;
+        const found = findingByCode.get(code);
+        if (found) {
+          quotes.push({
+            id: found.code,
+            quote: found.quote,
+            source: found.source,
           });
-          tokensUsed = llmRes.tokensUsed;
-          modeUsed = 'live-llm';
+          quoteBudget -= 1;
         }
-      } catch (err) {
-        this.logger.warn(
-          `LLM synthesis call failed, falling back to deterministic extractor: ${
-            err instanceof Error ? err.message : ''
-          }`
-        );
       }
+      return {
+        theme: c.theme,
+        frequency: c.frequency,
+        evidenceQuotes: quotes,
+      };
+    });
+
+    const systemPrompt =
+      lang === 'en'
+        ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
+        : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menyertakan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang data. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
+
+    const userPrompt = JSON.stringify({
+      language: lang,
+      objective: dto.objective || '',
+      extraContext: dto.extraContext || '',
+      clusters: clustersContext,
+    });
+
+    let llmRes: {
+      data: LlmExtractedPointsPayload | null;
+      tokensUsed: number;
+      rawText: string;
+    };
+    try {
+      llmRes = await this.llmClient.completeJson<LlmExtractedPointsPayload>(
+        systemPrompt,
+        userPrompt,
+        runtimeConfig
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Koneksi ke LLM gagal';
+      this.logger.warn(`LLM synthesis call failed: ${msg}`);
+      throw new BadRequestException(
+        `Gagal menjalankan sintesis AI (${provider}): ${msg}`
+      );
     }
 
-    // Fallback deterministik jika API key kosong atau endpoint gagal dihubungi
-    if (generatedPoints.length === 0) {
-      generatedPoints = selectedClusters.map((c, idx) => {
-        const evidenceIds = Array.isArray(c.findingIds)
-          ? (c.findingIds as string[])
-          : [];
-        const suggestedMoscow =
-          idx === 0 ? 'Must-Have' : idx === 1 ? 'Should-Have' : 'Could-Have';
-        const title =
-          lang === 'en'
-            ? `Resolve friction on "${c.theme}"`
-            : `Selesaikan friksi pada tema "${c.theme}"`;
-        const description =
-          lang === 'en'
-            ? `${c.frequency} supporting findings. ${
-                dto.objective ? `Focus: ${dto.objective}` : ''
-              }`.trim()
-            : `${c.frequency} temuan pendukung. ${
-                dto.objective ? `Fokus: ${dto.objective}` : ''
-              }`.trim();
+    const rawPoints = llmRes.data?.points;
+    if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+      throw new BadRequestException(
+        'Model AI tidak mengembalikan daftar poin JSON yang valid. Coba ulangi atau periksa kompatibilitas model JSON di Pengaturan.'
+      );
+    }
 
-        return {
-          title,
-          description,
-          suggestedMoscow,
-          evidenceIds,
-        };
+    const allValidCodes = new Set(
+      selectedClusters.flatMap((c) =>
+        Array.isArray(c.findingIds) ? (c.findingIds as string[]) : []
+      )
+    );
+
+    const generatedPoints = rawPoints.map((pt, idx) => {
+      const fallbackCluster = selectedClusters[idx % selectedClusters.length];
+      const clusterCodes = Array.isArray(fallbackCluster.findingIds)
+        ? (fallbackCluster.findingIds as string[])
+        : [];
+      const verifiedEvidence = Array.isArray(pt.evidenceIds)
+        ? pt.evidenceIds.filter(
+            (id) => typeof id === 'string' && allValidCodes.has(id)
+          )
+        : [];
+
+      return {
+        title: (pt.title || fallbackCluster.theme).trim(),
+        description: (pt.description || fallbackCluster.description).trim(),
+        suggestedMoscow: normalizeMoscowLabel(pt.suggestedMoscow),
+        evidenceIds:
+          verifiedEvidence.length > 0 ? verifiedEvidence : clusterCodes,
+      };
+    });
+
+    const reach = clampScore(llmRes.data?.problemBrief?.impactMatrix?.reach, 6);
+    const severity = clampScore(
+      llmRes.data?.problemBrief?.impactMatrix?.severity,
+      7
+    );
+    const virality = clampScore(
+      llmRes.data?.problemBrief?.impactMatrix?.virality,
+      5
+    );
+    const impactScore = Number(((reach + severity + virality) / 3).toFixed(1));
+    const impactLevel =
+      impactScore >= 7.5 ? 'High' : impactScore >= 5 ? 'Medium' : 'Low';
+
+    const briefObject = {
+      problemStatement:
+        llmRes.data?.problemBrief?.problemStatement?.trim() ||
+        generatedPoints.map((p) => p.title).join('; '),
+      impactScore,
+      impactLevel,
+      impactMatrix: { reach, severity, virality },
+      evidenceIds: Array.from(allValidCodes).slice(0, 12),
+      tokensUsed: llmRes.tokensUsed,
+      cached: false,
+    };
+
+    const existingPending = await this.prisma.extractedPoint.findMany({
+      where: { versionId, validationStatus: 'pending' },
+      select: { id: true },
+    });
+    if (existingPending.length > 0) {
+      await this.prisma.moscowItem.deleteMany({
+        where: {
+          versionId,
+          sourcePointId: { in: existingPending.map((p) => p.id) },
+        },
+      });
+      await this.prisma.extractedPoint.deleteMany({
+        where: { versionId, validationStatus: 'pending' },
       });
     }
-
-    await this.prisma.extractedPoint.deleteMany({
-      where: { versionId, validationStatus: 'pending' },
-    });
 
     const createdPoints = [];
     for (const pt of generatedPoints) {
@@ -346,14 +459,16 @@ export class SynthesisService {
       data: {
         aiObjective: dto.objective,
         aiExtraContext: dto.extraContext,
+        brief: briefObject as unknown as Prisma.InputJsonValue,
       },
     });
 
     const responsePayload = {
       provider,
-      mode: modeUsed,
+      mode: 'live-llm',
       cached: false,
-      tokensUsed,
+      tokensUsed: llmRes.tokensUsed,
+      brief: briefObject,
       points: createdPoints,
     };
 
@@ -365,13 +480,13 @@ export class SynthesisService {
         where: { cacheKey },
         update: {
           payload: responsePayload as unknown as Prisma.InputJsonValue,
-          tokensSaved: tokensUsed,
+          tokensSaved: llmRes.tokensUsed,
           expiresAt,
         },
         create: {
           cacheKey,
           payload: responsePayload as unknown as Prisma.InputJsonValue,
-          tokensSaved: tokensUsed,
+          tokensSaved: llmRes.tokensUsed,
           expiresAt,
         },
       });

@@ -1,10 +1,62 @@
 import 'reflect-metadata';
+import * as fs from 'fs';
+import * as path from 'path';
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { NestExpressApplication } from '@nestjs/platform-express';
+
+function loadRootEnv() {
+  const candidates = [
+    path.resolve(process.cwd(), '.env'),
+    path.resolve(process.cwd(), '../../.env'),
+    path.resolve(__dirname, '../../../.env'),
+  ];
+  for (const envPath of candidates) {
+    if (!fs.existsSync(envPath)) continue;
+    const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith('#')) continue;
+      const eqIdx = trimmed.indexOf('=');
+      if (eqIdx === -1) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const rawVal = trimmed.slice(eqIdx + 1).trim();
+      const val = rawVal.replace(/^(['"])(.*)\1$/, '$2');
+      if (process.env[key] === undefined) {
+        process.env[key] = val;
+      }
+    }
+  }
+}
+
+loadRootEnv();
+
 import { AppModule } from './app.module';
+import { getRequiredJwtSecret } from './auth/jwt-secret';
 
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  // Validasi awal agar aplikasi gagal cepat jika JWT_SECRET belum dikonfigurasi
+  getRequiredJwtSecret();
+
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+
+  // Batas maksimal payload JSON & URL-encoded 2mb
+  app.useBodyParser('json', { limit: '2mb' });
+  app.useBodyParser('urlencoded', { extended: true, limit: '2mb' });
+
+  // HTTP Security Headers dasar
+  app.use(
+    (
+      _req: unknown,
+      res: { setHeader: (name: string, value: string) => void },
+      next: () => void
+    ) => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+      next();
+    }
+  );
 
   app.setGlobalPrefix('api/v1');
   app.enableCors({

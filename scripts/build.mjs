@@ -6,6 +6,20 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(rootDir);
 
+// Muat root .env jika tersedia agar NEXT_PUBLIC_* & DATABASE_URL ikut terbaca saat build
+const rootEnvFile = path.join(rootDir, '.env');
+if (fs.existsSync(rootEnvFile)) {
+  for (const line of fs.readFileSync(rootEnvFile, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+    if (process.env[key] === undefined) process.env[key] = val;
+  }
+}
+
 const binExt = process.platform === 'win32' ? '.cmd' : '';
 
 function resolveBin(name, subPkgDir) {
@@ -62,7 +76,7 @@ const sharedDir = path.join(rootDir, 'packages', 'shared');
 runStep(
   'Building @signal/shared',
   resolveBin('tsc', path.join('packages', 'shared')),
-  ['-p', 'tsconfig.build.json'],
+  [],
   sharedDir
 );
 
@@ -89,7 +103,7 @@ const workerDir = path.join(rootDir, 'apps', 'worker');
 runStep(
   'Building @signal/worker',
   resolveBin('tsc', path.join('apps', 'worker')),
-  ['-p', 'tsconfig.build.json'],
+  [],
   workerDir
 );
 

@@ -15,7 +15,6 @@ export class TikTokAdapter implements SourceAdapter {
     const clean = extractCleanTerm(ctx.query);
     const limit = Math.max(1, ctx.limit);
 
-    // Path 1: Apify Cloud Actor
     if (ctx.scraperProvider === 'apify' && ctx.apifyApiToken?.trim()) {
       try {
         const items = await runApifyActor(
@@ -28,7 +27,7 @@ export class TikTokAdapter implements SourceAdapter {
           }
         );
 
-        const mapped = items
+        return items
           .map((row): RawScrapedItem | null => {
             const text = String(row.text || row.comment || row.desc || '').trim();
             if (!text) return null;
@@ -55,20 +54,16 @@ export class TikTokAdapter implements SourceAdapter {
               hasMedia: true,
             };
           })
-          .filter((x): x is RawScrapedItem => x !== null);
-
-        if (mapped.length > 0) {
-          return mapped.slice(0, limit);
-        }
+          .filter((x): x is RawScrapedItem => x !== null)
+          .slice(0, limit);
       } catch (err) {
         console.warn(
-          `[scraper:tiktok] Apify actor gagal, beralih ke fallback:`,
+          `[scraper:tiktok] Apify actor gagal:`,
           err instanceof Error ? err.message : ''
         );
       }
     }
 
-    // Path 2: Built-in Direct HTTP with Session Cookie
     const cookie = ctx.sessionCookies?.tiktok?.trim();
     if (ctx.scraperProvider === 'builtin' && cookie) {
       try {
@@ -83,10 +78,21 @@ export class TikTokAdapter implements SourceAdapter {
         );
         if (res.ok) {
           const json = (await res.json().catch(() => null)) as {
-            data?: { item?: { desc?: string; author?: { uniqueId?: string }; stats?: { diggCount?: number; shareCount?: number; commentCount?: number }; id?: string } }[];
+            data?: {
+              item?: {
+                desc?: string;
+                author?: { uniqueId?: string };
+                stats?: {
+                  diggCount?: number;
+                  shareCount?: number;
+                  commentCount?: number;
+                };
+                id?: string;
+              };
+            }[];
           } | null;
           const entries = json?.data || [];
-          const parsed = entries
+          return entries
             .map((entry): RawScrapedItem | null => {
               const item = entry.item;
               if (!item?.desc) return null;
@@ -108,15 +114,9 @@ export class TikTokAdapter implements SourceAdapter {
                 hasMedia: true,
               };
             })
-            .filter((x): x is RawScrapedItem => x !== null);
-
-          if (parsed.length > 0) {
-            return parsed.slice(0, limit);
-          }
+            .filter((x): x is RawScrapedItem => x !== null)
+            .slice(0, limit);
         }
-        console.warn(
-          `[scraper:tiktok] Session cookie diblokir anti-bot atau hasil kosong, memakai fallback terstruktur.`
-        );
       } catch (err) {
         console.warn(
           `[scraper:tiktok] Direct cookie request gagal:`,
@@ -125,22 +125,10 @@ export class TikTokAdapter implements SourceAdapter {
       }
     } else if (ctx.scraperProvider === 'builtin') {
       console.log(
-        `[scraper:tiktok] Session cookie TikTok kosong — memakai fallback terstruktur.`
+        `[scraper:tiktok] Lewati TikTok (Apify Token / Session Cookie belum diatur — 0 dummy).`
       );
     }
 
-    return [
-      {
-        quote: `POV: lagi buru-buru transaksi malah kena kendala "${clean}" sampai harus ulang dari awal.`,
-        author: '@kevintiktok.id',
-        source: this.platform,
-        referenceUrl: `https://www.tiktok.com/search?q=${encodeURIComponent(clean)}`,
-        likes: 640,
-        shares: 118,
-        comments: 73,
-        interactions: 831,
-        hasMedia: true,
-      },
-    ].slice(0, limit);
+    return [];
   }
 }

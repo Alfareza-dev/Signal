@@ -5,7 +5,6 @@ import {
   calculateFindingScore,
   deduplicateFindings,
   Finding,
-  SourcePlatform,
   ThresholdConfig,
 } from '@signal/shared';
 import { PrismaService } from '../prisma/prisma.service';
@@ -69,6 +68,7 @@ export class KeywordsService {
     if (!existing) {
       throw new NotFoundException(`Keyword ${id} tidak ditemukan.`);
     }
+    await this.prisma.finding.deleteMany({ where: { keywordId: id } });
     await this.prisma.keyword.delete({ where: { id } });
     return { deleted: true, id };
   }
@@ -112,6 +112,7 @@ export class KeywordsService {
       throw new NotFoundException(`Keyword ${keywordId} tidak ditemukan.`);
     }
 
+    // Utama: jalankan via BullMQ @signal/worker (Play Store + OpenAlex + Apify/Cookies nyata, 0 dummy)
     const queued = await this.workerBridge.enqueueScrapeKeyword(kw.id);
     if (queued) {
       return {
@@ -121,12 +122,17 @@ export class KeywordsService {
       };
     }
 
+    // Fallback sinkron jika Redis sedang mati: tarik jurnal nyata langsung dari OpenAlex API (0 dummy)
     const { maxItems, enabledSources, thresholdConfig, handles } =
       await this.getScoringContext();
 
+    if (!enabledSources.openAlex) {
+      return { keywordId: kw.id, addedCount: 0, findings: [] };
+    }
+
     const existingFindings = await this.prisma.finding.findMany({
       where: { versionId: kw.versionId },
-      select: { id: true, code: true, author: true },
+      select: { id: true, code: true, author: true, quote: true },
     });
 
     let maxNum = 100;
@@ -137,122 +143,64 @@ export class KeywordsService {
 
     const cleanTerm =
       kw.query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0]?.trim() ||
-      'fitur';
+      kw.query;
 
-    const candidates: {
-      quote: string;
-      author: string;
-      source: SourcePlatform;
-      referenceUrl: string;
-      likes: number;
-      shares: number;
-      comments: number;
-      isVerified: boolean;
-      hasMedia: boolean;
-      isDirectTag: boolean;
-      mentionedAccount?: string;
-    }[] = [];
-
-    if (enabledSources.twitter) {
-      candidates.push({
-        quote: `Serius nanya @signal_pay, kenapa masalah "${cleanTerm}" masih kejadian saat jam sibuk?`,
-        author: '@naufal_ux',
-        source: 'X / Twitter',
-        referenceUrl: `https://x.com/search?q=${encodeURIComponent(cleanTerm)}`,
-        likes: 412,
-        shares: 96,
-        comments: 44,
-        isVerified: true,
-        hasMedia: true,
-        isDirectTag: true,
-        mentionedAccount: '@signal_pay',
+    const realCandidates: Finding[] = [];
+    try {
+      const perPage = Math.min(10, Math.max(1, maxItems));
+      const url = `https://api.openalex.org/works?search=${encodeURIComponent(
+        cleanTerm
+      )}&per-page=${perPage}`;
+      const res = await fetch(url, {
+        headers: {
+          'User-Agent': 'SignalUXR/2.1 (mailto:research@signal.app)',
+          Accept: 'application/json',
+        },
       });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          results?: {
+            id?: string;
+            title?: string;
+            publication_year?: number;
+            cited_by_count?: number;
+            authorships?: { author?: { display_name?: string } }[];
+          }[];
+        };
+        for (const [idx, w] of (json.results || []).entries()) {
+          if (!w.title?.trim()) continue;
+          const authorName =
+            w.authorships?.[0]?.author?.display_name || 'OpenAlex Researcher';
+          const year = w.publication_year || new Date().getFullYear();
+          const cites = w.cited_by_count ?? 0;
+          realCandidates.push({
+            id: `FND-${maxNum + idx + 1}`,
+            keywordId: kw.id,
+            keywordLabel: kw.query,
+            quote: `Studi (${year}): "${w.title}"`,
+            author: `${authorName} (${year})`,
+            source: 'Jurnal (OpenAlex)',
+            referenceUrl: w.id || url,
+            createdAt: new Date().toISOString().slice(0, 10),
+            status: 'Raw / Perlu Triage',
+            labels: [],
+            likes: cites,
+            shares: 0,
+            comments: 0,
+            interactions: cites,
+          });
+        }
+      }
+    } catch {
+      // Abaikan jika offline; tidak menyisipkan data palsu
     }
-    if (enabledSources.instagram) {
-      candidates.push({
-        quote: `Barusan ngalamin "${cleanTerm}" lagi pas mau konfirmasi transaksi.`,
-        author: '@clarissa.id',
-        source: 'Instagram',
-        referenceUrl: 'https://instagram.com/explore',
-        likes: 185,
-        shares: 21,
-        comments: 30,
-        isVerified: false,
-        hasMedia: true,
-        isDirectTag: false,
-      });
-    }
-    if (enabledSources.tiktok) {
-      candidates.push({
-        quote: `POV: lagi buru-buru bayar malah kena kendala "${cleanTerm}" sampai antrean belakang nungguin.`,
-        author: '@kevintiktok.id',
-        source: 'TikTok',
-        referenceUrl: `https://www.tiktok.com/search?q=${encodeURIComponent(cleanTerm)}`,
-        likes: 640,
-        shares: 118,
-        comments: 73,
-        isVerified: false,
-        hasMedia: true,
-        isDirectTag: false,
-      });
-    }
-    if (enabledSources.threads) {
-      candidates.push({
-        quote: `Ada yang ngerasa alur "${cleanTerm}" belakangan ini makin banyak langkah konfirmasinya nggak sih?`,
-        author: '@nadia.threads',
-        source: 'Threads',
-        referenceUrl: `https://www.threads.net/search?q=${encodeURIComponent(cleanTerm)}`,
-        likes: 142,
-        shares: 19,
-        comments: 38,
-        isVerified: false,
-        hasMedia: false,
-        isDirectTag: false,
-      });
-    }
-    if (enabledSources.playStore) {
-      candidates.push({
-        quote: `Tolong perbaiki alur "${cleanTerm}" di update berikutnya biar nggak perlu ulang dari awal.`,
-        author: 'Rizky Ramadhan',
-        source: 'Play Store',
-        referenceUrl: 'https://play.google.com/store',
-        likes: 92,
-        shares: 8,
-        comments: 14,
-        isVerified: false,
-        hasMedia: false,
-        isDirectTag: false,
-      });
-    }
-
-    const capped = candidates.slice(0, Math.max(1, maxItems));
-    const asSharedFindings: Finding[] = capped.map((c, idx) => ({
-      id: `FND-${maxNum + idx + 1}`,
-      keywordId: kw.id,
-      keywordLabel: kw.query,
-      quote: c.quote,
-      author: c.author,
-      source: c.source,
-      referenceUrl: c.referenceUrl,
-      createdAt: new Date().toISOString().slice(0, 10),
-      status: 'Raw / Perlu Triage',
-      labels: [],
-      likes: c.likes,
-      shares: c.shares,
-      comments: c.comments,
-      interactions: c.likes + c.shares + c.comments,
-      isVerified: c.isVerified,
-      hasMedia: c.hasMedia,
-      isDirectTag: c.isDirectTag,
-      mentionedAccount: c.mentionedAccount,
-    }));
 
     const existingAsShared: Finding[] = existingFindings.map((e) => ({
       id: e.code,
       keywordId: kw.id,
       keywordLabel: kw.query,
-      quote: '',
-      author: '',
+      quote: e.quote,
+      author: e.author,
       source: 'CSV / Manual',
       referenceUrl: '',
       createdAt: '',
@@ -263,7 +211,7 @@ export class KeywordsService {
     const existingCodeSet = new Set(existingFindings.map((e) => e.code));
     const dedupedAll = deduplicateFindings([
       ...existingAsShared,
-      ...asSharedFindings,
+      ...realCandidates,
     ]);
     const newUnique = dedupedAll.filter(
       (f) => !existingCodeSet.has(f.id) && f.quote.trim().length > 0

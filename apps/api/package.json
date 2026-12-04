@@ -7,15 +7,14 @@
     "dev": "nest start --watch",
     "start": "node dist/main",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
     "db:generate": "prisma generate",
-    "db:migrate": "prisma migrate dev",
+    "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
+    "@nestjs/cli": "^11.0.0",
     "@nestjs/common": "^11.0.0",
     "@nestjs/core": "^11.0.0",
-    "@nestjs/cli": "^11.0.0",
     "@nestjs/jwt": "^11.0.0",
     "@nestjs/platform-express": "^11.0.0",
     "@prisma/client": "^6.6.0",
@@ -34,13 +33,7 @@
     "typescript": "^5.8.3"
   },
   "devDependencies": {
-    "@nestjs/testing": "^11.0.0",
-    "@swc/core": "^1.16.22",
-    "@types/supertest": "^7.2.1",
-    "supertest": "^7.3.2",
-    "tsx": "^4.19.3",
-    "unplugin-swc": "^2.0.0",
-    "vitest": "^5.1.2"
+    "tsx": "^4.19.3"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

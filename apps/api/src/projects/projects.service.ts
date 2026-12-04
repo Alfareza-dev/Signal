@@ -1,5 +1,9 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import {
+  fromFindingStatusEnum,
+  fromMoscowCategoryEnum,
+} from '../common/mappers';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProjectDto, UpdateProjectDto } from './projects.dto';
 
@@ -7,8 +11,179 @@ import { CreateProjectDto, UpdateProjectDto } from './projects.dto';
 export class ProjectsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private mapProjectRow(p: any) {
+    return {
+      id: p.id,
+      name: p.name,
+      description: p.description,
+      createdAt:
+        p.createdAt instanceof Date
+          ? p.createdAt.toISOString().slice(0, 10)
+          : String(p.createdAt || ''),
+      activeVersionId: p.activeVersionId || p.versions?.[0]?.id || '',
+      farmingPresets: Array.isArray(p.farmingPresets) ? p.farmingPresets : [],
+      versions: (p.versions || []).map((v: any) => ({
+        id: v.id,
+        label: v.label,
+        keywordQuery: v.keywordQuery,
+        createdAt:
+          v.createdAt instanceof Date
+            ? v.createdAt.toISOString().slice(0, 10)
+            : String(v.createdAt || ''),
+        notes: v.notes,
+        researchNotes: v.researchNotes || '',
+        isAiStale: Boolean(v.isAiStale),
+        schedule: v.schedule || undefined,
+        aiObjective: v.aiObjective || undefined,
+        aiExtraContext: v.aiExtraContext || undefined,
+        brief: v.brief || null,
+        finalReport: v.finalReport || null,
+        stickyNotes: Array.isArray(v.stickyNotes) ? v.stickyNotes : [],
+        keywords: (v.keywords || []).map((k: any) => ({
+          id: k.id,
+          query: k.query,
+          operator: k.operator || 'AND',
+          sources: Array.isArray(k.sources) ? k.sources : [],
+          totalScraped: k.totalScraped ?? 0,
+          createdAt:
+            k.createdAt instanceof Date
+              ? k.createdAt.toISOString().slice(0, 10)
+              : String(k.createdAt || ''),
+          schedule: k.schedule || undefined,
+        })),
+        findings: (v.findings || []).map((f: any) => ({
+          id: f.code || f.id,
+          dbId: f.id,
+          keywordId: f.keywordId || '',
+          keywordLabel: f.keywordLabel || '',
+          quote: f.quote,
+          author: f.author,
+          source: f.source,
+          referenceUrl: f.referenceUrl || '',
+          createdAt:
+            f.createdAt instanceof Date
+              ? f.createdAt.toISOString().slice(0, 10)
+              : String(f.createdAt || ''),
+          status: fromFindingStatusEnum(f.status),
+          labels: Array.isArray(f.labels) ? f.labels : [],
+          quadrant: f.empathyQuadrant || undefined,
+          score: f.score ?? 0,
+          isMentionCollection: Boolean(f.isMentionCollection),
+          interactions: f.interactions ?? 0,
+          likes: f.likes ?? 0,
+          shares: f.shares ?? 0,
+          comments: f.comments ?? 0,
+          isVerified: Boolean(f.isVerified),
+          hasMedia: Boolean(f.hasMedia),
+          isDirectTag: Boolean(f.isDirectTag),
+          mentionedAccount: f.mentionedAccount || undefined,
+        })),
+        clusters: (v.clusters || []).map((c: any) => ({
+          id: c.id,
+          theme: c.theme,
+          description: c.description,
+          findingIds: Array.isArray(c.findingIds) ? c.findingIds : [],
+          frequency: c.frequency ?? 0,
+          selected: Boolean(c.selected),
+          isManual: Boolean(c.isManual),
+        })),
+        extractedPoints: (v.extractedPoints || []).map((pt: any) => ({
+          id: pt.id,
+          title: pt.title,
+          description: pt.description,
+          suggestedMoscow: pt.suggestedMoscow,
+          evidenceIds: Array.isArray(pt.evidenceIds) ? pt.evidenceIds : [],
+          validationStatus: pt.validationStatus,
+          editedTitle: pt.editedTitle || undefined,
+          editedDescription: pt.editedDescription || undefined,
+          decisionNote: pt.decisionNote || undefined,
+          moscowRevisionApplied: Boolean(pt.moscowRevisionApplied),
+          discussions: pt.discussions || [],
+        })),
+        humanComments: (v.extractedPoints || []).flatMap((pt: any) => {
+          const rows: any[] = Array.isArray(pt.discussions)
+            ? pt.discussions
+            : [];
+          const threads: any[] = [];
+          for (let i = 0; i < rows.length; i++) {
+            const d = rows[i];
+            const fmtTime =
+              d.createdAt instanceof Date
+                ? d.createdAt.toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })
+                : '';
+            if (d.messageType === 'note') {
+              threads.push({
+                id: d.id,
+                pointId: pt.id,
+                author: 'Anda',
+                kind: 'note',
+                text: d.text,
+                timestamp: fmtTime,
+                resolved: Boolean(d.resolved),
+                tokensUsed: 0,
+                replies: [],
+              });
+            } else if (d.sender === 'user') {
+              const nextMsg = rows[i + 1];
+              const hasAiReply =
+                nextMsg &&
+                nextMsg.sender === 'ai' &&
+                nextMsg.messageType === 'ai_chat';
+              if (hasAiReply) i += 1;
+              const rev = hasAiReply ? nextMsg.suggestedRevision : null;
+              threads.push({
+                id: d.id,
+                pointId: pt.id,
+                author: 'Anda',
+                kind: 'ai_discussion',
+                text: d.text,
+                timestamp: fmtTime,
+                resolved: Boolean(d.resolved || (hasAiReply && nextMsg.resolved)),
+                tokensUsed: 0,
+                replies: hasAiReply
+                  ? [
+                      {
+                        id: nextMsg.id,
+                        author: 'Signal AI',
+                        isAI: true,
+                        text: nextMsg.text,
+                        timestamp:
+                          nextMsg.createdAt instanceof Date
+                            ? nextMsg.createdAt.toLocaleTimeString('id-ID', {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })
+                            : fmtTime,
+                        tokensUsed: nextMsg.tokensUsed ?? 0,
+                        suggestedRevision: rev
+                          ? { ...rev, applied: Boolean(nextMsg.applied) }
+                          : undefined,
+                      },
+                    ]
+                  : [],
+              });
+            }
+          }
+          return threads.reverse();
+        }),
+        moscowItems: (v.moscowItems || []).map((m: any) => ({
+          id: m.id,
+          sourcePointId: m.sourcePointId || undefined,
+          title: m.title,
+          sourceType: m.sourceType,
+          category: fromMoscowCategoryEnum(m.category),
+          notes: m.notes || undefined,
+          decisionNote: m.decisionNote || undefined,
+        })),
+      })),
+    };
+  }
+
   async findAll() {
-    return this.prisma.project.findMany({
+    const rows = await this.prisma.project.findMany({
       orderBy: { createdAt: 'asc' },
       include: {
         versions: {
@@ -28,6 +203,7 @@ export class ProjectsService {
         },
       },
     });
+    return rows.map((p) => this.mapProjectRow(p));
   }
 
   async create(dto: CreateProjectDto) {
@@ -52,7 +228,7 @@ export class ProjectsService {
       data: { activeVersionId: version.id },
     });
 
-    return this.prisma.project.findUnique({
+    const created = await this.prisma.project.findUnique({
       where: { id: project.id },
       include: {
         versions: {
@@ -66,6 +242,8 @@ export class ProjectsService {
         },
       },
     });
+
+    return created ? this.mapProjectRow(created) : project;
   }
 
   async update(id: string, dto: UpdateProjectDto) {

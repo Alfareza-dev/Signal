@@ -7,22 +7,47 @@ export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
 export const STORAGE_KEY_JWT = 'signal_uxr_jwt_v1';
+export const STORAGE_KEY_REMEMBER = 'signal_uxr_remember_device_v1';
+
+export function isRememberDeviceEnabled(): boolean {
+  if (typeof window === 'undefined') return true;
+  try {
+    return localStorage.getItem(STORAGE_KEY_REMEMBER) !== 'false';
+  } catch {
+    return true;
+  }
+}
 
 export function getAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
   try {
-    return localStorage.getItem(STORAGE_KEY_JWT);
+    return (
+      sessionStorage.getItem(STORAGE_KEY_JWT) ||
+      localStorage.getItem(STORAGE_KEY_JWT)
+    );
   } catch {
     return null;
   }
 }
 
-export function setAuthToken(token: string | null) {
+export function setAuthToken(
+  token: string | null,
+  rememberDevice: boolean = isRememberDeviceEnabled()
+) {
   if (typeof window === 'undefined') return;
   try {
-    if (token) {
+    if (!token) {
+      localStorage.removeItem(STORAGE_KEY_JWT);
+      sessionStorage.removeItem(STORAGE_KEY_JWT);
+      return;
+    }
+
+    localStorage.setItem(STORAGE_KEY_REMEMBER, String(rememberDevice));
+    if (rememberDevice) {
       localStorage.setItem(STORAGE_KEY_JWT, token);
+      sessionStorage.removeItem(STORAGE_KEY_JWT);
     } else {
+      sessionStorage.setItem(STORAGE_KEY_JWT, token);
       localStorage.removeItem(STORAGE_KEY_JWT);
     }
   } catch {

@@ -1,6 +1,75 @@
 <svg width="32" height="32" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg">
   <rect width="44" height="44" rx="10" fill="#1A1AFF" />
-  <g transform="translate(4 4) scale(0.82)">
-    <circle cx="18" cy="2" r="1.6" fill="#FBF8F0"></circle><circle cx="22" cy="2" r="1.6" fill="#FBF8F0"></circle><circle cx="26" cy="2" r="1.6" fill="#FBF8F0"></circle><circle cx="10" cy="6" r="1.6" fill="#FBF8F0"></circle><circle cx="14" cy="6" r="1.6" fill="#FBF8F0"></circle><circle cx="18" cy="6" r="1.6" fill="#FBF8F0"></circle><circle cx="22" cy="6" r="1.6" fill="#FBF8F0"></circle><circle cx="26" cy="6" r="1.6" fill="#FBF8F0"></circle><circle cx="30" cy="6" r="1.6" fill="#FBF8F0"></circle><circle cx="34" cy="6" r="1.6" fill="#FBF8F0"></circle><circle cx="6" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="10" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="14" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="18" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="22" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="26" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="30" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="34" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="38" cy="10" r="1.6" fill="#FBF8F0"></circle><circle cx="6" cy="14" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="10" cy="14" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="14" cy="14" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="14" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="22" cy="14" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="34" cy="14" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="38" cy="14" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="2" cy="18" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="6" cy="18" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="10" cy="18" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="14" cy="18" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="18" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="38" cy="18" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="42" cy="18" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="2" cy="22" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="6" cy="22" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="10" cy="22" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="14" cy="22" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="22" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="38" cy="22" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="42" cy="22" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="2" cy="26" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="6" cy="26" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="10" cy="26" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="14" cy="26" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="26" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="38" cy="26" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="42" cy="26" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="6" cy="30" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="10" cy="30" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="14" cy="30" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="30" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="22" cy="30" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="38" cy="30" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="6" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="10" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="14" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="22" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="26" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="30" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="34" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="38" cy="34" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="10" cy="38" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="14" cy="38" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="38" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="22" cy="38" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="26" cy="38" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="30" cy="38" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="34" cy="38" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="18" cy="42" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="22" cy="42" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="26" cy="42" r="1.2" fill="none" stroke="#FBF8F0" stroke-width="0.9"></circle><circle cx="28.4" cy="22.8" r="7.6" fill="#FBF8F0" stroke="#121224" stroke-width="1.8"></circle><circle cx="31.6" cy="22.0" r="3.4" fill="#121224"></circle>
+  <g transform="translate(3.5 3.5) scale(0.84)">
+    <circle cx="18" cy="2" r="1.6" fill="#FBF8F0" />
+    <circle cx="22" cy="2" r="1.6" fill="#FBF8F0" />
+    <circle cx="26" cy="2" r="1.6" fill="#FBF8F0" />
+    <circle cx="10" cy="6" r="1.6" fill="#FBF8F0" />
+    <circle cx="14" cy="6" r="1.6" fill="#FBF8F0" />
+    <circle cx="18" cy="6" r="1.6" fill="#FBF8F0" />
+    <circle cx="22" cy="6" r="1.6" fill="#FBF8F0" />
+    <circle cx="26" cy="6" r="1.6" fill="#FBF8F0" />
+    <circle cx="30" cy="6" r="1.6" fill="#FBF8F0" />
+    <circle cx="34" cy="6" r="1.6" fill="#FBF8F0" />
+    <circle cx="6" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="10" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="14" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="18" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="22" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="26" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="30" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="34" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="38" cy="10" r="1.6" fill="#FBF8F0" />
+    <circle cx="6" cy="14" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="10" cy="14" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="18" cy="14" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="14" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="26" cy="14" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="38" cy="14" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="2" cy="18" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="6" cy="18" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="18" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="38" cy="18" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="42" cy="18" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="2" cy="22" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="6" cy="22" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="22" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="38" cy="22" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="42" cy="22" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="2" cy="26" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="6" cy="26" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="26" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="38" cy="26" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="42" cy="26" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="6" cy="30" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="10" cy="30" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="18" cy="30" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="30" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="38" cy="30" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="6" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="10" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="14" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="18" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="26" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="30" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="34" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="38" cy="34" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="10" cy="38" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="14" cy="38" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="18" cy="38" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="38" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="26" cy="38" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="30" cy="38" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="34" cy="38" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="18" cy="42" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="22" cy="42" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="26" cy="42" r="1.2" stroke="#FBF8F0" stroke-width="0.95" />
+    <circle cx="13.8" cy="23.2" r="6.2" fill="#FBF8F0" stroke="#121224" stroke-width="1.6" />
+    <circle cx="15.2" cy="23.2" r="2.7" fill="#121224" />
+    <circle cx="14.3" cy="22.2" r="0.85" fill="#FBF8F0" />
+    <circle cx="30.2" cy="23.6" r="6.7" fill="#FBF8F0" stroke="#121224" stroke-width="1.6" />
+    <circle cx="31.6" cy="23.6" r="2.95" fill="#121224" />
+    <circle cx="30.6" cy="22.5" r="0.95" fill="#FBF8F0" />
   </g>
 </svg>

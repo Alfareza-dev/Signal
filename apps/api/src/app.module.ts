@@ -1,17 +1,18 @@
 import { Module } from '@nestjs/common';
-import { PrismaModule } from './prisma/prisma.module';
-import { WorkerBridgeModule } from './queues/worker-bridge.module';
+import { AdminUsersModule } from './admin-users/admin-users.module';
 import { AiModule } from './ai/ai.module';
-import { HealthModule } from './health/health.module';
 import { AuthModule } from './auth/auth.module';
 import { ConfigModule } from './config/config.module';
-import { ProjectsModule } from './projects/projects.module';
-import { VersionsModule } from './versions/versions.module';
-import { KeywordsModule } from './keywords/keywords.module';
 import { FindingsModule } from './findings/findings.module';
-import { SynthesisModule } from './synthesis/synthesis.module';
+import { HealthModule } from './health/health.module';
 import { HumanTalkModule } from './human-talk/human-talk.module';
+import { KeywordsModule } from './keywords/keywords.module';
 import { MoscowModule } from './moscow/moscow.module';
+import { PrismaModule } from './prisma/prisma.module';
+import { ProjectsModule } from './projects/projects.module';
+import { WorkerBridgeModule } from './queues/worker-bridge.module';
+import { SynthesisModule } from './synthesis/synthesis.module';
+import { VersionsModule } from './versions/versions.module';
 
 @Module({
   imports: [
@@ -20,6 +21,7 @@ import { MoscowModule } from './moscow/moscow.module';
     AiModule,
     HealthModule,
     AuthModule,
+    AdminUsersModule,
     ConfigModule,
     ProjectsModule,
     VersionsModule,

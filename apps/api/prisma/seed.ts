@@ -1,19 +1,57 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { PrismaClient } from '@prisma/client';
 import * as bcrypt from 'bcryptjs';
+
+for (const envPath of [
+  path.resolve(process.cwd(), '.env'),
+  path.resolve(process.cwd(), '../../.env'),
+]) {
+  if (!fs.existsSync(envPath)) continue;
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx === -1) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    const val = trimmed.slice(eqIdx + 1).trim().replace(/^(['"])(.*)\1$/, '$2');
+    if (process.env[key] === undefined) process.env[key] = val;
+  }
+}
 
 const prisma = new PrismaClient();
 
 async function main() {
-  const passwordHash = await bcrypt.hash('signal-demo-2026', 10);
+  const adminPasswordHash = await bcrypt.hash('SignalAdmin#2026', 10);
+  const memberPasswordHash = await bcrypt.hash('signal-demo-2026', 10);
+
+  await prisma.user.upsert({
+    where: { email: 'admin@signal.local' },
+    update: {
+      passwordHash: adminPasswordHash,
+      role: 'super_admin',
+      mustChangePassword: false,
+    },
+    create: {
+      email: 'admin@signal.local',
+      name: 'Super Admin',
+      passwordHash: adminPasswordHash,
+      role: 'super_admin',
+      mustChangePassword: false,
+    },
+  });
 
   await prisma.user.upsert({
     where: { email: 'researcher@signal.local' },
-    update: {},
+    update: {
+      role: 'member',
+    },
     create: {
       email: 'researcher@signal.local',
       name: 'UX Researcher',
-      passwordHash,
-      role: 'researcher',
+      passwordHash: memberPasswordHash,
+      role: 'member',
+      mustChangePassword: false,
     },
   });
 
@@ -153,15 +191,13 @@ async function main() {
     },
   });
 
-  const existingProject = await prisma.project.findFirst({
-    where: { name: 'Riset E-Wallet Gen-Z' },
-  });
+  const existingProject = await prisma.project.findFirst();
 
   if (!existingProject) {
     const project = await prisma.project.create({
       data: {
-        name: 'Riset E-Wallet Gen-Z',
-        description: 'Eksplorasi biaya admin & keandalan OTP, usia 18–25',
+        name: 'Riset Pembayaran Digital & QRIS',
+        description: 'Workspace riset pengalaman pengguna — tambahkan keyword untuk menarik data riil.',
       },
     });
 
@@ -169,8 +205,8 @@ async function main() {
       data: {
         projectId: project.id,
         label: 'v1',
-        keywordQuery: '("biaya admin" OR "potongan") AND ("top up" OR "transfer")',
-        notes: 'Iterasi awal discovery E-Wallet Gen-Z',
+        keywordQuery: '',
+        notes: 'Iterasi awal riset (0% data dummy)',
         researchNotes: '',
       },
     });
@@ -178,69 +214,6 @@ async function main() {
     await prisma.project.update({
       where: { id: project.id },
       data: { activeVersionId: version.id },
-    });
-
-    const kw = await prisma.keyword.create({
-      data: {
-        versionId: version.id,
-        query: '("biaya admin" OR "potongan") AND ("top up" OR "transfer")',
-        operator: 'AND',
-        sources: [
-          'X / Twitter',
-          'Instagram',
-          'TikTok',
-          'Threads',
-          'Play Store',
-          'Jurnal (OpenAlex)',
-        ],
-        totalScraped: 2,
-      },
-    });
-
-    await prisma.finding.createMany({
-      data: [
-        {
-          code: 'FND-101',
-          versionId: version.id,
-          keywordId: kw.id,
-          keywordLabel: kw.query,
-          quote:
-            'Sehari transfer 3 kali aja udah habis buat biaya admin doang. Tolong transparansi di awal sebelum konfirmasi.',
-          author: '@rafli_prtm',
-          source: 'X / Twitter',
-          referenceUrl: 'https://x.com/rafli_prtm/status/101',
-          score: 12,
-          status: 'pain',
-          labels: ['Biaya Admin', 'Transparansi'],
-          empathyQuadrant: 'Says',
-          isMentionCollection: true,
-          interactions: 612,
-          likes: 490,
-          shares: 82,
-          comments: 40,
-          isVerified: true,
-          isDirectTag: true,
-          mentionedAccount: '@signal_pay',
-        },
-        {
-          code: 'FND-102',
-          versionId: version.id,
-          keywordId: kw.id,
-          keywordLabel: kw.query,
-          quote:
-            'Top-up lewat minimarket potongannya Rp2.000 tapi baru kelihatan di struk akhir.',
-          author: '@dinda.k',
-          source: 'Play Store',
-          referenceUrl: 'https://play.google.com/store',
-          score: 7,
-          status: 'raw',
-          labels: [],
-          interactions: 140,
-          likes: 110,
-          shares: 10,
-          comments: 20,
-        },
-      ],
     });
   }
 

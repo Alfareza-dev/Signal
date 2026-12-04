@@ -1,21 +1,25 @@
 import { Module } from '@nestjs/common';
-import { JwtModule } from '@nestjs/jwt';
+import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
+import { getRequiredJwtSecret } from './jwt-secret';
+import { SuperAdminGuard } from './super-admin.guard';
 
 @Module({
   imports: [
-    JwtModule.register({
+    JwtModule.registerAsync({
       global: true,
-      secret:
-        process.env.JWT_SECRET ||
-        'signal-dev-jwt-secret-change-in-production',
-      signOptions: { expiresIn: '7d' },
+      useFactory: () => ({
+        secret: getRequiredJwtSecret(),
+        signOptions: {
+          expiresIn: (process.env.JWT_EXPIRES_IN || '7d') as JwtSignOptions['expiresIn'],
+        },
+      }),
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard],
-  exports: [AuthService, JwtAuthGuard],
+  providers: [AuthService, JwtAuthGuard, SuperAdminGuard],
+  exports: [AuthService, JwtAuthGuard, SuperAdminGuard],
 })
 export class AuthModule {}

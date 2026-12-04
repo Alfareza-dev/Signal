@@ -99,10 +99,12 @@ export class FindingsService {
     return created;
   }
 
-  async update(id: string, dto: UpdateFindingDto) {
-    const existing = await this.prisma.finding.findUnique({ where: { id } });
+  async update(idOrCode: string, dto: UpdateFindingDto) {
+    const existing = await this.prisma.finding.findFirst({
+      where: { OR: [{ id: idOrCode }, { code: idOrCode }] },
+    });
     if (!existing) {
-      throw new NotFoundException(`Temuan ${id} tidak ditemukan.`);
+      throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }
 
     const nextStatus =
@@ -111,7 +113,7 @@ export class FindingsService {
         : existing.status;
 
     const updated = await this.prisma.finding.update({
-      where: { id },
+      where: { id: existing.id },
       data: {
         quote: dto.quote,
         status: nextStatus,
@@ -139,12 +141,14 @@ export class FindingsService {
     return updated;
   }
 
-  async remove(id: string) {
-    const existing = await this.prisma.finding.findUnique({ where: { id } });
+  async remove(idOrCode: string) {
+    const existing = await this.prisma.finding.findFirst({
+      where: { OR: [{ id: idOrCode }, { code: idOrCode }] },
+    });
     if (!existing) {
-      throw new NotFoundException(`Temuan ${id} tidak ditemukan.`);
+      throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }
-    await this.prisma.finding.delete({ where: { id } });
-    return { deleted: true, id };
+    await this.prisma.finding.delete({ where: { id: existing.id } });
+    return { deleted: true, id: existing.id };
   }
 }

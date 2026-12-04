@@ -111,24 +111,34 @@ export async function runScrapePipeline(
     return true;
   });
 
+  const monitoredAppIds = handles
+    .map((h) => h.trim().replace(/^@+/, ''))
+    .filter((h) => /^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(h));
+
   const collected: RawScrapedItem[] = [];
   for (let i = 0; i < activeAdapters.length; i++) {
     const adapter = activeAdapters[i];
     if (i > 0 && delayMs > 0) {
       await delay(Math.min(delayMs, 1500));
     }
+    // Bagi kuota lebih besar ke kanal yang benar-benar bisa menarik data tanpa token
+    const perAdapterLimit =
+      adapter.key === 'playstore' || adapter.key === 'openalex'
+        ? Math.max(5, Math.ceil(maxItems * 0.5))
+        : Math.max(
+            3,
+            Math.ceil(maxItems / Math.max(1, activeAdapters.length))
+          );
     const items = await adapter.scrape({
       query: options.query,
-      limit: Math.max(
-        1,
-        Math.ceil(maxItems / Math.max(1, activeAdapters.length))
-      ),
+      limit: perAdapterLimit,
       userAgent: pickUserAgent(rotateUa, i),
       language,
       proxyEndpoint: options.proxyEndpoint,
       scraperProvider,
       apifyApiToken: options.apifyApiToken,
       sessionCookies: options.sessionCookies,
+      monitoredAppIds,
     });
     collected.push(...items);
   }

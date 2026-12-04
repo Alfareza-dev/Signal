@@ -4,6 +4,8 @@ import { TestLlmResponseDto } from '@signal/shared';
 export interface LlmRuntimeConfig {
   llmProvider: string;
   apiKey: string;
+  llmBaseUrl?: string;
+  llmModelName?: string;
   ollamaBaseUrl: string;
   temperature: number;
   maxOutputTokens: number;
@@ -21,13 +23,18 @@ export interface LlmCompletionResult {
 export class LlmClientService {
   private readonly logger = new Logger(LlmClientService.name);
 
-  resolveModelName(provider: string): string {
+  resolveModelName(provider: string, customModelName?: string): string {
+    if (customModelName && customModelName.trim().length > 0) {
+      return customModelName.trim();
+    }
     switch (provider) {
       case 'gemini-flash':
         return 'gemini-2.5-flash';
       case 'gemini-flash-lite':
         return 'gemini-2.5-flash-lite';
       case 'gpt-4o-mini':
+        return 'gpt-4o-mini';
+      case 'custom-openai':
         return 'gpt-4o-mini';
       case 'ollama-qwen':
         return process.env.OLLAMA_MODEL || 'qwen2.5:7b';
@@ -36,9 +43,19 @@ export class LlmClientService {
     }
   }
 
-  canCallProvider(config: Pick<LlmRuntimeConfig, 'llmProvider' | 'apiKey'>): boolean {
+  canCallProvider(
+    config: Pick<LlmRuntimeConfig, 'llmProvider' | 'apiKey' | 'llmBaseUrl'>
+  ): boolean {
     if (config.llmProvider === 'ollama-qwen') {
       return true;
+    }
+    if (config.llmProvider === 'custom-openai') {
+      return Boolean(
+        config.llmBaseUrl &&
+          config.llmBaseUrl.trim().length > 0 &&
+          config.apiKey &&
+          config.apiKey.trim().length > 0
+      );
     }
     return Boolean(config.apiKey && config.apiKey.trim().length > 0);
   }
@@ -73,7 +90,7 @@ export class LlmClientService {
     timeoutMs = 25000
   ): Promise<LlmCompletionResult> {
     const provider = config.llmProvider || 'gemini-flash-lite';
-    const model = this.resolveModelName(provider);
+    const model = this.resolveModelName(provider, config.llmModelName);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -84,7 +101,12 @@ export class LlmClientService {
           throw new Error('API Key Gemini belum diisi.');
         }
 
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        const base = (
+          config.llmBaseUrl?.trim() ||
+          'https://generativelanguage.googleapis.com/v1beta'
+        ).replace(/\/+$/, '');
+
+        const url = `${base}/models/${encodeURIComponent(
           model
         )}:generateContent?key=${encodeURIComponent(apiKey)}`;
 
@@ -130,18 +152,39 @@ export class LlmClientService {
             .join('') || '';
         const tokensUsed =
           body.usageMetadata?.totalTokenCount ??
-          Math.max(60, Math.ceil((systemPrompt.length + userPrompt.length + text.length) / 4));
+          Math.max(
+            60,
+            Math.ceil(
+              (systemPrompt.length + userPrompt.length + text.length) / 4
+            )
+          );
 
         return { text, tokensUsed, provider, model };
       }
 
-      if (provider === 'gpt-4o-mini') {
+      if (provider === 'gpt-4o-mini' || provider === 'custom-openai') {
         const apiKey = config.apiKey?.trim();
         if (!apiKey) {
-          throw new Error('API Key OpenAI belum diisi.');
+          throw new Error('API Key / Bearer Token belum diisi.');
         }
 
-        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+        const rawBase =
+          provider === 'custom-openai'
+            ? config.llmBaseUrl?.trim()
+            : config.llmBaseUrl?.trim() || 'https://api.openai.com/v1';
+
+        if (!rawBase) {
+          throw new Error(
+            'Endpoint Base URL wajib diisi untuk Custom AI Endpoint (contoh: https://api.openai.com/v1).'
+          );
+        }
+
+        const cleanBase = rawBase.replace(/\/+$/, '');
+        const endpoint = cleanBase.endsWith('/chat/completions')
+          ? cleanBase
+          : `${cleanBase}/chat/completions`;
+
+        const res = await fetch(endpoint, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -170,26 +213,38 @@ export class LlmClientService {
 
         if (!res.ok) {
           throw new Error(
-            body.error?.message || `OpenAI HTTP ${res.status}`
+            body.error?.message || `AI Endpoint HTTP ${res.status}`
           );
         }
 
         const text = body.choices?.[0]?.message?.content || '';
         const tokensUsed =
           body.usage?.total_tokens ??
-          Math.max(60, Math.ceil((systemPrompt.length + userPrompt.length + text.length) / 4));
+          Math.max(
+            60,
+            Math.ceil(
+              (systemPrompt.length + userPrompt.length + text.length) / 4
+            )
+          );
 
         return { text, tokensUsed, provider, model };
       }
 
-      // ollama-qwen
+      // ollama-qwen (mendukung juga optional API key / Bearer token jika di balik reverse proxy)
       const baseUrl = (
         config.ollamaBaseUrl?.trim() || 'http://localhost:11434'
       ).replace(/\/+$/, '');
 
+      const ollamaHeaders: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (config.apiKey?.trim()) {
+        ollamaHeaders['Authorization'] = `Bearer ${config.apiKey.trim()}`;
+      }
+
       const res = await fetch(`${baseUrl}/api/generate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: ollamaHeaders,
         signal: controller.signal,
         body: JSON.stringify({
           model,
@@ -218,7 +273,10 @@ export class LlmClientService {
       const text = body.response || '';
       const tokensUsed =
         (body.prompt_eval_count ?? 0) + (body.eval_count ?? 0) ||
-        Math.max(40, Math.ceil((systemPrompt.length + userPrompt.length + text.length) / 4));
+        Math.max(
+          40,
+          Math.ceil((systemPrompt.length + userPrompt.length + text.length) / 4)
+        );
 
       return { text, tokensUsed, provider, model };
     } finally {
@@ -230,7 +288,13 @@ export class LlmClientService {
     systemPrompt: string,
     userPrompt: string,
     config: LlmRuntimeConfig
-  ): Promise<{ data: T | null; rawText: string; tokensUsed: number; provider: string; model: string }> {
+  ): Promise<{
+    data: T | null;
+    rawText: string;
+    tokensUsed: number;
+    provider: string;
+    model: string;
+  }> {
     const res = await this.complete(systemPrompt, userPrompt, config);
     const data = this.parseJsonSafely<T>(res.text);
     return {
@@ -246,7 +310,7 @@ export class LlmClientService {
     config: LlmRuntimeConfig
   ): Promise<TestLlmResponseDto> {
     const provider = config.llmProvider || 'gemini-flash-lite';
-    const model = this.resolveModelName(provider);
+    const model = this.resolveModelName(provider, config.llmModelName);
     const started = Date.now();
 
     if (!this.canCallProvider(config)) {
@@ -255,7 +319,10 @@ export class LlmClientService {
         provider,
         model,
         latencyMs: 0,
-        message: 'API Key belum diisi untuk provider cloud yang dipilih.',
+        message:
+          provider === 'custom-openai'
+            ? 'Endpoint Base URL dan API Token wajib diisi untuk Custom AI Endpoint.'
+            : 'API Key belum diisi untuk provider cloud yang dipilih.',
       };
     }
 
@@ -277,7 +344,7 @@ export class LlmClientService {
         provider,
         model,
         latencyMs,
-        message: `Koneksi ke ${model} berhasil.`,
+        message: `Koneksi ke model ${model} berhasil.`,
       };
     } catch (err) {
       const latencyMs = Date.now() - started;

@@ -16,6 +16,7 @@ export interface ScrapeAdapterContext {
   scraperProvider: 'builtin' | 'apify';
   apifyApiToken?: string;
   sessionCookies?: SessionCookiesConfig;
+  monitoredAppIds?: string[];
 }
 
 export interface RawScrapedItem {

@@ -13,16 +13,12 @@
     "build": "node scripts/build.mjs",
     "start": "node scripts/start.mjs",
     "typecheck": "turbo run typecheck",
-    "test": "turbo run test",
-    "db:generate": "prisma generate --schema=apps/api/prisma/schema.prisma",
+    "db:generate": "pnpm --filter @signal/api db:generate",
     "db:migrate": "pnpm --filter @signal/api db:migrate",
     "db:seed": "pnpm --filter @signal/api db:seed"
   },
   "dependencies": {
     "turbo": "^2.5.4",
     "typescript": "^5.8.3"
-  },
-  "devDependencies": {
-    "vitest": "^5.1.2"
   }
 }

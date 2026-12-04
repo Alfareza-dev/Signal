@@ -1,0 +1,533 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Link2,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { apiFetch, DATA_MODE } from '@/lib/apiClient';
+import {
+  SocialConnectResponseDto,
+  SocialPlatformKey,
+  WorkspaceSettings,
+} from '@/types/problemhub';
+
+export interface ConnectSocialAccountModalProps {
+  isOpen: boolean;
+  platform: SocialPlatformKey | null;
+  onClose: () => void;
+  onConnected: (
+    platform: SocialPlatformKey,
+    cookieMarker: string,
+    updatedSettings?: WorkspaceSettings
+  ) => void;
+}
+
+const PLATFORM_META: Record<
+  SocialPlatformKey,
+  {
+    name: string;
+    domain: string;
+    usernameHint: string;
+    cookieKey: string;
+    cookiePlaceholder: string;
+  }
+> = {
+  twitter: {
+    name: 'X / Twitter',
+    domain: 'x.com',
+    usernameHint: '@username atau alamat email akun X',
+    cookieKey: 'auth_token',
+    cookiePlaceholder: 'auth_token=0a1b2c3d...; ct0=9f8e7d...',
+  },
+  instagram: {
+    name: 'Instagram',
+    domain: 'instagram.com',
+    usernameHint: 'Username, nomor HP, atau email Instagram',
+    cookieKey: 'sessionid',
+    cookiePlaceholder: 'sessionid=123456789%3Aabcdef...',
+  },
+  tiktok: {
+    name: 'TikTok',
+    domain: 'tiktok.com',
+    usernameHint: 'Email atau username TikTok',
+    cookieKey: 'sessionid',
+    cookiePlaceholder: 'sessionid=89012345abcdef...; sid_tt=...',
+  },
+  threads: {
+    name: 'Threads',
+    domain: 'threads.net',
+    usernameHint: 'Username atau email akun Instagram/Threads',
+    cookieKey: 'sessionid',
+    cookiePlaceholder: 'sessionid=123456789%3Aabcdef...',
+  },
+};
+
+export function ConnectSocialAccountModal({
+  isOpen,
+  platform,
+  onClose,
+  onConnected,
+}: ConnectSocialAccountModalProps) {
+  const [activeTab, setActiveTab] = useState<'auto' | 'manual'>('auto');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [verificationCode, setVerificationCode] = useState('');
+  const [requiresVerification, setRequiresVerification] = useState(false);
+  const [manualCookie, setManualCookie] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    type: 'error' | 'info' | 'success';
+    message: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setActiveTab('auto');
+      setUsername('');
+      setPassword('');
+      setShowPassword(false);
+      setVerificationCode('');
+      setRequiresVerification(false);
+      setManualCookie('');
+      setIsSubmitting(false);
+      setFeedback(null);
+    }
+  }, [isOpen, platform]);
+
+  if (!isOpen || !platform) return null;
+
+  const meta = PLATFORM_META[platform];
+
+  const handleAutoConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!username.trim() || !password) {
+      setFeedback({
+        type: 'error',
+        message: 'Username/email dan password wajib diisi.',
+      });
+      return;
+    }
+
+    if (requiresVerification && !verificationCode.trim()) {
+      setFeedback({
+        type: 'error',
+        message: 'Masukkan kode verifikasi / OTP terlebih dahulu.',
+      });
+      return;
+    }
+
+    setIsSubmitting(true);
+    setFeedback(null);
+
+    if (DATA_MODE === 'local') {
+      setIsSubmitting(false);
+      setFeedback({
+        type: 'error',
+        message:
+          'Mode lokal aktif. Jalankan server @signal/api & @signal/worker untuk login otomatis Playwright, atau gunakan tab "Tempel Cookie (Lanjutan)".',
+      });
+      return;
+    }
+
+    try {
+      const res = await apiFetch<SocialConnectResponseDto>(
+        '/settings/social-connect',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            platform,
+            mode: 'credentials',
+            username: username.trim(),
+            password,
+            verificationCode: verificationCode.trim() || undefined,
+          }),
+        }
+      );
+
+      if (res.status === 'connected') {
+        setPassword('');
+        onConnected(platform, '••••••••', res.settings);
+        onClose();
+        return;
+      }
+
+      if (res.status === 'requires_verification') {
+        setRequiresVerification(true);
+        setFeedback({
+          type: 'info',
+          message: res.message,
+        });
+        return;
+      }
+
+      setFeedback({
+        type: 'error',
+        message: res.message,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : `Gagal menghubungkan akun ${meta.name}.`,
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleManualConnect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = manualCookie.trim();
+    if (!cleaned) {
+      setFeedback({
+        type: 'error',
+        message: `Tempelkan nilai ${meta.cookieKey} terlebih dahulu.`,
+      });
+      return;
+    }
+
+    if (DATA_MODE === 'local') {
+      const formatted = cleaned.includes('=')
+        ? cleaned
+        : `${meta.cookieKey}=${cleaned}`;
+      onConnected(platform, formatted);
+      onClose();
+      return;
+    }
+
+    setIsSubmitting(true);
+    setFeedback(null);
+
+    try {
+      const res = await apiFetch<SocialConnectResponseDto>(
+        '/settings/social-connect',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            platform,
+            mode: 'manual_cookie',
+            manualCookie: cleaned,
+          }),
+        }
+      );
+
+      if (res.status === 'connected') {
+        onConnected(platform, '••••••••', res.settings);
+        onClose();
+        return;
+      }
+
+      setFeedback({
+        type: 'error',
+        message: res.message,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan cookie sesi ke server.',
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <AnimatePresence>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18181B]/55 backdrop-blur-[2px]">
+        <motion.div
+          initial={{ opacity: 0, scale: 0.97, y: 8 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.97, y: 6 }}
+          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+          className="w-full max-w-lg rounded-2xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] overflow-hidden"
+        >
+          {/* Modal Header */}
+          <div className="px-6 py-4 bg-[#F4EFE2] border-b-[1.5px] border-[#18181B] flex items-center justify-between gap-3">
+            <div>
+              <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5B5A6E]">
+                Koneksi Akun Media Sosial
+              </span>
+              <h3 className="disp text-base font-bold text-[#18181B] mt-0.5">
+                Hubungkan {meta.name}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={onClose}
+              disabled={isSubmitting}
+              className="w-8 h-8 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6F0] hover:bg-[#EAE5D6] flex items-center justify-center text-[#18181B] cursor-pointer disabled:opacity-50"
+              aria-label="Tutup modal"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* 2 Clean Tabs */}
+          <div className="px-6 pt-4">
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#EAE5D6] border-[1.5px] border-[#18181B]">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setActiveTab('auto');
+                  setFeedback(null);
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  activeTab === 'auto'
+                    ? 'bg-[#18181B] text-[#FAF6F0]'
+                    : 'text-[#18181B] hover:bg-[#FAF6F0]/70'
+                }`}
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>Login Akun (Otomatis)</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setActiveTab('manual');
+                  setFeedback(null);
+                }}
+                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  activeTab === 'manual'
+                    ? 'bg-[#18181B] text-[#FAF6F0]'
+                    : 'text-[#18181B] hover:bg-[#FAF6F0]/70'
+                }`}
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>Tempel Cookie (Lanjutan)</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Modal Body */}
+          <div className="p-6 space-y-4">
+            {feedback && (
+              <div
+                className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 leading-relaxed ${
+                  feedback.type === 'error'
+                    ? 'bg-rose-50 border-rose-300 text-rose-900'
+                    : feedback.type === 'info'
+                    ? 'bg-amber-50 border-amber-300 text-amber-900'
+                    : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                }`}
+              >
+                {feedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertTriangle
+                    className={`w-4 h-4 shrink-0 mt-0.5 ${
+                      feedback.type === 'error'
+                        ? 'text-rose-600'
+                        : 'text-amber-600'
+                    }`}
+                  />
+                )}
+                <span>{feedback.message}</span>
+              </div>
+            )}
+
+            {activeTab === 'auto' ? (
+              <form onSubmit={handleAutoConnect} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#18181B] mb-1.5">
+                    Username atau Email
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    autoComplete="username"
+                    disabled={isSubmitting}
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={meta.usernameHint}
+                    className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs text-[#18181B] focus:outline-none focus:border-[#1A1AFF] disabled:opacity-60"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#18181B] mb-1.5">
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete="current-password"
+                      disabled={isSubmitting}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan password akun..."
+                      className="w-full px-3.5 py-2.5 pr-10 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs text-[#18181B] focus:outline-none focus:border-[#1A1AFF] disabled:opacity-60"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5B5A6E] hover:text-[#18181B] cursor-pointer"
+                      aria-label="Tampilkan password"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {requiresVerification && (
+                  <div className="p-3.5 rounded-xl bg-[#F4EFE2] border-[1.5px] border-[#18181B] space-y-1.5">
+                    <label className="block text-xs font-bold text-[#18181B]">
+                      Kode Verifikasi / OTP
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      disabled={isSubmitting}
+                      value={verificationCode}
+                      onChange={(e) => setVerificationCode(e.target.value)}
+                      placeholder="Masukkan kode 6 digit / konfirmasi akun..."
+                      className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs font-mono text-[#18181B] focus:outline-none focus:border-[#1A1AFF]"
+                    />
+                    <p className="text-[11px] text-[#5B5A6E]">
+                      Cek SMS, email, atau aplikasi autentikator yang terhubung ke akun {meta.name} Anda.
+                    </p>
+                  </div>
+                )}
+
+                <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#18181B]/20 flex items-start gap-2.5">
+                  <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                  <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
+                    <strong className="text-[#18181B]">Catatan Privasi:</strong>{' '}
+                    Password hanya digunakan sekali untuk mengambil cookie sesi di worker terisolasi dan <strong>tidak disimpan di database</strong> maupun log server.
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={isSubmitting}
+                    className="px-4 py-2.5 rounded-xl bg-[#FAF6F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#18181B] text-xs font-bold text-[#18181B] cursor-pointer disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1A1AFF] hover:bg-[#1414CC] text-white text-xs font-bold border-[1.5px] border-[#18181B] shadow-[3px_3px_0px_0px_#18181B] cursor-pointer disabled:opacity-60 transition-all"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menghubungkan ke {meta.name}...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Link2 className="w-3.5 h-3.5" />
+                        <span>
+                          {requiresVerification
+                            ? 'Verifikasi & Hubungkan'
+                            : 'Login & Hubungkan'}
+                        </span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={handleManualConnect} className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#18181B]/20 space-y-2">
+                  <p className="text-xs font-bold text-[#18181B]">
+                    Panduan Singkat 3 Langkah (Tanpa Password):
+                  </p>
+                  <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-[#5B5A6E] leading-relaxed">
+                    <li>
+                      Buka <code className="font-mono text-[#18181B]">{meta.domain}</code> di browser Anda dan pastikan sudah login.
+                    </li>
+                    <li>
+                      Tekan <code className="font-mono text-[#18181B]">F12</code> (Inspect) → buka tab{' '}
+                      <strong>Application</strong> (Chrome) atau{' '}
+                      <strong>Storage</strong> (Firefox) → pilih{' '}
+                      <strong>Cookies</strong>.
+                    </li>
+                    <li>
+                      Cari baris bernama{' '}
+                      <code className="font-mono font-bold text-[#18181B]">
+                        {meta.cookieKey}
+                      </code>
+                      , salin nilainya, lalu tempel pada kolom di bawah.
+                    </li>
+                  </ol>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#18181B] mb-1.5">
+                    Session Cookie ({meta.cookieKey})
+                  </label>
+                  <textarea
+                    rows={3}
+                    required
+                    disabled={isSubmitting}
+                    value={manualCookie}
+                    onChange={(e) => setManualCookie(e.target.value)}
+                    placeholder={meta.cookiePlaceholder}
+                    className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs font-mono text-[#18181B] focus:outline-none focus:border-[#1A1AFF]"
+                  />
+                  <p className="text-[11px] text-[#5B5A6E] mt-1">
+                    Anda boleh menempel nilai token langsung maupun format lengkap{' '}
+                    <code className="font-mono">{meta.cookieKey}=...</code>
+                  </p>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={isSubmitting}
+                    className="px-4 py-2.5 rounded-xl bg-[#FAF6F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#18181B] text-xs font-bold text-[#18181B] cursor-pointer disabled:opacity-50"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1A1AFF] hover:bg-[#1414CC] text-white text-xs font-bold border-[1.5px] border-[#18181B] shadow-[3px_3px_0px_0px_#18181B] cursor-pointer disabled:opacity-60 transition-all"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        <span>Simpan &amp; Hubungkan</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+              </form>
+            )}
+          </div>
+        </motion.div>
+      </div>
+    </AnimatePresence>
+  );
+}
