@@ -1,4 +1,4 @@
-import { IsBoolean, IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsOptional, IsString, Length, MinLength } from 'class-validator';
 
 export class LoginDto {
   @IsEmail()
@@ -16,6 +16,19 @@ export class LoginDto {
 export class ForgotPasswordDto {
   @IsEmail({}, { message: 'Format email tidak valid.' })
   email!: string;
+}
+
+export class ResetPasswordDto {
+  @IsEmail({}, { message: 'Format email tidak valid.' })
+  email!: string;
+
+  @IsString()
+  @Length(6, 6, { message: 'Kode verifikasi harus tepat 6 digit.' })
+  code!: string;
+
+  @IsString()
+  @MinLength(8, { message: 'Password baru minimal 8 karakter.' })
+  newPassword!: string;
 }
 
 export class ChangePasswordDto {

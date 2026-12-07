@@ -98,74 +98,70 @@ export function FindingDrawer({
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-md bg-[#FBF8F0] h-full border-l border-[#E5E7EB] shadow-xl flex flex-col animate-in slide-in-from-right duration-150"
       >
-        {/* Drawer Header */}
         <div className="px-5 py-3.5 border-b border-[#E5E7EB] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="text-xs font-mono font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded">
+            <span className="text-xs font-mono font-semibold text-[#5B5A6E] bg-gray-100 px-2 py-0.5 rounded">
               {finding.id}
             </span>
             <SourceBadge source={finding.source} />
           </div>
           <button
+            type="button"
             onClick={onClose}
-            className="p-1 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 transition-colors"
+            aria-label="Tutup panel detail"
+            className="p-1.5 rounded-md text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Drawer Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {/* Full Quote */}
           <div>
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 block mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-2">
               Kutipan Lengkap Pengguna
-            </label>
-            <div className="p-4 rounded-lg bg-[#F8F9FA] border border-[#E5E7EB] text-[13.5px] leading-relaxed text-gray-800">
-              “{finding.quote}”
+            </span>
+            <div className="p-4 rounded-lg bg-[#F8F9FA] border border-[#E5E7EB] text-[13.5px] leading-relaxed text-[#121224]">
+              "{finding.quote}"
             </div>
           </div>
 
-          {/* Metadata */}
           <div className="grid grid-cols-2 gap-3 text-xs">
             <div className="p-3 rounded-lg border border-[#E5E7EB] bg-[#FBF8F0]">
-              <div className="flex items-center gap-1.5 text-gray-400 mb-1">
-                <User className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-1.5 text-[#5B5A6E] mb-1">
+                <User className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="text-[11px] font-medium">Penulis / Sumber</span>
               </div>
-              <p className="font-medium text-gray-800 truncate">{finding.author}</p>
+              <p className="font-medium text-[#121224] truncate">{finding.author}</p>
             </div>
 
             <div className="p-3 rounded-lg border border-[#E5E7EB] bg-[#FBF8F0]">
-              <div className="flex items-center gap-1.5 text-gray-400 mb-1">
-                <Calendar className="w-3.5 h-3.5" />
+              <div className="flex items-center gap-1.5 text-[#5B5A6E] mb-1">
+                <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="text-[11px] font-medium">Tanggal Diambil</span>
               </div>
-              <p className="font-medium text-gray-800">{finding.createdAt}</p>
+              <p className="font-medium text-[#121224]">{finding.createdAt}</p>
             </div>
           </div>
 
-          {/* Reference Link */}
           <div>
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 block mb-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-1.5">
               Link Referensi
-            </label>
+            </span>
             <a
               href={finding.referenceUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs text-[#1A1AFF] hover:text-[#1A1AFF] hover:underline break-all"
+              className="inline-flex items-center gap-1.5 text-xs text-[#1A1AFF] hover:underline break-all"
             >
-              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>{finding.referenceUrl}</span>
             </a>
           </div>
 
-          {/* Status Triage */}
           <div>
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 block mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-2">
               Status Triage
-            </label>
+            </span>
             <div className="grid grid-cols-2 gap-2">
               {STATUSES.map((status) => {
                 const active = finding.status === status;
@@ -187,11 +183,10 @@ export function FindingDrawer({
             </div>
           </div>
 
-          {/* Empathy Map Quadrant */}
           <div>
-            <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-400 block mb-2">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-2">
               Kuadran Empathy Map
-            </label>
+            </span>
             {finding.source === 'Jurnal (OpenAlex)' ? (
               <div
                 title="Literatur sekunder dipisahkan dari 4 kuadran suara pengguna"
@@ -208,6 +203,7 @@ export function FindingDrawer({
                   const active = finding.quadrant === q.value;
                   return (
                     <button
+                      type="button"
                       key={q.value}
                       onClick={() =>
                         onUpdateFinding(finding.id, {
@@ -217,7 +213,7 @@ export function FindingDrawer({
                       className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
                         active
                           ? getQuadrantBadgeClass(q.value)
-                          : 'border-[#121224] bg-[#FBF8F0] text-gray-600 hover:bg-[#F4EFE2]'
+                          : 'border-[#121224] bg-[#FBF8F0] text-[#5B5A6E] hover:bg-[#F4EFE2]'
                       }`}
                     >
                       {q.label}
@@ -228,18 +224,20 @@ export function FindingDrawer({
             )}
           </div>
 
-          {/* Tag / Label Editor */}
           <div>
             <div className="flex items-center gap-1.5 mb-2">
-              <Tag className="w-3.5 h-3.5 text-gray-400" />
-              <label className="text-[11px] font-semibold uppercase tracking-wider text-gray-400">
+              <Tag className="w-3.5 h-3.5 text-[#5B5A6E]" aria-hidden="true" />
+              <label
+                htmlFor="finding-new-label"
+                className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E]"
+              >
                 Label / Tema Kualitatif
               </label>
             </div>
 
             <div className="flex flex-wrap gap-1.5 mb-3">
               {finding.labels.length === 0 ? (
-                <span className="text-xs text-gray-400 italic">
+                <span className="text-xs text-[#5B5A6E] italic">
                   Belum ada label tema.
                 </span>
               ) : (
@@ -252,6 +250,8 @@ export function FindingDrawer({
                   >
                     <span>{label}</span>
                     <button
+                      type="button"
+                      aria-label={`Hapus label ${label}`}
                       onClick={() =>
                         onUpdateFinding(finding.id, {
                           labels: finding.labels.filter((l) => l !== label),
@@ -259,7 +259,7 @@ export function FindingDrawer({
                       }
                       className="hover:opacity-75"
                     >
-                      <X className="w-3 h-3" />
+                      <X className="w-3 h-3" aria-hidden="true" />
                     </button>
                   </span>
                 ))
@@ -268,24 +268,25 @@ export function FindingDrawer({
 
             <form onSubmit={handleAddLabel} className="flex gap-2">
               <input
+                id="finding-new-label"
                 type="text"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
                 placeholder="Tambah label baru..."
-                className="flex-1 bg-[#FBF8F0] border border-[#E5E7EB] rounded-md px-3 py-1.5 text-xs text-gray-800 placeholder:text-gray-400 focus:outline-none focus:border-[#E9B949]"
+                className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-md px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF]"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-gray-900 text-white text-xs font-medium hover:bg-gray-800 transition-colors"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#121224] text-white text-xs font-medium hover:bg-[#1A1AFF] transition-colors"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Tambah</span>
               </button>
             </form>
 
             {suggestedLabels.length > 0 && (
               <div className="mt-3">
-                <p className="text-[11px] text-gray-400 mb-1.5">
+                <p className="text-[11px] text-[#5B5A6E] mb-1.5">
                   Tema lain di project ini:
                 </p>
                 <div className="flex flex-wrap gap-1.5">

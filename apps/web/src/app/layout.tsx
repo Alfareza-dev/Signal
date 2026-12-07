@@ -29,9 +29,9 @@ const doto = Doto({
 });
 
 export const metadata: Metadata = {
-  title: "Signal — UXR Problem Discovery",
+  title: "Signal · UXR Problem Discovery",
   description:
-    "Signal — Product Ops & UX Research Problem Discovery Workspace dengan arsitektur Local-First dan Low-AI.",
+    "Signal: Ruang kerja riset produk dan UXR untuk mengolah keluhan pengguna menjadi prioritas produk.",
   icons: {
     icon: "/icon.svg",
     apple: "/icon.svg",

@@ -36,10 +36,12 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
       process.env.REDIS_URL ||
       `redis://${process.env.REDIS_HOST || '127.0.0.1'}:${process.env.REDIS_PORT || '6379'}`;
 
+    let initialConnected = false;
     const client = new IORedis(redisUrl, {
       maxRetriesPerRequest: null,
       lazyConnect: true,
-      retryStrategy: () => null,
+      retryStrategy: (times) =>
+        initialConnected ? Math.min(times * 500, 5000) : null,
     });
     client.on('error', () => {
       // Handled gracefully
@@ -48,6 +50,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     try {
       await client.connect();
       await client.ping();
+      initialConnected = true;
       const eventsConn = client.duplicate({
         maxRetriesPerRequest: null,
         lazyConnect: false,
@@ -56,20 +59,32 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         // Handled gracefully
       });
 
+      const defaultJobOptions = {
+        removeOnComplete: 50,
+        removeOnFail: 100,
+      };
+
       this.redis = client;
       this.eventsRedis = eventsConn;
-      this.scrapeQueue = new Queue('scrape-queue', { connection: client });
-      this.clusterQueue = new Queue('cluster-queue', { connection: client });
+      this.scrapeQueue = new Queue('scrape-queue', {
+        connection: client,
+        defaultJobOptions,
+      });
+      this.clusterQueue = new Queue('cluster-queue', {
+        connection: client,
+        defaultJobOptions,
+      });
       this.socialAuthQueue = new Queue('social-auth-queue', {
         connection: client,
+        defaultJobOptions,
       });
       this.socialAuthEvents = new QueueEvents('social-auth-queue', {
         connection: eventsConn,
       });
-      this.logger.log('Redis connected — BullMQ worker bridge active.');
+      this.logger.log('Redis terhubung, BullMQ worker bridge aktif.');
     } catch {
       this.logger.warn(
-        'Redis belum aktif — endpoint sync/clustering akan menjalankan fallback sinkron.'
+        'Redis belum aktif, endpoint sinkronisasi akan menjalankan fallback langsung.'
       );
       try {
         client.disconnect();

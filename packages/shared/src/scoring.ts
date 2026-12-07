@@ -64,51 +64,55 @@ export function calculateFindingScore(
   const totalInteractions =
     computedInteractions > 0 ? computedInteractions : (input.interactions ?? 0);
 
-  for (const param of config.parameters) {
-    if (!param.active) continue;
+  const isScoringEnabled = config.enabled !== false;
 
-    if (param.type === 'keyword') {
-      const kws = param.keywords || [];
-      const matched = kws.filter((k) => lowerText.includes(k.toLowerCase()));
-      if (matched.length > 0) {
-        breakdown.push({
-          label: `Kata kunci (${matched.slice(0, 2).join(', ')})`,
-          points: param.points,
-        });
-      }
-    } else if (param.type === 'interactions') {
-      const min = param.minInteractions ?? 500;
-      if (totalInteractions >= min) {
-        breakdown.push({
-          label: `Interaksi ≥ ${min}`,
-          points: param.points,
-        });
-      }
-    } else if (param.type === 'verified' && input.isVerified) {
-      breakdown.push({ label: 'Akun terverifikasi', points: param.points });
-    } else if (param.type === 'media' && input.hasMedia) {
-      breakdown.push({ label: 'Sertaan media', points: param.points });
-    } else if (param.type === 'direct_tag' && hasMentionMatch) {
-      breakdown.push({ label: 'Tag langsung', points: param.points });
-    } else if (param.type === 'repeat_reporter') {
-      const authorKey = (input.author || '').trim().toLowerCase();
-      const freq = authorKey ? (authorFrequencyMap?.[authorKey] ?? 0) : 0;
-      if (freq >= 2) {
-        breakdown.push({
-          label: `Pelapor berulang (${freq}x)`,
-          points: param.points,
-        });
+  if (isScoringEnabled) {
+    for (const param of config.parameters) {
+      if (!param.active) continue;
+
+      if (param.type === 'keyword') {
+        const kws = param.keywords || [];
+        const matched = kws.filter((k) => lowerText.includes(k.toLowerCase()));
+        if (matched.length > 0) {
+          breakdown.push({
+            label: `Kata kunci (${matched.slice(0, 2).join(', ')})`,
+            points: param.points,
+          });
+        }
+      } else if (param.type === 'interactions') {
+        const min = param.minInteractions ?? 500;
+        if (totalInteractions >= min) {
+          breakdown.push({
+            label: `Interaksi >= ${min}`,
+            points: param.points,
+          });
+        }
+      } else if (param.type === 'verified' && input.isVerified) {
+        breakdown.push({ label: 'Akun terverifikasi', points: param.points });
+      } else if (param.type === 'media' && input.hasMedia) {
+        breakdown.push({ label: 'Sertaan media', points: param.points });
+      } else if (param.type === 'direct_tag' && hasMentionMatch) {
+        breakdown.push({ label: 'Tag langsung', points: param.points });
+      } else if (param.type === 'repeat_reporter') {
+        const authorKey = (input.author || '').trim().toLowerCase();
+        const freq = authorKey ? (authorFrequencyMap?.[authorKey] ?? 0) : 0;
+        if (freq >= 2) {
+          breakdown.push({
+            label: `Pelapor berulang (${freq}x)`,
+            points: param.points,
+          });
+        }
       }
     }
   }
 
   const totalScore = breakdown.reduce((sum, item) => sum + item.points, 0);
   const threshold = Math.max(1, config.scoreThreshold);
-  const passedThreshold = totalScore >= threshold;
+  const passedThreshold = isScoringEnabled && totalScore >= threshold;
   const isMentionCollection =
     isMonitoredMention ||
     Boolean(input.mentionedAccount) ||
-    totalScore >= threshold;
+    passedThreshold;
 
   const urgency: ScoreEvaluationResult['urgency'] =
     totalScore >= threshold

@@ -27,7 +27,7 @@ import {
   Upload,
   Wifi,
 } from 'lucide-react';
-import { DEFAULT_SETTINGS } from '@/data/mockData';
+import { DEFAULT_SETTINGS } from '@/lib/workspaceDefaults';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
 import {
   Project,
@@ -37,6 +37,7 @@ import {
   WorkspaceSettings,
 } from '@/types/problemhub';
 import { ConnectSocialAccountModal } from './ConnectSocialAccountModal';
+import { Dialog } from '@/components/ui';
 
 interface SettingsPageProps {
   settings: WorkspaceSettings;
@@ -49,7 +50,6 @@ interface SettingsPageProps {
     settings: WorkspaceSettings;
   }) => void;
   onClearAICache: () => void;
-  onResetDemoData: () => void;
 }
 
 type SettingsSectionId =
@@ -67,50 +67,46 @@ const SECTIONS: {
 }[] = [
   {
     id: 'ai-engine',
-    label: 'AI Engine & Routing',
-    desc: 'Model lokal MiniLM, Endpoint AI & Token LLM',
+    label: 'AI Engine',
+    desc: 'Strict 0% AI, MiniLM & LLM',
     icon: Cpu,
   },
   {
     id: 'quota-cache',
-    label: 'Kuota Token & Cache',
-    desc: 'Hard cap bulanan, batas kutipan & TTL cache',
+    label: 'Kuota & Cache',
+    desc: 'Batas token bulanan & retensi',
     icon: Gauge,
   },
   {
     id: 'scraping-worker',
-    label: 'Scraping & Worker',
-    desc: 'Kanal data riil, Apify/Cookie & jadwal sinkron',
+    label: 'Scraping & Cookie',
+    desc: 'Kanal data, sesi login & jadwal',
     icon: Globe,
   },
   {
     id: 'methodology-pdf',
     label: 'Metodologi & PDF',
-    desc: ' Standar riset UXR & format cetak laporan',
+    desc: 'Standar riset & cetak laporan',
     icon: FileText,
   },
   {
     id: 'workspace-data',
-    label: 'Backup & Pemeliharaan',
-    desc: 'Ekspor/impor JSON & reset konfigurasi',
+    label: 'Backup & Reset',
+    desc: 'Ekspor JSON & pulihkan setelan',
     icon: Database,
   },
 ];
 
 const DEFAULT_MODEL_HINTS: Record<WorkspaceSettings['llmProvider'], string> = {
-  'gemini-flash-lite': 'gemini-2.5-flash-lite',
-  'gemini-flash': 'gemini-2.5-flash',
-  'gpt-4o-mini': 'gpt-4o-mini',
-  'custom-openai': 'openai/gpt-4o-mini atau deepseek-chat',
-  'ollama-qwen': 'qwen2.5:7b',
+  claude: 'claude-sonnet-4-20250514',
+  openrouter: 'anthropic/claude-3.5-sonnet',
+  'custom-openai': 'gpt-4o-mini atau deepseek-chat',
 };
 
 const DEFAULT_ENDPOINT_HINTS: Record<WorkspaceSettings['llmProvider'], string> = {
-  'gemini-flash-lite': 'https://generativelanguage.googleapis.com/v1beta',
-  'gemini-flash': 'https://generativelanguage.googleapis.com/v1beta',
-  'gpt-4o-mini': 'https://api.openai.com/v1',
-  'custom-openai': 'https://openrouter.ai/api/v1 (atau endpoint OpenAI-compatible)',
-  'ollama-qwen': 'http://localhost:11434',
+  claude: 'https://api.anthropic.com/v1',
+  openrouter: 'https://openrouter.ai/api/v1',
+  'custom-openai': 'https://api.groq.com/openai/v1 atau http://localhost:11434/v1',
 };
 
 export function SettingsPage({
@@ -121,7 +117,6 @@ export function SettingsPage({
   onSyncSavedSettings,
   onImportBackup,
   onClearAICache,
-  onResetDemoData,
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<WorkspaceSettings>(settings);
 
@@ -132,7 +127,7 @@ export function SettingsPage({
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>('ai-engine');
   const [showApiKey, setShowApiKey] = useState(false);
-  const [showApifyToken, setShowApifyToken] = useState(false);
+  const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [connectModalPlatform, setConnectModalPlatform] =
     useState<SocialPlatformKey | null>(null);
   const [socialActionLoading, setSocialActionLoading] = useState<
@@ -192,20 +187,19 @@ export function SettingsPage({
         status: 'error',
         latencyMs: 0,
         message:
-          'Endpoint Base URL wajib diisi untuk mode Custom AI Endpoint (misal https://openrouter.ai/api/v1).',
+          'Endpoint Base URL wajib diisi untuk Custom Provider (misal https://api.groq.com/openai/v1 atau http://localhost:11434/v1).',
       });
       return;
     }
 
     if (
-      draft.llmProvider !== 'ollama-qwen' &&
       draft.llmProvider !== 'custom-openai' &&
       (!draft.apiKey || !draft.apiKey.trim())
     ) {
       setPingResult({
         status: 'error',
         latencyMs: 0,
-        message: 'API Key / Token belum diisi untuk provider cloud yang dipilih.',
+        message: 'API Key belum diisi untuk provider yang dipilih.',
       });
       return;
     }
@@ -361,8 +355,6 @@ export function SettingsPage({
       'scraping-worker':
         JSON.stringify(draft.enabledSources) !==
           JSON.stringify(settings.enabledSources) ||
-        draft.scraperProvider !== settings.scraperProvider ||
-        (draft.apifyApiToken || '') !== (settings.apifyApiToken || '') ||
         JSON.stringify(draft.sessionCookies || {}) !==
           JSON.stringify(settings.sessionCookies || {}) ||
         draft.maxItemsPerScrape !== settings.maxItemsPerScrape ||
@@ -394,18 +386,11 @@ export function SettingsPage({
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const activeEndpointValue =
-    draft.llmProvider === 'ollama-qwen'
-      ? draft.ollamaBaseUrl
-      : draft.llmBaseUrl || '';
+  const activeEndpointValue = draft.llmBaseUrl || '';
 
   const handleEndpointChange = (value: string) => {
     setPingResult({ status: 'idle' });
-    if (draft.llmProvider === 'ollama-qwen') {
-      setDraft((p) => ({ ...p, ollamaBaseUrl: value }));
-    } else {
-      setDraft((p) => ({ ...p, llmBaseUrl: value }));
-    }
+    setDraft((p) => ({ ...p, llmBaseUrl: value }));
   };
 
   return (
@@ -468,11 +453,14 @@ export function SettingsPage({
         </div>
       </div>
 
-      {/* Comfortable 2-Column Workspace Settings Layout */}
-      <div className="max-w-6xl mx-auto px-6 py-6 pb-28 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* Left Navigation Sidebar */}
-        <aside className="lg:col-span-4 xl:col-span-3 lg:sticky lg:top-28 space-y-3">
-          <nav className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-2.5 space-y-1">
+      {/* Spacious Single-Column + Top Horizontal Tab Layout */}
+      <div className="max-w-5xl mx-auto px-6 py-6 pb-28 space-y-5">
+        {/* Horizontal Tab Navigation + Inline Status Pill */}
+        <div className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          <nav
+            aria-label="Kategori Pengaturan"
+            className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0"
+          >
             {SECTIONS.map((sec) => {
               const Icon = sec.icon;
               const active = activeSection === sec.id;
@@ -482,75 +470,44 @@ export function SettingsPage({
                   key={sec.id}
                   type="button"
                   onClick={() => handleSelectTab(sec.id)}
-                  className={`w-full text-left px-3.5 py-3 rounded-xl transition-all cursor-pointer flex items-start gap-3 ${
+                  className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                     active
                       ? 'bg-[#121224] text-[#FBF8F0] shadow-[2px_2px_0_#1A1AFF]'
-                      : 'text-[#121224] hover:bg-[#F4EFE2]'
+                      : 'text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2]'
                   }`}
                 >
-                  <div
-                    className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
-                      active
-                        ? 'bg-[#1A1AFF] text-white'
-                        : 'bg-[#EAE5D6] text-[#121224] border border-[#121224]/15'
+                  <Icon
+                    className={`w-3.5 h-3.5 ${
+                      active ? 'text-[#FBF8F0]' : 'text-[#5B5A6E]'
                     }`}
-                  >
-                    <Icon className="w-4 h-4" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold truncate">
-                        {sec.label}
-                      </span>
-                      {sectionDirty && (
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            active ? 'bg-amber-400' : 'bg-amber-500'
-                          }`}
-                          title="Belum disimpan"
-                        />
-                      )}
-                    </div>
-                    <p
-                      className={`text-[11px] leading-snug mt-0.5 ${
-                        active ? 'text-[#B9B6CC]' : 'text-[#5B5A6E]'
+                  />
+                  <span>{sec.label}</span>
+                  {sectionDirty && (
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${
+                        active ? 'bg-amber-400' : 'bg-amber-500'
                       }`}
-                    >
-                      {sec.desc}
-                    </p>
-                  </div>
+                      title="Belum disimpan"
+                    />
+                  )}
                 </button>
               );
             })}
           </nav>
 
-          {/* Compact Status Summary Card */}
-          <div className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224]/25 p-4 space-y-2.5">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#5B5A6E]">Mode AI</span>
-              <span className="font-mono font-bold text-[#121224]">
-                {draft.strictZeroAI ? 'Strict 0% AI' : 'Hybrid Lokal + LLM'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#5B5A6E]">Embedding Lokal</span>
-              <span className="font-mono font-bold text-emerald-700">
-                {draft.localClusteringModel === 'minilm-l12-v2'
-                  ? 'MiniLM-L12-v2'
-                  : 'TF-IDF Fast'}
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="font-semibold text-[#5B5A6E]">Token Terpakai</span>
-              <span className="font-mono font-bold text-[#121224] tabular-nums">
-                {tokenUsagePct}% ({totalTokensUsed.toLocaleString('id-ID')})
-              </span>
-            </div>
+          <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/15 text-[11px] shrink-0">
+            <span className="font-mono font-bold text-[#121224]">
+              {draft.strictZeroAI ? '0% AI Aktif' : 'Hybrid AI'}
+            </span>
+            <span className="text-[#5B5A6E]">·</span>
+            <span className="font-mono font-bold text-[#1A1AFF] tabular-nums">
+              {tokenUsagePct}% ({totalTokensUsed.toLocaleString('id-ID')} token)
+            </span>
           </div>
-        </aside>
+        </div>
 
-        {/* Right Content Area */}
-        <div className="lg:col-span-8 xl:col-span-9 min-w-0">
+        {/* Main Settings Cards Container */}
+        <div className="min-w-0">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeSection}
@@ -578,7 +535,7 @@ export function SettingsPage({
                             }`}
                           />
                           <h2 className="text-sm font-bold text-[#121224]">
-                            Tier 1 — Strict 0% AI Mode (Air-Gapped / Nol Token)
+                            Tier 1: Strict 0% AI Mode (Nol Token)
                           </h2>
                         </div>
                         <p className="text-xs text-[#5B5A6E] leading-relaxed">
@@ -630,12 +587,11 @@ export function SettingsPage({
                     </div>
                   </section>
 
-                  {/* Card 1B: Tier 2 — Local Clustering Engine (HuggingFace MiniLM) */}
                   <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#121224]/15 pb-3.5">
                       <div>
                         <h2 className="text-sm font-bold text-[#121224]">
-                          Tier 2 — Local Semantic Clustering (0 Token)
+                          Tier 2: Local Semantic Clustering (0 Token)
                         </h2>
                         <p className="text-xs text-[#5B5A6E] mt-0.5">
                           Mengelompokkan ribuan keluhan multibahasa secara lokal di proses <code className="font-mono">@signal/worker</code> tanpa biaya API.
@@ -687,8 +643,8 @@ export function SettingsPage({
                           }
                           className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
                         >
-                          <option value={1}>1 Job Paralel — Hemat RAM Server</option>
-                          <option value={2}>2 Jobs Paralel — Throughput Tinggi</option>
+                          <option value={1}>1 Job Paralel (Hemat RAM Server)</option>
+                          <option value={2}>2 Jobs Paralel (Throughput Tinggi)</option>
                         </select>
                       </div>
                     </div>
@@ -740,19 +696,18 @@ export function SettingsPage({
                     </div>
                   </section>
 
-                  {/* Card 1C: Tier 3 — Synthesis LLM Provider (Endpoint + Token + Model) */}
                   <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-5">
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#121224]/15 pb-3.5">
                       <div>
                         <h2 className="text-sm font-bold text-[#121224]">
-                          Tier 3 — Synthesis LLM Provider (On-Demand)
+                          Tier 3: Synthesis LLM Provider (On-Demand)
                         </h2>
                         <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Mendukung Cloud resmi (Gemini / OpenAI), <strong>Custom Endpoint OpenAI-Compatible</strong> (OpenRouter, Groq, DeepSeek, vLLM, LiteLLM), maupun Ollama.
+                          Mendukung <strong>Claude (Anthropic)</strong>, <strong>OpenRouter</strong>, dan <strong>Custom Provider</strong> (OpenAI-Compatible seperti Groq, DeepSeek, Ollama /v1, atau vLLM).
                         </p>
                       </div>
                       <span className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-[#EAE5D6] border border-[#121224]/20 text-[#121224]">
-                        Endpoint + Bearer Token
+                        API Key &amp; Endpoint
                       </span>
                     </div>
 
@@ -760,7 +715,7 @@ export function SettingsPage({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Provider Arsitektur API
+                          Provider LLM
                         </label>
                         <select
                           value={draft.llmProvider}
@@ -774,20 +729,14 @@ export function SettingsPage({
                           }}
                           className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
                         >
-                          <option value="gemini-flash-lite">
-                            Google Gemini — 2.5 Flash-Lite
+                          <option value="claude">
+                            Claude (Anthropic API)
                           </option>
-                          <option value="gemini-flash">
-                            Google Gemini — 2.5 Flash
-                          </option>
-                          <option value="gpt-4o-mini">
-                            OpenAI — GPT-4o-mini
+                          <option value="openrouter">
+                            OpenRouter (Multi-Model Gateway)
                           </option>
                           <option value="custom-openai">
-                            Custom AI Endpoint (OpenAI-Compatible Gateway)
-                          </option>
-                          <option value="ollama-qwen">
-                            Self-Hosted — Ollama Server
+                            Custom Provider (OpenAI-Compatible)
                           </option>
                         </select>
                       </div>
@@ -797,7 +746,7 @@ export function SettingsPage({
                           Model ID{' '}
                           <span className="font-normal text-[#5B5A6E]">
                             {draft.llmProvider === 'custom-openai'
-                              ? '(Wajib sesuai gateway)'
+                              ? '(Sesuai provider tujuan)'
                               : '(Opsional override)'}
                           </span>
                         </label>
@@ -817,15 +766,14 @@ export function SettingsPage({
                       </div>
                     </div>
 
-                    {/* Row 2: AI Endpoint URL & API Key / Bearer Token (Both Always Accessible!) */}
+                    {/* Row 2: AI Endpoint URL & API Key */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
                           <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" />
                           <span>
-                            AI Endpoint Base URL{' '}
-                            {draft.llmProvider === 'custom-openai' ||
-                            draft.llmProvider === 'ollama-qwen' ? (
+                            Endpoint Base URL{' '}
+                            {draft.llmProvider === 'custom-openai' ? (
                               <span className="text-rose-600">*</span>
                             ) : (
                               <span className="font-normal text-[#5B5A6E]">
@@ -842,11 +790,11 @@ export function SettingsPage({
                           className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
                         />
                         <p className="text-[11px] text-[#5B5A6E] mt-1">
-                          {draft.llmProvider === 'custom-openai'
-                            ? 'Otomatis memanggil <BaseURL>/chat/completions.'
-                            : draft.llmProvider === 'ollama-qwen'
-                            ? 'Alamat server Ollama lokal atau internal.'
-                            : 'Kosongkan untuk memakai endpoint resmi bawaan provider.'}
+                          {draft.llmProvider === 'claude'
+                            ? 'Kosongkan untuk endpoint resmi Anthropic (/v1/messages).'
+                            : draft.llmProvider === 'openrouter'
+                            ? 'Kosongkan untuk endpoint resmi https://openrouter.ai/api/v1.'
+                            : 'Masukkan Base URL sampai /v1 (Signal memanggil <BaseURL>/chat/completions).'}
                         </p>
                       </div>
 
@@ -854,10 +802,10 @@ export function SettingsPage({
                         <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
                           <KeyRound className="w-3.5 h-3.5 text-[#5B5A6E]" />
                           <span>
-                            API Key / Bearer Token{' '}
-                            {draft.llmProvider === 'ollama-qwen' && (
+                            API Key{' '}
+                            {draft.llmProvider === 'custom-openai' && (
                               <span className="font-normal text-[#5B5A6E]">
-                                (Opsional jika di balik auth proxy)
+                                (Opsional untuk server lokal tanpa auth)
                               </span>
                             )}
                           </span>
@@ -875,9 +823,11 @@ export function SettingsPage({
                                 }));
                               }}
                               placeholder={
-                                draft.llmProvider === 'ollama-qwen'
-                                  ? 'Opsional Bearer token...'
-                                  : 'sk-... atau AIza...'
+                                draft.llmProvider === 'claude'
+                                  ? 'sk-ant-api03-...'
+                                  : draft.llmProvider === 'openrouter'
+                                  ? 'sk-or-v1-...'
+                                  : 'sk-... atau token gateway'
                               }
                               className="w-full px-3.5 py-2.5 pr-9 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
                             />
@@ -909,9 +859,32 @@ export function SettingsPage({
                           </button>
                         </div>
                         <p className="text-[11px] text-[#5B5A6E] mt-1">
-                          Token disimpan terenkripsi/termasking (<code className="font-mono">••••••••</code>) di server.
+                          Token disimpan termasking (<code className="font-mono">••••••••</code>) di server.
                         </p>
                       </div>
+                    </div>
+
+                    {/* Panduan Cara Cari Endpoint & Key */}
+                    <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/20 text-[11.5px] text-[#5B5A6E] space-y-1">
+                      <p className="font-bold text-[#121224] flex items-center gap-1.5">
+                        <Info className="w-3.5 h-3.5 text-[#1A1AFF]" />
+                        <span>Cara Mengisi Endpoint &amp; API Key</span>
+                      </p>
+                      {draft.llmProvider === 'claude' && (
+                        <p>
+                          Buat key di <code className="font-mono text-[#121224]">console.anthropic.com</code> (menu API Keys), lalu isi kolom API Key. Biarkan Endpoint Base URL kosong agar memakai endpoint resmi <code className="font-mono text-[#121224]">https://api.anthropic.com/v1</code>.
+                        </p>
+                      )}
+                      {draft.llmProvider === 'openrouter' && (
+                        <p>
+                          Ambil key <code className="font-mono text-[#121224]">sk-or-v1-...</code> dari <code className="font-mono text-[#121224]">openrouter.ai/keys</code> dan salin slug model dari <code className="font-mono text-[#121224]">openrouter.ai/models</code> (misal <code className="font-mono text-[#121224]">anthropic/claude-3.5-sonnet</code>). Biarkan Base URL kosong untuk memakai <code className="font-mono text-[#121224]">https://openrouter.ai/api/v1</code>.
+                        </p>
+                      )}
+                      {draft.llmProvider === 'custom-openai' && (
+                        <p>
+                          Buka dokumentasi bagian <strong>OpenAI Compatibility</strong> layanan Anda dan salin URL dasar sampai <code className="font-mono text-[#121224]">/v1</code> (tanpa <code className="font-mono text-[#121224]">/chat/completions</code>). Contoh: OpenAI <code className="font-mono text-[#121224]">https://api.openai.com/v1</code>, Groq <code className="font-mono text-[#121224]">https://api.groq.com/openai/v1</code>, DeepSeek <code className="font-mono text-[#121224]">https://api.deepseek.com/v1</code>, atau Ollama lokal <code className="font-mono text-[#121224]">http://localhost:11434/v1</code>.
+                        </p>
+                      )}
                     </div>
 
                     {/* Ping Result Feedback */}
@@ -1048,7 +1021,7 @@ export function SettingsPage({
                     <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224]/15 space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[#121224]">
-                          Pemakaian Token Aktual (Seluruh Project)
+                          Pemakaian Token Bulan Ini (Diterapkan di Server)
                         </span>
                         <span className="font-mono font-bold tabular-nums text-[#121224]">
                           {totalTokensUsed.toLocaleString('id-ID')} /{' '}
@@ -1289,14 +1262,14 @@ export function SettingsPage({
                       <div>
                         <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                           <Globe className="w-4 h-4 text-[#1A1AFF]" />
-                          <span>Status Kanal Scraping Data Riil (Tanpa Dummy)</span>
+                          <span>Status Kanal Scraping</span>
                         </h2>
                         <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Google Play Store &amp; Jurnal OpenAlex aktif langsung secara gratis. Kanal sosial (X, IG, TikTok, Threads) menarik data riil jika Apify Token atau Session Cookie diisi.
+                          Google Play Store &amp; Jurnal OpenAlex aktif langsung tanpa cookie. Kanal sosial (X, Instagram, TikTok, Threads) aktif setelah Login / Session Cookie dihubungkan.
                         </p>
                       </div>
                       <span className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 shrink-0">
-                        0% Dummy Policy
+                        Multi-Kanal
                       </span>
                     </div>
 
@@ -1318,66 +1291,34 @@ export function SettingsPage({
                           {
                             key: 'twitter',
                             label: 'X / Twitter',
-                            route:
-                              draft.scraperProvider === 'apify'
-                                ? draft.apifyApiToken
-                                  ? 'Siap · Apify Cloud Actor'
-                                  : 'Butuh Apify Token'
-                                : draft.sessionCookies?.twitter
-                                ? 'Siap · Session Cookie'
-                                : 'Butuh Cookie / Apify',
-                            ready:
-                              draft.scraperProvider === 'apify'
-                                ? Boolean(draft.apifyApiToken)
-                                : Boolean(draft.sessionCookies?.twitter),
+                            route: draft.sessionCookies?.twitter
+                              ? 'Siap · Session Cookie'
+                              : 'Butuh Login Cookie',
+                            ready: Boolean(draft.sessionCookies?.twitter),
                           },
                           {
                             key: 'instagram',
                             label: 'Instagram',
-                            route:
-                              draft.scraperProvider === 'apify'
-                                ? draft.apifyApiToken
-                                  ? 'Siap · Apify Cloud Actor'
-                                  : 'Butuh Apify Token'
-                                : draft.sessionCookies?.instagram
-                                ? 'Siap · Session Cookie'
-                                : 'Butuh Cookie / Apify',
-                            ready:
-                              draft.scraperProvider === 'apify'
-                                ? Boolean(draft.apifyApiToken)
-                                : Boolean(draft.sessionCookies?.instagram),
+                            route: draft.sessionCookies?.instagram
+                              ? 'Siap · Session Cookie'
+                              : 'Butuh Login Cookie',
+                            ready: Boolean(draft.sessionCookies?.instagram),
                           },
                           {
                             key: 'tiktok',
                             label: 'TikTok',
-                            route:
-                              draft.scraperProvider === 'apify'
-                                ? draft.apifyApiToken
-                                  ? 'Siap · Apify Cloud Actor'
-                                  : 'Butuh Apify Token'
-                                : draft.sessionCookies?.tiktok
-                                ? 'Siap · Session Cookie'
-                                : 'Butuh Cookie / Apify',
-                            ready:
-                              draft.scraperProvider === 'apify'
-                                ? Boolean(draft.apifyApiToken)
-                                : Boolean(draft.sessionCookies?.tiktok),
+                            route: draft.sessionCookies?.tiktok
+                              ? 'Siap · Session Cookie'
+                              : 'Butuh Login Cookie',
+                            ready: Boolean(draft.sessionCookies?.tiktok),
                           },
                           {
                             key: 'threads',
                             label: 'Threads',
-                            route:
-                              draft.scraperProvider === 'apify'
-                                ? draft.apifyApiToken
-                                  ? 'Siap · Apify Cloud Actor'
-                                  : 'Butuh Apify Token'
-                                : draft.sessionCookies?.threads
-                                ? 'Siap · Session Cookie'
-                                : 'Butuh Cookie / Apify',
-                            ready:
-                              draft.scraperProvider === 'apify'
-                                ? Boolean(draft.apifyApiToken)
-                                : Boolean(draft.sessionCookies?.threads),
+                            route: draft.sessionCookies?.threads
+                              ? 'Siap · Session Cookie'
+                              : 'Butuh Login Cookie',
+                            ready: Boolean(draft.sessionCookies?.threads),
                           },
                         ] as const
                       ).map((src) => {
@@ -1433,108 +1374,14 @@ export function SettingsPage({
                   <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
                     <div>
                       <h3 className="text-sm font-bold text-[#121224]">
-                        Kredensial Konektor Media Sosial (Opsional)
+                        Login Sesi / Cookie Media Sosial (Opsional)
                       </h3>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Apabila dikosongkan, kanal media sosial akan dilewati dengan bersih (0 hasil palsu) dan worker fokus menarik ulasan Play Store &amp; OpenAlex.
+                        Hubungkan akun melalui login browser atau tempel session cookie. Jika belum dihubungkan, kanal sosial dilewati bersih dan worker fokus menarik Play Store &amp; OpenAlex.
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraft((p) => ({
-                            ...p,
-                            scraperProvider: 'builtin',
-                          }))
-                        }
-                        className={`p-3.5 rounded-xl text-left transition-all cursor-pointer ${
-                          (draft.scraperProvider || 'builtin') === 'builtin'
-                            ? 'bg-[#F4EFE2] border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224]'
-                            : 'bg-[#FBF8F0] border border-[#121224]/20 hover:border-[#121224]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#121224]">
-                            Direct HTTP + Session Cookie
-                          </span>
-                          <span
-                            className={`w-3.5 h-3.5 rounded-full border ${
-                              (draft.scraperProvider || 'builtin') === 'builtin'
-                                ? 'border-4 border-[#1A1AFF]'
-                                : 'border-[#5B5A6E]'
-                            }`}
-                          />
-                        </div>
-                        <p className="text-[11px] text-[#5B5A6E] mt-1">
-                          Tanpa biaya langganan pihak ketiga; membutuhkan cookie sesi akun untuk menembus login wall.
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDraft((p) => ({ ...p, scraperProvider: 'apify' }))
-                        }
-                        className={`p-3.5 rounded-xl text-left transition-all cursor-pointer ${
-                          draft.scraperProvider === 'apify'
-                            ? 'bg-[#F4EFE2] border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224]'
-                            : 'bg-[#FBF8F0] border border-[#121224]/20 hover:border-[#121224]'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-[#121224]">
-                            Apify Cloud Actor API
-                          </span>
-                          <span
-                            className={`w-3.5 h-3.5 rounded-full border ${
-                              draft.scraperProvider === 'apify'
-                                ? 'border-4 border-[#1A1AFF]'
-                                : 'border-[#5B5A6E]'
-                            }`}
-                          />
-                        </div>
-                        <p className="text-[11px] text-[#5B5A6E] mt-1">
-                          Stabil untuk skala produksi X, IG, TikTok, dan Threads menggunakan satu API Token Apify.
-                        </p>
-                      </button>
-                    </div>
-
-                    {draft.scraperProvider === 'apify' ? (
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Apify API Token
-                        </label>
-                        <div className="relative">
-                          <input
-                            type={showApifyToken ? 'text' : 'password'}
-                            value={draft.apifyApiToken || ''}
-                            onChange={(e) =>
-                              setDraft((p) => ({
-                                ...p,
-                                apifyApiToken: e.target.value,
-                              }))
-                            }
-                            placeholder="apify_api_..."
-                            className="w-full px-3.5 py-2.5 pr-9 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => setShowApifyToken((v) => !v)}
-                            className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
-                            aria-label="Toggle Apify token visibility"
-                          >
-                            {showApifyToken ? (
-                              <EyeOff className="w-3.5 h-3.5" />
-                            ) : (
-                              <Eye className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                         {(
                           [
                             {
@@ -1758,7 +1605,6 @@ export function SettingsPage({
                           );
                         })}
                       </div>
-                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-[#121224]/15">
                       <div>
@@ -1880,9 +1726,9 @@ export function SettingsPage({
                           }
                           className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
                         >
-                          <option value="Asia/Jakarta">Asia/Jakarta — WIB</option>
-                          <option value="Asia/Makassar">Asia/Makassar — WITA</option>
-                          <option value="Asia/Jayapura">Asia/Jayapura — WIT</option>
+                          <option value="Asia/Jakarta">Asia/Jakarta (WIB)</option>
+                          <option value="Asia/Makassar">Asia/Makassar (WITA)</option>
+                          <option value="Asia/Jayapura">Asia/Jayapura (WIT)</option>
                           <option value="UTC">UTC</option>
                         </select>
                       </div>
@@ -1908,9 +1754,6 @@ export function SettingsPage({
                 </>
               )}
 
-              {/* ========================================================= */}
-              {/* SECTION 4: METODOLOGI UXR & EXPORT PDF                    */}
-              {/* ========================================================= */}
               {activeSection === 'methodology-pdf' && (
                 <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-5">
                   <div className="border-b border-[#121224]/15 pb-3.5">
@@ -2145,39 +1988,12 @@ export function SettingsPage({
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <button
                         type="button"
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              'Reset seluruh pengaturan workspace ke nilai standar?'
-                            )
-                          ) {
-                            setDraft(DEFAULT_SETTINGS);
-                            onSaveSettings(DEFAULT_SETTINGS);
-                          }
-                        }}
+                        onClick={() => setIsResetConfirmOpen(true)}
                         className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-xs font-semibold text-rose-800 cursor-pointer transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
                         <span>Reset Pengaturan ke Standar</span>
                       </button>
-                      {DATA_MODE === 'local' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (
-                              window.confirm(
-                                'Reset seluruh data lokal ke kondisi awal?'
-                              )
-                            ) {
-                              onResetDemoData();
-                            }
-                          }}
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer"
-                        >
-                          <AlertTriangle className="w-3.5 h-3.5" />
-                          <span>Reset Penyimpanan Lokal</span>
-                        </button>
-                      )}
                     </div>
                   </section>
                 </>
@@ -2261,6 +2077,40 @@ export function SettingsPage({
           }));
         }}
       />
+
+      <Dialog
+        open={isResetConfirmOpen}
+        onClose={() => setIsResetConfirmOpen(false)}
+        maxWidthClass="max-w-md"
+        title="Reset Pengaturan ke Standar?"
+        subtitle="Seluruh parameter AI, kuota token, dan preferensi PDF akan dikembalikan ke standar awal."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setIsResetConfirmOpen(false)}
+              className="px-4 h-9 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft(DEFAULT_SETTINGS);
+                onSaveSettings(DEFAULT_SETTINGS);
+                setIsResetConfirmOpen(false);
+              }}
+              className="px-4 h-9 rounded-xl border-[1.5px] border-rose-800 bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white cursor-pointer"
+            >
+              Ya, Reset Standar
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs text-[#5B5A6E] leading-relaxed">
+          Data riset, temuan, dan proyek Anda di database tidak akan terhapus. Hanya konfigurasi sistem yang kembali ke setelan standar.
+        </p>
+      </Dialog>
     </div>
   );
 }

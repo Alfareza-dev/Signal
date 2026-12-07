@@ -108,6 +108,8 @@ export class AdminUsersService {
         passwordHash,
         mustChangePassword: true,
         passwordResetRequestedAt: null,
+        passwordResetCodeHash: null,
+        passwordResetCodeExpiresAt: null,
       },
     });
 

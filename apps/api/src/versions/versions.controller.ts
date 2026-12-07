@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Param,
   Patch,
   Post,
@@ -26,5 +27,10 @@ export class VersionsController {
   @Patch('versions/:id')
   update(@Param('id') id: string, @Body() dto: UpdateVersionDto) {
     return this.versionsService.update(id, dto);
+  }
+
+  @Delete('versions/:id')
+  remove(@Param('id') id: string) {
+    return this.versionsService.remove(id);
   }
 }

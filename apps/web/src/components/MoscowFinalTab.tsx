@@ -14,7 +14,7 @@ import {
   MoscowItem,
   ResearchVersion,
 } from '@/types/problemhub';
-import { getEffectiveMoscowItems } from '@/data/mockData';
+import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
 import { Button } from '@/components/ui';
 
 interface MoscowFinalTabProps {
@@ -309,7 +309,7 @@ export function MoscowFinalTab({
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E] flex items-center gap-1.5">
               <FileEdit className="w-3.5 h-3.5 text-[#121224]" />
-              Catatan Riset (Research Notes) — {version.label}
+              Catatan Riset (Research Notes) · {version.label}
             </h3>
             <span className="text-[11px] text-[#5B5A6E] print:hidden">
               Tersimpan otomatis per versi

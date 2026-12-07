@@ -9,8 +9,8 @@ import {
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
-  getEffectiveMoscowItems,
-} from '@/data/mockData';
+} from '@signal/shared';
+import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
 import type { PenguinMood } from '@/components/AnimatedPenguinCharacter';
 
 export type PenguinActionType =

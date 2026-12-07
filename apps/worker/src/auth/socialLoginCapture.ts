@@ -242,7 +242,7 @@ async function runTwitterLogin(
     return {
       status: 'error',
       message:
-        'X / Twitter meminta verifikasi Captcha anti-bot. Silakan gunakan tab "Tempel Cookie (Lanjutan)" atau konektor Apify.',
+        'X / Twitter meminta verifikasi Captcha anti-bot. Silakan gunakan tab "Tempel Cookie (Lanjutan)".',
     };
   }
 
@@ -525,7 +525,7 @@ async function runTikTokLogin(
     return {
       status: 'error',
       message:
-        'TikTok menampilkan puzzle Captcha anti-bot saat login otomatis. Silakan gunakan tab "Tempel Cookie (Lanjutan)" atau konektor Apify.',
+        'TikTok menampilkan puzzle Captcha anti-bot saat login otomatis. Silakan gunakan tab "Tempel Cookie (Lanjutan)".',
     };
   }
 

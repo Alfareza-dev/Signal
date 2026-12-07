@@ -5,6 +5,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
@@ -25,12 +26,16 @@ export class FindingsController {
   }
 
   @Patch('findings/:id')
-  update(@Param('id') id: string, @Body() dto: UpdateFindingDto) {
-    return this.findingsService.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Body() dto: UpdateFindingDto,
+    @Query('versionId') versionId?: string
+  ) {
+    return this.findingsService.update(id, dto, versionId);
   }
 
   @Delete('findings/:id')
-  remove(@Param('id') id: string) {
-    return this.findingsService.remove(id);
+  remove(@Param('id') id: string, @Query('versionId') versionId?: string) {
+    return this.findingsService.remove(id, versionId);
   }
 }

@@ -186,10 +186,23 @@ export class HumanTalkService {
       );
     }
 
-    const aggTokens = await this.prisma.discussionMessage.aggregate({
-      _sum: { tokensUsed: true },
-    });
-    const usedTokens = aggTokens._sum.tokensUsed ?? 0;
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    const [aggTokens, monthVersions] = await Promise.all([
+      this.prisma.discussionMessage.aggregate({
+        where: { createdAt: { gte: monthStart } },
+        _sum: { tokensUsed: true },
+      }),
+      this.prisma.researchVersion.findMany({
+        where: { updatedAt: { gte: monthStart } },
+        select: { brief: true },
+      }),
+    ]);
+    const synthesisTokensThisMonth = monthVersions.reduce((sum, v) => {
+      const b = v.brief as { tokensUsed?: number } | null;
+      return sum + (typeof b?.tokensUsed === 'number' ? b.tokensUsed : 0);
+    }, 0);
+    const usedTokens = (aggTokens._sum.tokensUsed ?? 0) + synthesisTokensThisMonth;
     if (
       settings?.blockOnQuotaFull &&
       usedTokens >= (settings?.monthlyTokenCap ?? 20000)
@@ -200,7 +213,7 @@ export class HumanTalkService {
     }
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
-    const provider = settings?.llmProvider || 'gemini-flash-lite';
+    const provider = settings?.llmProvider || 'claude';
     const runtimeConfig: LlmRuntimeConfig = {
       llmProvider: provider,
       apiKey: settings?.apiKey || '',

@@ -136,6 +136,43 @@ export function EmpathyMapTab({
     ? activeFindings.filter((f) => f.source === 'Jurnal (OpenAlex)')
     : [];
 
+  const unmappedValidFindings = useMemo(
+    () =>
+      userVoiceFindings.filter(
+        (f) => f.status !== 'Raw / Perlu Triage' && !f.quadrant
+      ),
+    [userVoiceFindings]
+  );
+
+  const [autoMapMsg, setAutoMapMsg] = useState<string | null>(null);
+
+  const handleAutoMapToQuadrants = () => {
+    if (unmappedValidFindings.length === 0) return;
+
+    const FEELS_RE =
+      /(kesal|kecewa|frustrasi|bingung|takut|cemas|panik|kesel|marah|puas|senang|nyaman|parah|capek|lelah|khawatir)/i;
+    const THINKS_RE =
+      /(kira|pikir|harusnya|seharusnya|ekspektasi|berharap|kenapa|mungkin|kok|mengapa|asumsi|mestinya)/i;
+    const DOES_RE =
+      /(terpaksa|akhirnya|pindah|ganti|coba|akali|manual|screenshot|install|uninstall|hapus|ulang|laporkan|pakai cara)/i;
+
+    for (const f of unmappedValidFindings) {
+      let targetQuad: EmpathyQuadrant = 'Says';
+      if (f.status === 'Workaround' || DOES_RE.test(f.quote)) {
+        targetQuad = 'Does';
+      } else if (FEELS_RE.test(f.quote)) {
+        targetQuad = 'Feels';
+      } else if (THINKS_RE.test(f.quote)) {
+        targetQuad = 'Thinks';
+      }
+      onUpdateFinding(f.id, { quadrant: targetQuad });
+    }
+    setAutoMapMsg(
+      `${unmappedValidFindings.length} temuan valid otomatis dipetakan ke kuadran Says / Thinks / Feels / Does.`
+    );
+    setTimeout(() => setAutoMapMsg(null), 4000);
+  };
+
   const openModal = (quad: EmpathyQuadrant, defaultColor: StickyNote['color']) => {
     setModalQuad(quad);
     setModalTab('findings');
@@ -221,14 +258,34 @@ export function EmpathyMapTab({
           </p>
         </div>
 
-        <Button
-          variant="primary"
-          onClick={onGoToAISynthesis}
-          trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
-        >
-          <span>Lanjut ke AI Synthesis</span>
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {unmappedValidFindings.length > 0 && (
+            <Button
+              variant="secondary"
+              onClick={handleAutoMapToQuadrants}
+              leadingIcon={<Plus className="w-3.5 h-3.5" />}
+            >
+              <span>
+                Petakan Otomatis ({unmappedValidFindings.length})
+              </span>
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            onClick={onGoToAISynthesis}
+            trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
+          >
+            <span>Lanjut ke AI Synthesis</span>
+          </Button>
+        </div>
       </div>
+
+      {autoMapMsg && (
+        <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-medium text-emerald-900 flex items-center gap-2">
+          <Check className="w-4 h-4 text-emerald-700 shrink-0" />
+          <span>{autoMapMsg}</span>
+        </div>
+      )}
 
       {/* 4 Quadrants */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -345,7 +402,7 @@ export function EmpathyMapTab({
                   <div className="py-7 px-4 flex flex-col items-center text-center gap-2">
                     <DotMatrixPenguin mode="outline" size={40} />
                     <p className="text-xs text-[#5B5A6E] max-w-[240px]">
-                      Belum ada suara pengguna di sini — klik Tambah untuk memasukkan kutipan atau catatan.
+                      Belum ada suara pengguna di kuadran ini. Klik Tambah untuk memasukkan kutipan atau catatan.
                     </p>
                   </div>
                 )}
@@ -399,7 +456,7 @@ export function EmpathyMapTab({
         subtitle="Pilih postingan dari Hasil Temuan atau tulis catatan manual."
         maxWidthClass="max-w-2xl"
       >
-        <div className="p-6 space-y-4">
+        <div className="space-y-4">
           <Tabs
             value={modalTab}
             onChange={setModalTab}

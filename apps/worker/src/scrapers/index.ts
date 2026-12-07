@@ -60,8 +60,6 @@ export interface ScrapePipelineOptions {
   rotateUserAgent?: boolean;
   language?: 'id' | 'en';
   proxyEndpoint?: string;
-  scraperProvider?: 'builtin' | 'apify';
-  apifyApiToken?: string;
   sessionCookies?: SessionCookiesConfig;
   thresholdConfig?: ThresholdConfig;
   monitoredHandles?: string[];
@@ -80,8 +78,6 @@ export async function runScrapePipeline(
   const delayMs = options.requestDelayMs ?? 0;
   const rotateUa = options.rotateUserAgent ?? true;
   const language: 'id' | 'en' = options.language === 'en' ? 'en' : 'id';
-  const scraperProvider: 'builtin' | 'apify' =
-    options.scraperProvider === 'apify' ? 'apify' : 'builtin';
   const enabledSources = options.enabledSources || {
     twitter: true,
     instagram: true,
@@ -135,8 +131,6 @@ export async function runScrapePipeline(
       userAgent: pickUserAgent(rotateUa, i),
       language,
       proxyEndpoint: options.proxyEndpoint,
-      scraperProvider,
-      apifyApiToken: options.apifyApiToken,
       sessionCookies: options.sessionCookies,
       monitoredAppIds,
     });
@@ -239,6 +233,9 @@ export async function executeKeywordScrape(keywordId: string): Promise<{
   ]);
 
   const thresholdConfig: ThresholdConfig = {
+    enabled: thresholdRow?.enabled ?? true,
+    autoArchiveBelowThreshold:
+      thresholdRow?.autoArchiveBelowThreshold ?? false,
     scoreThreshold: thresholdRow?.scoreThreshold ?? 10,
     parameters:
       (thresholdRow?.parameters as unknown as ThresholdConfig['parameters']) ||
@@ -260,48 +257,56 @@ export async function executeKeywordScrape(keywordId: string): Promise<{
     rotateUserAgent: settings?.rotateUserAgent ?? true,
     language: settings?.synthesisLanguage === 'en' ? 'en' : 'id',
     proxyEndpoint: settings?.proxyEndpoint || undefined,
-    scraperProvider: settings?.scraperProvider === 'apify' ? 'apify' : 'builtin',
-    apifyApiToken: settings?.apifyApiToken || undefined,
     sessionCookies: (settings?.sessionCookies || {}) as SessionCookiesConfig,
     thresholdConfig,
     monitoredHandles: accounts.map((a) => a.handle),
     existingFindings,
   });
 
-  for (const item of pipelineRes.findings) {
-    await prisma.finding.create({
-      data: {
-        code: item.id,
-        versionId: kw.versionId,
-        keywordId: kw.id,
-        keywordLabel: kw.query,
-        quote: item.quote,
-        author: item.author,
-        source: item.source,
-        referenceUrl: item.referenceUrl,
-        score: item.score,
-        status: FindingStatusEnum.raw,
-        labels: [] as Prisma.InputJsonValue,
-        isMentionCollection: item.isMentionCollection,
-        interactions: item.interactions ?? 0,
-        likes: item.likes ?? 0,
-        shares: item.shares ?? 0,
-        comments: item.comments ?? 0,
-        isVerified: Boolean(item.isVerified),
-        hasMedia: Boolean(item.hasMedia),
-        isDirectTag: Boolean(item.isDirectTag),
-        mentionedAccount: item.mentionedAccount,
-      },
-    });
-  }
+  const rowsToInsert = pipelineRes.findings.map((item) => {
+    const autoNoise =
+      thresholdConfig.enabled !== false &&
+      thresholdConfig.autoArchiveBelowThreshold &&
+      !item.isMentionCollection;
+    return {
+      code: item.id,
+      versionId: kw.versionId,
+      keywordId: kw.id,
+      keywordLabel: kw.query,
+      quote: item.quote,
+      author: item.author,
+      source: item.source,
+      referenceUrl: item.referenceUrl,
+      score: item.score,
+      status: autoNoise ? FindingStatusEnum.noise : FindingStatusEnum.raw,
+      labels: [] as Prisma.InputJsonValue,
+      isMentionCollection: item.isMentionCollection,
+      interactions: item.interactions ?? 0,
+      likes: item.likes ?? 0,
+      shares: item.shares ?? 0,
+      comments: item.comments ?? 0,
+      isVerified: Boolean(item.isVerified),
+      hasMedia: Boolean(item.hasMedia),
+      isDirectTag: Boolean(item.isDirectTag),
+      mentionedAccount: item.mentionedAccount,
+    };
+  });
+
+  const insertResult =
+    rowsToInsert.length > 0
+      ? await prisma.finding.createMany({
+          data: rowsToInsert,
+          skipDuplicates: true,
+        })
+      : { count: 0 };
 
   await prisma.keyword.update({
     where: { id: kw.id },
     data: {
-      totalScraped: { increment: pipelineRes.findings.length },
+      totalScraped: { increment: insertResult.count },
       lastSyncedAt: new Date(),
     },
   });
 
-  return { versionId: kw.versionId, addedCount: pipelineRes.findings.length };
+  return { versionId: kw.versionId, addedCount: insertResult.count };
 }

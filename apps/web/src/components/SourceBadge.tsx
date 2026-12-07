@@ -146,7 +146,7 @@ export function StatusIcon({
   switch (status) {
     case 'Raw / Perlu Triage':
       return (
-        <svg viewBox="0 0 16 16" fill="none" className={`${className} text-gray-400`} aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" className={`${className} text-[#5B5A6E]`} aria-hidden="true">
           <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.5 2" />
         </svg>
       );
@@ -173,7 +173,7 @@ export function StatusIcon({
       );
     case 'Noise / Archived':
       return (
-        <svg viewBox="0 0 16 16" fill="none" className={`${className} text-gray-400`} aria-hidden="true">
+        <svg viewBox="0 0 16 16" fill="none" className={`${className} text-[#5B5A6E]`} aria-hidden="true">
           <circle cx="8" cy="8" r="6" stroke="currentColor" strokeWidth="1.5" />
           <path d="M5.2 5.2L10.8 10.8" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
         </svg>

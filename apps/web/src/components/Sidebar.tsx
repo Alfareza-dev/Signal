@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   FolderKanban,
@@ -12,10 +12,12 @@ import {
   Trash2,
   UserCheck,
   Users,
+  X,
 } from 'lucide-react';
 import { UserRole } from '@signal/shared';
 import { Project } from '@/types/problemhub';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
+import { Dialog } from '@/components/ui';
 
 export type AdminView = 'threshold' | 'accounts' | 'settings' | 'users' | null;
 
@@ -28,6 +30,9 @@ interface SidebarProps {
   userEmail: string;
   userRole: UserRole;
   isSyncing?: boolean;
+  isDesktopCollapsed?: boolean;
+  isMobileOpen?: boolean;
+  onCloseMobile?: () => void;
   onSidebarSearchChange: (val: string) => void;
   onSelectProject: (id: string) => void;
   onSelectAdminView: (view: AdminView) => void;
@@ -45,6 +50,9 @@ export function Sidebar({
   userEmail,
   userRole,
   isSyncing = false,
+  isDesktopCollapsed = false,
+  isMobileOpen = false,
+  onCloseMobile,
   onSidebarSearchChange,
   onSelectProject,
   onSelectAdminView,
@@ -52,6 +60,21 @@ export function Sidebar({
   onDeleteProject,
   onLogout,
 }: SidebarProps) {
+  const [deleteTarget, setDeleteTarget] = useState<{
+    id: string;
+    name: string;
+    findingsCount: number;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!isMobileOpen || !onCloseMobile) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isMobileOpen, onCloseMobile]);
+
   const filteredProjects = projects.filter((p) =>
     p.name.toLowerCase().includes(sidebarSearch.toLowerCase().trim())
   );
@@ -63,14 +86,19 @@ export function Sidebar({
     .slice(0, 2)
     .toUpperCase();
 
-  return (
-    <aside className="w-[272px] shrink-0 bg-[#F4EFE2] border-r-[1.5px] border-[#121224] flex flex-col h-full select-none overflow-hidden print:hidden">
-      {/* Workspace Brand Header (Static & Clean) */}
-      <div className="px-3.5 py-3.5 border-b-[1.5px] border-[#121224]">
+  const sidebarContent = (
+    <nav
+      aria-label="Navigasi workspace"
+      className="w-[272px] shrink-0 bg-[#F4EFE2] border-r-[1.5px] border-[#121224] flex flex-col h-full select-none overflow-hidden print:hidden"
+    >
+      <div className="px-3.5 py-3.5 border-b-[1.5px] border-[#121224] flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => onSelectAdminView(null)}
-          className="w-full px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 hover:bg-[#EAE5D6] transition-colors cursor-pointer text-left"
+          onClick={() => {
+            onSelectAdminView(null);
+            onCloseMobile?.();
+          }}
+          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl flex items-center gap-2.5 hover:bg-[#EAE5D6] transition-colors cursor-pointer text-left"
         >
           <DotMatrixPenguin
             mode={isSyncing ? 'morphing' : 'filled'}
@@ -86,23 +114,39 @@ export function Sidebar({
             </span>
           </div>
         </button>
+
+        {onCloseMobile && (
+          <button
+            type="button"
+            onClick={onCloseMobile}
+            aria-label="Tutup menu navigasi"
+            className="lg:hidden p-2 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
-      {/* Search */}
       <div className="px-3.5 py-3 border-b-[1.5px] border-[#121224]">
+        <label htmlFor="sidebar-project-search" className="sr-only">
+          Cari project
+        </label>
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search
+            aria-hidden="true"
+            className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+          />
           <input
+            id="sidebar-project-search"
             type="text"
             value={sidebarSearch}
             onChange={(e) => onSidebarSearchChange(e.target.value)}
             placeholder="Cari project..."
-            className="w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] rounded-xl pl-8.5 pr-2.5 py-2 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#1A1AFF] focus:ring-3 focus:ring-[#C9C8FF] transition-all"
+            className="w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] rounded-xl pl-8.5 pr-2.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF] focus:ring-3 focus:ring-[#C9C8FF] transition-all"
           />
         </div>
       </div>
 
-      {/* Projects & Konfigurasi */}
       <div className="flex-1 overflow-y-auto px-3.5 py-3.5 space-y-5">
         <div>
           <div className="flex items-center justify-between px-1.5 mb-2">
@@ -110,15 +154,20 @@ export function Sidebar({
               Projects
             </span>
             <button
-              onClick={onOpenNewProjectModal}
+              type="button"
+              onClick={() => {
+                onCloseMobile?.();
+                onOpenNewProjectModal();
+              }}
               title="Buat Project Baru"
-              className="text-[#121224] hover:text-[#1A1AFF] p-1 rounded-lg hover:bg-[#EAE5D6] transition-colors cursor-pointer"
+              aria-label="Buat project baru"
+              className="text-[#121224] hover:text-[#1A1AFF] p-1.5 rounded-lg hover:bg-[#EAE5D6] transition-colors cursor-pointer"
             >
-              <Plus className="w-4 h-4" />
+              <Plus className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
 
-          <nav className="space-y-1.5">
+          <div className="space-y-1.5">
             {filteredProjects.map((project) => {
               const isActive =
                 activeAdminView === null && project.id === activeProjectId;
@@ -129,80 +178,91 @@ export function Sidebar({
               return (
                 <div
                   key={project.id}
-                  onClick={() => {
-                    onSelectAdminView(null);
-                    onSelectProject(project.id);
-                  }}
-                  className={`group w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
+                  className={`group relative flex items-center rounded-xl border-[1.5px] transition-colors ${
                     isActive
-                      ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
-                      : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent font-medium'
+                      ? 'bg-[#1A1AFF] text-[#FBF8F0] border-[#121224] shadow-[3px_3px_0_#121224]'
+                      : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent'
                   }`}
                 >
-                  <span className="flex items-center gap-2 min-w-0">
-                    {isActive ? (
-                      <motion.span
-                        layoutId="active-sidebar-item"
-                        transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                        className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
-                      />
-                    ) : (
-                      <FolderKanban className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
-                    )}
-                    <span className="truncate">{project.name}</span>
-                  </span>
-                  <span className="flex items-center gap-1 ml-2 shrink-0">
-                    {projects.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (
-                            window.confirm(
-                              `Hapus project "${project.name}" beserta seluruh temuannya?`
-                            )
-                          ) {
-                            onDeleteProject(project.id);
-                          }
-                        }}
-                        title={`Hapus ${project.name}`}
-                        className={`opacity-0 group-hover:opacity-100 p-1 transition-all cursor-pointer ${
-                          isActive
-                            ? 'text-[#FBF8F0]/80 hover:text-[#FBF8F0]'
-                            : 'text-[#5B5A6E] hover:text-rose-700'
-                        }`}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectAdminView(null);
+                      onSelectProject(project.id);
+                      onCloseMobile?.();
+                    }}
+                    className={`flex-1 min-w-0 flex items-center justify-between pl-3 pr-2 py-2.5 text-[13px] text-left cursor-pointer ${
+                      isActive ? 'font-semibold text-[#FBF8F0]' : 'font-medium text-[#121224]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 min-w-0">
+                      {isActive ? (
+                        <motion.span
+                          layoutId="active-sidebar-item"
+                          transition={{ type: 'spring', stiffness: 380, damping: 32 }}
+                          className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
+                        />
+                      ) : (
+                        <FolderKanban
+                          aria-hidden="true"
+                          className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
+                        />
+                      )}
+                      <span className="truncate">{project.name}</span>
+                    </span>
                     <span
-                      className={`font-mono text-[11px] tabular-nums ${
+                      className={`font-mono text-[11px] tabular-nums ml-2 shrink-0 ${
                         isActive ? 'text-[#FBF8F0] font-bold' : 'text-[#5B5A6E]'
                       }`}
                     >
                       {findingsCount}
                     </span>
-                  </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteTarget({
+                        id: project.id,
+                        name: project.name,
+                        findingsCount,
+                      })
+                    }
+                    title={`Hapus ${project.name}`}
+                    aria-label={`Hapus project ${project.name}`}
+                    className={`mr-1.5 p-1.5 rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0 ${
+                      isActive
+                        ? 'text-[#FBF8F0]/85 hover:text-[#FBF8F0]'
+                        : 'text-[#5B5A6E] hover:text-rose-700'
+                    }`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               );
             })}
             {filteredProjects.length === 0 && (
-              <p className="px-2 py-3 text-xs text-[#5B5A6E] italic">
-                Project tidak ditemukan
+              <p className="px-2 py-3 text-xs text-[#5B5A6E]">
+                {projects.length === 0
+                  ? 'Belum ada project riset.'
+                  : 'Project tidak ditemukan.'}
               </p>
             )}
-          </nav>
+          </div>
 
           <button
-            onClick={onOpenNewProjectModal}
+            type="button"
+            onClick={() => {
+              onCloseMobile?.();
+              onOpenNewProjectModal();
+            }}
             className="mt-2 w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#121224] hover:text-[#1A1AFF] hover:bg-[#EAE5D6] transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Project Baru</span>
           </button>
         </div>
 
-        {/* Konfigurasi Group */}
         <div className="pt-3.5 border-t-[2px] border-dotted border-[#B9B6CC]">
           <div className="px-1.5 mb-2">
             <span className="font-mono text-[11px] font-semibold uppercase tracking-[0.12em] text-[#5B5A6E]">
@@ -210,10 +270,13 @@ export function Sidebar({
             </span>
           </div>
 
-          <nav className="space-y-1">
+          <div className="space-y-1">
             <button
               type="button"
-              onClick={() => onSelectAdminView('threshold')}
+              onClick={() => {
+                onSelectAdminView('threshold');
+                onCloseMobile?.();
+              }}
               className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
                 activeAdminView === 'threshold'
                   ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
@@ -227,14 +290,20 @@ export function Sidebar({
                   className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
                 />
               ) : (
-                <Sliders className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
+                <Sliders
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
+                />
               )}
-              <span className="truncate">Threshold & Parameter</span>
+              <span className="truncate">Threshold &amp; Parameter</span>
             </button>
 
             <button
               type="button"
-              onClick={() => onSelectAdminView('accounts')}
+              onClick={() => {
+                onSelectAdminView('accounts');
+                onCloseMobile?.();
+              }}
               className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
                 activeAdminView === 'accounts'
                   ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
@@ -248,14 +317,20 @@ export function Sidebar({
                   className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
                 />
               ) : (
-                <UserCheck className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
+                <UserCheck
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
+                />
               )}
               <span className="truncate">Akun Pantauan</span>
             </button>
 
             <button
               type="button"
-              onClick={() => onSelectAdminView('settings')}
+              onClick={() => {
+                onSelectAdminView('settings');
+                onCloseMobile?.();
+              }}
               className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
                 activeAdminView === 'settings'
                   ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
@@ -269,7 +344,10 @@ export function Sidebar({
                   className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
                 />
               ) : (
-                <Settings className="w-3.5 h-3.5 shrink-0 text-[#5B5A6E]" />
+                <Settings
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 shrink-0 text-[#5B5A6E]"
+                />
               )}
               <span className="truncate">Pengaturan</span>
             </button>
@@ -277,7 +355,10 @@ export function Sidebar({
             {userRole === 'super_admin' && (
               <button
                 type="button"
-                onClick={() => onSelectAdminView('users')}
+                onClick={() => {
+                  onSelectAdminView('users');
+                  onCloseMobile?.();
+                }}
                 className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
                   activeAdminView === 'users'
                     ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
@@ -291,16 +372,18 @@ export function Sidebar({
                     className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
                   />
                 ) : (
-                  <Users className="w-3.5 h-3.5 shrink-0 text-[#5B5A6E]" />
+                  <Users
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 shrink-0 text-[#5B5A6E]"
+                  />
                 )}
                 <span className="truncate">Kelola User</span>
               </button>
             )}
-          </nav>
+          </div>
         </div>
       </div>
 
-      {/* Bottom Footer (Profile + Logout) */}
       <div className="p-3.5 border-t-[2px] border-dotted border-[#B9B6CC] bg-[#F4EFE2]">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -328,13 +411,78 @@ export function Sidebar({
             type="button"
             onClick={onLogout}
             title="Keluar"
-            aria-label="Keluar"
+            aria-label="Keluar dari sesi"
             className="p-2 rounded-xl text-[#5B5A6E] hover:text-rose-700 hover:bg-[#EAE5D6] transition-colors cursor-pointer shrink-0"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
-    </aside>
+    </nav>
+  );
+
+  return (
+    <>
+      {!isDesktopCollapsed && (
+        <div className="hidden lg:flex h-full shrink-0 print:hidden">
+          {sidebarContent}
+        </div>
+      )}
+
+      {isMobileOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden print:hidden">
+          <div
+            onClick={onCloseMobile}
+            aria-hidden="true"
+            className="fixed inset-0 bg-[#121224]/35 backdrop-blur-[1px]"
+          />
+          <div className="relative z-10 flex h-full">{sidebarContent}</div>
+        </div>
+      )}
+
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}
+        maxWidthClass="max-w-md"
+        title={`Hapus Project "${deleteTarget?.name || ''}"?`}
+        subtitle="Seluruh data project ini akan dihapus permanen dari database."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setDeleteTarget(null)}
+              className="px-4 h-9.5 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (deleteTarget) {
+                  onDeleteProject(deleteTarget.id);
+                  setDeleteTarget(null);
+                }
+              }}
+              className="px-4 h-9.5 rounded-xl border-[1.5px] border-rose-800 bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white shadow-[2px_2px_0_#121224] transition-colors cursor-pointer"
+            >
+              Ya, Hapus Project
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-[#121224] leading-relaxed">
+            Apakah Anda yakin ingin menghapus project{' '}
+            <span className="font-bold">"{deleteTarget?.name}"</span> beserta seluruh isinya?
+          </p>
+          <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-900 space-y-1">
+            <p className="font-semibold">Data yang ikut terhapus permanen:</p>
+            <p className="text-[11.5px] text-rose-800">
+              • {deleteTarget?.findingsCount ?? 0} temuan, seluruh versi, keyword, klaster lokal, Empathy Map, diskusi Human Talk, dan prioritas MoSCoW.
+            </p>
+          </div>
+        </div>
+      </Dialog>
+    </>
   );
 }

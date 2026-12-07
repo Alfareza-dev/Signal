@@ -34,6 +34,11 @@ export class ConfigController {
     return this.configService.updateSettings(dto);
   }
 
+  @Delete('settings/ai-cache')
+  clearAiCache() {
+    return this.configService.clearAiCache();
+  }
+
   @Post('settings/test-llm')
   testLlmConnection(@Body() dto: TestLlmDto) {
     return this.configService.testLlmConnection(dto);

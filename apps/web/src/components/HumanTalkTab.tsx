@@ -80,127 +80,6 @@ const QUICK_PROMPTS_EN = [
   'Check linked evidence',
 ];
 
-function buildContextualAIReply(
-  prompt: string,
-  pt: ExtractedCandidatePoint,
-  linkedFindings: Finding[],
-  language: 'id' | 'en'
-): {
-  text: string;
-  tokensUsed: number;
-  suggestedRevision?: HumanTalkRevision;
-} {
-  const lower = prompt.toLowerCase();
-  const evidenceText =
-    linkedFindings.length > 0
-      ? linkedFindings
-          .slice(0, 2)
-          .map((f) => `${f.id} (“${f.quote.slice(0, 68)}…”)`)
-          .join(' & ')
-      : pt.evidenceIds.length > 0
-      ? pt.evidenceIds.join(', ')
-      : language === 'en'
-      ? 'no linked quotes yet'
-      : 'belum ada kutipan tertaut';
-
-  if (
-    lower.includes('pecah') ||
-    lower.includes('split') ||
-    lower.includes('ide') ||
-    lower.includes('fitur')
-  ) {
-    const newTitle =
-      language === 'en'
-        ? `Quick-Action Helper for "${pt.title.slice(0, 40)}"`
-        : `Opsi Jalan Pintas / Automasi untuk "${pt.title.slice(0, 38)}"`;
-    const newDesc =
-      language === 'en'
-        ? `Extracted from Human Talk discussion on ${pt.id} to reduce manual user steps.`
-        : `Diekstrak dari diskusi Human Talk pada ${pt.id} untuk memangkas langkah manual pengguna.`;
-    return {
-      text:
-        language === 'en'
-          ? `This point can be split into a dedicated quick-win feature (${newTitle}) while keeping the core fix in ${pt.suggestedMoscow}.`
-          : `Poin ini dapat dipecah menjadi satu fitur pendukung terpisah (${newTitle}) tanpa membebani perbaikan inti di ${pt.suggestedMoscow}.`,
-      tokensUsed: 380,
-      suggestedRevision: {
-        decisionSummary:
-          language === 'en'
-            ? `Split supporting idea from ${pt.id}`
-            : `Memecah ide fitur baru dari ${pt.id}`,
-        newPointIdea: {
-          title: newTitle,
-          description: newDesc,
-          suggestedMoscow: 'Should-Have',
-        },
-      },
-    };
-  }
-
-  if (lower.includes('prioritas') || lower.includes('priority') || lower.includes('moscow')) {
-    const nextMoscow: MoscowCategory =
-      pt.suggestedMoscow === 'Should-Have' ? 'Must-Have' : pt.suggestedMoscow;
-    return {
-      text:
-        language === 'en'
-          ? `"${pt.title}" is placed in ${pt.suggestedMoscow} based on ${evidenceText}. Promoting to ${nextMoscow} is recommended if it blocks core conversion.`
-          : `Poin "${pt.title}" ditempatkan pada ${pt.suggestedMoscow} karena didukung bukti ${evidenceText}. Jika menghambat alur utama, disarankan mengunci ke ${nextMoscow}.`,
-      tokensUsed: 340,
-      suggestedRevision: {
-        suggestedMoscow: nextMoscow,
-        decisionSummary:
-          language === 'en'
-            ? `Locked priority to ${nextMoscow} based on ${pt.evidenceIds.length} evidence items`
-            : `Mengunci prioritas ke ${nextMoscow} berdasarkan ${pt.evidenceIds.length} bukti`,
-      },
-    };
-  }
-
-  if (lower.includes('bukti') || lower.includes('cek') || lower.includes('evidence')) {
-    return {
-      text:
-        language === 'en'
-          ? `Reviewed ${linkedFindings.length || pt.evidenceIds.length} linked evidence items: ${evidenceText}. ${
-              linkedFindings.length === 0
-                ? 'Evidence is weak — consider rejecting if not backed by user quotes.'
-                : 'Quotes consistently confirm user friction.'
-            }`
-          : `Saya meninjau ${linkedFindings.length || pt.evidenceIds.length} bukti terkait: ${evidenceText}. ${
-              linkedFindings.length === 0
-                ? 'Bukti masih lemah — pertimbangkan untuk menolak poin jika belum ada kutipan pendukung.'
-                : 'Kutipan secara konsisten menunjukkan friksi nyata pada pengguna.'
-            }`,
-      tokensUsed: 290,
-    };
-  }
-
-  const refinedTitle =
-    language === 'en'
-      ? `${pt.title.replace(/\.$/, '')} — Streamlined Core Flow`
-      : `${pt.title.replace(/\.$/, '')} — Perbaikan Alur Utama`;
-  const refinedDesc =
-    language === 'en'
-      ? `${pt.description.replace(/\.$/, '')}. Focus on removing manual steps and clarifying system feedback.`
-      : `${pt.description.replace(/\.$/, '')}. Fokus memangkas langkah manual dan memperjelas umpan balik sistem.`;
-
-  return {
-    text:
-      language === 'en'
-        ? `Suggested refinement:\n• Title: ${refinedTitle}\n• Description: ${refinedDesc}`
-        : `Usulan penyempurnaan kalimat solusi:\n• Judul: ${refinedTitle}\n• Deskripsi: ${refinedDesc}`,
-    tokensUsed: 410,
-    suggestedRevision: {
-      title: refinedTitle,
-      description: refinedDesc,
-      suggestedMoscow: pt.suggestedMoscow,
-      decisionSummary:
-        language === 'en'
-          ? `Refined solution statement via AI review`
-          : `Menyempurnakan rumusan solusi bersama Signal AI`,
-    },
-  };
-}
-
 export function HumanTalkTab({
   extractedPoints,
   humanComments,
@@ -480,46 +359,10 @@ export function HumanTalkTab({
       return;
     }
 
-    setTimeout(() => {
-      const linkedFindings = findings.filter((f) =>
-        targetPoint.evidenceIds.includes(f.id)
-      );
-      const aiResult = buildContextualAIReply(
-        promptText,
-        targetPoint,
-        linkedFindings,
-        settings.synthesisLanguage
-      );
-      const nowTime = new Date().toLocaleTimeString('id-ID', {
-        hour: '2-digit',
-        minute: '2-digit',
-      });
-
-      const threadEntry: HumanTalkComment = {
-        id: `AI-${Date.now()}`,
-        pointId: targetPoint.id,
-        author: 'Anda',
-        kind: 'ai_discussion',
-        text: promptText,
-        timestamp: nowTime,
-        resolved: false,
-        tokensUsed: 0,
-        replies: [
-          {
-            id: `AI-RPL-${Date.now()}`,
-            author: 'Signal AI',
-            isAI: true,
-            text: aiResult.text,
-            timestamp: nowTime,
-            tokensUsed: aiResult.tokensUsed,
-            suggestedRevision: aiResult.suggestedRevision,
-          },
-        ],
-      };
-
-      onUpdateHumanComments([threadEntry, ...humanComments]);
-      setIsAIThinking(false);
-    }, 500);
+    setIsAIThinking(false);
+    setAiError(
+      'Diskusi Signal AI membutuhkan koneksi aktif ke server API dan kredensial LLM di Pengaturan.'
+    );
   };
 
   const handleApplyAndResolve = async (
@@ -1093,8 +936,8 @@ export function HumanTalkTab({
                 <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
                   <span>
                     {settings.strictZeroAI
-                      ? 'Strict 0% AI Mode aktif — hanya Simpan Catatan (0 token) yang tersedia.'
-                      : 'Kuota token bulanan 100% — diskusi AI diblokir.'}
+                      ? 'Strict 0% AI Mode aktif: hanya Simpan Catatan (0 token) yang tersedia.'
+                      : 'Kuota token bulanan 100%: diskusi AI diblokir.'}
                   </span>
                   <button
                     type="button"
@@ -1155,7 +998,7 @@ export function HumanTalkTab({
 
             {visibleEntries.length === 0 && !isAIThinking ? (
               <p className="py-8 text-center text-xs text-[#5B5A6E]">
-                Belum ada catatan atau diskusi AI di sini — pilih quick prompt atau tulis arahan di atas.
+                Belum ada catatan atau diskusi AI di sini. Pilih quick prompt atau tulis arahan di atas.
               </p>
             ) : (
               visibleEntries.map((entry) => {

@@ -104,7 +104,7 @@ export function ForceChangePasswordModal({
                 onChange={(e) => setCurrentPassword(e.target.value)}
                 placeholder="Password sementara dari Super Admin"
                 autoComplete="current-password"
-                className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-sm text-[#121224] placeholder:text-[#6E6C80]"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-sm text-[#121224] placeholder:text-[#5B5A6E]"
               />
               <button
                 type="button"
@@ -138,7 +138,7 @@ export function ForceChangePasswordModal({
                 onChange={(e) => setNewPassword(e.target.value)}
                 placeholder="Minimal 8 karakter, berbeda dari sebelumnya"
                 autoComplete="new-password"
-                className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-sm text-[#121224] placeholder:text-[#6E6C80]"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-sm text-[#121224] placeholder:text-[#5B5A6E]"
               />
               <button
                 type="button"
@@ -172,7 +172,7 @@ export function ForceChangePasswordModal({
                 onChange={(e) => setConfirmPassword(e.target.value)}
                 placeholder="Ketik ulang password baru"
                 autoComplete="new-password"
-                className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-sm text-[#121224] placeholder:text-[#6E6C80]"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-sm text-[#121224] placeholder:text-[#5B5A6E]"
               />
               <button
                 type="button"

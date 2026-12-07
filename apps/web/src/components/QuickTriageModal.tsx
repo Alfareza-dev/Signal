@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertCircle,
@@ -12,7 +12,13 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { Finding, FindingStatus, ThresholdConfig } from '@/types/problemhub';
+import {
+  calculateFindingScore,
+  Finding,
+  FindingStatus,
+  SourcePlatform,
+  ThresholdConfig,
+} from '@signal/shared';
 import { getActiveKeywords, HighlightQuote } from './HighlightQuote';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { WildflowerAccents } from './WildflowerAccents';
@@ -22,18 +28,65 @@ interface QuickTriageModalProps {
   isOpen: boolean;
   rawFindings: Finding[];
   thresholdConfig: ThresholdConfig;
+  monitoredHandles?: string[];
   onClose: () => void;
   onTriageItem: (findingId: string, nextStatus: FindingStatus) => void;
+  onBulkTriage?: (findingIds: string[], nextStatus: FindingStatus) => void;
 }
 
 export function QuickTriageModal({
   isOpen,
   rawFindings,
   thresholdConfig,
+  monitoredHandles = [],
   onClose,
   onTriageItem,
+  onBulkTriage,
 }: QuickTriageModalProps) {
-  const currentItem = rawFindings[0] || null;
+  const [focusMode, setFocusMode] = useState<'all' | 'priority'>('all');
+  const [sourceFilter, setSourceFilter] = useState<'All' | SourcePlatform>('All');
+
+  const scoredQueue = useMemo(() => {
+    return rawFindings.map((f) => ({
+      finding: f,
+      score: calculateFindingScore(f, thresholdConfig, monitoredHandles),
+    }));
+  }, [rawFindings, thresholdConfig, monitoredHandles]);
+
+  const priorityCount = useMemo(
+    () => scoredQueue.filter((x) => x.score.isMentionCollection).length,
+    [scoredQueue]
+  );
+
+  const lowScoreIds = useMemo(
+    () =>
+      scoredQueue
+        .filter((x) => !x.score.isMentionCollection)
+        .map((x) => x.finding.id),
+    [scoredQueue]
+  );
+
+  const availableSources = useMemo(
+    () => Array.from(new Set(rawFindings.map((f) => f.source))),
+    [rawFindings]
+  );
+
+  const filteredQueue = useMemo(() => {
+    return scoredQueue
+      .filter((x) => {
+        if (focusMode === 'priority' && !x.score.isMentionCollection) {
+          return false;
+        }
+        if (sourceFilter !== 'All' && x.finding.source !== sourceFilter) {
+          return false;
+        }
+        return true;
+      })
+      .sort((a, b) => b.score.totalScore - a.score.totalScore)
+      .map((x) => x.finding);
+  }, [scoredQueue, focusMode, sourceFilter]);
+
+  const currentItem = filteredQueue[0] || null;
   const keywords = getActiveKeywords(thresholdConfig);
 
   useEffect(() => {
@@ -68,7 +121,7 @@ export function QuickTriageModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl rounded-2xl bg-[#FBF8F0] border border-[#121224] shadow-2xl p-6 space-y-5 overflow-hidden"
+        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[6px_6px_0_#121224] p-6 space-y-5"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
@@ -81,9 +134,9 @@ export function QuickTriageModal({
                 Mode Triage Cepat
               </h2>
               <p className="text-xs text-[#5B5A6E]">
-                {rawFindings.length > 0
-                  ? `${rawFindings.length} temuan tersisa · Tekan tombol 1–4 di keyboard`
-                  : 'Semua temuan Raw selesai dipilah'}
+                {filteredQueue.length > 0
+                  ? `${filteredQueue.length} temuan dalam antrean (diurutkan skor tertinggi) · Tekan 1-4`
+                  : 'Antrean filter saat ini kosong'}
               </p>
             </div>
           </div>
@@ -97,6 +150,64 @@ export function QuickTriageModal({
           </button>
         </div>
 
+        {/* High-Volume Focus Filter & Batch Noise Archive */}
+        {rawFindings.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/25">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setFocusMode('all')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                  focusMode === 'all'
+                    ? 'bg-[#121224] text-[#FBF8F0]'
+                    : 'bg-white text-[#5B5A6E] hover:text-[#121224]'
+                }`}
+              >
+                Semua ({rawFindings.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setFocusMode('priority')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
+                  focusMode === 'priority'
+                    ? 'bg-[#1A1AFF] text-white'
+                    : 'bg-white text-[#5B5A6E] hover:text-[#121224]'
+                }`}
+              >
+                Prioritas &amp; Mention ({priorityCount})
+              </button>
+              {availableSources.length > 1 && (
+                <select
+                  value={sourceFilter}
+                  onChange={(e) =>
+                    setSourceFilter(e.target.value as 'All' | SourcePlatform)
+                  }
+                  aria-label="Filter sumber triage"
+                  className="h-7 px-2 rounded-lg bg-white border border-[#121224]/25 text-[11px] font-medium text-[#121224]"
+                >
+                  <option value="All">Semua Sumber</option>
+                  {availableSources.map((src) => (
+                    <option key={src} value={src}>
+                      {src}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            {onBulkTriage && lowScoreIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => onBulkTriage(lowScoreIds, 'Noise / Archived')}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-100 border border-[#121224]/30 text-[11px] font-semibold text-[#121224] cursor-pointer"
+              >
+                <Archive className="w-3 h-3 text-[#5B5A6E]" />
+                <span>Arsipkan Skor Rendah ({lowScoreIds.length})</span>
+              </button>
+            )}
+          </div>
+        )}
+
         {/* Clean Progress Bar */}
         <div className="w-full h-1.5 bg-[#EAE5D6] rounded-full overflow-hidden">
           <motion.div
@@ -104,7 +215,7 @@ export function QuickTriageModal({
             initial={{ width: '15%' }}
             animate={{
               width: currentItem
-                ? `${Math.max(15, 100 - rawFindings.length * 12)}%`
+                ? `${Math.max(15, 100 - filteredQueue.length * 8)}%`
                 : '100%',
             }}
             transition={{ type: 'spring', stiffness: 120, damping: 20 }}
@@ -200,6 +311,25 @@ export function QuickTriageModal({
                 <span>4 · Noise</span>
               </button>
             </div>
+          </div>
+        ) : rawFindings.length > 0 ? (
+          <div className="bg-[#F4EFE2] rounded-xl border border-[#121224] p-6 text-center space-y-3">
+            <p className="text-sm font-bold text-[#121224]">
+              Tidak ada temuan Raw pada filter ini
+            </p>
+            <p className="text-xs text-[#5B5A6E]">
+              Masih ada {rawFindings.length} temuan Raw di filter lain.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setFocusMode('all');
+                setSourceFilter('All');
+              }}
+              className="px-4 py-2 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-xs font-semibold cursor-pointer"
+            >
+              Tampilkan Semua Raw ({rawFindings.length})
+            </button>
           </div>
         ) : (
           <motion.div

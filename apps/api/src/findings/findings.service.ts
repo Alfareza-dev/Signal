@@ -13,6 +13,20 @@ import { CreateFindingDto, UpdateFindingDto } from './findings.dto';
 export class FindingsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  private async resolveFinding(idOrCode: string, versionId?: string) {
+    const byId = await this.prisma.finding.findUnique({
+      where: { id: idOrCode },
+    });
+    if (byId) return byId;
+
+    return this.prisma.finding.findFirst({
+      where: {
+        code: idOrCode,
+        ...(versionId ? { versionId } : {}),
+      },
+    });
+  }
+
   async create(versionId: string, dto: CreateFindingDto) {
     const version = await this.prisma.researchVersion.findUnique({
       where: { id: versionId },
@@ -20,12 +34,6 @@ export class FindingsService {
     });
     if (!version) {
       throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
-    }
-
-    let maxNum = 100;
-    for (const f of version.findings) {
-      const m = f.code.match(/FND-(\d+)/);
-      if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
     }
 
     const [thresholdRow, accounts] = await Promise.all([
@@ -62,28 +70,57 @@ export class FindingsService {
     );
 
     const status = toFindingStatusEnum(dto.status);
-    const created = await this.prisma.finding.create({
-      data: {
-        code: `FND-${maxNum + 1}`,
-        versionId,
-        keywordId: dto.keywordId,
-        keywordLabel: dto.keywordLabel || '',
-        quote: dto.quote,
-        author: dto.author || 'Manual Input',
-        source: dto.source || 'CSV / Manual',
-        referenceUrl: dto.referenceUrl || 'local://manual',
-        score: evalScore.totalScore,
-        status,
-        labels: (dto.labels || []) as Prisma.InputJsonValue,
-        empathyQuadrant: dto.empathyQuadrant,
-        isMentionCollection: evalScore.isMentionCollection,
-        interactions: dto.interactions ?? 0,
-        isVerified: Boolean(dto.isVerified),
-        hasMedia: Boolean(dto.hasMedia),
-        isDirectTag: Boolean(dto.isDirectTag),
-        mentionedAccount: dto.mentionedAccount,
-      },
-    });
+    let maxNum = 100;
+    for (const f of version.findings) {
+      const m = f.code.match(/FND-(\d+)/);
+      if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
+    }
+
+    let created = null;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        created = await this.prisma.finding.create({
+          data: {
+            code: `FND-${maxNum + 1 + attempt}`,
+            versionId,
+            keywordId: dto.keywordId,
+            keywordLabel: dto.keywordLabel || '',
+            quote: dto.quote,
+            author: authorName,
+            source: dto.source || 'CSV / Manual',
+            referenceUrl: dto.referenceUrl || 'local://manual',
+            score: evalScore.totalScore,
+            status,
+            labels: (dto.labels || []) as Prisma.InputJsonValue,
+            empathyQuadrant: dto.empathyQuadrant,
+            isMentionCollection: evalScore.isMentionCollection,
+            interactions: dto.interactions ?? 0,
+            isVerified: Boolean(dto.isVerified),
+            hasMedia: Boolean(dto.hasMedia),
+            isDirectTag: Boolean(dto.isDirectTag),
+            mentionedAccount: dto.mentionedAccount,
+          },
+        });
+        break;
+      } catch (err) {
+        if (
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002' &&
+          attempt < 4
+        ) {
+          const latest = await this.prisma.finding.findMany({
+            where: { versionId },
+            select: { code: true },
+          });
+          for (const f of latest) {
+            const m = f.code.match(/FND-(\d+)/);
+            if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
+          }
+          continue;
+        }
+        throw err;
+      }
+    }
 
     if (
       status === FindingStatusEnum.pain ||
@@ -99,10 +136,8 @@ export class FindingsService {
     return created;
   }
 
-  async update(idOrCode: string, dto: UpdateFindingDto) {
-    const existing = await this.prisma.finding.findFirst({
-      where: { OR: [{ id: idOrCode }, { code: idOrCode }] },
-    });
+  async update(idOrCode: string, dto: UpdateFindingDto, versionId?: string) {
+    const existing = await this.resolveFinding(idOrCode, versionId);
     if (!existing) {
       throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }
@@ -128,10 +163,7 @@ export class FindingsService {
       s === FindingStatusEnum.workaround ||
       s === FindingStatusEnum.positive;
 
-    if (
-      isValidStatus(existing.status) ||
-      isValidStatus(nextStatus)
-    ) {
+    if (isValidStatus(existing.status) || isValidStatus(nextStatus)) {
       await this.prisma.researchVersion.update({
         where: { id: existing.versionId },
         data: { isAiStale: true },
@@ -141,10 +173,8 @@ export class FindingsService {
     return updated;
   }
 
-  async remove(idOrCode: string) {
-    const existing = await this.prisma.finding.findFirst({
-      where: { OR: [{ id: idOrCode }, { code: idOrCode }] },
-    });
+  async remove(idOrCode: string, versionId?: string) {
+    const existing = await this.resolveFinding(idOrCode, versionId);
     if (!existing) {
       throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }

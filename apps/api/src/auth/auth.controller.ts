@@ -7,7 +7,12 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { AuthResponseDto, UserProfileDto } from '@signal/shared';
-import { ChangePasswordDto, ForgotPasswordDto, LoginDto } from './auth.dto';
+import {
+  ChangePasswordDto,
+  ForgotPasswordDto,
+  LoginDto,
+  ResetPasswordDto,
+} from './auth.dto';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
@@ -48,6 +53,19 @@ export class AuthController {
     @Req() req: { ip?: string; headers?: Record<string, string | string[] | undefined> }
   ) {
     return this.authService.requestPasswordReset(dto.email, extractIp(req));
+  }
+
+  @Post('reset-password')
+  resetPassword(
+    @Body() dto: ResetPasswordDto,
+    @Req() req: { ip?: string; headers?: Record<string, string | string[] | undefined> }
+  ) {
+    return this.authService.resetPasswordWithCode(
+      dto.email,
+      dto.code,
+      dto.newPassword,
+      extractIp(req)
+    );
   }
 
   @UseGuards(JwtAuthGuard)

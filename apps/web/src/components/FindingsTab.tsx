@@ -35,7 +35,7 @@ import {
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
-} from '@/data/mockData';
+} from '@signal/shared';
 import { getActiveKeywords, HighlightQuote } from './HighlightQuote';
 import { QuickTriageModal } from './QuickTriageModal';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
@@ -52,6 +52,8 @@ interface FindingsTabProps {
   keywords: KeywordEntry[];
   selectedKeywordId: string | 'All';
   statusFilter?: 'All' | FindingStatus;
+  mentionOnly?: boolean;
+  onMentionOnlyChange?: (val: boolean) => void;
   nextCodeStart: number;
   newFindingIds: Set<string>;
   empathyMapCount: number;
@@ -110,6 +112,8 @@ export function FindingsTab({
   keywords: versionKeywords,
   selectedKeywordId,
   statusFilter = 'All',
+  mentionOnly,
+  onMentionOnlyChange,
   nextCodeStart,
   newFindingIds,
   empathyMapCount,
@@ -129,7 +133,16 @@ export function FindingsTab({
 }: FindingsTabProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
   const [sourceFilter, setSourceFilter] = useState<'All' | SourcePlatform>('All');
-  const [mentionCollectionOnly, setMentionCollectionOnly] = useState(false);
+  const [internalMentionOnly, setInternalMentionOnly] = useState(false);
+  const mentionCollectionOnly = mentionOnly ?? internalMentionOnly;
+  const setMentionCollectionOnly = (
+    updater: boolean | ((prev: boolean) => boolean)
+  ) => {
+    const next =
+      typeof updater === 'function' ? updater(mentionCollectionOnly) : updater;
+    if (onMentionOnlyChange) onMentionOnlyChange(next);
+    else setInternalMentionOnly(next);
+  };
   const [sortBy, setSortBy] = useState<'newest' | 'score' | 'likes' | 'interactions'>('newest');
   const [isQuickTriageOpen, setIsQuickTriageOpen] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
@@ -439,7 +452,7 @@ export function FindingsTab({
               </button>
             );
           })}
-          {/* Mention Collection Prominent Pill */}
+          {/* Mention & Priority Pill */}
           <button
             type="button"
             onClick={() => setMentionCollectionOnly((prev) => !prev)}
@@ -450,7 +463,7 @@ export function FindingsTab({
             }`}
           >
             <AtSign className="w-3.5 h-3.5" />
-            <span>Mention Collection</span>
+            <span>Prioritas &amp; Mention</span>
             <span
               className={`px-1.5 py-0.2 rounded-md text-[10px] font-bold tabular-nums ${
                 mentionCollectionOnly
@@ -784,7 +797,7 @@ export function FindingsTab({
                               : 'bg-[#F4EFE2] text-[#5B5A6E] border-[#E2E2DF]'
                           }`}
                         >
-                          <option value="">— Kuadran —</option>
+                          <option value="">Pilih Kuadran</option>
                           {QUADRANTS.map((q) => (
                             <option key={q} value={q}>
                               {q}
@@ -968,7 +981,7 @@ export function FindingsTab({
                                   </span>
                                 ) : (
                                   <span className="text-xs text-[#5B5A6E]">
-                                    {finding.quadrant || '—'}
+                                    {finding.quadrant || '-'}
                                   </span>
                                 )}
                               </div>
@@ -990,8 +1003,12 @@ export function FindingsTab({
         isOpen={isQuickTriageOpen}
         rawFindings={rawFindings}
         thresholdConfig={thresholdConfig}
+        monitoredHandles={monitoredHandles}
         onClose={() => setIsQuickTriageOpen(false)}
         onTriageItem={(id, status) => onUpdateFinding(id, { status })}
+        onBulkTriage={(ids, status) => {
+          ids.forEach((id) => onUpdateFinding(id, { status }));
+        }}
       />
 
       {/* D. Modal Tambah Temuan Manual */}
@@ -1028,7 +1045,7 @@ export function FindingsTab({
             setManualLabel('');
             setIsManualModalOpen(false);
           }}
-          className="p-6 space-y-4"
+          className="space-y-4"
         >
           <div className="grid grid-cols-2 gap-3">
             <div>

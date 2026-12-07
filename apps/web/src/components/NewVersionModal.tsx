@@ -90,29 +90,37 @@ export function NewVersionModal({
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto">
           <div>
-            <label className="block text-xs font-semibold text-[#18181B] mb-1.5">
+            <label
+              htmlFor="new-version-name"
+              className="block text-xs font-semibold text-[#18181B] mb-1.5"
+            >
               Nama / Fokus Versi
             </label>
             <input
+              id="new-version-name"
               type="text"
               required
               value={versionName}
               onChange={(e) => setVersionName(e.target.value)}
-              placeholder={`${nextLabel} — Validasi Pasca Rilis`}
-              className="w-full bg-white border-[1.5px] border-[#18181B] focus:border-[#0000FF] rounded-lg px-3 py-2 text-xs text-[#18181B] placeholder:text-zinc-400 focus:outline-none transition-colors"
+              placeholder={`${nextLabel} · Validasi Pasca Rilis`}
+              className="w-full bg-white border-[1.5px] border-[#18181B] focus:border-[#0000FF] rounded-lg px-3 py-2 text-xs text-[#18181B] placeholder:text-[#5B5A6E] focus:outline-none transition-colors"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-semibold text-[#18181B] mb-1.5">
+            <label
+              htmlFor="new-version-notes"
+              className="block text-xs font-semibold text-[#18181B] mb-1.5"
+            >
               Deskripsi Singkat
             </label>
             <textarea
+              id="new-version-notes"
               rows={2}
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
-              placeholder="Misal: Fokus validasi pasca-rilis fitur transparansi biaya admin..."
-              className="w-full bg-white border-[1.5px] border-[#18181B] focus:border-[#0000FF] rounded-lg px-3 py-2 text-xs text-[#18181B] placeholder:text-zinc-400 focus:outline-none transition-colors resize-none"
+              placeholder="Contoh: Validasi pasca rilis perbaikan alur verifikasi..."
+              className="w-full bg-white border-[1.5px] border-[#18181B] focus:border-[#0000FF] rounded-lg px-3 py-2 text-xs text-[#18181B] placeholder:text-[#5B5A6E] focus:outline-none transition-colors resize-none"
             />
           </div>
 

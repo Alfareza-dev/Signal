@@ -3,24 +3,88 @@ import {
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
-import { AuthResponseDto, UserProfileDto, UserRole } from '@signal/shared';
+import { createHash, randomInt, timingSafeEqual } from 'crypto';
+import * as nodemailer from 'nodemailer';
+import {
+  AuthResponseDto,
+  ForgotPasswordResponseDto,
+  UserProfileDto,
+  UserRole,
+} from '@signal/shared';
 import { PrismaService } from '../prisma/prisma.service';
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_FAILED_ATTEMPTS = 5;
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
   private readonly failedAttempts = new Map<string, number[]>();
 
   constructor(
     private readonly prisma: PrismaService,
     private readonly jwtService: JwtService
   ) {}
+
+  private hashResetCode(email: string, code: string): string {
+    return createHash('sha256')
+      .update(`${email.trim().toLowerCase()}:${code.trim()}`)
+      .digest('hex');
+  }
+
+  private async sendResetCodeEmail(
+    toEmail: string,
+    recipientName: string,
+    code: string
+  ): Promise<boolean> {
+    const host = process.env.SMTP_HOST?.trim();
+    if (!host) return false;
+
+    const port = Number(process.env.SMTP_PORT || 587);
+    const secure =
+      process.env.SMTP_SECURE === 'true' || port === 465;
+    const user = process.env.SMTP_USER?.trim();
+    const pass = process.env.SMTP_PASS?.trim();
+    const from =
+      process.env.SMTP_FROM?.trim() ||
+      (user ? `Signal UXR <${user}>` : 'Signal UXR <no-reply@signal.local>');
+
+    const transporter = nodemailer.createTransport({
+      host,
+      port,
+      secure,
+      ...(user && pass ? { auth: { user, pass } } : {}),
+    });
+
+    await transporter.sendMail({
+      from,
+      to: toEmail,
+      subject: `Kode Verifikasi Reset Password Signal: ${code}`,
+      text: [
+        `Halo ${recipientName || 'Peneliti'},`,
+        '',
+        `Kode verifikasi 6 digit untuk reset password akun Signal Anda adalah:`,
+        '',
+        `    ${code}`,
+        '',
+        'Kode ini berlaku selama 15 menit. Abaikan email ini jika Anda tidak mengajukan reset password.',
+      ].join('\n'),
+      html: `<div style="font-family:sans-serif;max-width:480px;padding:20px;color:#121224;background:#FBF8F0;border:1px solid #121224;border-radius:12px">
+        <h2 style="margin:0 0 12px;font-size:18px;">Reset Password Signal</h2>
+        <p style="margin:0 0 16px;font-size:14px;color:#5B5A6E;">Halo ${recipientName || 'Peneliti'}, masukkan kode verifikasi 6 digit di bawah ini pada halaman Reset Password (berlaku 15 menit):</p>
+        <div style="font-family:monospace;font-size:28px;font-weight:700;letter-spacing:6px;padding:14px 18px;background:#F4EFE2;border:1px solid #121224;border-radius:8px;text-align:center;color:#1A1AFF;">${code}</div>
+        <p style="margin:16px 0 0;font-size:12px;color:#5B5A6E;">Jika Anda tidak merasa meminta kode ini, abaikan email ini.</p>
+      </div>`,
+    });
+
+    return true;
+  }
 
   private normalizeRole(role: string): UserRole {
     return role === 'super_admin' ? 'super_admin' : 'member';
@@ -68,6 +132,13 @@ export class AuthService {
 
   private recordAttempt(rateKey: string) {
     const now = Date.now();
+    if (this.failedAttempts.size > 1000) {
+      for (const [key, timestamps] of this.failedAttempts.entries()) {
+        const active = timestamps.filter((ts) => now - ts < RATE_LIMIT_WINDOW_MS);
+        if (active.length === 0) this.failedAttempts.delete(key);
+        else this.failedAttempts.set(key, active);
+      }
+    }
     const recent = (this.failedAttempts.get(rateKey) || []).filter(
       (ts) => now - ts < RATE_LIMIT_WINDOW_MS
     );
@@ -103,13 +174,23 @@ export class AuthService {
 
     this.failedAttempts.delete(rateKey);
 
-    // Jika sebelumnya user mengajukan lupa password dan kini berhasil login (misal memakai password sementara baru), bersihkan flag permintaan
-    if (user.passwordResetRequestedAt && !user.mustChangePassword) {
+    // Bersihkan flag permintaan reset atau kode OTP lama jika user berhasil login
+    if (
+      (user.passwordResetRequestedAt && !user.mustChangePassword) ||
+      user.passwordResetCodeHash
+    ) {
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { passwordResetRequestedAt: null },
+        data: {
+          passwordResetRequestedAt:
+            user.mustChangePassword ? user.passwordResetRequestedAt : null,
+          passwordResetCodeHash: null,
+          passwordResetCodeExpiresAt: null,
+        },
       });
-      user.passwordResetRequestedAt = null;
+      if (!user.mustChangePassword) {
+        user.passwordResetRequestedAt = null;
+      }
     }
 
     const role = this.normalizeRole(user.role);
@@ -130,27 +211,143 @@ export class AuthService {
     };
   }
 
-  async requestPasswordReset(email: string, clientIp = 'unknown') {
-    const rateKey = `forgot:${clientIp}`;
+  async requestPasswordReset(
+    email: string,
+    clientIp = 'unknown'
+  ): Promise<ForgotPasswordResponseDto> {
+    const normalizedEmail = email.trim().toLowerCase();
+    const rateKey = `forgot:${clientIp}:${normalizedEmail}`;
     this.checkRateLimit(rateKey);
     this.recordAttempt(rateKey);
 
-    const normalizedEmail = email.trim().toLowerCase();
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
     });
 
-    if (user && user.role !== 'super_admin') {
+    const smtpConfigured = Boolean(process.env.SMTP_HOST?.trim());
+    let emailSent = false;
+
+    if (user) {
+      const code = String(randomInt(100000, 1000000));
+      const codeHash = this.hashResetCode(normalizedEmail, code);
+      const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS);
+
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { passwordResetRequestedAt: new Date() },
+        data: {
+          passwordResetRequestedAt: new Date(),
+          passwordResetCodeHash: codeHash,
+          passwordResetCodeExpiresAt: expiresAt,
+        },
       });
+
+      if (smtpConfigured) {
+        try {
+          emailSent = await this.sendResetCodeEmail(
+            user.email,
+            user.name,
+            code
+          );
+        } catch (err) {
+          this.logger.error(
+            `Gagal mengirim email OTP reset password ke ${user.email}`,
+            err instanceof Error ? err.stack : String(err)
+          );
+          throw new HttpException(
+            'Gagal mengirim email kode verifikasi. Periksa konfigurasi SMTP server.',
+            HttpStatus.BAD_GATEWAY
+          );
+        }
+      } else {
+        this.logger.warn(
+          `[SMTP belum dikonfigurasi] Kode OTP reset password untuk ${user.email} (berlaku 15 menit): ${code}`
+        );
+      }
+    }
+
+    if (smtpConfigured) {
+      return {
+        ok: true,
+        emailSent: true,
+        message:
+          'Jika email terdaftar, kode verifikasi 6 digit telah dikirim ke kotak masuk Anda (berlaku 15 menit).',
+      };
     }
 
     return {
       ok: true,
+      emailSent: false,
       message:
-        'Permintaan reset password telah dicatat. Super Admin akan menerbitkan password sementara baru untuk akun Anda.',
+        'Permintaan reset password dicatat. Karena server email (SMTP) belum diatur di .env, Super Admin dapat menerbitkan password sementara atau cek kode 6 digit di log server.',
+    };
+  }
+
+  async resetPasswordWithCode(
+    email: string,
+    code: string,
+    newPassword: string,
+    clientIp = 'unknown'
+  ) {
+    const normalizedEmail = email.trim().toLowerCase();
+    const rateKey = `reset:${clientIp}:${normalizedEmail}`;
+    this.checkRateLimit(rateKey);
+
+    const user = await this.prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (
+      !user ||
+      !user.passwordResetCodeHash ||
+      !user.passwordResetCodeExpiresAt
+    ) {
+      this.recordAttempt(rateKey);
+      throw new BadRequestException(
+        'Kode verifikasi tidak valid atau belum diminta untuk email ini.'
+      );
+    }
+
+    if (user.passwordResetCodeExpiresAt.getTime() < Date.now()) {
+      this.recordAttempt(rateKey);
+      throw new BadRequestException(
+        'Kode verifikasi sudah kedaluwarsa (lebih dari 15 menit). Silakan minta kode baru.'
+      );
+    }
+
+    const expectedBuf = Buffer.from(user.passwordResetCodeHash, 'hex');
+    const actualBuf = Buffer.from(
+      this.hashResetCode(normalizedEmail, code),
+      'hex'
+    );
+    if (
+      expectedBuf.length !== actualBuf.length ||
+      !timingSafeEqual(expectedBuf, actualBuf)
+    ) {
+      this.recordAttempt(rateKey);
+      throw new BadRequestException('Kode verifikasi 6 digit tidak sesuai.');
+    }
+
+    const trimmedNew = newPassword.trim();
+    if (trimmedNew.length < 8) {
+      throw new BadRequestException('Password baru minimal 8 karakter.');
+    }
+
+    const passwordHash = await bcrypt.hash(trimmedNew, 10);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        passwordHash,
+        mustChangePassword: false,
+        passwordResetRequestedAt: null,
+        passwordResetCodeHash: null,
+        passwordResetCodeExpiresAt: null,
+      },
+    });
+
+    this.failedAttempts.delete(rateKey);
+    return {
+      ok: true,
+      message: 'Password berhasil diperbarui. Silakan masuk dengan password baru.',
     };
   }
 
@@ -203,6 +400,8 @@ export class AuthService {
         passwordHash,
         mustChangePassword: false,
         passwordResetRequestedAt: null,
+        passwordResetCodeHash: null,
+        passwordResetCodeExpiresAt: null,
       },
     });
 

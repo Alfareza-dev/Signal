@@ -1,20 +1,33 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ArrowRight,
   AtSign,
   CheckCircle2,
   Info,
   Plus,
   Radio,
+  Search,
   Smartphone,
+  Tag,
   Trash2,
 } from 'lucide-react';
-import { MonitoredAccount, SourcePlatform } from '@/types/problemhub';
+import { Finding, MonitoredAccount, SourcePlatform } from '@/types/problemhub';
 import { SourceBadge } from './SourceBadge';
+
+const PRESET_CATEGORIES = [
+  'Produk Sendiri',
+  'Akun Support Resmi',
+  'Kompetitor Utama',
+  'Topik Industri',
+];
 
 interface MonitoredAccountsViewProps {
   accounts: MonitoredAccount[];
+  activeProjectName?: string;
+  activeFindings?: Finding[];
+  onInspectAccountFindings?: (filterText: string, mentionOnly?: boolean) => void;
   onUpdateAccounts: (accounts: MonitoredAccount[]) => void;
   onAddAccountApi?: (payload: {
     handle: string;
@@ -36,6 +49,9 @@ const PLATFORMS: SourcePlatform[] = [
 
 export function MonitoredAccountsView({
   accounts,
+  activeProjectName,
+  activeFindings = [],
+  onInspectAccountFindings,
   onUpdateAccounts,
   onAddAccountApi,
   onToggleAccountApi,
@@ -44,19 +60,87 @@ export function MonitoredAccountsView({
   const [handle, setHandle] = useState('');
   const [platform, setPlatform] = useState<SourcePlatform>('Play Store');
   const [category, setCategory] = useState('Produk Sendiri');
+  const [isCustomCategory, setIsCustomCategory] = useState(false);
+  const [customCategory, setCustomCategory] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<string>('All');
+  const [searchFilter, setSearchFilter] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const availableCategories = useMemo(() => {
+    const set = new Set<string>(PRESET_CATEGORIES);
+    for (const acc of accounts) {
+      const cat = (acc.category || '').trim();
+      if (cat) set.add(cat);
+    }
+    return Array.from(set);
+  }, [accounts]);
+
+  const usedCategoriesWithCount = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const acc of accounts) {
+      const cat = (acc.category || 'Lainnya').trim() || 'Lainnya';
+      map.set(cat, (map.get(cat) || 0) + 1);
+    }
+    return Array.from(map.entries());
+  }, [accounts]);
+
+  const effectiveCategoryFilter =
+    categoryFilter === 'All' ||
+    usedCategoriesWithCount.some(([cat]) => cat === categoryFilter)
+      ? categoryFilter
+      : 'All';
+
+  const filteredAccounts = useMemo(() => {
+    const q = searchFilter.trim().toLowerCase();
+    return accounts.filter((acc) => {
+      const accCat = (acc.category || 'Lainnya').trim() || 'Lainnya';
+      if (effectiveCategoryFilter !== 'All' && accCat !== effectiveCategoryFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        acc.handle.toLowerCase().includes(q) ||
+        accCat.toLowerCase().includes(q) ||
+        acc.platform.toLowerCase().includes(q)
+      );
+    });
+  }, [accounts, effectiveCategoryFilter, searchFilter]);
+
+  const countMatchesForAccount = (acc: MonitoredAccount): number => {
+    const clean = acc.handle.trim().toLowerCase();
+    if (!clean || activeFindings.length === 0) return 0;
+    if (acc.platform === 'Play Store') {
+      return activeFindings.filter(
+        (f) =>
+          f.source === 'Play Store' &&
+          (f.referenceUrl.toLowerCase().includes(clean) ||
+            f.keywordLabel.toLowerCase().includes(clean) ||
+            f.quote.toLowerCase().includes(clean))
+      ).length;
+    }
+    return activeFindings.filter(
+      (f) =>
+        f.quote.toLowerCase().includes(clean) ||
+        f.author.toLowerCase().includes(clean) ||
+        (f.mentionedAccount && f.mentionedAccount.toLowerCase() === clean)
+    ).length;
+  };
 
   const placeholderByPlatform =
     platform === 'Play Store'
       ? 'Contoh Package ID Android: id.dana atau com.gojek.app'
       : platform === 'Jurnal (OpenAlex)'
       ? 'Contoh topik pantauan: digital payment UX'
-      : 'Contoh handle akun resmi: @signal_pay';
+      : 'Contoh handle akun resmi: @akun_produk';
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const raw = handle.trim();
     if (!raw) return;
+
+    const resolvedCategory = isCustomCategory
+      ? customCategory.trim() || 'Kategori Lainnya'
+      : category.trim() || 'Produk Sendiri';
 
     const normalizedHandle =
       platform === 'Play Store' || platform === 'Jurnal (OpenAlex)'
@@ -71,9 +155,14 @@ export function MonitoredAccountsView({
         await onAddAccountApi({
           handle: normalizedHandle,
           platform,
-          category: category.trim() || 'Produk Sendiri',
+          category: resolvedCategory,
         });
         setHandle('');
+        if (isCustomCategory) {
+          setCategory(resolvedCategory);
+          setCustomCategory('');
+          setIsCustomCategory(false);
+        }
       } finally {
         setIsSubmitting(false);
       }
@@ -84,31 +173,46 @@ export function MonitoredAccountsView({
       id: `acc-${Date.now()}`,
       handle: normalizedHandle,
       platform,
-      category: category.trim() || 'Produk Sendiri',
+      category: resolvedCategory,
       active: true,
       lastChecked: new Date().toISOString().slice(0, 10),
     };
     onUpdateAccounts([newAcc, ...accounts]);
     setHandle('');
+    if (isCustomCategory) {
+      setCategory(resolvedCategory);
+      setCustomCategory('');
+      setIsCustomCategory(false);
+    }
   };
 
   return (
     <div className="h-full overflow-y-auto bg-[#F4EFE2] px-6 py-6">
       <div className="max-w-5xl mx-auto space-y-6 pb-10">
         {/* Header */}
-        <div className="pb-4 border-b-[1.5px] border-[#121224] space-y-1">
-          <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
-            <Radio className="w-3.5 h-3.5" />
-            <span>Target Pantauan &amp; Deteksi Mention</span>
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b-[1.5px] border-[#121224]">
+          <div className="space-y-1">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
+              <Radio className="w-3.5 h-3.5" />
+              <span>Target Pantauan &amp; Deteksi Mention</span>
+            </div>
+            <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
+              Akun &amp; Kanal Pantauan
+            </h1>
+            <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
+              Daftarkan akun media sosial atau Package ID Google Play Store. Worker akan menandai mention secara otomatis, menghitung ulang skor, dan memudahkan filter di Hasil Temuan.
+            </p>
           </div>
-          <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
-            Akun &amp; Kanal Pantauan
-          </h1>
-          <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-            Daftarkan akun media sosial brand atau Package ID aplikasi Google Play
-            Anda agar worker scraper dan mesin penilaian mengenali mention langsung
-            secara otomatis.
-          </p>
+          {onInspectAccountFindings && activeProjectName && (
+            <button
+              type="button"
+              onClick={() => onInspectAccountFindings('', true)}
+              className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224] text-xs font-semibold cursor-pointer transition-colors"
+            >
+              <AtSign className="w-3.5 h-3.5" />
+              <span>Buka Mention di {activeProjectName}</span>
+            </button>
+          )}
         </div>
 
         {/* Penjelasan Cara Kerja Nyata (Menjawab fungsi halaman ini secara jelas) */}
@@ -123,7 +227,7 @@ export function MonitoredAccountsView({
               </p>
               <p className="text-[#5B5A6E] leading-relaxed">
                 Setiap kutipan hasil scrape yang menyebut handle aktif (misal{' '}
-                <span className="font-mono text-[#121224]">@signal_pay</span>)
+                <span className="font-mono text-[#121224]">@akun_produk</span>)
                 otomatis mendapat poin <strong>Tag Langsung</strong> dan masuk ke
                 filter <strong>Mention</strong> di Hasil Temuan.
               </p>
@@ -196,24 +300,59 @@ export function MonitoredAccountsView({
                 value={handle}
                 onChange={(e) => setHandle(e.target.value)}
                 placeholder={placeholderByPlatform}
-                className="w-full h-10 bg-white border-[1.5px] border-[#121224] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#1A1AFF]"
+                className="w-full h-10 bg-white border-[1.5px] border-[#121224] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF]"
               />
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#121224]">
-                Label Kategori
-              </label>
-              <select
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="w-full h-10 bg-white border-[1.5px] border-[#121224] rounded-xl px-3 text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
-              >
-                <option value="Produk Sendiri">Produk Sendiri</option>
-                <option value="Akun Support Resmi">Akun Support Resmi</option>
-                <option value="Kompetitor Utama">Kompetitor Utama</option>
-                <option value="Topik Industri">Topik Industri</option>
-              </select>
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-[#121224]">
+                  Label Kategori
+                </label>
+                {isCustomCategory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCustomCategory(false);
+                      setCustomCategory('');
+                    }}
+                    className="text-[11px] font-semibold text-[#1A1AFF] hover:underline cursor-pointer"
+                  >
+                    Pilih preset
+                  </button>
+                )}
+              </div>
+              {isCustomCategory ? (
+                <input
+                  type="text"
+                  required
+                  value={customCategory}
+                  onChange={(e) => setCustomCategory(e.target.value)}
+                  placeholder="Contoh: Regulator / Mitra"
+                  autoFocus
+                  className="w-full h-10 bg-white border-[1.5px] border-[#1A1AFF] rounded-xl px-3 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none"
+                />
+              ) : (
+                <select
+                  value={category}
+                  onChange={(e) => {
+                    if (e.target.value === '__custom__') {
+                      setIsCustomCategory(true);
+                      setCustomCategory('');
+                    } else {
+                      setCategory(e.target.value);
+                    }
+                  }}
+                  className="w-full h-10 bg-white border-[1.5px] border-[#121224] rounded-xl px-3 text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                >
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                  <option value="__custom__">+ Tambah kategori lain...</option>
+                </select>
+              )}
             </div>
 
             <button
@@ -229,13 +368,68 @@ export function MonitoredAccountsView({
 
         {/* Daftar Target Aktif */}
         <section className="rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] overflow-hidden">
-          <div className="px-5 py-4 border-b-[1.5px] border-[#121224] flex items-center justify-between">
-            <h2 className="disp text-sm font-bold text-[#121224]">
-              Daftar Target Terpantau ({accounts.length})
-            </h2>
-            <span className="font-mono text-[11px] text-[#5B5A6E]">
-              {accounts.filter((a) => a.active).length} aktif
-            </span>
+          <div className="px-5 py-4 border-b-[1.5px] border-[#121224] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <h2 className="disp text-sm font-bold text-[#121224]">
+                  Daftar Target Terpantau ({filteredAccounts.length}
+                  {effectiveCategoryFilter !== 'All' || searchFilter
+                    ? ` dari ${accounts.length}`
+                    : ''}
+                  )
+                </h2>
+                <span className="font-mono text-[11px] text-[#5B5A6E]">
+                  · {accounts.filter((a) => a.active).length} aktif
+                </span>
+              </div>
+
+              {accounts.length > 0 && (
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={searchFilter}
+                    onChange={(e) => setSearchFilter(e.target.value)}
+                    placeholder="Cari handle atau kategori..."
+                    className="w-full h-8.5 pl-8.5 pr-3 rounded-xl bg-white border border-[#121224]/30 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF]"
+                  />
+                </div>
+              )}
+            </div>
+
+            {accounts.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1">
+                  <Tag className="w-3 h-3" />
+                  <span>Filter Kategori:</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCategoryFilter('All')}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                    effectiveCategoryFilter === 'All'
+                      ? 'bg-[#121224] text-[#FBF8F0] border-[#121224]'
+                      : 'bg-white text-[#5B5A6E] border-[#121224]/25 hover:text-[#121224]'
+                  }`}
+                >
+                  Semua ({accounts.length})
+                </button>
+                {usedCategoriesWithCount.map(([cat, count]) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setCategoryFilter(cat)}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
+                      effectiveCategoryFilter === cat
+                        ? 'bg-[#1A1AFF] text-white border-[#1A1AFF]'
+                        : 'bg-white text-[#5B5A6E] border-[#121224]/25 hover:text-[#121224]'
+                    }`}
+                  >
+                    {cat} ({count})
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
           {accounts.length === 0 ? (
@@ -243,68 +437,91 @@ export function MonitoredAccountsView({
               Belum ada akun atau ID aplikasi yang dipantau. Tambahkan melalui
               form di atas.
             </div>
+          ) : filteredAccounts.length === 0 ? (
+            <div className="px-6 py-10 text-center text-xs text-[#5B5A6E]">
+              Tidak ada target pantauan yang cocok dengan filter kategori atau pencarian.
+            </div>
           ) : (
             <div className="divide-y divide-[#121224]/12">
-              {accounts.map((acc) => (
-                <div
-                  key={acc.id}
-                  className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#EAE5D6]/40 transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <SourceBadge source={acc.platform} />
-                    <div className="min-w-0">
-                      <p className="font-mono text-sm font-bold text-[#121224] truncate">
-                        {acc.handle}
-                      </p>
-                      <p className="text-xs text-[#5B5A6E]">
-                        {acc.category} · Diperbarui {acc.lastChecked}
-                      </p>
+              {filteredAccounts.map((acc) => {
+                const matchCount = countMatchesForAccount(acc);
+                return (
+                  <div
+                    key={acc.id}
+                    className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#EAE5D6]/40 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <SourceBadge source={acc.platform} />
+                      <div className="min-w-0">
+                        <p className="font-mono text-sm font-bold text-[#121224] truncate">
+                          {acc.handle}
+                        </p>
+                        <p className="text-xs text-[#5B5A6E]">
+                          {acc.category} · Diperbarui {acc.lastChecked}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onInspectAccountFindings && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspectAccountFindings(
+                              acc.platform === 'Play Store' ? '' : acc.handle,
+                              acc.platform !== 'Play Store'
+                            )
+                          }
+                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#F4EFE2] hover:bg-[#EAE5D6] text-[#121224] border border-[#121224]/25 transition-colors cursor-pointer"
+                        >
+                          <span>Lihat Temuan ({matchCount})</span>
+                          <ArrowRight className="w-3 h-3 text-[#1A1AFF]" />
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onToggleAccountApi) {
+                            onToggleAccountApi(acc.id, !acc.active);
+                          } else {
+                            onUpdateAccounts(
+                              accounts.map((a) =>
+                                a.id === acc.id ? { ...a, active: !a.active } : a
+                              )
+                            );
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                          acc.active
+                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                            : 'bg-zinc-100 text-[#5B5A6E] border-zinc-300'
+                        }`}
+                      >
+                        {acc.active && <CheckCircle2 className="w-3 h-3" />}
+                        <span>{acc.active ? 'Aktif Dipantau' : 'Dijeda'}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (onDeleteAccountApi) {
+                            onDeleteAccountApi(acc.id);
+                          } else {
+                            onUpdateAccounts(
+                              accounts.filter((a) => a.id !== acc.id)
+                            );
+                          }
+                        }}
+                        title={`Hapus ${acc.handle}`}
+                        className="p-2 rounded-xl text-[#5B5A6E] hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onToggleAccountApi) {
-                          onToggleAccountApi(acc.id, !acc.active);
-                        } else {
-                          onUpdateAccounts(
-                            accounts.map((a) =>
-                              a.id === acc.id ? { ...a, active: !a.active } : a
-                            )
-                          );
-                        }
-                      }}
-                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
-                        acc.active
-                          ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                          : 'bg-zinc-100 text-[#5B5A6E] border-zinc-300'
-                      }`}
-                    >
-                      {acc.active && <CheckCircle2 className="w-3 h-3" />}
-                      <span>{acc.active ? 'Aktif Dipantau' : 'Dijeda'}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (onDeleteAccountApi) {
-                          onDeleteAccountApi(acc.id);
-                        } else {
-                          onUpdateAccounts(
-                            accounts.filter((a) => a.id !== acc.id)
-                          );
-                        }
-                      }}
-                      title={`Hapus ${acc.handle}`}
-                      className="p-2 rounded-xl text-[#5B5A6E] hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </section>

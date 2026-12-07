@@ -22,11 +22,7 @@ import {
   ProblemBrief,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import {
-  buildExtractedPoints,
-  buildLocalClusters,
-  buildProblemBrief,
-} from '@/data/mockData';
+import { buildLocalClusters } from '@/lib/workspaceDefaults';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 
 interface AISynthesisTabProps {
@@ -111,9 +107,7 @@ export function AISynthesisTab({
   const needsLlmCredentials =
     !settings.strictZeroAI &&
     ((settings.llmProvider === 'custom-openai' && !settings.llmBaseUrl?.trim()) ||
-      (settings.llmProvider !== 'ollama-qwen' &&
-        settings.llmProvider !== 'custom-openai' &&
-        !settings.apiKey?.trim()));
+      (settings.llmProvider !== 'custom-openai' && !settings.apiKey?.trim()));
   const tokenUsagePct = Math.min(
     100,
     Math.round((totalTokensUsed / Math.max(1, settings.monthlyTokenCap)) * 100)
@@ -248,23 +242,13 @@ export function AISynthesisTab({
       return;
     }
 
-    setTimeout(() => {
-      const newBrief = buildProblemBrief(
-        projectName,
-        selectedClusters,
-        findings,
-        settings.synthesisLanguage,
-        settings.enableCache
-      );
-      const newPoints = buildExtractedPoints(
-        selectedClusters,
-        findings,
-        settings.synthesisLanguage
-      );
-      onUpdateBriefAndPoints(newBrief, newPoints);
-      setIsSynthesizing(false);
-      setProgressStep(0);
-    }, 1200);
+    clearTimeout(t2);
+    clearTimeout(t3);
+    setIsSynthesizing(false);
+    setProgressStep(0);
+    setSynthesisError(
+      'Sintesis AI membutuhkan koneksi aktif ke server API Signal.'
+    );
   };
 
   return (
@@ -336,10 +320,18 @@ export function AISynthesisTab({
         <div className="px-5 py-4 border-b border-[#121224] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-[#121224]">
-              1. Local Clustering (0% AI · MiniLM)
+              1. Local Clustering (0% AI ·{' '}
+              {settings.localClusteringModel === 'minilm-l12-v2'
+                ? 'MiniLM-L12-v2'
+                : 'TF-IDF Fast'}
+              )
             </h3>
             <p className="text-xs text-[#5B5A6E]">
-              Kelompokkan temuan lokal atau buat cluster manual sebelum ekstraksi ke bahan MoSCoW.
+              Mengelompokkan {cleanCount} temuan valid (Pain Point, Workaround, Positif) secara lokal pada ambang kemiripan{' '}
+              <span className="font-mono font-semibold text-[#121224]">
+                {settings.clusteringSimilarityThreshold.toFixed(2)}
+              </span>{' '}
+              &amp; kesamaan tag label.
             </p>
           </div>
 
@@ -491,7 +483,7 @@ export function AISynthesisTab({
 
           {isClusterStale && (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-              Data temuan berubah sejak clustering terakhir — klik “Jalankan Clustering Lokal” untuk menyegarkan.
+              Data temuan berubah sejak clustering terakhir. Klik "Jalankan Clustering Lokal" untuk menyegarkan.
             </div>
           )}
 
@@ -639,10 +631,10 @@ export function AISynthesisTab({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold">
-                    Kredensial LLM Tier 3 belum diisi (0% Dummy — tidak memakai teks palsu).
+                    Kredensial LLM Tier 3 belum diisi.
                   </p>
                   <p className="text-[11px] text-amber-800 mt-0.5">
-                    Masukkan API Key / AI Endpoint URL (Gemini, OpenAI, OpenRouter/DeepSeek/vLLM, atau Ollama) di Pengaturan agar sintesis AI berjalan nyata.
+                    Masukkan API Key Claude / OpenRouter atau Endpoint URL Custom Provider di Pengaturan untuk menjalankan sintesis AI.
                   </p>
                 </div>
               </div>
@@ -677,7 +669,7 @@ export function AISynthesisTab({
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-semibold">
-                  Mode Strict 0% AI aktif — ekstraksi AI otomatis dinonaktifkan.
+                  Mode Strict 0% AI aktif: ekstraksi AI otomatis dinonaktifkan.
                 </p>
                 <p className="text-[11px] opacity-85 mt-0.5">
                   Anda tetap dapat menyusun poin prioritas secara manual di tab berikutnya.
@@ -706,7 +698,7 @@ export function AISynthesisTab({
           {!settings.strictZeroAI && isQuotaBlocked && (
             <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-2">
               <span>
-                Kuota token bulanan telah mencapai 100% ({totalTokensUsed.toLocaleString('id-ID')} / {settings.monthlyTokenCap.toLocaleString('id-ID')}) — ekstraksi AI diblokir otomatis.
+                Kuota token bulanan telah mencapai 100% ({totalTokensUsed.toLocaleString('id-ID')} / {settings.monthlyTokenCap.toLocaleString('id-ID')}). Ekstraksi AI diblokir otomatis.
               </span>
               <button
                 type="button"

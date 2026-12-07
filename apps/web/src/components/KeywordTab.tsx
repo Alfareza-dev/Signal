@@ -21,7 +21,7 @@ import {
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
-} from '@/data/mockData';
+} from '@signal/shared';
 import { SourceIcon } from './SourceBadge';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { AnimatedNumber, Badge } from '@/components/ui';
@@ -160,10 +160,10 @@ export function KeywordTab({
             <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               <span>Perlu Triage (Raw)</span>
               {rawCount > 0 && (
-                <span className="relative flex h-2 w-2">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-amber-500" />
-                </span>
+                <span
+                  aria-hidden="true"
+                  className="inline-flex rounded-full h-2 w-2 bg-amber-500"
+                />
               )}
             </span>
             <span className="dotf block text-[34px] leading-none text-[#1A1AFF] tabular-nums">
@@ -308,7 +308,7 @@ export function KeywordTab({
                         {info.count} temuan ({info.pct}%)
                       </span>
                       <span className="text-[#5B5A6E]">
-                        — Klik untuk lihat daftarnya
+                        · Klik untuk melihat daftarnya
                       </span>
                     </>
                   );
@@ -397,13 +397,13 @@ export function KeywordTab({
 
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#6E6C80] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari keyword..."
-                className="w-44 bg-[#F4EFE2] border border-[#121224] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                className="w-44 bg-[#F4EFE2] border border-[#121224] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
               />
             </div>
 

@@ -49,6 +49,11 @@ function normalizeMoscowLabel(val?: string): string {
   return 'Should-Have';
 }
 
+function getCurrentMonthStart(): Date {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+}
+
 @Injectable()
 export class SynthesisService {
   private readonly logger = new Logger(SynthesisService.name);
@@ -196,14 +201,26 @@ export class SynthesisService {
 
     if (settings?.strictZeroAI) {
       throw new ForbiddenException(
-        'Strict 0% AI Mode sedang aktif. Matikan di Pengaturan Workspace → AI Engine & Routing untuk menjalankan sintesis AI.'
+        'Strict 0% AI Mode sedang aktif. Matikan di Pengaturan Workspace > AI Engine & Routing untuk menjalankan sintesis AI.'
       );
     }
 
-    const aggTokens = await this.prisma.discussionMessage.aggregate({
-      _sum: { tokensUsed: true },
-    });
-    const usedTokens = aggTokens._sum.tokensUsed ?? 0;
+    const monthStart = getCurrentMonthStart();
+    const [aggTokens, monthVersions] = await Promise.all([
+      this.prisma.discussionMessage.aggregate({
+        where: { createdAt: { gte: monthStart } },
+        _sum: { tokensUsed: true },
+      }),
+      this.prisma.researchVersion.findMany({
+        where: { updatedAt: { gte: monthStart } },
+        select: { brief: true },
+      }),
+    ]);
+    const synthesisTokensThisMonth = monthVersions.reduce((sum, v) => {
+      const b = v.brief as { tokensUsed?: number } | null;
+      return sum + (typeof b?.tokensUsed === 'number' ? b.tokensUsed : 0);
+    }, 0);
+    const usedTokens = (aggTokens._sum.tokensUsed ?? 0) + synthesisTokensThisMonth;
 
     if (
       settings?.blockOnQuotaFull &&
@@ -226,7 +243,7 @@ export class SynthesisService {
     }
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
-    const provider = settings?.llmProvider || 'gemini-flash-lite';
+    const provider = settings?.llmProvider || 'claude';
     const modelName = settings?.llmModelName || '';
 
     const runtimeConfig: LlmRuntimeConfig = {
@@ -242,7 +259,7 @@ export class SynthesisService {
 
     if (!this.llmClient.canCallProvider(runtimeConfig)) {
       throw new BadRequestException(
-        'Provider AI belum memiliki kredensial aktif. Buka Pengaturan Workspace → AI Engine & Routing untuk mengisi API Key / AI Endpoint URL terlebih dahulu.'
+        'Provider AI belum memiliki kredensial aktif. Buka Pengaturan Workspace > AI Engine & Routing untuk mengisi API Key atau Endpoint URL.'
       );
     }
 
@@ -250,8 +267,15 @@ export class SynthesisService {
       .update(
         JSON.stringify({
           versionId,
-          clusterIds: selectedClusters.map((c) => c.id).sort(),
-          findingCounts: selectedClusters.map((c) => c.frequency),
+          clusters: selectedClusters
+            .map((c) => ({
+              id: c.id,
+              theme: c.theme,
+              findingIds: Array.isArray(c.findingIds)
+                ? [...(c.findingIds as string[])].sort()
+                : [],
+            }))
+            .sort((a, b) => a.id.localeCompare(b.id)),
           objective: dto.objective || '',
           extraContext: dto.extraContext || '',
           lang,
@@ -268,7 +292,12 @@ export class SynthesisService {
       if (cached && cached.expiresAt > new Date()) {
         const cachedPayload = cached.payload as {
           brief?: Record<string, unknown>;
-          points?: unknown[];
+          points?: {
+            title?: string;
+            description?: string;
+            suggestedMoscow?: string;
+            evidenceIds?: string[];
+          }[];
         };
         if (cachedPayload?.brief) {
           await this.prisma.researchVersion.update({
@@ -281,6 +310,34 @@ export class SynthesisService {
               } as Prisma.InputJsonValue,
             },
           });
+        }
+        const existingPointCount = await this.prisma.extractedPoint.count({
+          where: { versionId },
+        });
+        if (existingPointCount === 0 && Array.isArray(cachedPayload?.points)) {
+          for (const pt of cachedPayload.points) {
+            if (!pt.title) continue;
+            const point = await this.prisma.extractedPoint.create({
+              data: {
+                versionId,
+                title: pt.title,
+                description: pt.description || '',
+                suggestedMoscow: pt.suggestedMoscow || 'Should-Have',
+                evidenceIds: (pt.evidenceIds || []) as Prisma.InputJsonValue,
+                validationStatus: 'pending',
+              },
+            });
+            await this.prisma.moscowItem.create({
+              data: {
+                versionId,
+                title: pt.title,
+                category: toMoscowCategoryEnum(pt.suggestedMoscow),
+                sourceType: 'Rekomendasi',
+                sourcePointId: point.id,
+                notes: pt.description || '',
+              },
+            });
+          }
         }
         await this.prisma.workspaceSetting.update({
           where: { id: 'default' },

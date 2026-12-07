@@ -2,7 +2,6 @@ import {
   extractCleanTerm,
   fetchWithSessionCookie,
   RawScrapedItem,
-  runApifyActor,
   ScrapeAdapterContext,
   SourceAdapter,
 } from './types';
@@ -14,58 +13,8 @@ export class TikTokAdapter implements SourceAdapter {
   async scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]> {
     const clean = extractCleanTerm(ctx.query);
     const limit = Math.max(1, ctx.limit);
-
-    if (ctx.scraperProvider === 'apify' && ctx.apifyApiToken?.trim()) {
-      try {
-        const items = await runApifyActor(
-          'clockworks~tiktok-comments-scraper',
-          ctx.apifyApiToken.trim(),
-          {
-            searchQueries: [clean],
-            commentsPerPost: limit,
-            maxItems: limit,
-          }
-        );
-
-        return items
-          .map((row): RawScrapedItem | null => {
-            const text = String(row.text || row.comment || row.desc || '').trim();
-            if (!text) return null;
-            const authorObj = (row.authorMeta || {}) as Record<string, unknown>;
-            const handle = String(
-              row.uniqueId || authorObj.name || row.user || 'tiktok_user'
-            );
-            const likes = Number(row.diggCount ?? row.likesCount ?? 0) || 0;
-            const replies = Number(row.replyCommentTotal ?? row.commentCount ?? 0) || 0;
-            const shares = Number(row.shareCount ?? 0) || 0;
-            return {
-              quote: text,
-              author: handle.startsWith('@') ? handle : `@${handle}`,
-              source: this.platform,
-              referenceUrl: String(
-                row.videoWebUrl ||
-                  row.webVideoUrl ||
-                  `https://www.tiktok.com/search?q=${encodeURIComponent(clean)}`
-              ),
-              likes,
-              shares,
-              comments: replies,
-              interactions: likes + shares + replies,
-              hasMedia: true,
-            };
-          })
-          .filter((x): x is RawScrapedItem => x !== null)
-          .slice(0, limit);
-      } catch (err) {
-        console.warn(
-          `[scraper:tiktok] Apify actor gagal:`,
-          err instanceof Error ? err.message : ''
-        );
-      }
-    }
-
     const cookie = ctx.sessionCookies?.tiktok?.trim();
-    if (ctx.scraperProvider === 'builtin' && cookie) {
+    if (cookie) {
       try {
         const searchUrl = `https://www.tiktok.com/api/search/general/full/?keyword=${encodeURIComponent(
           clean
@@ -123,9 +72,9 @@ export class TikTokAdapter implements SourceAdapter {
           err instanceof Error ? err.message : ''
         );
       }
-    } else if (ctx.scraperProvider === 'builtin') {
+    } else {
       console.log(
-        `[scraper:tiktok] Lewati TikTok (Apify Token / Session Cookie belum diatur — 0 dummy).`
+        '[scraper:tiktok] Lewati TikTok karena Session Cookie belum terhubung.'
       );
     }
 

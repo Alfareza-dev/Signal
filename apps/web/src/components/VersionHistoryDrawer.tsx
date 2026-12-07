@@ -9,7 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { ResearchVersion } from '@/types/problemhub';
-import { getEffectiveMoscowItems } from '@/data/mockData';
+import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
 import { Badge, Button, Drawer, Input, Textarea } from '@/components/ui';
 
 interface VersionHistoryDrawerProps {
@@ -215,7 +215,7 @@ export function VersionHistoryDrawer({
                   <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">
                     <p className="text-[10px] text-[#5B5A6E]">Akurasi AI</p>
                     <p className="text-xs font-mono font-bold text-[#121224] tabular-nums">
-                      {accuracyPct !== null ? `${accuracyPct}%` : '—'}
+                      {accuracyPct !== null ? `${accuracyPct}%` : '-'}
                     </p>
                   </div>
                   <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">

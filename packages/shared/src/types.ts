@@ -36,6 +36,8 @@ export interface ScoringParameter {
 }
 
 export interface ThresholdConfig {
+  enabled?: boolean;
+  autoArchiveBelowThreshold?: boolean;
   scoreThreshold: number;
   parameters: ScoringParameter[];
 }
@@ -80,6 +82,7 @@ export type Keyword = KeywordEntry;
 
 export interface Finding {
   id: string;
+  dbId?: string;
   keywordId: string;
   keywordLabel: string;
   quote: string;
@@ -166,7 +169,7 @@ export interface ProblemBrief {
   generatedAt: string;
   clusterThemes: string[];
   problemStatement: string;
-  dominantClassification: 'Pain Point' | 'Workaround — Goldmine Ide Fitur';
+  dominantClassification: 'Pain Point' | 'Workaround: Ide Fitur';
   impactMatrix: {
     reach: number;
     severity: number;
@@ -189,7 +192,7 @@ export interface FinalReport {
   generatedAt: string;
   mode: 'ai' | 'local';
   problemStatement: string;
-  dominantClassification: 'Pain Point' | 'Workaround — Goldmine Ide Fitur';
+  dominantClassification: 'Pain Point' | 'Workaround: Ide Fitur';
   impactMatrix: {
     reach: number;
     severity: number;
@@ -217,12 +220,7 @@ export interface WorkspaceSettings {
   localClusteringModel: 'minilm-l12-v2' | 'tfidf-fast';
   clusteringSimilarityThreshold: number;
   clusteringConcurrency: 1 | 2;
-  llmProvider:
-    | 'gemini-flash-lite'
-    | 'gemini-flash'
-    | 'gpt-4o-mini'
-    | 'custom-openai'
-    | 'ollama-qwen';
+  llmProvider: 'claude' | 'openrouter' | 'custom-openai';
   apiKey: string;
   llmBaseUrl?: string;
   llmModelName?: string;
@@ -231,6 +229,7 @@ export interface WorkspaceSettings {
   synthesisLanguage: 'id' | 'en';
   strictStructuredJson: boolean;
   monthlyTokenCap: number;
+  monthlyTokensUsed?: number;
   quotaWarningPct: number;
   blockOnQuotaFull: boolean;
   maxQuotesPerCall: number;
@@ -246,8 +245,6 @@ export interface WorkspaceSettings {
     playStore: boolean;
     openAlex: boolean;
   };
-  scraperProvider: 'builtin' | 'apify';
-  apifyApiToken?: string;
   sessionCookies?: {
     twitter?: string;
     instagram?: string;
@@ -375,9 +372,7 @@ export type ActiveTab =
   | 'MoSCoW'
   | 'Resume';
 
-// ==========================================
-// API Request / Response DTO Contracts
-// ==========================================
+// API Request and Response DTO Contracts
 
 export type UserRole = 'super_admin' | 'member';
 
@@ -389,6 +384,18 @@ export interface LoginRequestDto {
 
 export interface ForgotPasswordRequestDto {
   email: string;
+}
+
+export interface ForgotPasswordResponseDto {
+  ok: boolean;
+  emailSent: boolean;
+  message: string;
+}
+
+export interface ResetPasswordWithCodeRequestDto {
+  email: string;
+  code: string;
+  newPassword: string;
 }
 
 export interface AdminResetPasswordRequestDto {

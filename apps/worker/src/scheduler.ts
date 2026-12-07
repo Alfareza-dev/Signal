@@ -5,8 +5,33 @@ import { ScrapeJobData } from './queues/scrape.queue';
 interface KeywordScheduleJson {
   enabled?: boolean;
   scheduleStatus?: 'active' | 'paused';
+  date?: string;
   time?: string;
   frequency?: 'Sekali' | 'Harian' | 'Mingguan';
+}
+
+function resolveIanaTimeZone(rawTz?: string): string {
+  const s = (rawTz || '').toLowerCase();
+  if (s.includes('makassar') || s.includes('wita')) return 'Asia/Makassar';
+  if (s.includes('jayapura') || s.includes('wit')) return 'Asia/Jayapura';
+  return 'Asia/Jakarta';
+}
+
+function formatNowInTimeZone(now: Date, timeZone: string) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+
+  const get = (type: string) => parts.find((p) => p.type === type)?.value || '00';
+  const dateStr = `${get('year')}-${get('month')}-${get('day')}`;
+  const hourStr = get('hour');
+  return { dateStr, hourStr };
 }
 
 export function startKeywordScheduler(
@@ -21,11 +46,11 @@ export function startKeywordScheduler(
         prisma.keyword.findMany(),
       ]);
 
+      const timeZone = resolveIanaTimeZone(settings?.schedulerTimezone);
       const defaultTime = settings?.schedulerDefaultTime || '09:00';
       const maxRetries = settings?.maxRetries ?? 3;
-      const now = new Date();
-      const currentHourKey = `${now.toISOString().slice(0, 13)}`; // YYYY-MM-DDTHH
-      const currentHhMm = now.toTimeString().slice(0, 5);
+      const { dateStr, hourStr } = formatNowInTimeZone(new Date(), timeZone);
+      const currentHourKey = `${dateStr}T${hourStr}`;
 
       for (const kw of keywords) {
         const sched = (kw.schedule || {}) as KeywordScheduleJson;
@@ -34,8 +59,19 @@ export function startKeywordScheduler(
         if (!isActive) continue;
 
         const targetTime = sched.time || defaultTime;
-        // Trigger if hour matches targetTime's hour
-        if (currentHhMm.slice(0, 2) !== targetTime.slice(0, 2)) continue;
+        if (hourStr !== targetTime.slice(0, 2)) continue;
+
+        const freq = sched.frequency || 'Harian';
+        if (freq === 'Sekali' && sched.date && sched.date !== dateStr) {
+          continue;
+        }
+        if (freq === 'Mingguan' && sched.date) {
+          const anchorDay = new Date(`${sched.date}T00:00:00Z`).getUTCDay();
+          const todayDay = new Date(`${dateStr}T00:00:00Z`).getUTCDay();
+          if (!Number.isNaN(anchorDay) && anchorDay !== todayDay) {
+            continue;
+          }
+        }
 
         const dedupeJobId = `sched-${kw.id}-${currentHourKey}`;
         await scrapeQueue.add(
@@ -45,18 +81,20 @@ export function startKeywordScheduler(
             jobId: dedupeJobId,
             attempts: Math.max(1, maxRetries),
             backoff: { type: 'exponential', delay: 2000 },
+            removeOnComplete: 50,
+            removeOnFail: 100,
           }
         );
       }
     } catch (err) {
       console.warn(
-        '[worker:scheduler] Skip tick (DB/Redis unavailable):',
+        '[worker:scheduler] Lewati siklus jadwal:',
         err instanceof Error ? err.message : ''
       );
     }
   };
 
   const interval = setInterval(tick, 60_000);
-  console.log('[worker:scheduler] Cron scheduler active (60s interval).');
+  console.log('[worker:scheduler] Penjadwal keyword aktif (interval 60 detik).');
   return () => clearInterval(interval);
 }

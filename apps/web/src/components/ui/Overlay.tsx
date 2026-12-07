@@ -9,6 +9,7 @@ export interface DialogProps {
   title?: React.ReactNode;
   subtitle?: React.ReactNode;
   maxWidthClass?: string;
+  bodyClassName?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
@@ -19,16 +20,22 @@ export function Dialog({
   title,
   subtitle,
   maxWidthClass = 'max-w-lg',
+  bodyClassName = 'p-6',
   children,
   footer,
 }: DialogProps) {
   useEffect(() => {
     if (!open) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
   }, [open, onClose]);
 
   if (!open) return null;
@@ -36,7 +43,9 @@ export function Dialog({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#111111]/35 backdrop-blur-[2px] p-4"
+      role="dialog"
+      aria-modal="true"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#121224]/45 backdrop-blur-[2px] p-4 sm:p-6"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -44,29 +53,35 @@ export function Dialog({
       >
         {(title || subtitle) && (
           <div className="px-6 py-4 border-b-[1.5px] border-[#121224] bg-[#F4EFE2] flex items-start justify-between gap-4 shrink-0">
-            <div className="min-w-0">
+            <div className="min-w-0 space-y-1">
               {title && (
-                <h3 className="text-sm font-bold text-[#121224] disp">{title}</h3>
+                <h3 className="text-[15px] leading-snug font-bold text-[#121224] disp">
+                  {title}
+                </h3>
               )}
               {subtitle && (
-                <p className="text-xs text-[#5B5A6E] mt-0.5">{subtitle}</p>
+                <p className="text-xs leading-relaxed text-[#5B5A6E]">
+                  {subtitle}
+                </p>
               )}
             </div>
             <button
               type="button"
               onClick={onClose}
               aria-label="Tutup dialog"
-              className="p-1.5 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer shrink-0"
+              className="w-8 h-8 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] flex items-center justify-center transition-colors cursor-pointer shrink-0 -mr-1 -mt-0.5"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto">{children}</div>
+        <div className={`flex-1 overflow-y-auto overscroll-contain ${bodyClassName}`}>
+          {children}
+        </div>
 
         {footer && (
-          <div className="px-6 py-3.5 border-t-[1.5px] border-[#121224] bg-[#F4EFE2] flex items-center justify-end gap-2 shrink-0">
+          <div className="px-6 py-4 border-t-[1.5px] border-[#121224] bg-[#F4EFE2] flex flex-wrap items-center justify-end gap-2.5 shrink-0">
             {footer}
           </div>
         )}

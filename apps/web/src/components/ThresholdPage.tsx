@@ -16,10 +16,9 @@ import {
   SourcePlatform,
   ThresholdConfig,
 } from '@/types/problemhub';
-import {
-  calculateFindingScore,
-  DEFAULT_THRESHOLD_CONFIG,
-} from '@/data/mockData';
+import { calculateFindingScore } from '@signal/shared';
+import { DEFAULT_THRESHOLD_CONFIG } from '@/lib/workspaceDefaults';
+import { Dialog } from '@/components/ui';
 import { SourceBadge } from './SourceBadge';
 
 interface ThresholdPageProps {
@@ -40,11 +39,12 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
   const [newKeywordMap, setNewKeywordMap] = useState<Record<string, string>>(
     {}
   );
+  const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
   // Live Simulator State
   const [simSource, setSimSource] = useState<SourcePlatform>('Play Store');
   const [simText, setSimText] = useState(
-    'Min @signal_pay tolong perbaiki kenapa pembayaran QRIS gagal OTP terus padahal saldo mencukupi!'
+    'Min @akun_produk kenapa pembayaran QRIS gagal OTP terus padahal saldo mencukupi?'
   );
   const [simInteractions, setSimInteractions] = useState<number>(620);
   const [simVerified, setSimVerified] = useState<boolean>(true);
@@ -58,15 +58,15 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
   const simResult = calculateFindingScore(
     {
       quote: simText,
-      author: '@sim_user',
+      author: '@pengguna_uji',
       interactions: simInteractions,
       isVerified: simVerified,
       hasMedia: simHasMedia,
       isDirectTag: simDirectTag,
     },
     config,
-    ['@signal_pay'],
-    simRepeatReporter ? { '@sim_user': 2 } : undefined
+    ['@akun_produk'],
+    simRepeatReporter ? { '@pengguna_uji': 2 } : undefined
   );
 
   const updateParameter = (
@@ -110,27 +110,99 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
               <Sliders className="w-3.5 h-3.5" />
-              <span>Mesin Skor &amp; Prioritas Sinyal</span>
+              <span>Penilaian Sinyal Otomatis</span>
             </div>
             <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
-              Threshold &amp; Parameter Penilaian
+              Threshold &amp; Parameter Skor
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Tentukan ambang skor minimal agar temuan masuk otomatis ke{' '}
-              <span className="font-semibold text-[#121224]">Mention Prioritas</span>, serta
-              aktifkan dan atur bobot poin setiap sinyal tanpa berpindah kolom.
+              Setiap temuan hasil scraping otomatis dihitung skornya. Temuan yang mencapai batas minimal ditandai sebagai{' '}
+              <span className="font-semibold text-[#121224]">Prioritas &amp; Mention</span>{' '}
+              di tab Hasil Temuan.
             </p>
           </div>
 
           <button
             type="button"
-            onClick={() => onUpdateConfig(DEFAULT_THRESHOLD_CONFIG)}
+            onClick={() => setIsResetConfirmOpen(true)}
             className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#FBF8F0] border-[1.5px] border-[#121224] hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#5B5A6E]" />
             <span>Reset ke Default</span>
           </button>
         </div>
+
+        {/* Mode & Opsi Penggunaan Saat Scraping */}
+        <section className="rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#121224]/20">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-[#121224]">
+                Gunakan Penilaian Threshold Saat Scraping
+              </p>
+              <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
+                Hitung skor setiap data baru &amp; tandai otomatis temuan bernilai tinggi.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={config.enabled !== false}
+              onClick={() =>
+                onUpdateConfig({
+                  ...config,
+                  enabled: config.enabled === false,
+                })
+              }
+              className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors cursor-pointer ${
+                config.enabled !== false
+                  ? 'bg-[#1A1AFF] border-[#1A1AFF]'
+                  : 'bg-zinc-300 border-zinc-400'
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 my-auto mx-0.5 rounded-full bg-white shadow transform transition-transform ${
+                  config.enabled !== false ? 'translate-x-5' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#121224]/20">
+            <div className="space-y-0.5">
+              <p className="text-xs font-bold text-[#121224]">
+                Auto-Arsip Noise di Bawah Threshold
+              </p>
+              <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
+                Jika aktif, data scraping yang tidak menyebut akun pantauan &amp; skornya di bawah batas langsung masuk Noise / Archived.
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              disabled={config.enabled === false}
+              aria-checked={Boolean(config.autoArchiveBelowThreshold)}
+              onClick={() =>
+                onUpdateConfig({
+                  ...config,
+                  autoArchiveBelowThreshold: !config.autoArchiveBelowThreshold,
+                })
+              }
+              className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors cursor-pointer disabled:opacity-45 ${
+                config.autoArchiveBelowThreshold && config.enabled !== false
+                  ? 'bg-[#1A1AFF] border-[#1A1AFF]'
+                  : 'bg-zinc-300 border-zinc-400'
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 my-auto mx-0.5 rounded-full bg-white shadow transform transition-transform ${
+                  config.autoArchiveBelowThreshold && config.enabled !== false
+                    ? 'translate-x-5'
+                    : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+        </section>
 
         {/* 2-Column Comfortable Layout: Left (Rules & Weights) | Right (Sticky Live Simulator) */}
         <div className="grid grid-cols-1 xl:grid-cols-[1.35fr_1fr] gap-6 items-start">
@@ -210,7 +282,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                     <span>Urgensi Rendah</span>
                   </div>
                   <p className="font-mono text-[11px] text-[#121224] mt-1">
-                    0 – {lowMax} poin
+                    0 - {lowMax} poin
                   </p>
                 </div>
                 <div className="rounded-xl bg-amber-50/70 border border-amber-200 px-3 py-2.5">
@@ -219,7 +291,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                     <span>Urgensi Sedang</span>
                   </div>
                   <p className="font-mono text-[11px] text-amber-900 mt-1">
-                    {medMin} – {medMax} poin
+                    {medMin} - {medMax} poin
                   </p>
                 </div>
                 <div className="rounded-xl bg-[#EDEBFF] border border-[#1A1AFF]/30 px-3 py-2.5">
@@ -563,6 +635,57 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           </aside>
         </div>
       </div>
+
+      <Dialog
+        open={isResetConfirmOpen}
+        onClose={() => setIsResetConfirmOpen(false)}
+        maxWidthClass="max-w-md"
+        title="Reset Threshold ke Default?"
+        subtitle="Skor temuan yang tersimpan di workspace akan dihitung ulang."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setIsResetConfirmOpen(false)}
+              className="px-4 h-9.5 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onUpdateConfig(DEFAULT_THRESHOLD_CONFIG);
+                setIsResetConfirmOpen(false);
+              }}
+              className="px-4 h-9.5 rounded-xl border-[1.5px] border-[#121224] bg-[#1A1AFF] hover:bg-[#0F0FD6] text-xs font-semibold text-[#FBF8F0] shadow-[2px_2px_0_#121224] transition-colors cursor-pointer"
+            >
+              Ya, Reset ke Default
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <p className="text-xs text-[#121224] leading-relaxed">
+            Apakah Anda yakin ingin mengembalikan konfigurasi skor ke setelan awal? Perubahan berikut akan diterapkan:
+          </p>
+          <ul className="space-y-2 rounded-xl bg-[#F4EFE2] border border-[#121224]/20 p-3.5 text-xs text-[#5B5A6E]">
+            <li className="flex items-center justify-between gap-2">
+              <span>Ambang skor prioritas</span>
+              <span className="font-mono font-bold text-[#121224]">
+                {DEFAULT_THRESHOLD_CONFIG.scoreThreshold} poin
+              </span>
+            </li>
+            <li className="flex items-center justify-between gap-2">
+              <span>Bobot &amp; kata kunci parameter</span>
+              <span className="font-semibold text-[#121224]">Standar awal</span>
+            </li>
+            <li className="flex items-center justify-between gap-2">
+              <span>Auto-arsip noise di bawah threshold</span>
+              <span className="font-semibold text-[#121224]">Dimatikan</span>
+            </li>
+          </ul>
+        </div>
+      </Dialog>
     </div>
   );
 }

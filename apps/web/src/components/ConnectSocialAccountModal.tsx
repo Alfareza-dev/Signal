@@ -247,15 +247,28 @@ export function ConnectSocialAccountModal({
     }
   };
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isSubmitting, onClose]);
+
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18181B]/55 backdrop-blur-[2px]">
+      <div
+        onClick={() => !isSubmitting && onClose()}
+        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18181B]/55 backdrop-blur-[2px]"
+      >
         <motion.div
+          onClick={(e) => e.stopPropagation()}
           initial={{ opacity: 0, scale: 0.97, y: 8 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.97, y: 6 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          className="w-full max-w-lg rounded-2xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] overflow-hidden"
+          className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] overflow-hidden"
         >
           {/* Modal Header */}
           <div className="px-6 py-4 bg-[#F4EFE2] border-b-[1.5px] border-[#18181B] flex items-center justify-between gap-3">

@@ -7,9 +7,11 @@ import {
   ChangePasswordRequestDto,
   CreateAdminUserRequestDto,
   deduplicateFindings,
+  ForgotPasswordResponseDto,
   LoginRequestDto,
   MonitoredAccount,
   Project,
+  ResetPasswordWithCodeRequestDto,
   ThresholdConfig,
   UserProfileDto,
   WorkspaceSettings,
@@ -17,9 +19,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLD_CONFIG,
-  INITIAL_MONITORED_ACCOUNTS,
-  INITIAL_PROJECTS,
-} from '@/data/mockData';
+} from './workspaceDefaults';
 import {
   apiFetch,
   DATA_MODE,
@@ -46,36 +46,15 @@ export interface WorkspaceBootstrapData {
   monitoredAccounts: MonitoredAccount[];
 }
 
-const DEFAULT_LOCAL_USERS: AdminUserItemDto[] = [
-  {
-    id: 'local-admin-1',
-    email: 'admin@signal.local',
-    name: 'Super Admin',
-    role: 'super_admin',
-    mustChangePassword: false,
-    createdAt: '2026-12-01T00:00:00.000Z',
-  },
-  {
-    id: 'local-member-1',
-    email: 'researcher@signal.local',
-    name: 'UX Researcher',
-    role: 'member',
-    mustChangePassword: false,
-    createdAt: '2026-12-01T00:00:00.000Z',
-  },
-];
-
 function loadLocalUsers(): AdminUserItemDto[] {
-  if (typeof window === 'undefined') return DEFAULT_LOCAL_USERS;
+  if (typeof window === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.localUsers);
-    if (!raw) return DEFAULT_LOCAL_USERS;
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as AdminUserItemDto[];
-    return Array.isArray(parsed) && parsed.length > 0
-      ? parsed
-      : DEFAULT_LOCAL_USERS;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return DEFAULT_LOCAL_USERS;
+    return [];
   }
 }
 
@@ -84,7 +63,7 @@ function saveLocalUsers(users: AdminUserItemDto[]) {
   try {
     localStorage.setItem(STORAGE_KEYS.localUsers, JSON.stringify(users));
   } catch {
-    // ignore
+    // Storage unavailable
   }
 }
 
@@ -104,17 +83,17 @@ export function extractApiErrorMessage(err: unknown, fallback: string): string {
       return parsed.message;
     }
   } catch {
-    // plain string message
+    // Plain string message
   }
   return raw;
 }
 
 export function loadLocalWorkspaceData(): WorkspaceBootstrapData {
-  let projects = INITIAL_PROJECTS;
-  let activeProjectId = INITIAL_PROJECTS[0].id;
+  let projects: Project[] = [];
+  let activeProjectId = '';
   let settings = DEFAULT_SETTINGS;
   let thresholdConfig = DEFAULT_THRESHOLD_CONFIG;
-  let monitoredAccounts = INITIAL_MONITORED_ACCOUNTS;
+  let monitoredAccounts: MonitoredAccount[] = [];
 
   if (typeof window !== 'undefined') {
     try {
@@ -122,7 +101,7 @@ export function loadLocalWorkspaceData(): WorkspaceBootstrapData {
       const savedActiveId = localStorage.getItem(STORAGE_KEYS.activeId);
       if (savedProjects) {
         const parsed = JSON.parse(savedProjects) as Project[];
-        if (Array.isArray(parsed) && parsed.length > 0) {
+        if (Array.isArray(parsed)) {
           projects = parsed.map((p) => ({
             ...p,
             versions: (p.versions || []).map((v) => ({
@@ -133,7 +112,7 @@ export function loadLocalWorkspaceData(): WorkspaceBootstrapData {
           if (savedActiveId && projects.some((p) => p.id === savedActiveId)) {
             activeProjectId = savedActiveId;
           } else {
-            activeProjectId = projects[0].id;
+            activeProjectId = projects[0]?.id || '';
           }
         }
       }
@@ -156,7 +135,7 @@ export function loadLocalWorkspaceData(): WorkspaceBootstrapData {
         monitoredAccounts = JSON.parse(savedAccounts) as MonitoredAccount[];
       }
     } catch {
-      // Fallback to defaults
+      // Fallback to empty defaults
     }
   }
 
@@ -181,7 +160,7 @@ export async function fetchWorkspaceBootstrapData(
         apiFetch<MonitoredAccount[]>('/monitored-accounts'),
       ]);
     return {
-      projects: projects,
+      projects,
       activeProjectId: projects[0]?.id || '',
       settings: { ...DEFAULT_SETTINGS, ...settings },
       thresholdConfig,
@@ -206,22 +185,28 @@ export async function loginWorkspaceSession(
     return res.user;
   }
 
-  const normalizedEmail =
-    payload.email.trim().toLowerCase() || 'researcher@signal.local';
+  const normalizedEmail = payload.email.trim().toLowerCase();
+  if (!normalizedEmail || !payload.password) {
+    throw new Error('Email dan password wajib diisi.');
+  }
   const localUsers = loadLocalUsers();
   const matched = localUsers.find(
     (u) => u.email.toLowerCase() === normalizedEmail
   );
   if (matched) return matched;
 
-  const isSuperAdmin = normalizedEmail === 'admin@signal.local';
-  return {
-    id: isSuperAdmin ? 'local-admin-1' : 'local-member-custom',
-    name: isSuperAdmin ? 'Super Admin' : 'UX Researcher',
+  const isFirstUser = localUsers.length === 0;
+  const prefix = normalizedEmail.split('@')[0] || 'pengguna';
+  const created: AdminUserItemDto = {
+    id: `local-usr-${Date.now()}`,
+    name: isFirstUser ? 'Super Admin' : prefix,
     email: normalizedEmail,
-    role: isSuperAdmin ? 'super_admin' : 'member',
+    role: isFirstUser ? 'super_admin' : 'member',
     mustChangePassword: false,
+    createdAt: new Date().toISOString(),
   };
+  saveLocalUsers([...localUsers, created]);
+  return created;
 }
 
 export function useCurrentUserQuery(enabled: boolean) {
@@ -277,15 +262,10 @@ export function useChangePasswordMutation() {
       );
       saveLocalUsers(users);
       const updated = users.find((u) => u.email === payload.email);
-      return (
-        updated || {
-          id: 'local-member-1',
-          email: payload.email || 'researcher@signal.local',
-          name: 'Workspace Member',
-          role: 'member',
-          mustChangePassword: false,
-        }
-      );
+      if (!updated) {
+        throw new Error('Sesi pengguna tidak ditemukan.');
+      }
+      return updated;
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['auth-me'] });
@@ -336,7 +316,7 @@ export function useCreateAdminUserMutation() {
       const created: AdminUserItemDto = {
         id: `local-usr-${Date.now()}`,
         email,
-        name: payload.name?.trim() || derivedName || 'Member',
+        name: payload.name?.trim() || derivedName || 'Anggota Tim',
         role: 'member',
         mustChangePassword: true,
         createdAt: new Date().toISOString(),
@@ -374,9 +354,9 @@ export function useForgotPasswordMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (email: string): Promise<{ ok: boolean; message: string }> => {
+    mutationFn: async (email: string): Promise<ForgotPasswordResponseDto> => {
       if (DATA_MODE === 'api') {
-        return apiFetch<{ ok: boolean; message: string }>('/auth/forgot-password', {
+        return apiFetch<ForgotPasswordResponseDto>('/auth/forgot-password', {
           method: 'POST',
           body: JSON.stringify({ email: email.trim().toLowerCase() }),
         });
@@ -391,9 +371,41 @@ export function useForgotPasswordMutation() {
       saveLocalUsers(next);
       return {
         ok: true,
+        emailSent: false,
         message:
           'Permintaan reset password telah dicatat untuk Super Admin workspace.',
       };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
+export function useResetPasswordWithCodeMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      payload: ResetPasswordWithCodeRequestDto
+    ): Promise<{ ok: boolean; message: string }> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<{ ok: boolean; message: string }>(
+          '/auth/reset-password',
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              email: payload.email.trim().toLowerCase(),
+              code: payload.code.trim(),
+              newPassword: payload.newPassword,
+            }),
+          }
+        );
+      }
+
+      throw new Error(
+        'Verifikasi kode OTP hanya tersedia pada mode server API.'
+      );
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });

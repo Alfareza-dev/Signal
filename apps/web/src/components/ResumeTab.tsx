@@ -18,7 +18,7 @@ import {
   ResearchVersion,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import { getEffectiveMoscowItems } from '@/data/mockData';
+import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
 import { Badge, Button } from '@/components/ui';
@@ -168,7 +168,7 @@ export function ResumeTab({
       .replace(/^-|-$/g, '');
 
     const md = [
-      `# Executive Research Resume — ${projectName} (${version.label})`,
+      `# Executive Research Resume: ${projectName} (${version.label})`,
       `Tanggal: ${todayFormatted}`,
       `Deskripsi: ${projectDescription}`,
       ``,
@@ -185,7 +185,7 @@ export function ResumeTab({
       ...MOSCOW_ORDER.map((col) => {
         const items = moscowItems
           .filter((i) => i.category === col.category)
-          .map((i) => `- **${i.title}**${i.notes ? ` — ${i.notes}` : ''}`);
+          .map((i) => `- **${i.title}**${i.notes ? `: ${i.notes}` : ''}`);
         return `### ${col.title}\n${items.join('\n') || '- Tidak ada item'}`;
       }),
       ``,
@@ -333,7 +333,7 @@ export function ResumeTab({
               >
                 <span className="text-[#5B5A6E]">Akurasi Validasi: </span>
                 <span className="font-mono font-bold text-[#121224] tabular-nums">
-                  {aiPoints.length > 0 ? `${accuracyPct}%` : '—'}
+                  {aiPoints.length > 0 ? `${accuracyPct}%` : '-'}
                 </span>
               </div>
               <div>
@@ -425,8 +425,8 @@ export function ResumeTab({
                             <span className="font-medium">{item.title}</span>
                             {item.notes && (
                               <span className="text-[#5B5A6E]">
-                                {' '}
-                                — {item.notes}
+                                {': '}
+                                {item.notes}
                               </span>
                             )}
                             {item.decisionNote && (
@@ -616,7 +616,7 @@ export function ResumeTab({
                                 “{f.quote}”
                               </span>
                               <span className="text-[#5B5A6E] ml-1.5">
-                                — {f.author}
+                                ({f.author})
                               </span>
                             </div>
                           ))}
@@ -708,7 +708,7 @@ export function ResumeTab({
                         </span>
                         <span className="text-[#121224]">“{f.quote}”</span>
                         <span className="text-[#5B5A6E] ml-1.5">
-                          — {f.author}
+                          ({f.author})
                         </span>
                       </div>
                     ))}

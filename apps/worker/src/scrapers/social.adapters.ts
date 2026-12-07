@@ -3,7 +3,6 @@ import {
   extractCleanTerm,
   fetchWithSessionCookie,
   RawScrapedItem,
-  runApifyActor,
   ScrapeAdapterContext,
   SourceAdapter,
 } from './types';
@@ -15,58 +14,8 @@ export class XAdapter implements SourceAdapter {
   async scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]> {
     const clean = extractCleanTerm(ctx.query);
     const limit = Math.max(1, ctx.limit);
-
-    if (ctx.scraperProvider === 'apify' && ctx.apifyApiToken?.trim()) {
-      try {
-        const items = await runApifyActor(
-          'apify~tweet-scraper',
-          ctx.apifyApiToken.trim(),
-          {
-            searchTerms: [clean],
-            maxItems: limit,
-          }
-        );
-
-        return items
-          .map((row): RawScrapedItem | null => {
-            const text = String(row.full_text || row.text || '').trim();
-            if (!text) return null;
-            const authorObj = (row.author || row.user || {}) as Record<
-              string,
-              unknown
-            >;
-            const handle = String(
-              authorObj.userName || authorObj.screen_name || row.username || 'x_user'
-            );
-            const likes = Number(row.likeCount ?? row.favorite_count ?? 0) || 0;
-            const shares = Number(row.retweetCount ?? row.retweet_count ?? 0) || 0;
-            const comments = Number(row.replyCount ?? 0) || 0;
-            return {
-              quote: text,
-              author: handle.startsWith('@') ? handle : `@${handle}`,
-              source: this.platform,
-              referenceUrl: String(
-                row.url || `https://x.com/search?q=${encodeURIComponent(clean)}`
-              ),
-              likes,
-              shares,
-              comments,
-              interactions: likes + shares + comments,
-              isVerified: Boolean(authorObj.isVerified || authorObj.verified),
-            };
-          })
-          .filter((x): x is RawScrapedItem => x !== null)
-          .slice(0, limit);
-      } catch (err) {
-        console.warn(
-          `[scraper:x] Apify actor gagal:`,
-          err instanceof Error ? err.message : ''
-        );
-      }
-    }
-
     const cookie = ctx.sessionCookies?.twitter?.trim();
-    if (ctx.scraperProvider === 'builtin' && cookie) {
+    if (cookie) {
       try {
         const res = await fetchWithSessionCookie(
           `https://x.com/i/api/2/search/adaptive.json?q=${encodeURIComponent(clean)}&count=${limit}`,
@@ -117,9 +66,9 @@ export class XAdapter implements SourceAdapter {
           err instanceof Error ? err.message : ''
         );
       }
-    } else if (ctx.scraperProvider === 'builtin') {
+    } else {
       console.log(
-        `[scraper:x] Lewati X / Twitter (Apify Token / Session Cookie belum diatur — 0 dummy).`
+        '[scraper:x] Lewati X / Twitter karena Session Cookie belum terhubung.'
       );
     }
 
@@ -133,54 +82,8 @@ export class InstagramAdapter implements SourceAdapter {
 
   async scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]> {
     const clean = extractCleanTerm(ctx.query);
-    const limit = Math.max(1, ctx.limit);
-
-    if (ctx.scraperProvider === 'apify' && ctx.apifyApiToken?.trim()) {
-      try {
-        const items = await runApifyActor(
-          'apify~instagram-comment-scraper',
-          ctx.apifyApiToken.trim(),
-          {
-            search: clean,
-            resultsLimit: limit,
-          }
-        );
-
-        return items
-          .map((row): RawScrapedItem | null => {
-            const text = String(row.text || row.caption || '').trim();
-            if (!text) return null;
-            const handle = String(
-              row.ownerUsername || row.username || 'ig_user'
-            );
-            const likes = Number(row.likesCount ?? 0) || 0;
-            const comments = Number(row.commentsCount ?? 0) || 0;
-            return {
-              quote: text,
-              author: handle.startsWith('@') ? handle : `@${handle}`,
-              source: this.platform,
-              referenceUrl: String(
-                row.postUrl || row.url || 'https://instagram.com/explore'
-              ),
-              likes,
-              shares: 0,
-              comments,
-              interactions: likes + comments,
-              hasMedia: true,
-            };
-          })
-          .filter((x): x is RawScrapedItem => x !== null)
-          .slice(0, limit);
-      } catch (err) {
-        console.warn(
-          `[scraper:instagram] Apify actor gagal:`,
-          err instanceof Error ? err.message : ''
-        );
-      }
-    }
-
     const cookie = ctx.sessionCookies?.instagram?.trim();
-    if (ctx.scraperProvider === 'builtin' && cookie) {
+    if (cookie) {
       try {
         const res = await fetchWithSessionCookie(
           `https://www.instagram.com/api/v1/web/search/topsearch/?query=${encodeURIComponent(clean)}`,
@@ -215,9 +118,9 @@ export class InstagramAdapter implements SourceAdapter {
           err instanceof Error ? err.message : ''
         );
       }
-    } else if (ctx.scraperProvider === 'builtin') {
+    } else {
       console.log(
-        `[scraper:instagram] Lewati Instagram (Apify Token / Session Cookie belum diatur — 0 dummy).`
+        '[scraper:instagram] Lewati Instagram karena Session Cookie belum terhubung.'
       );
     }
 
@@ -297,7 +200,7 @@ export class PlayStoreAdapter implements SourceAdapter {
           const thumbs = r.thumbsUp ?? 0;
           collected.push({
             quote: r.text.trim(),
-            author: `${r.userName || 'Pengguna Play Store'} (${targetApp.title || targetApp.appId} ★${r.score ?? '-'})`,
+            author: `${r.userName || 'Pengguna Play Store'} (${targetApp.title || targetApp.appId}, Rating ${r.score ?? '-'}/5)`,
             source: this.platform,
             referenceUrl:
               r.url ||

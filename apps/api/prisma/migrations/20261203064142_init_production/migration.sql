@@ -1,3 +1,6 @@
+-- CreateSchema
+CREATE SCHEMA IF NOT EXISTS "public";
+
 -- CreateEnum
 CREATE TYPE "FindingStatusEnum" AS ENUM ('raw', 'pain', 'workaround', 'positive', 'noise');
 
@@ -18,6 +21,7 @@ CREATE TABLE "User" (
     "passwordHash" TEXT NOT NULL,
     "role" TEXT NOT NULL DEFAULT 'member',
     "mustChangePassword" BOOLEAN NOT NULL DEFAULT false,
+    "passwordResetRequestedAt" TIMESTAMP(3),
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 
@@ -33,6 +37,8 @@ CREATE TABLE "WorkspaceSetting" (
     "clusteringConcurrency" INTEGER NOT NULL DEFAULT 1,
     "llmProvider" TEXT NOT NULL DEFAULT 'gemini-flash-lite',
     "apiKey" TEXT NOT NULL DEFAULT '',
+    "llmBaseUrl" TEXT NOT NULL DEFAULT '',
+    "llmModelName" TEXT NOT NULL DEFAULT '',
     "ollamaBaseUrl" TEXT NOT NULL DEFAULT 'http://localhost:11434',
     "temperature" DOUBLE PRECISION NOT NULL DEFAULT 0.2,
     "synthesisLanguage" TEXT NOT NULL DEFAULT 'id',
@@ -44,7 +50,7 @@ CREATE TABLE "WorkspaceSetting" (
     "maxOutputTokens" INTEGER NOT NULL DEFAULT 1500,
     "enableCache" BOOLEAN NOT NULL DEFAULT true,
     "cacheTtl" TEXT NOT NULL DEFAULT '30d',
-    "cacheHits" INTEGER NOT NULL DEFAULT 4,
+    "cacheHits" INTEGER NOT NULL DEFAULT 0,
     "enabledSources" JSONB NOT NULL,
     "scraperProvider" TEXT NOT NULL DEFAULT 'builtin',
     "apifyApiToken" TEXT NOT NULL DEFAULT '',
@@ -54,7 +60,7 @@ CREATE TABLE "WorkspaceSetting" (
     "maxRetries" INTEGER NOT NULL DEFAULT 3,
     "proxyEndpoint" TEXT NOT NULL DEFAULT '',
     "rotateUserAgent" BOOLEAN NOT NULL DEFAULT true,
-    "schedulerTimezone" TEXT NOT NULL DEFAULT 'Asia/Jakarta (WIB)',
+    "schedulerTimezone" TEXT NOT NULL DEFAULT 'Asia/Jakarta',
     "schedulerDefaultTime" TEXT NOT NULL DEFAULT '09:00',
     "separateJournalFromEmpathy" BOOLEAN NOT NULL DEFAULT true,
     "autoHighlightKeywords" BOOLEAN NOT NULL DEFAULT true,
@@ -305,3 +311,4 @@ ALTER TABLE "DiscussionMessage" ADD CONSTRAINT "DiscussionMessage_pointId_fkey" 
 
 -- AddForeignKey
 ALTER TABLE "MoscowItem" ADD CONSTRAINT "MoscowItem_versionId_fkey" FOREIGN KEY ("versionId") REFERENCES "ResearchVersion"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+

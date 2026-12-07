@@ -33,8 +33,6 @@ export class UpdateSettingsDto {
   @IsOptional() @IsString() cacheTtl?: string;
   @IsOptional() @IsInt() cacheHits?: number;
   @IsOptional() @IsObject() enabledSources?: Record<string, boolean>;
-  @IsOptional() @IsString() scraperProvider?: 'builtin' | 'apify';
-  @IsOptional() @IsString() apifyApiToken?: string;
   @IsOptional() @IsObject() sessionCookies?: Record<string, string>;
   @IsOptional() @IsInt() maxItemsPerScrape?: number;
   @IsOptional() @IsInt() requestDelayMs?: number;
@@ -51,6 +49,14 @@ export class UpdateSettingsDto {
 }
 
 export class UpdateThresholdDto {
+  @IsOptional()
+  @IsBoolean()
+  enabled?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  autoArchiveBelowThreshold?: boolean;
+
   @IsOptional()
   @IsInt()
   @Min(1)

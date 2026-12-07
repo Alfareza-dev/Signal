@@ -64,7 +64,7 @@ export class OpenAlexAdapter implements SourceAdapter {
           const cites = w.cited_by_count ?? 0;
           const abstractSnippet = reconstructAbstract(w.abstract_inverted_index);
           const quote = abstractSnippet
-            ? `${w.title} (${year}) — ${abstractSnippet}`
+            ? `${w.title} (${year}): ${abstractSnippet}`
             : `Studi (${year}): "${w.title}"`;
           return {
             quote,
@@ -90,7 +90,6 @@ export class OpenAlexAdapter implements SourceAdapter {
       }
     }
 
-    // Murni 0 data dummy jika tidak ada hasil / jaringan gagal
     return [];
   }
 }

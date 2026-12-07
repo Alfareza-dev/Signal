@@ -1,13 +1,36 @@
 export type DataMode = 'local' | 'api';
 
 export const DATA_MODE: DataMode =
-  process.env.NEXT_PUBLIC_DATA_MODE === 'api' ? 'api' : 'local';
+  process.env.NEXT_PUBLIC_DATA_MODE === 'local' ? 'local' : 'api';
 
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
 export const STORAGE_KEY_JWT = 'signal_uxr_jwt_v1';
 export const STORAGE_KEY_REMEMBER = 'signal_uxr_remember_device_v1';
+export const STORAGE_KEY_REMEMBERED_EMAIL = 'signal_uxr_remembered_email_v1';
+
+export function getRememberedEmail(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return localStorage.getItem(STORAGE_KEY_REMEMBERED_EMAIL) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function setRememberedEmail(email: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (email && email.trim()) {
+      localStorage.setItem(STORAGE_KEY_REMEMBERED_EMAIL, email.trim().toLowerCase());
+    } else {
+      localStorage.removeItem(STORAGE_KEY_REMEMBERED_EMAIL);
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export function isRememberDeviceEnabled(): boolean {
   if (typeof window === 'undefined') return true;

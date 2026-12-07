@@ -17,7 +17,7 @@ import {
   SourcePlatform,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import { generateMockIntakeFindings } from '@/data/mockData';
+import { parseCsvFindings } from '@/lib/workspaceDefaults';
 import { SourceIcon } from './SourceBadge';
 
 interface IntakeModalProps {
@@ -96,6 +96,7 @@ export function IntakeModal({
   >('Harian');
 
   const [presetSavedToast, setPresetSavedToast] = useState(false);
+  const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
 
   const activeScrapeSources = ALL_SCRAPE_SOURCES.filter((src) => {
     if (src === 'X / Twitter') return enabledSources.twitter;
@@ -112,8 +113,15 @@ export function IntakeModal({
       setIsLoading(false);
       setProgressStep(0);
       setPresetSavedToast(false);
+      setAppliedPresetId(null);
+      return;
     }
-  }, [isOpen]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isLoading) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isLoading, onClose]);
 
   const builtQuery = useMemo(() => {
     const primaryList = [...keywordTerms];
@@ -145,6 +153,12 @@ export function IntakeModal({
     return keywordInput.trim();
   }, [keywordTerms, keywordInput]);
 
+  const primaryTermsCount = useMemo(() => {
+    const extra =
+      keywordInput.trim() && !keywordTerms.includes(keywordInput.trim()) ? 1 : 0;
+    return keywordTerms.length + extra;
+  }, [keywordTerms, keywordInput]);
+
   if (!isOpen) return null;
 
   const addPrimaryTerm = () => {
@@ -166,13 +180,18 @@ export function IntakeModal({
   };
 
   const handleLoadPreset = (preset: FarmingPreset) => {
+    if (sourceTab === 'csv') setSourceTab('all');
     setKeywordTerms(preset.keywords);
     setKeywordInput('');
+    setSecondaryTerms([]);
+    setSecondaryInput('');
     setOperator(preset.operator);
     setScheduleEnabled(preset.schedule.enabled);
     setScheduleDate(preset.schedule.date);
     setScheduleTime(preset.schedule.time);
     setScheduleFreq(preset.schedule.frequency);
+    setAppliedPresetId(preset.id);
+    setSubmitError(null);
   };
 
   const handleSaveToPreset = () => {
@@ -231,7 +250,6 @@ export function IntakeModal({
     setIsLoading(true);
     setProgressStep(1);
 
-    // Mode API nyata: jalankan scraping sesungguhnya melalui backend API + BullMQ worker (0 dummy)
     if (onExecuteLiveIntake) {
       try {
         await onExecuteLiveIntake({
@@ -257,78 +275,42 @@ export function IntakeModal({
         setSubmitError(
           err instanceof Error
             ? err.message
-            : 'Gagal menjalankan scraping nyata ke server.'
+            : 'Gagal menjalankan sinkronisasi data ke server.'
         );
       }
       return;
     }
 
-    if (sourceTab === 'all') {
-      const t1 = setTimeout(() => setProgressStep(2), 350);
-      const t2 = setTimeout(() => setProgressStep(3), 750);
-      const t3 = setTimeout(() => setProgressStep(4), 1100);
-      const t4 = setTimeout(() => {
-        const generated = generateMockIntakeFindings(
-          'all',
-          kwForMock,
-          rawCsvText,
-          nextCodeStart,
-          enabledSources,
-          newKwId,
-          queryLabel,
-          maxItemsPerScrape
-        );
-        onAddFindings(generated, {
-          keywordId: newKwId,
-          keywordQuery: queryLabel,
-          operator,
-          sources: usedSources,
-          schedule: schedulePayload,
-        });
-        setIsLoading(false);
-        setProgressStep(0);
-        setKeywordInput('');
-        setKeywordTerms([]);
-        setSecondaryInput('');
-        setSecondaryTerms([]);
-        setRawCsvText('');
-        onClose();
-      }, 1500);
-
-      return () => {
-        clearTimeout(t1);
-        clearTimeout(t2);
-        clearTimeout(t3);
-        clearTimeout(t4);
-      };
-    }
-
-    setTimeout(() => {
-      const generated = generateMockIntakeFindings(
-        sourceTab,
-        kwForMock,
-        rawCsvText,
-        nextCodeStart,
-        enabledSources,
-        newKwId,
-        queryLabel
-      );
-      onAddFindings(generated, {
-        keywordId: newKwId,
-        keywordQuery: queryLabel,
-        operator,
-        sources: usedSources,
-        schedule: schedulePayload,
-      });
+    if (sourceTab !== 'csv') {
       setIsLoading(false);
       setProgressStep(0);
-      setKeywordInput('');
-      setKeywordTerms([]);
-      setSecondaryInput('');
-      setSecondaryTerms([]);
-      setRawCsvText('');
-      onClose();
-    }, 900);
+      setSubmitError(
+        'Penarikan data kanal eksternal membutuhkan koneksi ke server API Signal. Gunakan tab Import CSV untuk mode luring.'
+      );
+      return;
+    }
+
+    const parsed = parseCsvFindings(
+      rawCsvText,
+      nextCodeStart,
+      newKwId,
+      queryLabel
+    );
+    onAddFindings(parsed, {
+      keywordId: newKwId,
+      keywordQuery: queryLabel,
+      operator,
+      sources: usedSources,
+      schedule: schedulePayload,
+    });
+    setIsLoading(false);
+    setProgressStep(0);
+    setKeywordInput('');
+    setKeywordTerms([]);
+    setSecondaryInput('');
+    setSecondaryTerms([]);
+    setRawCsvText('');
+    onClose();
   };
 
   return (
@@ -351,6 +333,8 @@ export function IntakeModal({
             </p>
           </div>
           <button
+            type="button"
+            aria-label="Tutup dialog"
             onClick={onClose}
             disabled={isLoading}
             className="p-1.5 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] disabled:opacity-40 cursor-pointer"
@@ -395,41 +379,64 @@ export function IntakeModal({
           )}
           {/* Compact Saved Presets + Active Sources Info */}
           {!isLoading && (farmingPresets.length > 0 || sourceTab === 'all') && (
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] text-xs">
-              {farmingPresets.length > 0 ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="text-[11px] font-semibold text-[#5B5A6E] inline-flex items-center gap-1 mr-1">
-                    <Layers className="w-3 h-3" />
-                    Preset:
-                  </span>
-                  {farmingPresets.map((preset) => (
-                    <button
-                      key={preset.id}
-                      type="button"
-                      onClick={() => handleLoadPreset(preset)}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#FBF8F0] hover:bg-[#EAE5D6] border border-[#121224] text-[11px] font-medium text-[#121224] cursor-pointer"
-                    >
-                      <span>{preset.name}</span>
-                      {preset.schedule.enabled && (
-                        <CalendarClock className="w-3 h-3 text-amber-600" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              ) : (
-                <span className="text-[11px] text-[#5B5A6E]">
-                  Sumber aktif ({activeScrapeSources.length}):
-                </span>
-              )}
-
-              {sourceTab === 'all' && (
-                <div className="flex items-center gap-2">
-                  {activeScrapeSources.map((src) => (
-                    <span key={src} title={src}>
-                      <SourceIcon source={src} className="w-3.5 h-3.5" />
+            <div className="space-y-2 px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                {farmingPresets.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-semibold text-[#5B5A6E] inline-flex items-center gap-1 mr-1">
+                      <Layers className="w-3 h-3" />
+                      Preset Tersimpan:
                     </span>
-                  ))}
-                </div>
+                    {farmingPresets.map((preset) => {
+                      const isApplied = appliedPresetId === preset.id;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          onClick={() => handleLoadPreset(preset)}
+                          title={`Klik untuk menerapkan preset "${preset.queryPreview}"`}
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                            isApplied
+                              ? 'bg-[#1A1AFF] text-white border-[#121224]'
+                              : 'bg-[#FBF8F0] hover:bg-[#EAE5D6] border-[#121224] text-[#121224]'
+                          }`}
+                        >
+                          <span>{preset.name}</span>
+                          {preset.schedule.enabled && (
+                            <CalendarClock
+                              className={`w-3 h-3 ${
+                                isApplied ? 'text-amber-200' : 'text-amber-600'
+                              }`}
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <span className="text-[11px] text-[#5B5A6E]">
+                    Sumber aktif ({activeScrapeSources.length}):
+                  </span>
+                )}
+
+                {sourceTab === 'all' && (
+                  <div className="flex items-center gap-2">
+                    {activeScrapeSources.map((src) => (
+                      <span key={src} title={src}>
+                        <SourceIcon source={src} className="w-3.5 h-3.5" />
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {appliedPresetId && (
+                <p className="text-[11px] text-emerald-800 font-medium flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                  <span>
+                    Preset diterapkan ke form keyword &amp; jadwal. Ubah seperlunya lalu klik Mulai Scraping.
+                  </span>
+                </p>
               )}
             </div>
           )}
@@ -437,11 +444,20 @@ export function IntakeModal({
           {/* AND / OR Keyword Builder */}
           {sourceTab !== 'csv' ? (
             <div className="p-4 rounded-xl bg-[#FBF8F0] border border-[#121224] space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[#121224]">
-                  Kombinasi Keyword (AND / OR)
-                </label>
-                <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#121224] p-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label className="text-xs font-semibold text-[#121224]">
+                    Kombinasi Keyword (AND / OR)
+                  </label>
+                  <p className="text-[11px] text-[#5B5A6E] mt-0.5">
+                    {primaryTermsCount < 2
+                      ? 'Untuk 1 keyword, pencarian mencari frasa persis. Tambahkan 2+ keyword agar AND / OR aktif.'
+                      : operator === 'OR'
+                      ? 'OR: mencari salah satu keyword di atas.'
+                      : 'AND: semua keyword di atas wajib ada bersamaan.'}
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#121224] p-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setOperator('OR')}
@@ -481,7 +497,7 @@ export function IntakeModal({
                       }
                     }}
                     placeholder="Ketik kata kunci (misal: biaya admin) lalu Enter"
-                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
                   />
                   <button
                     type="button"
@@ -512,7 +528,7 @@ export function IntakeModal({
                                 prev.filter((t) => t !== term)
                               )
                             }
-                            className="text-[#6E6C80] hover:text-rose-600 cursor-pointer"
+                            className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -546,7 +562,7 @@ export function IntakeModal({
                       }
                     }}
                     placeholder="Misal: qris, transfer, top up"
-                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
                   />
                   <button
                     type="button"
@@ -575,7 +591,7 @@ export function IntakeModal({
                                 prev.filter((t) => t !== term)
                               )
                             }
-                            className="text-[#6E6C80] hover:text-rose-600 cursor-pointer"
+                            className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
                           >
                             <X className="w-3 h-3" />
                           </button>
@@ -609,7 +625,7 @@ export function IntakeModal({
                   disabled={isLoading}
                   onChange={(e) => setKeywordInput(e.target.value)}
                   placeholder="misal: Transkrip Interview / Keluhan CS"
-                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
                 />
               </div>
               <div>
@@ -624,7 +640,7 @@ export function IntakeModal({
                   placeholder={
                     'Top up saldo lewat minimarket sering antri lama.\nNotifikasi transfer masuk suka telat 5 menit.'
                   }
-                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#6E6C80] focus:outline-none focus:border-[#121224]"
+                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
                 />
               </div>
             </div>

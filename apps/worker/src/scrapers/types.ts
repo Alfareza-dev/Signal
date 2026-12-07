@@ -13,8 +13,6 @@ export interface ScrapeAdapterContext {
   userAgent: string;
   language: 'id' | 'en';
   proxyEndpoint?: string;
-  scraperProvider: 'builtin' | 'apify';
-  apifyApiToken?: string;
   sessionCookies?: SessionCookiesConfig;
   monitoredAppIds?: string[];
 }
@@ -63,34 +61,6 @@ export function extractCleanTerm(query: string): string {
   return (
     query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0]?.trim() || query
   );
-}
-
-export async function runApifyActor(
-  actorId: string,
-  token: string,
-  input: Record<string, unknown>,
-  timeoutMs = 25000
-): Promise<Record<string, unknown>[]> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const url = `https://api.apify.com/v2/acts/${encodeURIComponent(
-      actorId
-    )}/run-sync-get-dataset-items?token=${encodeURIComponent(token)}`;
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) {
-      throw new Error(`Apify HTTP ${res.status}`);
-    }
-    const data = (await res.json()) as unknown;
-    return Array.isArray(data) ? (data as Record<string, unknown>[]) : [];
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 export async function fetchWithSessionCookie(

@@ -218,7 +218,7 @@ export class ProjectsService {
       data: {
         projectId: project.id,
         label: 'v1',
-        keywordQuery: project.name,
+        keywordQuery: '',
         notes: project.description || 'Versi awal riset',
       },
     });

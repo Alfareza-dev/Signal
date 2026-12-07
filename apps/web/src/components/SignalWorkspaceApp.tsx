@@ -3,11 +3,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion, MotionConfig } from 'framer-motion';
 import {
+  AlertTriangle,
   CalendarClock,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FolderKanban,
   GitBranch,
   History,
   LayoutGrid,
@@ -28,8 +30,10 @@ import {
   DATA_MODE,
   getAuthToken,
   setAuthToken,
+  STORAGE_KEY_JWT,
 } from '@/lib/apiClient';
 import {
+  extractApiErrorMessage,
   useCurrentUserQuery,
   useSaveSettingsMutation,
   useSaveThresholdMutation,
@@ -38,10 +42,7 @@ import {
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLD_CONFIG,
-  generateMockIntakeFindings,
-  INITIAL_MONITORED_ACCOUNTS,
-  INITIAL_PROJECTS,
-} from '@/data/mockData';
+} from '@/lib/workspaceDefaults';
 import {
   ActiveTab,
   ExtractedCandidatePoint,
@@ -203,12 +204,8 @@ export function SignalWorkspaceApp({
     [initialSlug]
   );
 
-  const [projects, setProjects] = useState<Project[]>(
-    DATA_MODE === 'api' ? [] : INITIAL_PROJECTS
-  );
-  const [activeProjectId, setActiveProjectId] = useState<string>(
-    DATA_MODE === 'api' ? '' : INITIAL_PROJECTS[0].id
-  );
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [activeProjectId, setActiveProjectId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<ActiveTab>(
     parsedInitialRoute.tab || 'Keyword'
   );
@@ -218,6 +215,7 @@ export function SignalWorkspaceApp({
   const [findingsStatusFilter, setFindingsStatusFilter] = useState<
     'All' | FindingStatus
   >('All');
+  const [findingsMentionOnly, setFindingsMentionOnly] = useState(false);
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [findingsSearchQuery, setFindingsSearchQuery] = useState('');
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(
@@ -228,20 +226,22 @@ export function SignalWorkspaceApp({
   const [isNewVersionOpen, setIsNewVersionOpen] = useState(false);
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
   const [isReaderMode, setIsReaderMode] = useState(false);
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
+  const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [settings, setSettings] = useState<WorkspaceSettings>(DEFAULT_SETTINGS);
   const [thresholdConfig, setThresholdConfig] = useState<ThresholdConfig>(
     DEFAULT_THRESHOLD_CONFIG
   );
   const [monitoredAccounts, setMonitoredAccounts] = useState<
     MonitoredAccount[]
-  >(DATA_MODE === 'api' ? [] : INITIAL_MONITORED_ACCOUNTS);
+  >([]);
   const [activeAdminView, setActiveAdminView] = useState<AdminView>(
     parsedInitialRoute.adminView || null
   );
-  const [isAuthenticated, setIsAuthenticated] = useState(DATA_MODE === 'local');
-  const [userId, setUserId] = useState('local-admin-1');
-  const [userName, setUserName] = useState('UX Researcher');
-  const [userEmail, setUserEmail] = useState('researcher@signal.local');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [userId, setUserId] = useState('');
+  const [userName, setUserName] = useState('');
+  const [userEmail, setUserEmail] = useState('');
   const [userRole, setUserRole] = useState<UserRole>('member');
   const [mustChangePassword, setMustChangePassword] = useState(false);
   const [isHydrated, setIsHydrated] = useState(false);
@@ -352,6 +352,8 @@ export function SignalWorkspaceApp({
             }
           }
         } else {
+          localStorage.removeItem(STORAGE_KEY_AUTH);
+          sessionStorage.removeItem(STORAGE_KEY_AUTH);
           setIsAuthenticated(false);
         }
       } else {
@@ -449,11 +451,15 @@ export function SignalWorkspaceApp({
       });
 
       if (DATA_MODE === 'api') {
-        if (sessionStorage.getItem('signal_jwt_token')) {
+        if (!isAuthenticated) {
+          localStorage.removeItem(STORAGE_KEY_AUTH);
+          sessionStorage.removeItem(STORAGE_KEY_AUTH);
+        } else if (sessionStorage.getItem(STORAGE_KEY_JWT)) {
           sessionStorage.setItem(STORAGE_KEY_AUTH, authPayload);
           localStorage.removeItem(STORAGE_KEY_AUTH);
-        } else {
+        } else if (localStorage.getItem(STORAGE_KEY_JWT)) {
           localStorage.setItem(STORAGE_KEY_AUTH, authPayload);
+          sessionStorage.removeItem(STORAGE_KEY_AUTH);
         }
       } else {
         localStorage.setItem(STORAGE_KEY_PROJECTS, JSON.stringify(projects));
@@ -614,7 +620,7 @@ export function SignalWorkspaceApp({
   const refreshProjectsFromApi = useCallback(async (): Promise<Project[]> => {
     const fresh = await apiFetch<Project[]>('/projects');
     setProjects(fresh);
-    void queryClient.invalidateQueries({ queryKey: ['workspace-bootstrap'] });
+    void queryClient.invalidateQueries({ queryKey: ['workspace'] });
     return fresh;
   }, [queryClient]);
 
@@ -643,7 +649,7 @@ export function SignalWorkspaceApp({
             if (stableRoundsAfterGrowth >= 1) {
               setProjects(latestProjects);
               void queryClient.invalidateQueries({
-                queryKey: ['workspace-bootstrap'],
+                queryKey: ['workspace'],
               });
               return { freshProjects: latestProjects, addedIds: added };
             }
@@ -655,7 +661,7 @@ export function SignalWorkspaceApp({
       }
 
       setProjects(latestProjects);
-      void queryClient.invalidateQueries({ queryKey: ['workspace-bootstrap'] });
+      void queryClient.invalidateQueries({ queryKey: ['workspace'] });
       const targetVer = latestProjects
         .flatMap((p) => p.versions)
         .find((v) => v.id === versionId);
@@ -696,6 +702,9 @@ export function SignalWorkspaceApp({
     findingId: string,
     updates: Partial<Finding>
   ) => {
+    const targetFinding = activeVersion?.findings.find(
+      (f) => f.id === findingId
+    );
     updateActiveVersion((ver) => ({
       ...ver,
       findings: ver.findings.map((f) =>
@@ -703,7 +712,7 @@ export function SignalWorkspaceApp({
       ),
     }));
 
-    if (DATA_MODE === 'api') {
+    if (DATA_MODE === 'api' && activeVersion) {
       const payload: Record<string, unknown> = {};
       if (updates.quote !== undefined) payload.quote = updates.quote;
       if (updates.status !== undefined) payload.status = updates.status;
@@ -711,10 +720,14 @@ export function SignalWorkspaceApp({
       if ('quadrant' in updates) {
         payload.empathyQuadrant = updates.quadrant ?? null;
       }
-      void apiFetch(`/findings/${encodeURIComponent(findingId)}`, {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      }).catch(() => {
+      const targetId = targetFinding?.dbId || findingId;
+      void apiFetch(
+        `/findings/${encodeURIComponent(targetId)}?versionId=${encodeURIComponent(activeVersion.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        }
+      ).catch(() => {
         showToast(`Gagal menyimpan perubahan ${findingId} ke server`);
       });
     }
@@ -722,7 +735,7 @@ export function SignalWorkspaceApp({
     if (updates.quadrant && activeTab === 'Hasil Temuan') {
       showToast(
         `${findingId} dipetakan ke Kuadran ${updates.quadrant}`,
-        'Lihat Empathy Map →',
+        'Buka Empathy Map',
         () => {
           setActiveTab('Empathy Map');
           setToast(null);
@@ -733,7 +746,6 @@ export function SignalWorkspaceApp({
     }
   };
 
-  // Real API Intake Execution (0% Dummy Data!)
   const handleExecuteLiveIntake = async ({
     sourceTab,
     query,
@@ -842,11 +854,11 @@ export function SignalWorkspaceApp({
           });
         }, 8000);
         showToast(
-          `Berhasil menarik ${addedIds.length} data riil dari kanal aktif untuk "${query}"`
+          `Berhasil menarik ${addedIds.length} temuan dari kanal aktif untuk "${query}"`
         );
       } else {
         showToast(
-          `Keyword "${query}" tersimpan (0 data riil cocok saat ini — coba perluas kata kunci atau cek kredensial kanal)`
+          `Keyword "${query}" tersimpan (belum ada hasil baru yang cocok, coba perluas kata kunci atau cek kredensial kanal)`
         );
       }
     } finally {
@@ -982,44 +994,14 @@ export function SignalWorkspaceApp({
       return;
     }
 
-    setTimeout(() => {
-      const cleanKeyword =
-        kw.query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0] ||
-        activeProject.name;
-      const generated = generateMockIntakeFindings(
-        'all',
-        cleanKeyword.trim(),
-        '',
-        nextCodeStart,
-        settings.enabledSources,
-        kw.id,
-        kw.query,
-        settings.maxItemsPerScrape
-      );
-      updateActiveVersion((ver) => ({
-        ...ver,
-        keywords: (ver.keywords || []).map((k) =>
-          k.id === kw.id
-            ? { ...k, totalScraped: k.totalScraped + generated.length }
-            : k
-        ),
-        findings: deduplicateFindings([...generated, ...ver.findings]),
-      }));
-      setSyncingKeywordIds((prev) => {
-        const next = new Set(prev);
-        next.delete(kw.id);
-        return next;
-      });
-      setKeywordDeltas((prev) => ({ ...prev, [kw.id]: generated.length }));
-      setTimeout(() => {
-        setKeywordDeltas((prev) => {
-          const copy = { ...prev };
-          delete copy[kw.id];
-          return copy;
-        });
-      }, 4000);
-      showToast(`+${generated.length} temuan baru ditambahkan untuk "${kw.query}"`);
-    }, 650);
+    setSyncingKeywordIds((prev) => {
+      const next = new Set(prev);
+      next.delete(kw.id);
+      return next;
+    });
+    showToast(
+      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal'
+    );
   };
 
   const handleDeleteKeyword = async (keywordId: string) => {
@@ -1084,51 +1066,10 @@ export function SignalWorkspaceApp({
       return;
     }
 
-    setTimeout(() => {
-      let cursorCode = nextCodeStart;
-      const allGenerated: Finding[] = [];
-      const addedCountByKw: Record<string, number> = {};
-
-      for (const kw of allKeywords) {
-        const cleanKeyword =
-          kw.query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0] ||
-          activeProject.name;
-        const generated = generateMockIntakeFindings(
-          'all',
-          cleanKeyword.trim(),
-          '',
-          cursorCode,
-          settings.enabledSources,
-          kw.id,
-          kw.query,
-          settings.maxItemsPerScrape
-        );
-        cursorCode += generated.length;
-        allGenerated.push(...generated);
-        addedCountByKw[kw.id] = generated.length;
-      }
-
-      updateActiveVersion((ver) => ({
-        ...ver,
-        keywords: (ver.keywords || []).map((k) => ({
-          ...k,
-          totalScraped: k.totalScraped + (addedCountByKw[k.id] || 0),
-        })),
-        findings: deduplicateFindings([...allGenerated, ...ver.findings]),
-      }));
-
-      setSyncingKeywordIds(new Set());
-      setKeywordDeltas(addedCountByKw);
-      setTimeout(() => setKeywordDeltas({}), 4000);
-
-      const addedIds = new Set(allGenerated.map((f) => f.id));
-      setNewFindingIds(addedIds);
-      setTimeout(() => setNewFindingIds(new Set()), 8000);
-
-      showToast(
-        `Berhasil menyinkronkan ${allKeywords.length} keyword aktif (+${allGenerated.length} temuan)`
-      );
-    }, 650);
+    setSyncingKeywordIds(new Set());
+    showToast(
+      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal'
+    );
   };
 
   const handleSelectVersion = (versionId: string) => {
@@ -1195,7 +1136,7 @@ export function SignalWorkspaceApp({
       keywordQuery:
         mode === 'continue_keywords'
           ? activeVersion.keywordQuery
-          : activeProject.name,
+          : '',
       createdAt: new Date().toISOString().slice(0, 10),
       notes,
       schedule:
@@ -1251,8 +1192,8 @@ export function SignalWorkspaceApp({
     showToast(`Versi "${updates.label}" diperbarui`);
   };
 
-  const handleDeleteVersion = (versionId: string) => {
-    if (!activeProject) return;
+  const handleDeleteVersion = async (versionId: string) => {
+    if (!activeProject || activeProject.versions.length <= 1) return;
     setProjects((prev) =>
       prev.map((proj) => {
         if (proj.id !== activeProject.id || proj.versions.length <= 1) {
@@ -1270,6 +1211,15 @@ export function SignalWorkspaceApp({
         };
       })
     );
+    if (DATA_MODE === 'api') {
+      try {
+        await apiFetch(`/versions/${versionId}`, { method: 'DELETE' });
+        await refreshProjectsFromApi();
+      } catch {
+        showToast('Gagal menghapus versi di server');
+        return;
+      }
+    }
     showToast('Versi dihapus dari project');
   };
 
@@ -1334,7 +1284,6 @@ export function SignalWorkspaceApp({
     }
   };
 
-  // Real API Tier 3 Synthesis Extraction (100% Real LLM — 0% Dummy)
   const handleExecuteSynthesis = async (selectedClusterIds: string[]) => {
     if (!activeProject || !activeVersion) return;
     await apiFetch(`/versions/${activeVersion.id}/synthesis/extract`, {
@@ -1384,7 +1333,7 @@ export function SignalWorkspaceApp({
     showToast('Backup workspace berhasil dipulihkan dari file JSON');
   };
 
-  const handleClearAICache = () => {
+  const handleClearAICache = async () => {
     setProjects((prev) =>
       prev.map((proj) => ({
         ...proj,
@@ -1396,43 +1345,58 @@ export function SignalWorkspaceApp({
       }))
     );
     setSettings((prev) => ({ ...prev, cacheHits: 0 }));
-    showToast('Cache AI lintas project berhasil dibersihkan');
+    if (DATA_MODE === 'api') {
+      try {
+        const saved = await apiFetch<WorkspaceSettings>('/settings/ai-cache', {
+          method: 'DELETE',
+        });
+        setSettings(saved);
+      } catch {
+        showToast('Gagal membersihkan cache AI di server');
+        return;
+      }
+    }
+    showToast('Cache AI berhasil dibersihkan');
   };
 
-  const totalTokensUsed = useMemo(
-    () =>
-      projects.reduce(
-        (sum, p) =>
-          sum +
-          p.versions.reduce((vSum, v) => {
-            const humanTalkTokens = (v.humanComments || []).reduce(
-              (cSum, c) =>
-                cSum +
-                (c.tokensUsed || 0) +
-                c.replies.reduce((rSum, r) => rSum + (r.tokensUsed || 0), 0),
-              0
-            );
-            const actionCommentTokens = (v.actionItems || []).reduce(
-              (aSum, act) =>
-                aSum +
-                act.comments.reduce(
-                  (cmSum, c) => cmSum + (c.tokensUsed || 0),
-                  0
-                ),
-              0
-            );
-            return (
-              vSum +
-              (v.brief?.tokensUsed || 0) +
-              (v.finalReport?.tokensUsed || 0) +
-              humanTalkTokens +
-              actionCommentTokens
-            );
-          }, 0),
-        0
-      ),
-    [projects]
-  );
+  const totalTokensUsed = useMemo(() => {
+    if (
+      DATA_MODE === 'api' &&
+      typeof settings.monthlyTokensUsed === 'number'
+    ) {
+      return settings.monthlyTokensUsed;
+    }
+    return projects.reduce(
+      (sum, p) =>
+        sum +
+        p.versions.reduce((vSum, v) => {
+          const humanTalkTokens = (v.humanComments || []).reduce(
+            (cSum, c) =>
+              cSum +
+              (c.tokensUsed || 0) +
+              c.replies.reduce((rSum, r) => rSum + (r.tokensUsed || 0), 0),
+            0
+          );
+          const actionCommentTokens = (v.actionItems || []).reduce(
+            (aSum, act) =>
+              aSum +
+              act.comments.reduce(
+                (cmSum, c) => cmSum + (c.tokensUsed || 0),
+                0
+              ),
+            0
+          );
+          return (
+            vSum +
+            (v.brief?.tokensUsed || 0) +
+            (v.finalReport?.tokensUsed || 0) +
+            humanTalkTokens +
+            actionCommentTokens
+          );
+        }, 0),
+      0
+    );
+  }, [projects, settings.monthlyTokensUsed]);
 
   const handleCreateProject = async (name: string, description: string) => {
     if (DATA_MODE === 'api') {
@@ -1468,7 +1432,7 @@ export function SignalWorkspaceApp({
         {
           id: initialVersionId,
           label: 'v1',
-          keywordQuery: name,
+          keywordQuery: '',
           createdAt: new Date().toISOString().slice(0, 10),
           notes: description || 'Versi awal riset',
           keywords: [],
@@ -1507,36 +1471,11 @@ export function SignalWorkspaceApp({
     setIsAuthenticated(false);
   };
 
-  const handleResetDemoData = () => {
-    try {
-      localStorage.removeItem(STORAGE_KEY_PROJECTS);
-      localStorage.removeItem(STORAGE_KEY_ACTIVE_ID);
-      localStorage.removeItem(STORAGE_KEY_SETTINGS);
-      localStorage.removeItem(STORAGE_KEY_THRESHOLD);
-      localStorage.removeItem(STORAGE_KEY_ACCOUNTS);
-    } catch {
-      // Ignore storage errors
-    }
-    setProjects(INITIAL_PROJECTS);
-    setActiveProjectId(INITIAL_PROJECTS[0].id);
-    setSettings(DEFAULT_SETTINGS);
-    setThresholdConfig(DEFAULT_THRESHOLD_CONFIG);
-    setMonitoredAccounts(INITIAL_MONITORED_ACCOUNTS);
-    setActiveAdminView(null);
-    setIsReaderMode(false);
-    setActiveTab('Keyword');
-    setSelectedKeywordId('All');
-    setSelectedFindingId(null);
-    setFindingsSearchQuery('');
-    showToast('Penyimpanan lokal dikembalikan ke kondisi awal');
-  };
-
   const handleDeleteProject = async (projectId: string) => {
-    if (projects.length <= 1) return;
     const remaining = projects.filter((p) => p.id !== projectId);
     setProjects(remaining);
-    if (activeProjectId === projectId && remaining.length > 0) {
-      setActiveProjectId(remaining[0].id);
+    if (activeProjectId === projectId) {
+      setActiveProjectId(remaining[0]?.id || '');
       setSelectedFindingId(null);
       setFindingsSearchQuery('');
     }
@@ -1546,8 +1485,10 @@ export function SignalWorkspaceApp({
         await refreshProjectsFromApi();
       } catch {
         showToast('Gagal menghapus project di server');
+        return;
       }
     }
+    showToast('Project dihapus dari workspace');
   };
 
   if (!isHydrated) {
@@ -1574,7 +1515,7 @@ export function SignalWorkspaceApp({
     );
   }
 
-  if (DATA_MODE === 'api' && (!activeProject || !activeVersion)) {
+  if (DATA_MODE === 'api' && bootstrapQuery.isLoading && !bootstrapQuery.data) {
     return (
       <div className="min-h-screen w-screen bg-[#F4EFE2] flex flex-col items-center justify-center gap-3 text-[#121224]">
         <DotMatrixPenguin mode="morphing" size={36} />
@@ -1586,23 +1527,67 @@ export function SignalWorkspaceApp({
     );
   }
 
+  if (DATA_MODE === 'api' && bootstrapQuery.isError && !bootstrapQuery.data) {
+    return (
+      <div className="min-h-screen w-screen bg-[#F4EFE2] flex items-center justify-center p-6 text-[#121224]">
+        <div className="max-w-md w-full bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[5px_5px_0_#121224] p-6 space-y-4">
+          <div className="flex items-center gap-2.5 text-rose-700">
+            <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
+            <h1 className="disp text-base font-bold text-[#121224]">
+              Gagal memuat ruang kerja
+            </h1>
+          </div>
+          <p className="text-xs text-[#5B5A6E] leading-relaxed">
+            {extractApiErrorMessage(
+              bootstrapQuery.error,
+              'Koneksi ke server API Signal terputus. Pastikan layanan API aktif lalu muat ulang.'
+            )}
+          </p>
+          <div className="flex items-center gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => void bootstrapQuery.refetch()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224] cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Coba Lagi</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F4EFE2] hover:bg-[#EAE5D6] text-[#121224] text-xs font-semibold border-[1.5px] border-[#121224] cursor-pointer"
+            >
+              <span>Keluar</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const hasActiveProject = Boolean(activeProject && activeVersion);
   const showFullReader =
-    isReaderMode && activeAdminView === null && activeTab === 'Resume';
+    isReaderMode &&
+    activeAdminView === null &&
+    hasActiveProject &&
+    activeTab === 'Resume';
 
   return (
     <MotionConfig reducedMotion="user">
       <div className="flex h-screen w-screen overflow-hidden bg-white text-[#111111] print-reset-shell">
-        {/* Left Floating Sidebar */}
         {!showFullReader && (
           <Sidebar
             projects={projects}
-            activeProjectId={activeProject.id}
+            activeProjectId={activeProject?.id || ''}
             activeAdminView={activeAdminView}
             sidebarSearch={sidebarSearch}
             userName={userName}
             userEmail={userEmail}
             userRole={userRole}
             isSyncing={syncingKeywordIds.size > 0}
+            isDesktopCollapsed={isSidebarCollapsed}
+            isMobileOpen={isMobileSidebarOpen}
+            onCloseMobile={() => setIsMobileSidebarOpen(false)}
             onSidebarSearchChange={setSidebarSearch}
             onSelectProject={handleSelectProject}
             onSelectAdminView={(view) => {
@@ -1615,20 +1600,41 @@ export function SignalWorkspaceApp({
           />
         )}
 
-        {/* Main Editorial Canvas */}
         <main className="flex-1 flex flex-col min-w-0 bg-[#F4EFE2] overflow-hidden print-reset-main">
-          {/* Top Header */}
           {!showFullReader && (
             <header className="border-b-[1.5px] border-[#121224] bg-[#FBF8F0] shrink-0 print:hidden">
-              <div className="h-15 px-6 flex items-center justify-between gap-4">
+              <div className="h-15 px-4 sm:px-6 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm min-w-0">
-                  <PanelLeft className="w-4 h-4 text-[#5B5A6E] shrink-0" />
-                  <span className="text-[#5B5A6E] font-medium">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        typeof window !== 'undefined' &&
+                        window.innerWidth < 1024
+                      ) {
+                        setIsMobileSidebarOpen((v) => !v);
+                      } else {
+                        setIsSidebarCollapsed((v) => !v);
+                      }
+                    }}
+                    aria-label="Buka atau tutup bilah navigasi"
+                    aria-expanded={!isSidebarCollapsed || isMobileSidebarOpen}
+                    className="p-2 -ml-1.5 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer shrink-0"
+                  >
+                    <PanelLeft className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                  <span className="hidden sm:inline text-[#5B5A6E] font-medium">
                     {activeAdminView ? 'Konfigurasi' : 'Projects'}
                   </span>
-                  <ChevronRight className="w-4 h-4 text-[#5B5A6E] shrink-0" />
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="hidden sm:inline w-4 h-4 text-[#5B5A6E] shrink-0"
+                  />
                   <span className="font-bold text-[#121224] disp truncate flex items-center gap-2">
-                    <LayoutGrid className="w-4 h-4 text-[#5B5A6E] shrink-0" />
+                    <LayoutGrid
+                      aria-hidden="true"
+                      className="w-4 h-4 text-[#5B5A6E] shrink-0"
+                    />
                     <span className="truncate">
                       {activeAdminView === 'threshold'
                         ? 'Threshold & Parameter'
@@ -1638,12 +1644,11 @@ export function SignalWorkspaceApp({
                         ? 'Pengaturan Workspace'
                         : activeAdminView === 'users'
                         ? 'Kelola Anggota Workspace'
-                        : activeProject.name}
+                        : activeProject?.name || 'Ruang Kerja Riset'}
                     </span>
                   </span>
 
-                  {/* Version Switcher Dropdown */}
-                  {activeAdminView === null && (
+                  {activeAdminView === null && activeProject && activeVersion && (
                     <div className="hidden md:flex items-center gap-2 ml-2 pl-2.5 border-l-[1.5px] border-[#B9B6CC]">
                       <DropdownMenu
                         trigger={(open, toggle) => (
@@ -1760,16 +1765,17 @@ export function SignalWorkspaceApp({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {activeAdminView === null && (
+                  {activeAdminView === null && activeProject && activeVersion ? (
                     <>
                       <button
                         type="button"
                         onClick={handleReScrape}
                         disabled={syncingKeywordIds.size > 0}
-                        title="Sync ulang data riil untuk semua keyword"
+                        title="Sinkronkan ulang semua keyword pada versi ini"
                         className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-50 border border-[#E4E4E7] text-[#18181B] text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60"
                       >
                         <RefreshCw
+                          aria-hidden="true"
                           className={`w-3.5 h-3.5 text-[#52525B] ${
                             syncingKeywordIds.size > 0
                               ? 'animate-spin text-[#0000FF]'
@@ -1783,20 +1789,29 @@ export function SignalWorkspaceApp({
                         </span>
                       </button>
                       <button
+                        type="button"
                         onClick={() => setIsIntakeOpen(true)}
                         className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
                       >
-                        <Plus className="w-3.5 h-3.5" />
+                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Tambah Keyword</span>
                       </button>
                     </>
-                  )}
+                  ) : activeAdminView === null ? (
+                    <button
+                      type="button"
+                      onClick={() => setIsNewProjectOpen(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold border-[1.2px] border-[#121224] shadow-[2px_2px_0_#121224] transition-colors cursor-pointer shrink-0"
+                    >
+                      <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Project Baru</span>
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
-              {/* 7 Navigation Tabs */}
-              {activeAdminView === null && (
-                <div className="px-6 py-2 flex items-center gap-2 overflow-x-auto border-t-[1.5px] border-[#121224]/15">
+              {activeAdminView === null && activeProject && activeVersion && (
+                <div className="px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto border-t-[1.5px] border-[#121224]/15">
                   {TABS.map((tab) => {
                     const isActive = activeTab === tab;
                     const badgeCount =
@@ -1855,8 +1870,7 @@ export function SignalWorkspaceApp({
             </header>
           )}
 
-          {/* Penguin Analyst Bar */}
-          {activeAdminView === null && (
+          {activeAdminView === null && activeVersion && (
             <PenguinAnalystBar
               activeTab={activeTab}
               version={activeVersion}
@@ -1906,12 +1920,28 @@ export function SignalWorkspaceApp({
                     config={thresholdConfig}
                     onUpdateConfig={(next) => {
                       setThresholdConfig(next);
-                      saveThresholdMutation.mutate(next);
+                      saveThresholdMutation.mutate(next, {
+                        onSuccess: () => {
+                          if (DATA_MODE === 'api') {
+                            void refreshProjectsFromApi();
+                          }
+                        },
+                      });
                     }}
                   />
                 ) : activeAdminView === 'accounts' ? (
                   <MonitoredAccountsView
                     accounts={monitoredAccounts}
+                    activeProjectName={activeProject?.name}
+                    activeFindings={activeVersion?.findings || []}
+                    onInspectAccountFindings={(filterText, mentionOnly) => {
+                      setActiveAdminView(null);
+                      setSelectedKeywordId('All');
+                      setFindingsStatusFilter('All');
+                      setFindingsSearchQuery(filterText);
+                      setFindingsMentionOnly(Boolean(mentionOnly));
+                      setActiveTab('Hasil Temuan');
+                    }}
                     onUpdateAccounts={setMonitoredAccounts}
                     onAddAccountApi={
                       DATA_MODE === 'api'
@@ -1924,6 +1954,7 @@ export function SignalWorkspaceApp({
                               }
                             );
                             setMonitoredAccounts((prev) => [created, ...prev]);
+                            void refreshProjectsFromApi();
                             showToast(`Pantauan "${created.handle}" ditambahkan`);
                           }
                         : undefined
@@ -1940,6 +1971,7 @@ export function SignalWorkspaceApp({
                                 a.id === id ? { ...a, active } : a
                               )
                             );
+                            void refreshProjectsFromApi();
                           }
                         : undefined
                     }
@@ -1952,6 +1984,7 @@ export function SignalWorkspaceApp({
                             setMonitoredAccounts((prev) =>
                               prev.filter((a) => a.id !== id)
                             );
+                            void refreshProjectsFromApi();
                             showToast('Target pantauan dihapus');
                           }
                         : undefined
@@ -1966,13 +1999,45 @@ export function SignalWorkspaceApp({
                     onSyncSavedSettings={setSettings}
                     onImportBackup={handleImportBackup}
                     onClearAICache={handleClearAICache}
-                    onResetDemoData={handleResetDemoData}
                   />
                 ) : activeAdminView === 'users' && userRole === 'super_admin' ? (
                   <UsersManagementPage
                     currentUserId={userId}
                     onShowToast={(msg) => showToast(msg)}
                   />
+                ) : !activeProject || !activeVersion ? (
+                  <div className="h-full overflow-y-auto p-6 flex items-center justify-center">
+                    <div className="max-w-lg w-full bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[5px_5px_0_#121224] p-7 space-y-5">
+                      <div className="w-11 h-11 rounded-2xl bg-[#EDEBFF] border-[1.5px] border-[#121224] flex items-center justify-center text-[#1A1AFF]">
+                        <FolderKanban className="w-5 h-5" aria-hidden="true" />
+                      </div>
+                      <div className="space-y-2">
+                        <h1 className="disp text-xl font-bold text-[#121224]">
+                          Belum ada project riset di workspace ini
+                        </h1>
+                        <p className="text-xs text-[#5B5A6E] leading-relaxed">
+                          Mulai inisiatif baru untuk menarik keluhan pengguna dari Play Store, X, Instagram, TikTok, Threads, jurnal OpenAlex, atau CSV, lalu olah hingga keputusan prioritas MoSCoW.
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() => setIsNewProjectOpen(true)}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold border-[1.5px] border-[#121224] shadow-[3px_3px_0_#121224] transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-4 h-4" aria-hidden="true" />
+                          <span>Buat Project Pertama</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setActiveAdminView('settings')}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F4EFE2] hover:bg-[#EAE5D6] text-[#121224] text-xs font-semibold border-[1.5px] border-[#121224] transition-colors cursor-pointer"
+                        >
+                          <span>Atur Kredensial &amp; Kanal</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
                 ) : (
                   <>
                     {activeTab === 'Keyword' && (
@@ -2005,6 +2070,8 @@ export function SignalWorkspaceApp({
                         keywords={activeVersion.keywords || []}
                         selectedKeywordId={selectedKeywordId}
                         statusFilter={findingsStatusFilter}
+                        mentionOnly={findingsMentionOnly}
+                        onMentionOnlyChange={setFindingsMentionOnly}
                         nextCodeStart={nextCodeStart}
                         newFindingIds={newFindingIds}
                         empathyMapCount={empathyMapCount}
@@ -2324,7 +2391,6 @@ export function SignalWorkspaceApp({
           </div>
         </main>
 
-        {/* Right Side Drawer */}
         <FindingDrawer
           finding={selectedFinding}
           allProjectLabels={allProjectLabels}
@@ -2332,43 +2398,46 @@ export function SignalWorkspaceApp({
           onUpdateFinding={handleUpdateFinding}
         />
 
-        {/* Modals */}
-        <IntakeModal
-          isOpen={isIntakeOpen}
-          projectName={`${activeProject.name} (${activeVersion.label})`}
-          nextCodeStart={nextCodeStart}
-          enabledSources={settings.enabledSources}
-          maxItemsPerScrape={settings.maxItemsPerScrape}
-          farmingPresets={activeProject.farmingPresets || []}
-          onClose={() => setIsIntakeOpen(false)}
-          onAddFindings={handleAddFindings}
-          onExecuteLiveIntake={
-            DATA_MODE === 'api' ? handleExecuteLiveIntake : undefined
-          }
-          onSavePreset={handleSavePreset}
-        />
+        {activeProject && activeVersion && (
+          <>
+            <IntakeModal
+              isOpen={isIntakeOpen}
+              projectName={`${activeProject.name} (${activeVersion.label})`}
+              nextCodeStart={nextCodeStart}
+              enabledSources={settings.enabledSources}
+              maxItemsPerScrape={settings.maxItemsPerScrape}
+              farmingPresets={activeProject.farmingPresets || []}
+              onClose={() => setIsIntakeOpen(false)}
+              onAddFindings={handleAddFindings}
+              onExecuteLiveIntake={
+                DATA_MODE === 'api' ? handleExecuteLiveIntake : undefined
+              }
+              onSavePreset={handleSavePreset}
+            />
 
-        <NewVersionModal
-          isOpen={isNewVersionOpen}
-          onClose={() => setIsNewVersionOpen(false)}
-          nextLabel={`v${activeProject.versions.length + 1}`}
-          projectName={activeProject.name}
-          activeVersionLabel={activeVersion.label}
-          activeKeywordsCount={(activeVersion.keywords || []).length}
-          onCreateVersion={handleCreateVersion}
-        />
+            <NewVersionModal
+              isOpen={isNewVersionOpen}
+              onClose={() => setIsNewVersionOpen(false)}
+              nextLabel={`v${activeProject.versions.length + 1}`}
+              projectName={activeProject.name}
+              activeVersionLabel={activeVersion.label}
+              activeKeywordsCount={(activeVersion.keywords || []).length}
+              onCreateVersion={handleCreateVersion}
+            />
 
-        <VersionHistoryDrawer
-          isOpen={isVersionHistoryOpen}
-          onClose={() => setIsVersionHistoryOpen(false)}
-          projectName={activeProject.name}
-          versions={activeProject.versions}
-          activeVersionId={activeVersion.id}
-          onSelectVersion={handleSelectVersion}
-          onUpdateVersion={handleUpdateVersion}
-          onDeleteVersion={handleDeleteVersion}
-          onOpenNewVersionModal={() => setIsNewVersionOpen(true)}
-        />
+            <VersionHistoryDrawer
+              isOpen={isVersionHistoryOpen}
+              onClose={() => setIsVersionHistoryOpen(false)}
+              projectName={activeProject.name}
+              versions={activeProject.versions}
+              activeVersionId={activeVersion.id}
+              onSelectVersion={handleSelectVersion}
+              onUpdateVersion={handleUpdateVersion}
+              onDeleteVersion={handleDeleteVersion}
+              onOpenNewVersionModal={() => setIsNewVersionOpen(true)}
+            />
+          </>
+        )}
 
         {/* Bottom-Right Instant Toast */}
         {toast && (

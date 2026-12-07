@@ -1,4 +1,8 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateVersionDto, UpdateVersionDto } from './versions.dto';
@@ -31,7 +35,7 @@ export class VersionsService {
         keywordQuery:
           dto.mode === 'continue_keywords' && activeVersion
             ? activeVersion.keywordQuery
-            : project.name,
+            : '',
         notes: dto.notes?.trim() || '',
         schedule:
           dto.mode === 'continue_keywords' && activeVersion?.schedule
@@ -95,5 +99,41 @@ export class VersionsService {
         stickyNotes: dto.stickyNotes as Prisma.InputJsonValue | undefined,
       },
     });
+  }
+
+  async remove(id: string) {
+    const existing = await this.prisma.researchVersion.findUnique({
+      where: { id },
+      include: {
+        project: {
+          include: {
+            versions: { orderBy: { createdAt: 'asc' }, select: { id: true } },
+          },
+        },
+      },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Versi ${id} tidak ditemukan.`);
+    }
+    if (existing.project.versions.length <= 1) {
+      throw new BadRequestException(
+        'Project wajib memiliki minimal satu versi riset.'
+      );
+    }
+
+    await this.prisma.researchVersion.delete({ where: { id } });
+
+    if (existing.project.activeVersionId === id) {
+      const remaining = existing.project.versions.filter((v) => v.id !== id);
+      const nextActive = remaining[remaining.length - 1];
+      if (nextActive) {
+        await this.prisma.project.update({
+          where: { id: existing.projectId },
+          data: { activeVersionId: nextActive.id },
+        });
+      }
+    }
+
+    return { deleted: true, id };
   }
 }

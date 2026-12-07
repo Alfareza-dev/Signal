@@ -1,3 +1,4 @@
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { PrismaClient } from '@prisma/client';
@@ -22,38 +23,48 @@ for (const envPath of [
 const prisma = new PrismaClient();
 
 async function main() {
-  const adminPasswordHash = await bcrypt.hash('SignalAdmin#2026', 10);
-  const memberPasswordHash = await bcrypt.hash('signal-demo-2026', 10);
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@signal.app')
+    .trim()
+    .toLowerCase();
+  const adminName = (process.env.ADMIN_NAME || 'Super Admin').trim();
+  const envPassword = process.env.ADMIN_PASSWORD?.trim();
+  const generatedPassword =
+    envPassword || `Sig-${crypto.randomBytes(6).toString('base64url')}!9`;
+  const mustChangePassword = !envPassword;
+  const adminPasswordHash = await bcrypt.hash(generatedPassword, 10);
 
-  await prisma.user.upsert({
-    where: { email: 'admin@signal.local' },
-    update: {
-      passwordHash: adminPasswordHash,
-      role: 'super_admin',
-      mustChangePassword: false,
-    },
-    create: {
-      email: 'admin@signal.local',
-      name: 'Super Admin',
-      passwordHash: adminPasswordHash,
-      role: 'super_admin',
-      mustChangePassword: false,
-    },
+  const existingAdmin = await prisma.user.findUnique({
+    where: { email: adminEmail },
   });
 
-  await prisma.user.upsert({
-    where: { email: 'researcher@signal.local' },
-    update: {
-      role: 'member',
-    },
-    create: {
-      email: 'researcher@signal.local',
-      name: 'UX Researcher',
-      passwordHash: memberPasswordHash,
-      role: 'member',
-      mustChangePassword: false,
-    },
-  });
+  if (!existingAdmin) {
+    await prisma.user.create({
+      data: {
+        email: adminEmail,
+        name: adminName,
+        passwordHash: adminPasswordHash,
+        role: 'super_admin',
+        mustChangePassword,
+      },
+    });
+    if (!envPassword) {
+      console.log(
+        `[seed] Akun Super Admin dibuat (${adminEmail}). Password sementara sekali pakai: ${generatedPassword}`
+      );
+    } else {
+      console.log(`[seed] Akun Super Admin dibuat (${adminEmail}).`);
+    }
+  } else if (envPassword) {
+    await prisma.user.update({
+      where: { email: adminEmail },
+      data: {
+        name: adminName,
+        passwordHash: adminPasswordHash,
+        role: 'super_admin',
+      },
+    });
+    console.log(`[seed] Akun Super Admin diperbarui (${adminEmail}).`);
+  }
 
   await prisma.workspaceSetting.upsert({
     where: { id: 'default' },
@@ -64,7 +75,7 @@ async function main() {
       localClusteringModel: 'minilm-l12-v2',
       clusteringSimilarityThreshold: 0.72,
       clusteringConcurrency: 1,
-      llmProvider: 'gemini-flash-lite',
+      llmProvider: 'claude',
       apiKey: '',
       ollamaBaseUrl: 'http://localhost:11434',
       temperature: 0.2,
@@ -77,7 +88,7 @@ async function main() {
       maxOutputTokens: 1500,
       enableCache: true,
       cacheTtl: '30d',
-      cacheHits: 4,
+      cacheHits: 0,
       enabledSources: {
         twitter: true,
         instagram: true,
@@ -86,15 +97,13 @@ async function main() {
         playStore: true,
         openAlex: true,
       },
-      scraperProvider: 'builtin',
-      apifyApiToken: '',
       sessionCookies: {},
       maxItemsPerScrape: 50,
       requestDelayMs: 800,
       maxRetries: 3,
       proxyEndpoint: '',
       rotateUserAgent: true,
-      schedulerTimezone: 'Asia/Jakarta (WIB)',
+      schedulerTimezone: 'Asia/Jakarta',
       schedulerDefaultTime: '09:00',
       separateJournalFromEmpathy: true,
       autoHighlightKeywords: true,
@@ -120,9 +129,9 @@ async function main() {
         {
           id: 'p-kw',
           type: 'keyword',
-          title: 'Kata Kunci Masalah Kritis',
+          title: 'Kata kunci masalah kritis',
           description:
-            'Tambahkan poin jika teks mengandung kata kunci masalah berisiko tinggi.',
+            'Tambahkan poin jika teks memuat kata kunci masalah berisiko tinggi.',
           points: 5,
           active: true,
           keywords: [
@@ -141,9 +150,9 @@ async function main() {
         {
           id: 'p-int',
           type: 'interactions',
-          title: 'Interaksi & Engagement Tinggi',
+          title: 'Interaksi & engagement tinggi',
           description:
-            'Bobot tambahan jika total interaksi (likes + shares + comments) melewati ambang batas.',
+            'Bobot tambahan jika total interaksi (likes, shares, komentar) melewati ambang batas.',
           points: 4,
           active: true,
           minInteractions: 500,
@@ -151,27 +160,27 @@ async function main() {
         {
           id: 'p-ver',
           type: 'verified',
-          title: 'Akun Terverifikasi / Key Opinion',
+          title: 'Akun terverifikasi',
           description:
-            'Poin ekstra jika penulis memiliki badge terverifikasi atau reviewer aktif.',
+            'Poin ekstra jika penulis memiliki badge terverifikasi atau pengulas aktif.',
           points: 3,
           active: true,
         },
         {
           id: 'p-med',
           type: 'media',
-          title: 'Sertaan Media / Bukti Visual',
+          title: 'Lampiran bukti visual',
           description:
-            'Poin tambahan jika postingan menyertakan screenshot, video, atau lampiran bukti.',
+            'Poin tambahan jika kiriman menyertakan tangkapan layar, video, atau lampiran bukti.',
           points: 2,
           active: true,
         },
         {
           id: 'p-tag',
           type: 'direct_tag',
-          title: 'Tag Langsung ke Akun Pantauan',
+          title: 'Sebutan langsung ke akun pantauan',
           description:
-            'Otomatis mendapat poin tinggi jika menyebut akun resmi atau kompetitor pantauan.',
+            'Poin tambahan saat menyebut akun resmi atau kompetitor pantauan.',
           points: 5,
           active: true,
         },
@@ -179,45 +188,7 @@ async function main() {
     },
   });
 
-  await prisma.monitoredAccount.upsert({
-    where: { handle: '@signal_pay' },
-    update: {},
-    create: {
-      handle: '@signal_pay',
-      platform: 'X / Twitter',
-      category: 'Produk Sendiri',
-      active: true,
-      lastChecked: '2026-11-30',
-    },
-  });
-
-  const existingProject = await prisma.project.findFirst();
-
-  if (!existingProject) {
-    const project = await prisma.project.create({
-      data: {
-        name: 'Riset Pembayaran Digital & QRIS',
-        description: 'Workspace riset pengalaman pengguna — tambahkan keyword untuk menarik data riil.',
-      },
-    });
-
-    const version = await prisma.researchVersion.create({
-      data: {
-        projectId: project.id,
-        label: 'v1',
-        keywordQuery: '',
-        notes: 'Iterasi awal riset (0% data dummy)',
-        researchNotes: '',
-      },
-    });
-
-    await prisma.project.update({
-      where: { id: project.id },
-      data: { activeVersionId: version.id },
-    });
-  }
-
-  console.log('Seed completed.');
+  console.log('[seed] Konfigurasi awal produksi selesai.');
 }
 
 main()

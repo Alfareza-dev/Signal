@@ -33,15 +33,17 @@ enum MoscowCategoryEnum {
 }
 
 model User {
-  id                       String    @id @default(cuid())
-  email                    String    @unique
-  name                     String
-  passwordHash             String
-  role                     String    @default("member")
-  mustChangePassword       Boolean   @default(false)
-  passwordResetRequestedAt DateTime?
-  createdAt                DateTime  @default(now())
-  updatedAt                DateTime  @updatedAt
+  id                         String    @id @default(cuid())
+  email                      String    @unique
+  name                       String
+  passwordHash               String
+  role                       String    @default("member")
+  mustChangePassword         Boolean   @default(false)
+  passwordResetRequestedAt   DateTime?
+  passwordResetCodeHash      String?
+  passwordResetCodeExpiresAt DateTime?
+  createdAt                  DateTime  @default(now())
+  updatedAt                  DateTime  @updatedAt
 }
 
 model WorkspaceSetting {
@@ -50,7 +52,7 @@ model WorkspaceSetting {
   localClusteringModel          String   @default("minilm-l12-v2")
   clusteringSimilarityThreshold Float    @default(0.72)
   clusteringConcurrency         Int      @default(1)
-  llmProvider                   String   @default("gemini-flash-lite")
+  llmProvider                   String   @default("claude")
   apiKey                        String   @default("")
   llmBaseUrl                    String   @default("")
   llmModelName                  String   @default("")
@@ -65,17 +67,15 @@ model WorkspaceSetting {
   maxOutputTokens               Int      @default(1500)
   enableCache                   Boolean  @default(true)
   cacheTtl                      String   @default("30d")
-  cacheHits                     Int      @default(4)
+  cacheHits                     Int      @default(0)
   enabledSources                Json
-  scraperProvider               String   @default("builtin")
-  apifyApiToken                 String   @default("")
   sessionCookies                Json     @default("{}")
   maxItemsPerScrape             Int      @default(50)
   requestDelayMs                Int      @default(800)
   maxRetries                    Int      @default(3)
   proxyEndpoint                 String   @default("")
   rotateUserAgent               Boolean  @default(true)
-  schedulerTimezone             String   @default("Asia/Jakarta (WIB)")
+  schedulerTimezone             String   @default("Asia/Jakarta")
   schedulerDefaultTime          String   @default("09:00")
   separateJournalFromEmpathy    Boolean  @default(true)
   autoHighlightKeywords         Boolean  @default(true)
@@ -86,10 +86,12 @@ model WorkspaceSetting {
 }
 
 model ThresholdConfig {
-  id             String   @id @default("default")
-  scoreThreshold Int      @default(10)
-  parameters     Json
-  updatedAt      DateTime @updatedAt
+  id                        String   @id @default("default")
+  enabled                   Boolean  @default(true)
+  autoArchiveBelowThreshold Boolean  @default(false)
+  scoreThreshold            Int      @default(10)
+  parameters                Json
+  updatedAt                 DateTime @updatedAt
 }
 
 model MonitoredAccount {

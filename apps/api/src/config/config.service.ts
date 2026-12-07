@@ -5,10 +5,13 @@ import {
 } from '@nestjs/common';
 import { Prisma, WorkspaceSetting } from '@prisma/client';
 import {
+  buildAuthorFrequencyMap,
+  calculateFindingScore,
   SocialConnectResponseDto,
   SocialPlatformKey,
   SocialTestSessionResponseDto,
   TestLlmResponseDto,
+  ThresholdConfig,
   WorkspaceSettings,
 } from '@signal/shared';
 import { LlmClientService } from '../ai/llm-client.service';
@@ -85,7 +88,30 @@ export class ConfigService {
     private readonly workerBridge: WorkerBridgeService
   ) {}
 
-  private maskSettings(row: WorkspaceSetting): WorkspaceSettings {
+  private async getCurrentMonthTokensUsed(): Promise<number> {
+    const now = new Date();
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
+    const [aggTokens, monthVersions] = await Promise.all([
+      this.prisma.discussionMessage.aggregate({
+        where: { createdAt: { gte: monthStart } },
+        _sum: { tokensUsed: true },
+      }),
+      this.prisma.researchVersion.findMany({
+        where: { updatedAt: { gte: monthStart } },
+        select: { brief: true },
+      }),
+    ]);
+    const synthesisTokensThisMonth = monthVersions.reduce((sum, v) => {
+      const b = v.brief as { tokensUsed?: number } | null;
+      return sum + (typeof b?.tokensUsed === 'number' ? b.tokensUsed : 0);
+    }, 0);
+    return (aggTokens._sum.tokensUsed ?? 0) + synthesisTokensThisMonth;
+  }
+
+  private maskSettings(
+    row: WorkspaceSetting,
+    monthlyTokensUsed = 0
+  ): WorkspaceSettings {
     const rawCookies =
       row.sessionCookies && typeof row.sessionCookies === 'object'
         ? (row.sessionCookies as Record<string, string | undefined>)
@@ -97,14 +123,17 @@ export class ConfigService {
         cookieVal && cookieVal.trim().length > 0 ? MASKED_SECRET : '';
     }
 
+    const normalizedProvider: WorkspaceSettings['llmProvider'] =
+      row.llmProvider === 'openrouter' || row.llmProvider === 'custom-openai'
+        ? row.llmProvider
+        : 'claude';
+
     return {
       ...(row as unknown as WorkspaceSettings),
+      llmProvider: normalizedProvider,
       apiKey: row.apiKey && row.apiKey.trim().length > 0 ? MASKED_SECRET : '',
-      apifyApiToken:
-        row.apifyApiToken && row.apifyApiToken.trim().length > 0
-          ? MASKED_SECRET
-          : '',
       sessionCookies: maskedCookies,
+      monthlyTokensUsed,
     };
   }
 
@@ -117,6 +146,7 @@ export class ConfigService {
     return this.prisma.workspaceSetting.create({
       data: {
         id: 'default',
+        llmProvider: 'claude',
         enabledSources: {
           twitter: true,
           instagram: true,
@@ -125,8 +155,6 @@ export class ConfigService {
           playStore: true,
           openAlex: true,
         },
-        scraperProvider: 'builtin',
-        apifyApiToken: '',
         sessionCookies: {},
         pdfSections: {
           keywords: true,
@@ -140,8 +168,11 @@ export class ConfigService {
   }
 
   async getSettings() {
-    const row = await this.getOrCreateRawSettings();
-    return this.maskSettings(row);
+    const [row, monthlyTokensUsed] = await Promise.all([
+      this.getOrCreateRawSettings(),
+      this.getCurrentMonthTokensUsed(),
+    ]);
+    return this.maskSettings(row, monthlyTokensUsed);
   }
 
   async updateSettings(dto: UpdateSettingsDto) {
@@ -167,7 +198,6 @@ export class ConfigService {
 
     const {
       apiKey: incomingApiKey,
-      apifyApiToken: incomingApifyToken,
       sessionCookies: _ignoredCookies,
       enabledSources,
       pdfSections,
@@ -179,9 +209,6 @@ export class ConfigService {
       ...(incomingApiKey !== undefined && !isMaskedValue(incomingApiKey)
         ? { apiKey: incomingApiKey }
         : {}),
-      ...(incomingApifyToken !== undefined && !isMaskedValue(incomingApifyToken)
-        ? { apifyApiToken: incomingApifyToken }
-        : {}),
       ...(mergedCookies !== undefined
         ? { sessionCookies: mergedCookies as Prisma.InputJsonValue }
         : {}),
@@ -189,12 +216,15 @@ export class ConfigService {
       pdfSections: pdfSections as Prisma.InputJsonValue | undefined,
     };
 
-    const updated = await this.prisma.workspaceSetting.update({
-      where: { id: 'default' },
-      data,
-    });
+    const [updated, monthlyTokensUsed] = await Promise.all([
+      this.prisma.workspaceSetting.update({
+        where: { id: 'default' },
+        data,
+      }),
+      this.getCurrentMonthTokensUsed(),
+    ]);
 
-    return this.maskSettings(updated);
+    return this.maskSettings(updated, monthlyTokensUsed);
   }
 
   async connectSocialAccount(
@@ -388,21 +418,121 @@ export class ConfigService {
         return {
           ok: true,
           platform,
-          message: `Sesi ${label} valid & aktif (HTTP ${res.status}). Siap digunakan oleh worker scraping.`,
+          message: `Sesi ${label} aktif (HTTP ${res.status}) dan siap digunakan oleh worker.`,
         };
       }
 
       return {
-        ok: true,
+        ok: false,
         platform,
-        message: `Token sesi ${label} tersimpan & siap digunakan oleh worker.`,
+        message: `Sesi ${label} ditolak oleh platform (HTTP ${res.status}). Perbarui cookie atau hubungkan ulang akun.`,
       };
     } catch {
       return {
-        ok: true,
+        ok: false,
         platform,
-        message: `Token sesi ${label} tersimpan di database & siap dipakai saat worker berjalan.`,
+        message: `Gagal menghubungi ${label} untuk memverifikasi sesi. Periksa jaringan atau proxy worker.`,
       };
+    }
+  }
+
+  async clearAiCache() {
+    const [[, updated], monthlyTokensUsed] = await Promise.all([
+      this.prisma.$transaction([
+        this.prisma.aiInsightCache.deleteMany(),
+        this.prisma.workspaceSetting.update({
+          where: { id: 'default' },
+          data: { cacheHits: 0 },
+        }),
+      ]),
+      this.getCurrentMonthTokensUsed(),
+    ]);
+    return this.maskSettings(updated, monthlyTokensUsed);
+  }
+
+  private async rescoreAllFindings() {
+    const [thresholdRow, accounts, findings] = await Promise.all([
+      this.getThresholds(),
+      this.prisma.monitoredAccount.findMany({ where: { active: true } }),
+      this.prisma.finding.findMany({
+        select: {
+          id: true,
+          versionId: true,
+          quote: true,
+          author: true,
+          likes: true,
+          shares: true,
+          comments: true,
+          interactions: true,
+          isVerified: true,
+          hasMedia: true,
+          isDirectTag: true,
+          mentionedAccount: true,
+          score: true,
+          isMentionCollection: true,
+        },
+      }),
+    ]);
+
+    if (findings.length === 0) return;
+
+    const thresholdConfig: ThresholdConfig = {
+      enabled: thresholdRow.enabled,
+      autoArchiveBelowThreshold: thresholdRow.autoArchiveBelowThreshold,
+      scoreThreshold: thresholdRow.scoreThreshold,
+      parameters:
+        (thresholdRow.parameters as unknown as ThresholdConfig['parameters']) ||
+        [],
+    };
+    const handles = accounts.map((a) => a.handle);
+
+    const byVersion = new Map<string, typeof findings>();
+    for (const f of findings) {
+      const list = byVersion.get(f.versionId) || [];
+      list.push(f);
+      byVersion.set(f.versionId, list);
+    }
+
+    const updates: Prisma.PrismaPromise<unknown>[] = [];
+    for (const versionFindings of byVersion.values()) {
+      const freqMap = buildAuthorFrequencyMap(versionFindings);
+      for (const f of versionFindings) {
+        const evalRes = calculateFindingScore(
+          {
+            quote: f.quote,
+            author: f.author,
+            likes: f.likes,
+            shares: f.shares,
+            comments: f.comments,
+            interactions: f.interactions,
+            isVerified: f.isVerified,
+            hasMedia: f.hasMedia,
+            isDirectTag: f.isDirectTag,
+            mentionedAccount: f.mentionedAccount ?? undefined,
+          },
+          thresholdConfig,
+          handles,
+          freqMap
+        );
+        if (
+          f.score !== evalRes.totalScore ||
+          f.isMentionCollection !== evalRes.isMentionCollection
+        ) {
+          updates.push(
+            this.prisma.finding.update({
+              where: { id: f.id },
+              data: {
+                score: evalRes.totalScore,
+                isMentionCollection: evalRes.isMentionCollection,
+              },
+            })
+          );
+        }
+      }
+    }
+
+    if (updates.length > 0) {
+      await this.prisma.$transaction(updates);
     }
   }
 
@@ -415,6 +545,8 @@ export class ConfigService {
     return this.prisma.thresholdConfig.create({
       data: {
         id: 'default',
+        enabled: true,
+        autoArchiveBelowThreshold: false,
         scoreThreshold: 10,
         parameters: [],
       },
@@ -423,13 +555,17 @@ export class ConfigService {
 
   async updateThresholds(dto: UpdateThresholdDto) {
     await this.getThresholds();
-    return this.prisma.thresholdConfig.update({
+    const updated = await this.prisma.thresholdConfig.update({
       where: { id: 'default' },
       data: {
+        enabled: dto.enabled,
+        autoArchiveBelowThreshold: dto.autoArchiveBelowThreshold,
         scoreThreshold: dto.scoreThreshold,
         parameters: dto.parameters as Prisma.InputJsonValue | undefined,
       },
     });
+    await this.rescoreAllFindings();
+    return updated;
   }
 
   async listMonitoredAccounts() {
@@ -439,11 +575,16 @@ export class ConfigService {
   }
 
   async createMonitoredAccount(dto: CreateAccountDto) {
-    const normalizedHandle = dto.handle.startsWith('@')
-      ? dto.handle.trim()
-      : `@${dto.handle.trim()}`;
+    const raw = dto.handle.trim();
+    const isSocialHandle =
+      dto.platform !== 'Play Store' && dto.platform !== 'Jurnal (OpenAlex)';
+    const normalizedHandle = isSocialHandle
+      ? raw.startsWith('@')
+        ? raw
+        : `@${raw}`
+      : raw.replace(/^@+/, '');
 
-    return this.prisma.monitoredAccount.create({
+    const created = await this.prisma.monitoredAccount.create({
       data: {
         handle: normalizedHandle,
         platform: dto.platform,
@@ -452,6 +593,8 @@ export class ConfigService {
         lastChecked: new Date().toISOString().slice(0, 10),
       },
     });
+    await this.rescoreAllFindings();
+    return created;
   }
 
   async updateMonitoredAccount(id: string, dto: UpdateAccountDto) {
@@ -462,7 +605,7 @@ export class ConfigService {
       throw new NotFoundException(`Akun pantauan ${id} tidak ditemukan.`);
     }
 
-    return this.prisma.monitoredAccount.update({
+    const updated = await this.prisma.monitoredAccount.update({
       where: { id },
       data: {
         handle: dto.handle,
@@ -472,6 +615,8 @@ export class ConfigService {
         lastChecked: dto.lastChecked,
       },
     });
+    await this.rescoreAllFindings();
+    return updated;
   }
 
   async deleteMonitoredAccount(id: string) {
@@ -482,6 +627,7 @@ export class ConfigService {
       throw new NotFoundException(`Akun pantauan ${id} tidak ditemukan.`);
     }
     await this.prisma.monitoredAccount.delete({ where: { id } });
+    await this.rescoreAllFindings();
     return { deleted: true, id };
   }
 
@@ -501,7 +647,7 @@ export class ConfigService {
         : saved?.apiKey || '';
 
     return this.llmClient.testConnection({
-      llmProvider: dto.llmProvider || saved?.llmProvider || 'gemini-flash-lite',
+      llmProvider: dto.llmProvider || saved?.llmProvider || 'claude',
       apiKey: resolvedApiKey,
       llmBaseUrl:
         dto.llmBaseUrl !== undefined ? dto.llmBaseUrl : saved?.llmBaseUrl || '',
