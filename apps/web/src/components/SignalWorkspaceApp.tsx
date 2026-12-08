@@ -3701,7 +3701,7 @@ export function SignalWorkspaceApp({
                             })
                               .then(() => {
                                 showToast(
-                                  'Kesimpulan diskusi ditambahkan ke Catatan Riset'
+                                  'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di MoSCoW & Resume).'
                                 );
                               })
                               .catch((err) => {
@@ -3718,7 +3718,7 @@ export function SignalWorkspaceApp({
                               });
                           } else {
                             showToast(
-                              'Kesimpulan diskusi ditambahkan ke Catatan Riset'
+                              'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di MoSCoW & Resume).'
                             );
                           }
                         }}
@@ -3846,6 +3846,7 @@ export function SignalWorkspaceApp({
                         settings={settings}
                         isReaderMode={isReaderMode}
                         onToggleReaderMode={() => setIsReaderMode((v) => !v)}
+                        onGoToMoscow={() => setActiveTab('MoSCoW')}
                       />
                     )}
                   </>

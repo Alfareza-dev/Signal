@@ -4,7 +4,6 @@ import React, { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
-  ArrowRight,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -73,9 +72,9 @@ interface HumanTalkTabProps {
 
 const QUICK_PROMPTS_ID = [
   'Kenapa prioritas ini?',
-  'Pertajam kalimat solusi',
-  'Pecah jadi ide fitur baru',
-  'Cek bukti terkait',
+  'Pertajam solusi',
+  'Pecah jadi fitur',
+  'Cek bukti',
 ];
 
 const QUICK_PROMPTS_EN = [
@@ -153,6 +152,18 @@ export function HumanTalkTab({
 
   const selectedPoint =
     extractedPoints.find((p) => p.id === effectiveSelectedId) || null;
+
+  const pointCodeById = useMemo(() => {
+    const map = new Map<string, string>();
+    extractedPoints.forEach((pt, idx) => {
+      map.set(pt.id, `PT-${String(idx + 1).padStart(2, '0')}`);
+    });
+    return map;
+  }, [extractedPoints]);
+
+  const selectedPointCode = effectiveSelectedId
+    ? pointCodeById.get(effectiveSelectedId) || 'PT-01'
+    : null;
 
   const accuracyStats = useMemo(() => {
     const aiPoints = extractedPoints.filter(
@@ -493,7 +504,7 @@ export function HumanTalkTab({
       suggestedMoscow: idea.suggestedMoscow,
       evidenceIds: selectedPoint?.evidenceIds || [],
       validationStatus: 'accurate',
-      decisionNote: `Poin baru dari diskusi ${selectedPoint?.id || 'Human Talk'}`,
+      decisionNote: `Poin baru dari diskusi ${selectedPointCode || 'Human Talk'}`,
     };
     onUpdateExtractedPoints([newPt, ...extractedPoints]);
     onUpdateHumanComments(
@@ -546,7 +557,7 @@ export function HumanTalkTab({
   };
 
   return (
-    <div className="h-full flex flex-col bg-[#F4EFE2] overflow-hidden animate-fade-slide">
+    <div className="h-full flex flex-col bg-[#F4EFE2] overflow-y-auto animate-fade-slide">
       {/* Clean Header */}
       <div className="px-6 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="space-y-1">
@@ -580,13 +591,6 @@ export function HumanTalkTab({
             onClick={() => setIsAddingManual((v) => !v)}
           >
             Tambah Poin
-          </Button>
-          <Button
-            variant="primary"
-            trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
-            onClick={onGoToMoscow}
-          >
-            Lanjut ke MoSCoW
           </Button>
         </div>
       </div>
@@ -625,9 +629,9 @@ export function HumanTalkTab({
       )}
 
       {/* 2-Column Layout: Left 62% Points | Right 38% Human <-> AI Discussion */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[62%_38%] overflow-hidden">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[62%_38%] items-start">
         {/* Left Column: AI Extraction Points */}
-        <div className="overflow-y-auto min-h-0 max-h-[38vh] lg:max-h-none p-6 space-y-3 lg:border-r border-b lg:border-b-0 border-[#DFD7C5]">
+        <div className="p-6 space-y-3 lg:border-r border-[#DFD7C5]">
           {isAddingManual && (
             <Card className="p-4 space-y-3">
               <form onSubmit={handleAddManualPoint} className="space-y-3">
@@ -683,6 +687,7 @@ export function HumanTalkTab({
             </Card>
           ) : (
             extractedPoints.map((pt) => {
+              const ptCode = pointCodeById.get(pt.id) || 'PT-01';
               const isSelected = pt.id === effectiveSelectedId;
               const isEditing = editingPointId === pt.id;
               const pointMsgCount = humanComments.filter(
@@ -700,7 +705,7 @@ export function HumanTalkTab({
                   onClick={() => setSelectedPointId(pt.id)}
                   className={`p-4 rounded-xl border transition-all duration-150 cursor-pointer space-y-3 ${
                     isSelected
-                      ? 'bg-[#FCFBF7] border-[#DFD7C5] border-l-4 border-l-[#1D28F2] shadow-sm'
+                      ? 'border-[#1D28F2] bg-[#F4F6FF]/60 ring-1 ring-[#1D28F2]/20 shadow-sm'
                       : 'bg-[#FCFBF7] border-[#DFD7C5] hover:border-[#C7BDA8]'
                   } ${
                     syncedPointBanner === pt.id
@@ -710,8 +715,8 @@ export function HumanTalkTab({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-mono text-[11px] font-bold text-[#5B5A6E]">
-                        {pt.id}
+                      <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224]">
+                        {ptCode}
                       </span>
                       <Badge
                         variant={
@@ -785,10 +790,10 @@ export function HumanTalkTab({
                             : ''
                         }`}
                       >
-                        {pt.title}
+                        {pt.editedTitle || pt.title}
                       </h4>
                       <p className="text-xs text-[#5B5A6E] leading-relaxed">
-                        {pt.description}
+                        {pt.editedDescription || pt.description}
                       </p>
 
                       {pt.decisionNote && (
@@ -859,7 +864,7 @@ export function HumanTalkTab({
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
                           pt.validationStatus === 'accurate'
                             ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                            : 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5] hover:bg-emerald-50 hover:text-emerald-800 hover:border-emerald-200'
                         }`}
                       >
                         <CheckCircle2 className="w-3.5 h-3.5" />
@@ -869,7 +874,11 @@ export function HumanTalkTab({
                       <button
                         type="button"
                         onClick={() => startEditing(pt)}
-                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100 cursor-pointer transition-colors"
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
+                          isEditing || pt.validationStatus === 'edited'
+                            ? 'bg-amber-600 text-white border-amber-600'
+                            : 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5] hover:bg-amber-50 hover:text-amber-800 hover:border-amber-200'
+                        }`}
                       >
                         <Pencil className="w-3.5 h-3.5" />
                         <span>Edit</span>
@@ -881,7 +890,7 @@ export function HumanTalkTab({
                         className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer transition-colors ${
                           pt.validationStatus === 'rejected'
                             ? 'bg-rose-600 text-white border-rose-600'
-                            : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                            : 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5] hover:bg-rose-50 hover:text-rose-800 hover:border-rose-200'
                         }`}
                       >
                         <XCircle className="w-3.5 h-3.5" />
@@ -912,44 +921,48 @@ export function HumanTalkTab({
           )}
         </div>
 
-        {/* Right Column: Human <-> AI Review & Discussion Panel */}
-        <div className="bg-[#F4EFE2] flex flex-col min-h-0 overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <DotMatrixPenguin
-                mode={isAIDisabled ? 'outline' : 'filled'}
-                size={18}
-              />
-              <span className="text-xs font-bold text-[#121224]">
-                Human Talk
-              </span>
-              {effectiveSelectedId && (
-                <Badge variant="outline" className="font-mono text-[10px]">
-                  {effectiveSelectedId}
-                </Badge>
-              )}
-            </div>
+        {/* Right Column: Thread-First + Sticky Bottom Composer */}
+        <div className="bg-[#F4EFE2] flex flex-col h-[calc(100vh-230px)] min-h-[540px] sticky top-4 border-t lg:border-t-0 border-[#DFD7C5] overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 space-y-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <DotMatrixPenguin
+                  mode={isAIDisabled ? 'outline' : 'filled'}
+                  size={18}
+                />
+                {selectedPointCode && (
+                  <Badge variant="outline" className="font-mono text-[10px] shrink-0">
+                    {selectedPointCode}
+                  </Badge>
+                )}
+                <span className="text-xs font-bold text-[#121224] truncate">
+                  {selectedPoint
+                    ? selectedPoint.editedTitle || selectedPoint.title
+                    : 'Human Talk'}
+                </span>
+              </div>
 
-            <div className="flex items-center gap-1.5">
-              {selectedPoint && selectedPoint.validationStatus !== 'rejected' && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => handleRejectAndClose(selectedPoint.id)}
-                  className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                >
-                  Tolak Poin
-                </Button>
-              )}
-              <Tabs
-                value={panelFilter}
-                onChange={setPanelFilter}
-                options={[
-                  { id: 'all', label: 'Semua' },
-                  { id: 'ai_discussion', label: 'Diskusi AI' },
-                  { id: 'note', label: 'Catatan' },
-                ]}
-              />
+              <div className="flex items-center gap-1.5 shrink-0">
+                {selectedPoint && selectedPoint.validationStatus !== 'rejected' && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleRejectAndClose(selectedPoint.id)}
+                    className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                  >
+                    Tolak Poin
+                  </Button>
+                )}
+                <Tabs
+                  value={panelFilter}
+                  onChange={setPanelFilter}
+                  options={[
+                    { id: 'all', label: 'Semua' },
+                    { id: 'ai_discussion', label: 'Diskusi AI' },
+                    { id: 'note', label: 'Catatan' },
+                  ]}
+                />
+              </div>
             </div>
           </div>
 
@@ -970,72 +983,7 @@ export function HumanTalkTab({
             </div>
           )}
 
-          {/* Interactive Composer: Quick Prompts + Textarea + 2 Action Modes */}
-          {selectedPoint && (
-            <div className="p-3.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/40 space-y-2.5 shrink-0">
-              <div className="flex flex-wrap gap-1.5">
-                {quickPrompts.map((qp) => (
-                  <button
-                    key={qp}
-                    type="button"
-                    disabled={isAIDisabled}
-                    onClick={() => handleAskAI(qp)}
-                    className="px-2 py-1 rounded-md bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
-                  >
-                    {qp}
-                  </button>
-                ))}
-              </div>
-
-              <Textarea
-                rows={2}
-                value={draftMessage}
-                onChange={(e) => setDraftMessage(e.target.value)}
-                placeholder="Tulis komentar koreksi, pertanyaan, atau arahan revisi untuk AI pada poin ini..."
-                className="resize-none"
-              />
-
-              {isAIDisabled && (
-                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
-                  <span>
-                    {settings.strictZeroAI
-                      ? 'Strict 0% AI Mode aktif: hanya Simpan Catatan (0 token) yang tersedia.'
-                      : 'Kuota token bulanan 100%: diskusi AI diblokir.'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={onOpenSettings}
-                    className="underline font-semibold cursor-pointer shrink-0"
-                  >
-                    Pengaturan
-                  </button>
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={!draftMessage.trim()}
-                  leadingIcon={<StickyNote className="w-3.5 h-3.5" />}
-                  onClick={handleSaveNote}
-                >
-                  Simpan Catatan
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!draftMessage.trim() || isAIDisabled}
-                  leadingIcon={<DotMatrixPenguin mode="filled" size={14} />}
-                  onClick={() => handleAskAI()}
-                >
-                  Tanya / Diskusi AI
-                </Button>
-              </div>
-            </div>
-          )}
-
-          {/* Thread List */}
+          {/* Thread List (Center, scrollable) */}
           <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
             <AnimatePresence>
               {isAIThinking && (
@@ -1060,8 +1008,8 @@ export function HumanTalkTab({
             </AnimatePresence>
 
             {visibleEntries.length === 0 && !isAIThinking ? (
-              <p className="py-8 text-center text-xs text-[#5B5A6E]">
-                Belum ada catatan atau diskusi. Pilih prompt cepat atau tulis arahan di atas.
+              <p className="py-10 text-center text-xs text-[#5B5A6E]">
+                Belum ada catatan atau diskusi. Pilih prompt cepat atau tulis arahan di bawah.
               </p>
             ) : (
               visibleEntries.map((entry) => {
@@ -1188,14 +1136,14 @@ export function HumanTalkTab({
                             leadingIcon={<NotebookPen className="w-3 h-3" />}
                             onClick={() =>
                               onAppendResearchNote(
-                                `[${effectiveSelectedId}] ${
+                                `[${selectedPointCode || 'PT'}] ${
                                   r.suggestedRevision?.decisionSummary ||
                                   r.text.split('\n')[0]
                                 }`
                               )
                             }
                           >
-                            Kirim ke Research Notes
+                            Kirim ke Catatan Riset
                           </Button>
                         </div>
                       </div>
@@ -1205,6 +1153,71 @@ export function HumanTalkTab({
               })
             )}
           </div>
+
+          {/* Sticky Bottom Composer */}
+          {selectedPoint && (
+            <div className="p-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA]/60 space-y-2.5 shrink-0">
+              <div className="flex flex-wrap gap-1.5">
+                {quickPrompts.map((qp) => (
+                  <button
+                    key={qp}
+                    type="button"
+                    disabled={isAIDisabled}
+                    onClick={() => handleAskAI(qp)}
+                    className="px-2 py-1 rounded-md bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                  >
+                    {qp}
+                  </button>
+                ))}
+              </div>
+
+              <Textarea
+                rows={2}
+                value={draftMessage}
+                onChange={(e) => setDraftMessage(e.target.value)}
+                placeholder="Tulis komentar koreksi, pertanyaan, atau arahan revisi untuk AI pada poin ini..."
+                className="resize-none bg-[#FCFBF7]"
+              />
+
+              {isAIDisabled && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
+                  <span>
+                    {settings.strictZeroAI
+                      ? 'Strict 0% AI Mode aktif: hanya Simpan Catatan (0 token) yang tersedia.'
+                      : 'Kuota token bulanan 100%: diskusi AI diblokir.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="underline font-semibold cursor-pointer shrink-0"
+                  >
+                    Pengaturan
+                  </button>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={!draftMessage.trim()}
+                  leadingIcon={<StickyNote className="w-3.5 h-3.5" />}
+                  onClick={handleSaveNote}
+                >
+                  Simpan Catatan
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={!draftMessage.trim() || isAIDisabled}
+                  leadingIcon={<DotMatrixPenguin mode="filled" size={14} />}
+                  onClick={() => handleAskAI()}
+                >
+                  Tanya AI
+                </Button>
+              </div>
+            </div>
+          )}
         </div>
       </div>
     </div>

@@ -30,6 +30,7 @@ interface ResumeTabProps {
   settings: WorkspaceSettings;
   isReaderMode: boolean;
   onToggleReaderMode: () => void;
+  onGoToMoscow?: () => void;
 }
 
 const QUADRANTS: { key: EmpathyQuadrant; label: string }[] = [
@@ -73,6 +74,7 @@ export function ResumeTab({
   settings,
   isReaderMode,
   onToggleReaderMode,
+  onGoToMoscow,
 }: ResumeTabProps) {
   const [isAppendixOpen, setIsAppendixOpen] = useState(false);
 
@@ -202,7 +204,7 @@ export function ResumeTab({
         return `### ${q.label}\n${[...items, ...stickies].join('\n') || '- Kosong'}`;
       }),
       ...(version.researchNotes?.trim()
-        ? [``, `## 04 · Catatan & Keputusan Tim`, version.researchNotes.trim()]
+        ? [``, `## 04 · Catatan & Konteks Riset`, version.researchNotes.trim()]
         : []),
     ].join('\n');
 
@@ -537,19 +539,38 @@ export function ResumeTab({
             </div>
           </section>
 
-          {/* 5. 04 · Catatan & Keputusan Tim (Research Notes) */}
-          {version.researchNotes?.trim() && (
+          {/* 5. 04 · Catatan & Konteks Riset */}
+          {(version.researchNotes?.trim() || (!isReaderMode && onGoToMoscow)) && (
             <section
               className={`space-y-2.5 pt-2 border-t border-[#DFD7C5] print-avoid-break ${
-                pdfSections.researchNotes ? '' : 'print:hidden'
+                pdfSections.researchNotes && version.researchNotes?.trim()
+                  ? ''
+                  : 'print:hidden'
               }`}
             >
-              <h2 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E]">
-                04 · Catatan &amp; Keputusan Tim
-              </h2>
-              <div className="border-l-2 border-[#1D28F2] bg-[#F4EFE2]/70 p-4 rounded-r-lg text-xs text-[#121224] leading-relaxed whitespace-pre-wrap">
-                {version.researchNotes.trim()}
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E]">
+                  04 · Catatan &amp; Konteks Riset
+                </h2>
+                {onGoToMoscow && (
+                  <button
+                    type="button"
+                    onClick={onGoToMoscow}
+                    className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer print:hidden"
+                  >
+                    Edit di MoSCoW
+                  </button>
+                )}
               </div>
+              {version.researchNotes?.trim() ? (
+                <div className="border-l-2 border-[#1D28F2] bg-[#F4EFE2]/70 p-4 rounded-r-lg text-xs text-[#121224] leading-relaxed whitespace-pre-wrap">
+                  {version.researchNotes.trim()}
+                </div>
+              ) : (
+                <p className="text-xs text-[#5B5A6E] italic print:hidden">
+                  Belum ada catatan riset untuk versi ini. Tambahkan simpulan dari Human Talk atau tulis langsung di MoSCoW.
+                </p>
+              )}
             </section>
           )}
 

@@ -480,15 +480,20 @@ export function MoscowFinalTab({
           </div>
         </section>
 
-        {/* Catatan Riset (Notes) */}
+        {/* Catatan Riset Versi */}
         <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-5 space-y-2.5 print-avoid-break">
-          <div className="flex items-center justify-between">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E] flex items-center gap-1.5">
-              <FileEdit className="w-3.5 h-3.5 text-[#121224]" />
-              Catatan Riset (Research Notes) · {version.label}
-            </h3>
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="space-y-0.5">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E] flex items-center gap-1.5">
+                <FileEdit className="w-3.5 h-3.5 text-[#121224]" />
+                <span>CATATAN RISET VERSI · {version.label.toUpperCase()}</span>
+              </h3>
+              <p className="text-[11px] text-[#5B5A6E]">
+                Rangkuman kesimpulan diskusi dan konteks riset yang otomatis disertakan ke laporan akhir Resume.
+              </p>
+            </div>
             <span className="text-[11px] text-[#5B5A6E] print:hidden">
-              Tersimpan otomatis per versi
+              Tersimpan otomatis
             </span>
           </div>
           <textarea

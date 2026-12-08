@@ -462,9 +462,9 @@ export function generateTabInsights(
                 { text: ` (akurasi ${accuracyPct}% dari target ${settings.humanTalkAccuracyTarget}%).` },
                 ...(topPending
                   ? [
-                      { text: ' Prioritaskan tinjauan pada ' },
+                      { text: ' Prioritaskan tinjauan pada “' },
                       {
-                        text: `${topPending.id} (${topPending.evidenceIds.length} bukti)`,
+                        text: `${(topPending.editedTitle || topPending.title).trim()}” (${topPending.evidenceIds.length} bukti)`,
                         bold: true,
                       },
                       { text: '.' },
