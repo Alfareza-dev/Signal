@@ -200,15 +200,42 @@ export class ProjectsService {
           }
           return threads.reverse();
         }),
-        moscowItems: (v.moscowItems || []).map((m: any) => ({
-          id: m.id,
-          sourcePointId: m.sourcePointId || undefined,
-          title: m.title,
-          sourceType: m.sourceType,
-          category: fromMoscowCategoryEnum(m.category),
-          notes: m.notes || undefined,
-          decisionNote: m.decisionNote || undefined,
-        })),
+        moscowItems: (() => {
+          const pointById = new Map<string, any>(
+            (v.extractedPoints || []).map((pt: any) => [pt.id, pt])
+          );
+          return (v.moscowItems || []).map((m: any) => {
+            const linked = m.sourcePointId
+              ? pointById.get(m.sourcePointId)
+              : undefined;
+            const evidenceIds: string[] =
+              linked && Array.isArray(linked.evidenceIds)
+                ? linked.evidenceIds
+                : [];
+            const normalizedSourceType =
+              m.sourceType === 'Rekomendasi' || m.sourceType === 'Cluster'
+                ? 'Sintesis AI'
+                : m.sourceType === 'Manual' && m.sourcePointId
+                ? 'Diskusi Tim'
+                : m.sourceType || 'Manual';
+            return {
+              id: m.id,
+              sourcePointId: m.sourcePointId || undefined,
+              title: m.title,
+              sourceType: normalizedSourceType,
+              category: fromMoscowCategoryEnum(m.category),
+              notes: m.notes || undefined,
+              decisionNote: m.decisionNote || undefined,
+              impactLevel: m.impactLevel || undefined,
+              effortLevel: m.effortLevel || undefined,
+              evidenceIds,
+              evidenceCount: evidenceIds.length,
+              validationStatus:
+                linked?.validationStatus ||
+                (m.sourcePointId ? undefined : 'manual'),
+            };
+          });
+        })(),
       })),
     };
   }

@@ -212,14 +212,28 @@ export type MoscowCategory =
   | 'Could-Have'
   | "Won't-Have";
 
+export type MoscowImpactLevel = 'High' | 'Medium' | 'Low';
+export type MoscowEffortLevel = 'Small' | 'Medium' | 'Large';
+export type MoscowSourceType =
+  | 'Sintesis AI'
+  | 'Diskusi Tim'
+  | 'Manual'
+  | 'Cluster'
+  | 'Rekomendasi';
+
 export interface MoscowItem {
   id: string;
   title: string;
-  sourceType: 'Cluster' | 'Rekomendasi' | 'Manual';
+  sourceType: MoscowSourceType;
   category: MoscowCategory;
   notes?: string;
   sourcePointId?: string;
   decisionNote?: string;
+  impactLevel?: MoscowImpactLevel;
+  effortLevel?: MoscowEffortLevel;
+  evidenceIds?: string[];
+  evidenceCount?: number;
+  validationStatus?: HumanValidationStatus;
 }
 
 export interface ActionComment {

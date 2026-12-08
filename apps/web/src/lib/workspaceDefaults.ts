@@ -240,61 +240,66 @@ export function buildLocalClusters(
   return clusters.sort((a, b) => b.frequency - a.frequency);
 }
 
+export function normalizeMoscowSourceType(
+  sourceType?: string,
+  sourcePointId?: string
+): 'Sintesis AI' | 'Diskusi Tim' | 'Manual' {
+  if (
+    sourceType === 'Sintesis AI' ||
+    sourceType === 'Rekomendasi' ||
+    sourceType === 'Cluster'
+  ) {
+    return 'Sintesis AI';
+  }
+  if (
+    sourceType === 'Diskusi Tim' ||
+    (sourceType === 'Manual' && Boolean(sourcePointId))
+  ) {
+    return 'Diskusi Tim';
+  }
+  return 'Manual';
+}
+
 export function getEffectiveMoscowItems(version: ResearchVersion): MoscowItem[] {
-  const existingItems = version.moscowItems || [];
-  const manualItems = existingItems.filter((i) => i.sourceType === 'Manual');
+  const rawItems = version.moscowItems || [];
+  if (rawItems.length === 0) return [];
 
-  const allPoints = (version.extractedPoints || []).filter(
-    (p) => p.validationStatus !== 'rejected'
+  const pointById = new Map(
+    (version.extractedPoints || []).map((pt) => [pt.id, pt])
   );
-  const validatedPoints = allPoints.filter(
-    (p) =>
-      p.validationStatus === 'accurate' ||
-      p.validationStatus === 'edited' ||
-      p.validationStatus === 'manual'
-  );
-  const activePoints = validatedPoints.length > 0 ? validatedPoints : allPoints;
+  const seenIds = new Set<string>();
+  const result: MoscowItem[] = [];
 
-  if (activePoints.length > 0) {
-    const existingByPointId = new Map<string, MoscowItem>();
-    for (const item of existingItems) {
-      const key = item.sourcePointId || item.id.replace(/^msc-/, '');
-      existingByPointId.set(key, item);
-    }
+  for (const item of rawItems) {
+    if (!item.id || seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
 
-    const syncedFromHumanTalk: MoscowItem[] = activePoints.map((p) => {
-      const prev = existingByPointId.get(p.id);
-      const category = p.moscowRevisionApplied
-        ? p.suggestedMoscow
-        : prev?.category || p.suggestedMoscow;
-      return {
-        id: prev?.id || `msc-${p.id}`,
-        sourcePointId: p.id,
-        title: p.editedTitle || p.title,
-        sourceType: p.validationStatus === 'manual' ? 'Manual' : 'Rekomendasi',
-        category,
-        notes: p.editedDescription || p.description,
-        decisionNote: p.decisionNote,
-      };
+    const linked = item.sourcePointId
+      ? pointById.get(item.sourcePointId)
+      : undefined;
+    const evidenceIds = linked?.evidenceIds ?? item.evidenceIds ?? [];
+    const evidenceCount =
+      typeof linked?.evidenceIds?.length === 'number'
+        ? linked.evidenceIds.length
+        : typeof item.evidenceCount === 'number'
+        ? item.evidenceCount
+        : evidenceIds.length;
+    const validationStatus =
+      linked?.validationStatus ??
+      item.validationStatus ??
+      (item.sourcePointId ? undefined : 'manual');
+
+    result.push({
+      ...item,
+      sourceType: normalizeMoscowSourceType(
+        item.sourceType,
+        item.sourcePointId
+      ),
+      evidenceIds,
+      evidenceCount,
+      validationStatus,
     });
-
-    return [...syncedFromHumanTalk, ...manualItems];
   }
 
-  if (manualItems.length > 0) {
-    return manualItems;
-  }
-
-  if (version.clusters.length > 0) {
-    return version.clusters.map((c, idx) => ({
-      id: `msc-${c.id}`,
-      title: c.theme,
-      sourceType: 'Cluster',
-      category:
-        idx === 0 ? 'Must-Have' : idx === 1 ? 'Should-Have' : 'Could-Have',
-      notes: `${c.frequency} kutipan pendukung`,
-    }));
-  }
-
-  return [];
+  return result;
 }

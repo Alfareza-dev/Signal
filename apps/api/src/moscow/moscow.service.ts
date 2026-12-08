@@ -25,6 +25,8 @@ export class MoscowService {
         sourcePointId: dto.sourcePointId,
         notes: dto.notes,
         decisionNote: dto.decisionNote,
+        impactLevel: dto.impactLevel || null,
+        effortLevel: dto.effortLevel || null,
       },
     });
     await this.events.emitWorkspaceEvent({
@@ -49,8 +51,26 @@ export class MoscowService {
             : undefined,
         notes: dto.notes,
         decisionNote: dto.decisionNote,
+        impactLevel:
+          dto.impactLevel === undefined ? undefined : dto.impactLevel || null,
+        effortLevel:
+          dto.effortLevel === undefined ? undefined : dto.effortLevel || null,
       },
     });
+
+    if (updated.sourcePointId && dto.category !== undefined) {
+      await this.prisma.extractedPoint.updateMany({
+        where: { id: updated.sourcePointId, versionId: owned.versionId },
+        data: { suggestedMoscow: dto.category },
+      });
+      await this.events.emitWorkspaceEvent({
+        type: 'point-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId: owned.versionId,
+      });
+    }
+
     await this.events.emitWorkspaceEvent({
       type: 'moscow-updated',
       ownerId: userId,
@@ -62,7 +82,25 @@ export class MoscowService {
 
   async remove(id: string, userId: string) {
     const owned = await this.ownership.assertMoscowOwner(id, userId);
+    const existing = await this.prisma.moscowItem.findUnique({
+      where: { id },
+      select: { sourcePointId: true },
+    });
     await this.prisma.moscowItem.delete({ where: { id } });
+
+    if (existing?.sourcePointId) {
+      await this.prisma.extractedPoint.updateMany({
+        where: { id: existing.sourcePointId, versionId: owned.versionId },
+        data: { validationStatus: 'rejected' },
+      });
+      await this.events.emitWorkspaceEvent({
+        type: 'point-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId: owned.versionId,
+      });
+    }
+
     await this.events.emitWorkspaceEvent({
       type: 'moscow-updated',
       ownerId: userId,

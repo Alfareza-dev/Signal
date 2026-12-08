@@ -12,10 +12,15 @@ import {
 } from 'lucide-react';
 import {
   MoscowCategory,
+  MoscowEffortLevel,
+  MoscowImpactLevel,
   MoscowItem,
   ResearchVersion,
 } from '@/types/problemhub';
-import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
+import {
+  getEffectiveMoscowItems,
+  normalizeMoscowSourceType,
+} from '@/lib/workspaceDefaults';
 import { Button } from '@/components/ui';
 
 interface MoscowFinalTabProps {
@@ -25,7 +30,14 @@ interface MoscowFinalTabProps {
     title: string;
     category: MoscowCategory;
   }) => Promise<void>;
-  onMoveItemApi?: (id: string, category: MoscowCategory) => Promise<void>;
+  onUpdateItemApi?: (
+    id: string,
+    payload: {
+      category?: MoscowCategory;
+      impactLevel?: MoscowImpactLevel | null;
+      effortLevel?: MoscowEffortLevel | null;
+    }
+  ) => Promise<void>;
   onDeleteItemApi?: (id: string) => Promise<void>;
   onUpdateResearchNotes: (notes: string) => void;
   onGoToResume: () => void;
@@ -72,7 +84,7 @@ export function MoscowFinalTab({
   version,
   onUpdateMoscowItems,
   onAddItemApi,
-  onMoveItemApi,
+  onUpdateItemApi,
   onDeleteItemApi,
   onUpdateResearchNotes,
   onGoToResume,
@@ -119,32 +131,57 @@ export function MoscowFinalTab({
       title,
       sourceType: 'Manual',
       category,
+      validationStatus: 'manual',
+      evidenceIds: [],
+      evidenceCount: 0,
     };
     onUpdateMoscowItems([newItem, ...moscowItems]);
   };
 
-  const handleMoveItem = (id: string, category: MoscowCategory) => {
+  const handleUpdateItem = (
+    id: string,
+    payload: {
+      category?: MoscowCategory;
+      impactLevel?: MoscowImpactLevel | null;
+      effortLevel?: MoscowEffortLevel | null;
+    }
+  ) => {
     const prevItems = moscowItems;
     setBoardError(null);
     onUpdateMoscowItems(
       moscowItems.map((item) =>
-        item.id === id ? { ...item, category } : item
+        item.id === id
+          ? {
+              ...item,
+              category: payload.category ?? item.category,
+              impactLevel:
+                payload.impactLevel === undefined
+                  ? item.impactLevel
+                  : payload.impactLevel || undefined,
+              effortLevel:
+                payload.effortLevel === undefined
+                  ? item.effortLevel
+                  : payload.effortLevel || undefined,
+            }
+          : item
       )
     );
-    if (onMoveItemApi) {
-      void onMoveItemApi(id, category).catch((err) => {
+    if (onUpdateItemApi) {
+      void onUpdateItemApi(id, payload).catch((err) => {
         onUpdateMoscowItems(prevItems);
         setBoardError(
           err instanceof Error
             ? err.message
-            : 'Gagal memindahkan kategori poin prioritas.'
+            : 'Gagal memperbarui poin prioritas.'
         );
       });
     }
-    setMovedItemId(id);
-    setTimeout(() => {
-      setMovedItemId((prev) => (prev === id ? null : prev));
-    }, 700);
+    if (payload.category) {
+      setMovedItemId(id);
+      setTimeout(() => {
+        setMovedItemId((prev) => (prev === id ? null : prev));
+      }, 700);
+    }
   };
 
   const handleDeleteItem = (id: string) => {
@@ -254,6 +291,12 @@ export function MoscowFinalTab({
                         autoFocus
                         value={draftTitle}
                         onChange={(e) => setDraftTitle(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleAddItem(col.category);
+                          }
+                        }}
                         placeholder={`Judul poin ${col.category}...`}
                         className="w-full px-2.5 py-1.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs focus:border-[#1D28F2] focus:outline-none"
                       />
@@ -279,71 +322,156 @@ export function MoscowFinalTab({
                   <div className="space-y-2">
                     {colItems.length === 0 ? (
                       <p className="text-[11px] text-[#5B5A6E] italic text-center py-4">
-                        Belum ada item
+                        Belum ada poin
                       </p>
                     ) : (
-                      colItems.map((item) => (
-                        <motion.div
-                          key={item.id}
-                          layout
-                          transition={{
-                            type: 'spring',
-                            stiffness: 380,
-                            damping: 32,
-                          }}
-                          className={`p-3 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-2xs space-y-2 transition-shadow ${
-                            movedItemId === item.id
-                              ? 'ring-2 ring-[#1A1AFF]/35'
-                              : ''
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <p className="text-xs font-bold text-[#121224] leading-snug">
-                              {item.title}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteItem(item.id)}
-                              aria-label={`Hapus ${item.title}`}
-                              title="Hapus poin"
-                              className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer shrink-0 print:hidden"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                          {item.notes && (
-                            <p className="text-[10.5px] text-[#5B5A6E]">
-                              {item.notes}
-                            </p>
-                          )}
-                          {item.decisionNote && (
-                            <p className="text-[10.5px] text-[#121224] bg-[#F4EFE2] border-l-2 border-[#1A1AFF] px-2 py-1 rounded-r-md">
-                              Keputusan: {item.decisionNote}
-                            </p>
-                          )}
-                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#DFD7C5] print:hidden">
-                            <span className="text-[10px] font-bold text-[#5B5A6E]">
-                              {item.sourceType}
-                            </span>
-                            <select
-                              value={item.category}
-                              onChange={(e) =>
-                                handleMoveItem(
-                                  item.id,
-                                  e.target.value as MoscowCategory
-                                )
-                              }
-                              className="px-2 py-0.5 rounded-lg border border-[#D5CCB8] bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer"
-                            >
-                              {MOSCOW_COLUMNS.map((c) => (
-                                <option key={c.category} value={c.category}>
-                                  → {c.category}
-                                </option>
-                              ))}
-                            </select>
-                          </div>
-                        </motion.div>
-                      ))
+                      colItems.map((item) => {
+                        const sourceLabel = (() => {
+                          const norm = normalizeMoscowSourceType(
+                            item.sourceType,
+                            item.sourcePointId
+                          );
+                          return norm === 'Manual' ? 'Input Manual' : norm;
+                        })();
+                        const isPendingValidation =
+                          item.validationStatus === 'pending';
+                        const isQuickWin =
+                          item.impactLevel === 'High' &&
+                          item.effortLevel === 'Small';
+                        const evidenceCount = item.evidenceCount ?? 0;
+
+                        return (
+                          <motion.div
+                            key={item.id}
+                            layout
+                            transition={{
+                              type: 'spring',
+                              stiffness: 380,
+                              damping: 32,
+                            }}
+                            className={`p-3 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-2xs space-y-2 transition-shadow ${
+                              movedItemId === item.id
+                                ? 'ring-2 ring-[#1A1AFF]/35'
+                                : ''
+                            }`}
+                          >
+                            {(isPendingValidation || isQuickWin) && (
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {isPendingValidation && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+                                    Perlu Validasi
+                                  </span>
+                                )}
+                                {isQuickWin && (
+                                  <span className="px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[10px] font-semibold text-[#1D28F2]">
+                                    Quick Win
+                                  </span>
+                                )}
+                              </div>
+                            )}
+
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-xs font-bold text-[#121224] leading-snug">
+                                {item.title}
+                              </p>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteItem(item.id)}
+                                aria-label={`Hapus ${item.title}`}
+                                title="Hapus poin"
+                                className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer shrink-0 print:hidden"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            {item.notes && (
+                              <p className="text-[10.5px] text-[#5B5A6E]">
+                                {item.notes}
+                              </p>
+                            )}
+                            {item.decisionNote && (
+                              <p className="text-[10.5px] text-[#121224] bg-[#F4EFE2] border-l-2 border-[#1A1AFF] px-2 py-1 rounded-r-md">
+                                Keputusan: {item.decisionNote}
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[#5B5A6E]">
+                              <div className="inline-flex items-center gap-1.5 flex-wrap">
+                                <span className="px-1.5 py-0.5 rounded-md bg-[#EFE9DA] border border-[#DFD7C5] font-semibold text-[#121224]">
+                                  {sourceLabel}
+                                </span>
+                                {evidenceCount > 0 && (
+                                  <span
+                                    title={
+                                      item.evidenceIds && item.evidenceIds.length > 0
+                                        ? `Bukti terkait: ${item.evidenceIds.join(', ')}`
+                                        : undefined
+                                    }
+                                    className="px-1.5 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] font-mono font-semibold text-[#5B5A6E] tabular-nums"
+                                  >
+                                    {evidenceCount} kutipan
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="pt-2 border-t border-[#DFD7C5] space-y-1.5 print:hidden">
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <select
+                                  aria-label={`Impact untuk ${item.title}`}
+                                  value={item.impactLevel || ''}
+                                  onChange={(e) =>
+                                    handleUpdateItem(item.id, {
+                                      impactLevel:
+                                        (e.target.value as MoscowImpactLevel) ||
+                                        null,
+                                    })
+                                  }
+                                  className="w-full px-2 py-1 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-[10.5px] font-medium text-[#121224] cursor-pointer"
+                                >
+                                  <option value="">Impact: —</option>
+                                  <option value="High">Impact: Tinggi</option>
+                                  <option value="Medium">Impact: Sedang</option>
+                                  <option value="Low">Impact: Rendah</option>
+                                </select>
+                                <select
+                                  aria-label={`Effort untuk ${item.title}`}
+                                  value={item.effortLevel || ''}
+                                  onChange={(e) =>
+                                    handleUpdateItem(item.id, {
+                                      effortLevel:
+                                        (e.target.value as MoscowEffortLevel) ||
+                                        null,
+                                    })
+                                  }
+                                  className="w-full px-2 py-1 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-[10.5px] font-medium text-[#121224] cursor-pointer"
+                                >
+                                  <option value="">Effort: —</option>
+                                  <option value="Small">Effort: Kecil</option>
+                                  <option value="Medium">Effort: Sedang</option>
+                                  <option value="Large">Effort: Besar</option>
+                                </select>
+                              </div>
+                              <select
+                                aria-label={`Kategori untuk ${item.title}`}
+                                value={item.category}
+                                onChange={(e) =>
+                                  handleUpdateItem(item.id, {
+                                    category: e.target.value as MoscowCategory,
+                                  })
+                                }
+                                className="w-full px-2 py-1 rounded-lg border border-[#D5CCB8] bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer"
+                              >
+                                {MOSCOW_COLUMNS.map((c) => (
+                                  <option key={c.category} value={c.category}>
+                                    → {c.category}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </motion.div>
+                        );
+                      })
                     )}
                   </div>
                 </div>

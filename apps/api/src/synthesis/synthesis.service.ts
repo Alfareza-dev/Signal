@@ -468,33 +468,16 @@ export class SynthesisService {
             },
           });
         }
-        const existingPointCount = await this.prisma.extractedPoint.count({
-          where: { versionId },
-        });
-        if (existingPointCount === 0 && Array.isArray(cachedPayload?.points)) {
-          for (const pt of cachedPayload.points) {
-            if (!pt.title) continue;
-            const point = await this.prisma.extractedPoint.create({
-              data: {
-                versionId,
-                title: pt.title,
-                description: pt.description || '',
-                suggestedMoscow: pt.suggestedMoscow || 'Should-Have',
-                evidenceIds: (pt.evidenceIds || []) as Prisma.InputJsonValue,
-                validationStatus: 'pending',
-              },
-            });
-            await this.prisma.moscowItem.create({
-              data: {
-                versionId,
-                title: pt.title,
-                category: toMoscowCategoryEnum(pt.suggestedMoscow),
-                sourceType: 'Rekomendasi',
-                sourcePointId: point.id,
-                notes: pt.description || '',
-              },
-            });
-          }
+        if (Array.isArray(cachedPayload?.points) && cachedPayload.points.length > 0) {
+          const validPoints = cachedPayload.points
+            .filter((pt) => Boolean(pt.title?.trim()))
+            .map((pt) => ({
+              title: pt.title!.trim(),
+              description: (pt.description || '').trim(),
+              suggestedMoscow: normalizeMoscowLabel(pt.suggestedMoscow),
+              evidenceIds: Array.isArray(pt.evidenceIds) ? pt.evidenceIds : [],
+            }));
+          await this.persistExtractedPoints(versionId, validPoints);
         }
         await this.prisma.workspaceSetting.update({
           where: { id: 'default' },
@@ -631,48 +614,10 @@ export class SynthesisService {
       cached: false,
     };
 
-    const existingPending = await this.prisma.extractedPoint.findMany({
-      where: { versionId, validationStatus: 'pending' },
-      select: { id: true },
-    });
-    if (existingPending.length > 0) {
-      await this.prisma.moscowItem.deleteMany({
-        where: {
-          versionId,
-          sourcePointId: { in: existingPending.map((p) => p.id) },
-        },
-      });
-      await this.prisma.extractedPoint.deleteMany({
-        where: { versionId, validationStatus: 'pending' },
-      });
-    }
-
-    const createdPoints = [];
-    for (const pt of generatedPoints) {
-      const point = await this.prisma.extractedPoint.create({
-        data: {
-          versionId,
-          title: pt.title,
-          description: pt.description,
-          suggestedMoscow: pt.suggestedMoscow,
-          evidenceIds: pt.evidenceIds as Prisma.InputJsonValue,
-          validationStatus: 'pending',
-        },
-        include: { discussions: true },
-      });
-      createdPoints.push(point);
-
-      await this.prisma.moscowItem.create({
-        data: {
-          versionId,
-          title: pt.title,
-          category: toMoscowCategoryEnum(pt.suggestedMoscow),
-          sourceType: 'Rekomendasi',
-          sourcePointId: point.id,
-          notes: pt.description,
-        },
-      });
-    }
+    const createdPoints = await this.persistExtractedPoints(
+      versionId,
+      generatedPoints
+    );
 
     await this.prisma.researchVersion.update({
       where: { id: versionId },
@@ -720,5 +665,88 @@ export class SynthesisService {
     });
 
     return responsePayload;
+  }
+
+  private async persistExtractedPoints(
+    versionId: string,
+    generatedPoints: {
+      title: string;
+      description: string;
+      suggestedMoscow: string;
+      evidenceIds: string[];
+    }[]
+  ) {
+    const existingPending = await this.prisma.extractedPoint.findMany({
+      where: { versionId, validationStatus: 'pending' },
+      select: { id: true },
+    });
+    if (existingPending.length > 0) {
+      await this.prisma.moscowItem.deleteMany({
+        where: {
+          versionId,
+          sourcePointId: { in: existingPending.map((p) => p.id) },
+        },
+      });
+      await this.prisma.extractedPoint.deleteMany({
+        where: { versionId, validationStatus: 'pending' },
+      });
+    }
+
+    const [activePoints, activeMoscowItems] = await Promise.all([
+      this.prisma.extractedPoint.findMany({
+        where: { versionId, validationStatus: { not: 'rejected' } },
+        select: { title: true, editedTitle: true },
+      }),
+      this.prisma.moscowItem.findMany({
+        where: { versionId },
+        select: { title: true },
+      }),
+    ]);
+
+    const existingTitles = new Set<string>();
+    for (const pt of activePoints) {
+      const normalized = (pt.editedTitle || pt.title).trim().toLowerCase();
+      if (normalized) existingTitles.add(normalized);
+    }
+    for (const item of activeMoscowItems) {
+      const normalized = item.title.trim().toLowerCase();
+      if (normalized) existingTitles.add(normalized);
+    }
+
+    const createdPoints = [];
+    for (const pt of generatedPoints) {
+      const cleanTitle = pt.title.trim();
+      const normalized = cleanTitle.toLowerCase();
+      if (!cleanTitle || existingTitles.has(normalized)) {
+        continue;
+      }
+      existingTitles.add(normalized);
+
+      const point = await this.prisma.extractedPoint.create({
+        data: {
+          versionId,
+          title: cleanTitle,
+          description: pt.description,
+          suggestedMoscow: pt.suggestedMoscow,
+          evidenceIds: pt.evidenceIds as Prisma.InputJsonValue,
+          validationStatus: 'pending',
+        },
+        include: { discussions: true },
+      });
+      createdPoints.push(point);
+
+      await this.prisma.moscowItem.create({
+        data: {
+          versionId,
+          title: cleanTitle,
+          category: toMoscowCategoryEnum(pt.suggestedMoscow),
+          sourceType: 'Sintesis AI',
+          sourcePointId: point.id,
+          notes: pt.description,
+        },
+      });
+    }
+
+    return createdPoints;
   }
 }

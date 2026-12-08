@@ -1,4 +1,11 @@
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  IsIn,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+  ValidateIf,
+} from 'class-validator';
 
 export class CreateMoscowItemDto {
   @IsString()
@@ -7,6 +14,7 @@ export class CreateMoscowItemDto {
   title!: string;
 
   @IsString()
+  @IsIn(['Must-Have', 'Should-Have', 'Could-Have', "Won't-Have"])
   category!: string;
 
   @IsOptional()
@@ -26,6 +34,16 @@ export class CreateMoscowItemDto {
   @IsString()
   @MaxLength(1000)
   decisionNote?: string;
+
+  @IsOptional()
+  @ValidateIf((_, val) => val !== null && val !== '')
+  @IsIn(['High', 'Medium', 'Low'])
+  impactLevel?: 'High' | 'Medium' | 'Low' | null;
+
+  @IsOptional()
+  @ValidateIf((_, val) => val !== null && val !== '')
+  @IsIn(['Small', 'Medium', 'Large'])
+  effortLevel?: 'Small' | 'Medium' | 'Large' | null;
 }
 
 export class UpdateMoscowItemDto {
@@ -37,6 +55,7 @@ export class UpdateMoscowItemDto {
 
   @IsOptional()
   @IsString()
+  @IsIn(['Must-Have', 'Should-Have', 'Could-Have', "Won't-Have"])
   category?: string;
 
   @IsOptional()
@@ -48,4 +67,14 @@ export class UpdateMoscowItemDto {
   @IsString()
   @MaxLength(1000)
   decisionNote?: string;
+
+  @IsOptional()
+  @ValidateIf((_, val) => val !== null && val !== '')
+  @IsIn(['High', 'Medium', 'Low'])
+  impactLevel?: 'High' | 'Medium' | 'Low' | null;
+
+  @IsOptional()
+  @ValidateIf((_, val) => val !== null && val !== '')
+  @IsIn(['Small', 'Medium', 'Large'])
+  effortLevel?: 'Small' | 'Medium' | 'Large' | null;
 }

@@ -3405,6 +3405,78 @@ export function SignalWorkspaceApp({
                             : undefined
                         }
                         onTriageCluster={handleTriageCluster}
+                        onSendClusterToHumanTalk={async (cluster) => {
+                          if (DATA_MODE === 'api') {
+                            try {
+                              await apiFetch(
+                                `/versions/${activeVersion.id}/points`,
+                                {
+                                  method: 'POST',
+                                  body: JSON.stringify({
+                                    title: cluster.theme,
+                                    description:
+                                      cluster.description ||
+                                      `${cluster.frequency} kutipan terkait.`,
+                                    suggestedMoscow: 'Should-Have',
+                                    evidenceIds: cluster.findingIds,
+                                  }),
+                                }
+                              );
+                              await refreshProjectsFromApi();
+                              showToast(
+                                `"${cluster.theme}" dikirim ke Human Talk & MoSCoW`
+                              );
+                            } catch (err) {
+                              notify({
+                                type: 'error',
+                                title: 'Gagal Mengirim Klaster',
+                                source: 'AI Synthesis',
+                                message: extractApiErrorMessage(
+                                  err,
+                                  'Gagal mengirim klaster ke Human Talk.'
+                                ),
+                              });
+                              throw err;
+                            }
+                            return;
+                          }
+                          const ptId = `EXT-CLU-${Date.now().toString().slice(-4)}`;
+                          const newPoint: ExtractedCandidatePoint = {
+                            id: ptId,
+                            title: cluster.theme,
+                            description:
+                              cluster.description ||
+                              `${cluster.frequency} kutipan terkait.`,
+                            suggestedMoscow: 'Should-Have',
+                            evidenceIds: cluster.findingIds,
+                            validationStatus: 'manual',
+                          };
+                          const newMoscow: MoscowItem = {
+                            id: `msc-${ptId}`,
+                            sourcePointId: ptId,
+                            title: cluster.theme,
+                            sourceType: 'Diskusi Tim',
+                            category: 'Should-Have',
+                            notes: newPoint.description,
+                            evidenceIds: cluster.findingIds,
+                            evidenceCount: cluster.findingIds.length,
+                            validationStatus: 'manual',
+                          };
+                          updateActiveVersion((ver) => ({
+                            ...ver,
+                            extractedPoints: [
+                              newPoint,
+                              ...(ver.extractedPoints || []),
+                            ],
+                            moscowItems: [
+                              newMoscow,
+                              ...(ver.moscowItems || []),
+                            ],
+                          }));
+                          showToast(
+                            `"${cluster.theme}" dikirim ke Human Talk & MoSCoW`
+                          );
+                        }}
                         onOpenSettings={() => setActiveAdminView('settings')}
                         onGoToFindings={() => {
                           setFindingsStatusFilter('Raw / Perlu Triage');
@@ -3425,10 +3497,49 @@ export function SignalWorkspaceApp({
                         onUpdateExtractedPoints={(
                           points: ExtractedCandidatePoint[]
                         ) =>
-                          updateActiveVersion((ver) => ({
-                            ...ver,
-                            extractedPoints: points,
-                          }))
+                          updateActiveVersion((ver) => {
+                            if (DATA_MODE === 'api') {
+                              return { ...ver, extractedPoints: points };
+                            }
+                            const existingMoscow = ver.moscowItems || [];
+                            const byPointId = new Map(
+                              existingMoscow
+                                .filter((m) => Boolean(m.sourcePointId))
+                                .map((m) => [m.sourcePointId!, m])
+                            );
+                            const standalone = existingMoscow.filter(
+                              (m) => !m.sourcePointId
+                            );
+                            const syncedFromPoints: MoscowItem[] = points
+                              .filter((p) => p.validationStatus !== 'rejected')
+                              .map((p) => {
+                                const prev = byPointId.get(p.id);
+                                return {
+                                  id: prev?.id || `msc-${p.id}`,
+                                  sourcePointId: p.id,
+                                  title: p.editedTitle || p.title,
+                                  sourceType:
+                                    p.validationStatus === 'manual'
+                                      ? 'Diskusi Tim'
+                                      : 'Sintesis AI',
+                                  category: p.moscowRevisionApplied
+                                    ? p.suggestedMoscow
+                                    : prev?.category || p.suggestedMoscow,
+                                  notes: p.editedDescription || p.description,
+                                  decisionNote: p.decisionNote,
+                                  impactLevel: prev?.impactLevel,
+                                  effortLevel: prev?.effortLevel,
+                                  evidenceIds: p.evidenceIds,
+                                  evidenceCount: p.evidenceIds.length,
+                                  validationStatus: p.validationStatus,
+                                };
+                              });
+                            return {
+                              ...ver,
+                              extractedPoints: points,
+                              moscowItems: [...syncedFromPoints, ...standalone],
+                            };
+                          })
                         }
                         onUpdateHumanComments={(comments: HumanTalkComment[]) =>
                           updateActiveVersion((ver) => ({
@@ -3651,24 +3762,24 @@ export function SignalWorkspaceApp({
                               }
                             : undefined
                         }
-                        onMoveItemApi={
+                        onUpdateItemApi={
                           DATA_MODE === 'api'
-                            ? async (id, category) => {
+                            ? async (id, payload) => {
                                 try {
                                   await apiFetch(`/moscow/${id}`, {
                                     method: 'PATCH',
-                                    body: JSON.stringify({ category }),
+                                    body: JSON.stringify(payload),
                                   });
                                   await refreshProjectsFromApi();
                                 } catch (err) {
                                   void refreshProjectsFromApi();
                                   notify({
                                     type: 'error',
-                                    title: 'Gagal Memindahkan Poin',
+                                    title: 'Gagal Memperbarui Poin',
                                     source: 'MoSCoW',
                                     message: extractApiErrorMessage(
                                       err,
-                                      'Gagal memindahkan kategori poin prioritas.'
+                                      'Gagal memperbarui poin prioritas.'
                                     ),
                                   });
                                   throw err;

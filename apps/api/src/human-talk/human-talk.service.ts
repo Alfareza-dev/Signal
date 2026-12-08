@@ -62,6 +62,9 @@ export class HumanTalkService {
     const notes = point.editedDescription || point.description;
     const category = toMoscowCategoryEnum(point.suggestedMoscow);
 
+    const nextSourceType =
+      point.validationStatus === 'manual' ? 'Diskusi Tim' : 'Sintesis AI';
+
     if (existingMoscow) {
       await this.prisma.moscowItem.update({
         where: { id: existingMoscow.id },
@@ -69,6 +72,7 @@ export class HumanTalkService {
           title,
           notes,
           decisionNote: point.decisionNote,
+          sourceType: nextSourceType,
           category: point.moscowRevisionApplied ? category : undefined,
         },
       });
@@ -80,8 +84,7 @@ export class HumanTalkService {
           notes,
           decisionNote: point.decisionNote,
           category,
-          sourceType:
-            point.validationStatus === 'manual' ? 'Manual' : 'Rekomendasi',
+          sourceType: nextSourceType,
           sourcePointId: point.id,
         },
       });
@@ -90,6 +93,19 @@ export class HumanTalkService {
 
   async createPoint(versionId: string, userId: string, dto: CreatePointDto) {
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
+    const normalizedTitle = dto.title.trim().toLowerCase();
+
+    const activePoints = await this.prisma.extractedPoint.findMany({
+      where: { versionId, validationStatus: { not: 'rejected' } },
+      include: { discussions: true },
+    });
+    const duplicate = activePoints.find(
+      (pt) => (pt.editedTitle || pt.title).trim().toLowerCase() === normalizedTitle
+    );
+    if (duplicate) {
+      await this.syncPointToMoscow(duplicate.id);
+      return duplicate;
+    }
 
     const point = await this.prisma.extractedPoint.create({
       data: {

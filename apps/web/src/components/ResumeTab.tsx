@@ -397,7 +397,7 @@ export function ResumeTab({
 
             {moscowItems.length === 0 ? (
               <p className="text-xs text-[#5B5A6E] italic">
-                Belum ada item prioritas MoSCoW pada versi ini.
+                Belum ada poin prioritas MoSCoW pada versi ini.
               </p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -417,25 +417,47 @@ export function ResumeTab({
                         </span>
                       </div>
                       <ul className="space-y-1.5">
-                        {items.map((item) => (
-                          <li
-                            key={item.id}
-                            className="text-xs text-[#121224] leading-snug"
-                          >
-                            <span className="font-medium">{item.title}</span>
-                            {item.notes && (
-                              <span className="text-[#5B5A6E]">
-                                {': '}
-                                {item.notes}
-                              </span>
-                            )}
-                            {item.decisionNote && (
-                              <span className="block text-[11px] text-[#5B5A6E] mt-0.5 pl-2 border-l border-[#DFD7C5]">
-                                Keputusan: {item.decisionNote}
-                              </span>
-                            )}
-                          </li>
-                        ))}
+                        {items.map((item) => {
+                          const isQuickWin =
+                            item.impactLevel === 'High' &&
+                            item.effortLevel === 'Small';
+                          const isPending =
+                            item.validationStatus === 'pending';
+                          return (
+                            <li
+                              key={item.id}
+                              className="text-xs text-[#121224] leading-snug"
+                            >
+                              <span className="font-medium">{item.title}</span>
+                              {isQuickWin && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.2 rounded bg-[#EEF0FF] border border-[#CFD6FF] text-[10px] font-semibold text-[#1D28F2]">
+                                  Quick Win
+                                </span>
+                              )}
+                              {isPending && (
+                                <span className="ml-1.5 inline-block px-1.5 py-0.2 rounded bg-amber-50 border border-amber-200 text-[10px] font-semibold text-amber-800">
+                                  Perlu Validasi
+                                </span>
+                              )}
+                              {(item.evidenceCount ?? 0) > 0 && (
+                                <span className="ml-1.5 text-[10.5px] font-mono text-[#5B5A6E]">
+                                  ({item.evidenceCount} kutipan)
+                                </span>
+                              )}
+                              {item.notes && (
+                                <span className="text-[#5B5A6E]">
+                                  {': '}
+                                  {item.notes}
+                                </span>
+                              )}
+                              {item.decisionNote && (
+                                <span className="block text-[11px] text-[#5B5A6E] mt-0.5 pl-2 border-l border-[#DFD7C5]">
+                                  Keputusan: {item.decisionNote}
+                                </span>
+                              )}
+                            </li>
+                          );
+                        })}
                       </ul>
                     </div>
                   );

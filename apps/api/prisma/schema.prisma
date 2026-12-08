@@ -307,10 +307,13 @@ model MoscowItem {
   sourcePointId String?
   notes         String?
   decisionNote  String?
+  impactLevel   String?
+  effortLevel   String?
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
 
   @@index([versionId])
+  @@index([sourcePointId])
 }
 
 model AiInsightCache {

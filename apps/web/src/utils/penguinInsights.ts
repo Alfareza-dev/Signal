@@ -488,6 +488,11 @@ export function generateTabInsights(
   if (activeTab === 'MoSCoW') {
     const items = getEffectiveMoscowItems(version);
     const mustCount = items.filter((i) => i.category === 'Must-Have').length;
+    const couldCount = items.filter((i) => i.category === 'Could-Have').length;
+    const wontCount = items.filter((i) => i.category === "Won't-Have").length;
+    const pendingCount = items.filter(
+      (i) => i.validationStatus === 'pending'
+    ).length;
     const mustPct =
       items.length > 0 ? Math.round((mustCount / items.length) * 100) : 0;
 
@@ -500,7 +505,9 @@ export function generateTabInsights(
           parts: [
             { text: 'Belum ada poin prioritas pada versi ' },
             { text: version.label, bold: true },
-            { text: '. Validasi poin di Human Talk atau tambah poin langsung di kolom.' },
+            {
+              text: '. Validasi poin di Human Talk atau tambah poin langsung di kolom.',
+            },
           ],
           ctaLabel: 'Cek Human Talk',
           actionType: 'go_human_talk',
@@ -508,7 +515,47 @@ export function generateTabInsights(
       ];
     }
 
-    const isScopeCreep = items.length >= 3 && mustPct > 60;
+    if (mustCount === 0) {
+      return [
+        {
+          id: 'msc-no-must',
+          mood: 'alert',
+          statusLabel: 'ANALISIS SIGNAL · PRIORITAS INTI BELUM ADA',
+          parts: [
+            { text: 'Dari ' },
+            { text: `${items.length} poin`, bold: true },
+            {
+              text: ' di papan, belum ada satu pun di Must-Have. Pindahkan minimal 1 poin paling kritis ke Must-Have agar target rilis jelas.',
+            },
+          ],
+          ctaLabel: 'Tinjau di Human Talk',
+          actionType: 'go_human_talk',
+        },
+      ];
+    }
+
+    if (pendingCount > 0) {
+      return [
+        {
+          id: 'msc-pending-validation',
+          mood: 'curious',
+          statusLabel: 'ANALISIS SIGNAL · PERLU VALIDASI TIM',
+          parts: [
+            { text: 'Masih ada ' },
+            { text: `${pendingCount} poin kandidat AI`, bold: true },
+            {
+              text: ' berstatus Perlu Validasi. Konfirmasi poin tersebut di Human Talk sebelum mengunci keputusan akhir di Resume.',
+            },
+          ],
+          ctaLabel: 'Validasi di Human Talk',
+          actionType: 'go_human_talk',
+        },
+      ];
+    }
+
+    const noScopeBoundary =
+      items.length >= 5 && couldCount === 0 && wontCount === 0;
+    const isScopeCreep = (items.length >= 2 && mustPct > 60) || noScopeBoundary;
     return [
       {
         id: 'msc-balance',
@@ -516,18 +563,31 @@ export function generateTabInsights(
         statusLabel: isScopeCreep
           ? 'ANALISIS SIGNAL · RISIKO SCOPE CREEP'
           : 'ANALISIS SIGNAL · DISTRIBUSI SEHAT',
-        parts: isScopeCreep
+        parts: noScopeBoundary
+          ? [
+              { text: 'Semua ' },
+              { text: `${items.length} poin`, bold: true },
+              {
+                text: " menumpuk di Must/Should tanpa pembatasan ruang lingkup. Geser sebagian fitur ke Could-Have atau Won't-Have agar sprint realistis.",
+              },
+            ]
+          : isScopeCreep
           ? [
               { text: 'Sebanyak ' },
-              { text: `${mustPct}% poin (${mustCount}/${items.length})`, bold: true },
-              { text: ' menumpuk di Must-Have. Pindahkan sebagian ke Should-Have agar cakupan rilis tetap realistis.' },
+              {
+                text: `${mustPct}% poin (${mustCount}/${items.length})`,
+                bold: true,
+              },
+              {
+                text: ' menumpuk di Must-Have. Pindahkan sebagian ke Should-Have agar cakupan rilis tetap realistis.',
+              },
             ]
           : [
-              { text: 'Distribusi prioritas terlihat seimbang dengan ' },
-              { text: `${mustCount} Must-Have`, bold: true },
+              { text: 'Distribusi prioritas seimbang dengan ' },
+              { text: `${mustCount} Must-Have (${mustPct}%)`, bold: true },
               { text: ' dari total ' },
               { text: `${items.length} poin`, bold: true },
-              { text: '. Tinjau hasil akhir di Resume.' },
+              { text: ' tervalidasi. Tinjau hasil akhir di Resume.' },
             ],
         ctaLabel: 'Lihat Resume Akhir',
         actionType: 'go_resume',
