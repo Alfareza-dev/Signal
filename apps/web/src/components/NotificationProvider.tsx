@@ -195,9 +195,8 @@ export function NotificationProvider({
   children: React.ReactNode;
 }) {
   const [scopeKey, setScopeKey] = useState<string>('default');
-  const [notifications, setNotifications] = useState<AppNotificationItem[]>(() =>
-    loadStoredNotifications('default')
-  );
+  const scopeKeyRef = useRef<string>('default');
+  const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
   const [activeToasts, setActiveToasts] = useState<RuntimeNotificationToast[]>(
     []
   );
@@ -210,11 +209,13 @@ export function NotificationProvider({
   >({});
 
   useEffect(() => {
+    scopeKeyRef.current = scopeKey;
     setNotifications(loadStoredNotifications(scopeKey));
   }, [scopeKey]);
 
   const setWorkspaceScope = useCallback((nextScope: string) => {
     const clean = (nextScope || '').trim().toLowerCase() || 'default';
+    scopeKeyRef.current = clean;
     setScopeKey((prev) => (prev === clean ? prev : clean));
   }, []);
 
@@ -558,32 +559,32 @@ export function NotificationCenterBell() {
               role="dialog"
               aria-label="Pusat Notifikasi"
               style={{ top: popoverPos.top, right: popoverPos.right }}
-              className="fixed z-50 w-[420px] max-w-[calc(100vw-24px)] border-[1.5px] border-[#BFB29B] rounded-2xl bg-[#FCFBF7] shadow-[0_22px_50px_-10px_rgba(18,18,36,0.24),0_4px_14px_-2px_rgba(18,18,36,0.08)] flex flex-col overflow-hidden"
+              className="fixed z-50 w-[360px] max-w-[calc(100vw-24px)] border-[1.5px] border-[#BFB29B] rounded-2xl bg-[#FCFBF7] shadow-[0_22px_50px_-10px_rgba(18,18,36,0.24),0_4px_14px_-2px_rgba(18,18,36,0.08)] flex flex-col overflow-hidden text-left"
             >
               {/* Header 2 Baris */}
-              <div className="bg-[#EFE9DA] border-b border-[#D5CBB8] px-4 py-3.5 rounded-t-2xl space-y-3">
+              <div className="bg-[#EFE9DA] border-b border-[#D5CBB8] px-3.5 py-2.5 rounded-t-2xl space-y-2">
                 {/* Baris 1 */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <h3 className="text-xs font-bold text-[#121224] whitespace-nowrap">
+                <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <h3 className="text-xs font-semibold text-[#121224] whitespace-nowrap">
                       Pusat Notifikasi
                     </h3>
                     {unreadCount > 0 && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#1D28F2]/10 text-[#1D28F2] text-[10.5px] font-semibold whitespace-nowrap">
-                        {unreadCount} belum dibaca
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded-full bg-[#1D28F2]/10 text-[#1D28F2] text-[10px] font-semibold whitespace-nowrap shrink-0">
+                        {unreadCount} baru
                       </span>
                     )}
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-2 shrink-0">
                     {unreadCount > 0 && (
                       <button
                         type="button"
                         onClick={markAllRead}
                         title="Tandai semua dibaca"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] whitespace-nowrap cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D28F2] hover:underline whitespace-nowrap cursor-pointer"
                       >
-                        <CheckCheck className="w-3 h-3 text-[#1D28F2]" />
-                        <span>Tandai Dibaca</span>
+                        <CheckCheck className="w-3 h-3 shrink-0" />
+                        <span>Tandai dibaca</span>
                       </button>
                     )}
                     {notifications.length > 0 && (
@@ -591,9 +592,9 @@ export function NotificationCenterBell() {
                         type="button"
                         onClick={clearNotifications}
                         title="Bersihkan riwayat notifikasi"
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] whitespace-nowrap cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#57524A] hover:text-[#121224] hover:underline whitespace-nowrap cursor-pointer"
                       >
-                        <Trash2 className="w-3 h-3" />
+                        <Trash2 className="w-3 h-3 shrink-0" />
                         <span>Bersihkan</span>
                       </button>
                     )}
@@ -601,13 +602,13 @@ export function NotificationCenterBell() {
                 </div>
 
                 {/* Baris 2: Filter Tabs */}
-                <div className="flex items-center justify-between gap-1.5">
+                <div className="flex items-center justify-between gap-1.5 w-full min-w-0">
                   {(
                     [
                       { id: 'all', label: `Semua (${notifications.length})` },
                       {
                         id: 'alerts',
-                        label: `Peringatan & Error (${alertCount})`,
+                        label: `Peringatan (${alertCount})`,
                       },
                       { id: 'activity', label: `Aktivitas (${activityCount})` },
                     ] as const
@@ -618,7 +619,7 @@ export function NotificationCenterBell() {
                         key={tab.id}
                         type="button"
                         onClick={() => setFilterTab(tab.id)}
-                        className={`flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap text-center ${
+                        className={`flex-1 min-w-0 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap text-center truncate ${
                           active
                             ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
                             : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
@@ -632,12 +633,14 @@ export function NotificationCenterBell() {
               </div>
 
               {/* Area Scroll */}
-              <div className="max-h-[400px] overflow-y-auto divide-y divide-[#E6DEC8]">
+              <div className="w-full min-w-0 max-h-[280px] overflow-y-auto overflow-x-hidden divide-y divide-[#E6DEC8]">
                 {filteredNotifications.length === 0 ? (
-                  <div className="p-6 text-center text-xs text-[#5B5A6E]">
+                  <div className="py-8 px-4 text-center text-xs text-[#6B645C]">
                     {notifications.length === 0
-                      ? 'Belum ada log error, peringatan, atau aktivitas pada workspace ini.'
-                      : 'Tidak ada notifikasi pada kategori ini.'}
+                      ? 'Belum ada catatan notifikasi'
+                      : filterTab === 'alerts'
+                      ? 'Tidak ada peringatan saat ini'
+                      : 'Belum ada catatan aktivitas saat ini'}
                   </div>
                 ) : (
                   filteredNotifications.map((item) => {
@@ -649,30 +652,32 @@ export function NotificationCenterBell() {
                         onClick={() => {
                           if (!item.read) markRead(item.id);
                         }}
-                        className={`p-3.5 space-y-1.5 transition-colors cursor-pointer ${
+                        className={`w-full min-w-0 block text-left px-3.5 py-2.5 space-y-1 transition-colors cursor-pointer ${
                           item.read
                             ? 'bg-[#FCFBF7]'
                             : 'border-l-[3px] border-l-[#1D28F2] bg-[#F5F7FF]/70'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2 w-full min-w-0">
                           <span
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.badgeCls}`}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold min-w-0 max-w-full ${meta.badgeCls}`}
                           >
-                            <Icon className="w-3 h-3" />
-                            <span>{meta.label}</span>
-                            {item.source ? ` · ${item.source}` : ''}
+                            <Icon className="w-3 h-3 shrink-0" />
+                            <span className="truncate">
+                              {meta.label}
+                              {item.source ? ` · ${item.source}` : ''}
+                            </span>
                           </span>
-                          <span className="font-mono text-[10px] text-[#5B5A6E]">
+                          <span className="font-mono text-[10px] text-[#5B5A6E] shrink-0">
                             {item.createdAt}
                           </span>
                         </div>
                         {item.title && (
-                          <p className="text-xs font-bold text-[#121224]">
+                          <p className="text-xs font-semibold leading-relaxed break-words text-[#121224]">
                             {item.title}
                           </p>
                         )}
-                        <p className="text-xs text-[#4A4754] leading-relaxed">
+                        <p className="text-[11px] leading-snug break-words text-[#57524A]">
                           {item.message}
                         </p>
                         {item.actionLabel && (
@@ -683,7 +688,7 @@ export function NotificationCenterBell() {
                               triggerNotificationAction(item);
                               setOpen(false);
                             }}
-                            className="text-[11px] font-bold text-[#1D28F2] hover:underline cursor-pointer"
+                            className="inline-block text-left text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
                           >
                             {item.actionLabel}
                           </button>
@@ -695,7 +700,7 @@ export function NotificationCenterBell() {
               </div>
 
               {/* Footer Penutup */}
-              <div className="bg-[#EFE9DA]/60 border-t border-[#D5CBB8] px-4 py-2 text-[11px] text-[#6B645C] rounded-b-2xl flex items-center justify-between gap-2">
+              <div className="bg-[#EFE9DA]/60 border-t border-[#D5CBB8] px-3.5 py-2 text-[11px] text-[#6B645C] rounded-b-2xl flex items-center justify-between gap-2">
                 <span>{notifications.length} catatan tersimpan</span>
                 {unreadCount > 0 && <span>Klik item untuk menandai dibaca</span>}
               </div>
