@@ -1,11 +1,21 @@
-import { IsBoolean, IsEmail, IsOptional, IsString, Length, MinLength } from 'class-validator';
+import {
+  IsBoolean,
+  IsEmail,
+  IsOptional,
+  IsString,
+  Length,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class LoginDto {
-  @IsEmail()
+  @IsEmail({}, { message: 'Format email tidak valid.' })
+  @MaxLength(254, { message: 'Email maksimal 254 karakter.' })
   email!: string;
 
   @IsString()
-  @MinLength(1)
+  @MinLength(1, { message: 'Password wajib diisi.' })
+  @MaxLength(128, { message: 'Password maksimal 128 karakter.' })
   password!: string;
 
   @IsOptional()
@@ -15,11 +25,13 @@ export class LoginDto {
 
 export class ForgotPasswordDto {
   @IsEmail({}, { message: 'Format email tidak valid.' })
+  @MaxLength(254, { message: 'Email maksimal 254 karakter.' })
   email!: string;
 }
 
 export class ResetPasswordDto {
   @IsEmail({}, { message: 'Format email tidak valid.' })
+  @MaxLength(254, { message: 'Email maksimal 254 karakter.' })
   email!: string;
 
   @IsString()
@@ -28,15 +40,18 @@ export class ResetPasswordDto {
 
   @IsString()
   @MinLength(8, { message: 'Password baru minimal 8 karakter.' })
+  @MaxLength(128, { message: 'Password maksimal 128 karakter.' })
   newPassword!: string;
 }
 
 export class ChangePasswordDto {
   @IsString()
   @MinLength(1)
+  @MaxLength(128, { message: 'Password maksimal 128 karakter.' })
   currentPassword!: string;
 
   @IsString()
   @MinLength(8, { message: 'Password baru minimal 8 karakter.' })
+  @MaxLength(128, { message: 'Password maksimal 128 karakter.' })
   newPassword!: string;
 }

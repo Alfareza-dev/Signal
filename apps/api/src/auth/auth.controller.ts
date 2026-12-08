@@ -15,25 +15,16 @@ import {
 } from './auth.dto';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
-
-function extractIp(req: {
-  ip?: string;
-  headers?: Record<string, string | string[] | undefined>;
-}): string {
-  const forwarded = req.headers?.['x-forwarded-for'];
-  return (
-    (Array.isArray(forwarded)
-      ? forwarded[0]
-      : forwarded?.split(',')[0]?.trim()) ||
-    req.ip ||
-    'unknown'
-  );
-}
+import {
+  extractClientIp,
+  LoginRateLimitGuard,
+} from './login-rate-limit.guard';
 
 @Controller('auth')
 export class AuthController {
   constructor(private readonly authService: AuthService) {}
 
+  @UseGuards(LoginRateLimitGuard)
   @Post('login')
   login(
     @Body() dto: LoginDto,
@@ -42,7 +33,7 @@ export class AuthController {
     return this.authService.login(
       dto.email,
       dto.password,
-      extractIp(req),
+      extractClientIp(req),
       dto.rememberDevice ?? true
     );
   }
@@ -52,7 +43,7 @@ export class AuthController {
     @Body() dto: ForgotPasswordDto,
     @Req() req: { ip?: string; headers?: Record<string, string | string[] | undefined> }
   ) {
-    return this.authService.requestPasswordReset(dto.email, extractIp(req));
+    return this.authService.requestPasswordReset(dto.email, extractClientIp(req));
   }
 
   @Post('reset-password')
@@ -64,7 +55,7 @@ export class AuthController {
       dto.email,
       dto.code,
       dto.newPassword,
-      extractIp(req)
+      extractClientIp(req)
     );
   }
 

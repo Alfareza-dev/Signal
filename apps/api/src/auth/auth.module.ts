@@ -4,6 +4,7 @@ import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import { getRequiredJwtSecret } from './jwt-secret';
+import { LoginRateLimitGuard } from './login-rate-limit.guard';
 import { SuperAdminGuard } from './super-admin.guard';
 
 @Module({
@@ -19,7 +20,7 @@ import { SuperAdminGuard } from './super-admin.guard';
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtAuthGuard, SuperAdminGuard],
+  providers: [AuthService, JwtAuthGuard, SuperAdminGuard, LoginRateLimitGuard],
   exports: [AuthService, JwtAuthGuard, SuperAdminGuard],
 })
 export class AuthModule {}

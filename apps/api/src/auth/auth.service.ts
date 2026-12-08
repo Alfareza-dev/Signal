@@ -21,6 +21,8 @@ import { PrismaService } from '../prisma/prisma.service';
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_FAILED_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const DUMMY_BCRYPT_HASH =
+  '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
 @Injectable()
 export class AuthService {
@@ -149,30 +151,24 @@ export class AuthService {
   async login(
     email: string,
     password: string,
-    clientIp = 'unknown',
+    _clientIp = 'unknown',
     rememberDevice = true
   ): Promise<AuthResponseDto> {
     const normalizedEmail = email.trim().toLowerCase();
-    const rateKey = `login:${clientIp}:${normalizedEmail}`;
-
-    this.checkRateLimit(rateKey);
 
     const user = await this.prisma.user.findUnique({
       where: { email: normalizedEmail },
     });
 
     if (!user) {
-      this.recordAttempt(rateKey);
-      throw new UnauthorizedException('Email atau password tidak valid.');
+      await bcrypt.compare(password, DUMMY_BCRYPT_HASH);
+      throw new UnauthorizedException('Email atau password salah.');
     }
 
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
-      this.recordAttempt(rateKey);
-      throw new UnauthorizedException('Email atau password tidak valid.');
+      throw new UnauthorizedException('Email atau password salah.');
     }
-
-    this.failedAttempts.delete(rateKey);
 
     // Bersihkan flag permintaan reset atau kode OTP lama jika user berhasil login
     if (

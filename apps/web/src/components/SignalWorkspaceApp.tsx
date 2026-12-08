@@ -521,13 +521,14 @@ export function SignalWorkspaceApp({
   }, [currentUserQuery.data, currentUserQuery.isError, currentUserQuery.error, notify, queryClient]);
 
   const resolvedInitialRoute = useMemo(() => {
-    if (initialSlugKey.length > 0) return parsedInitialRoute;
     if (typeof window !== 'undefined') {
       const segs = window.location.pathname.split('/').filter(Boolean);
-      return parseWorkspaceSegments(segs);
+      if (segs.length > 0) {
+        return parseWorkspaceSegments(segs);
+      }
     }
     return parsedInitialRoute;
-  }, [initialSlugKey, parsedInitialRoute]);
+  }, [parsedInitialRoute]);
 
   // Hydrate workspace data from PostgreSQL API
   useEffect(() => {
@@ -538,20 +539,27 @@ export function SignalWorkspaceApp({
       setThresholdConfig(bootstrapQuery.data.thresholdConfig);
       setMonitoredAccounts(bootstrapQuery.data.monitoredAccounts);
 
+      const currentRoute =
+        typeof window !== 'undefined'
+          ? parseWorkspaceSegments(
+              window.location.pathname.split('/').filter(Boolean)
+            )
+          : resolvedInitialRoute;
+
       if (!hasAppliedInitialSlug) {
-        if (resolvedInitialRoute.adminView) {
-          setActiveAdminView(resolvedInitialRoute.adminView);
-        } else if (resolvedInitialRoute.tab) {
-          setActiveTab(resolvedInitialRoute.tab);
+        if (currentRoute.adminView) {
+          setActiveAdminView(currentRoute.adminView);
+        } else if (currentRoute.tab) {
+          setActiveTab(currentRoute.tab);
         }
       }
 
       setActiveProjectId((prevId) => {
-        if (!hasAppliedInitialSlug && resolvedInitialRoute.projectSlug) {
+        if (!hasAppliedInitialSlug && currentRoute.projectSlug) {
           const matched = incomingProjects.find(
             (p) =>
-              slugifyName(p.name) === resolvedInitialRoute.projectSlug ||
-              p.id.toLowerCase() === resolvedInitialRoute.projectSlug
+              slugifyName(p.name) === currentRoute.projectSlug ||
+              p.id.toLowerCase() === currentRoute.projectSlug
           );
           if (matched) return matched.id;
         }
@@ -569,9 +577,12 @@ export function SignalWorkspaceApp({
   // Hydrate auth (and local-mode storage only when DATA_MODE === 'local')
   useEffect(() => {
     try {
-      const savedAuth =
-        localStorage.getItem(STORAGE_KEY_AUTH) ||
-        sessionStorage.getItem(STORAGE_KEY_AUTH);
+      const hasSessionJwt = Boolean(sessionStorage.getItem(STORAGE_KEY_JWT));
+      const savedAuth = hasSessionJwt
+        ? sessionStorage.getItem(STORAGE_KEY_AUTH) ||
+          localStorage.getItem(STORAGE_KEY_AUTH)
+        : localStorage.getItem(STORAGE_KEY_AUTH) ||
+          sessionStorage.getItem(STORAGE_KEY_AUTH);
 
       if (DATA_MODE === 'api') {
         // Clear any leftover legacy localStorage mock projects so user never confuses them with DB
@@ -2402,15 +2413,49 @@ export function SignalWorkspaceApp({
     setSelectedFindingId(null);
   };
 
-  const handleLogin = (user: UserProfileDto) => {
+  const handleLogin = (user: UserProfileDto, rememberDevice: boolean = true) => {
     prevUserIdRef.current = user.id;
     setProjects([]);
     setActiveProjectId('');
     setSelectedFindingId(null);
     setSelectedKeywordDetailId(null);
     setHasAppliedInitialSlug(false);
-    setActiveAdminView(null);
     queryClient.removeQueries({ queryKey: ['workspace'] });
+
+    const targetRoute =
+      typeof window !== 'undefined'
+        ? parseWorkspaceSegments(
+            window.location.pathname.split('/').filter(Boolean)
+          )
+        : parsedInitialRoute;
+
+    if (targetRoute.adminView) {
+      setActiveAdminView(targetRoute.adminView);
+    } else {
+      setActiveAdminView(null);
+      if (targetRoute.tab) {
+        setActiveTab(targetRoute.tab);
+      }
+    }
+
+    if (DATA_MODE === 'local' && typeof window !== 'undefined') {
+      const authPayload = JSON.stringify({
+        isAuthenticated: true,
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        userRole: user.role,
+        mustChangePassword: Boolean(user.mustChangePassword),
+      });
+      if (rememberDevice) {
+        localStorage.setItem(STORAGE_KEY_AUTH, authPayload);
+        sessionStorage.removeItem(STORAGE_KEY_AUTH);
+      } else {
+        sessionStorage.setItem(STORAGE_KEY_AUTH, authPayload);
+        localStorage.removeItem(STORAGE_KEY_AUTH);
+      }
+    }
+
     setUserId(user.id);
     setUserName(user.name);
     setUserEmail(user.email);
@@ -2437,6 +2482,9 @@ export function SignalWorkspaceApp({
     setUserEmail('');
     setUserRole('member');
     queryClient.clear();
+    if (typeof window !== 'undefined' && window.location.pathname !== '/') {
+      window.history.replaceState(null, '', '/');
+    }
     setIsAuthenticated(false);
   };
 
