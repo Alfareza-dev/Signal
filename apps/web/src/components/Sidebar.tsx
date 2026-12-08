@@ -387,7 +387,7 @@ export function Sidebar({
       <div className="p-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA]">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-[#121224] text-[#FBF8F0] font-mono flex items-center justify-center text-[11px] font-semibold shrink-0">
+            <div className="w-8 h-8 rounded-full bg-[#1D28F2]/12 text-[#1D28F2] border border-[#1D28F2]/25 font-mono flex items-center justify-center text-[11px] font-semibold shrink-0">
               {initials || 'UX'}
             </div>
             <div className="min-w-0">

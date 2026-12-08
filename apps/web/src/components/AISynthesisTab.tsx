@@ -24,6 +24,7 @@ import {
 } from '@/types/problemhub';
 import { buildLocalClusters } from '@/lib/workspaceDefaults';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
+import { useNotifications } from './NotificationProvider';
 
 interface AISynthesisTabProps {
   projectName: string;
@@ -73,7 +74,7 @@ const CLUSTER_COLORS: {
   {
     id: 'lavender',
     label: 'Lavender',
-    dot: 'bg-[#111111]',
+    dot: 'bg-[#6C7CF5]',
     card: 'border-[#6C7CF5]/60 bg-[#F4EFE2]',
   },
   {
@@ -103,6 +104,7 @@ export function AISynthesisTab({
   onGoToFindings,
   onGoToHumanTalk,
 }: AISynthesisTabProps) {
+  const { notify } = useNotifications();
   const [synthesisError, setSynthesisError] = useState<string | null>(null);
   const needsLlmCredentials =
     !settings.strictZeroAI &&
@@ -246,9 +248,17 @@ export function AISynthesisTab({
     clearTimeout(t3);
     setIsSynthesizing(false);
     setProgressStep(0);
-    setSynthesisError(
-      'Sintesis AI membutuhkan koneksi aktif ke server API Signal.'
-    );
+    const offlineMessage =
+      'Sintesis AI membutuhkan koneksi aktif ke server API Signal.';
+    setSynthesisError(offlineMessage);
+    notify({
+      type: 'error',
+      title: 'Koneksi AI Engine Bermasalah',
+      source: 'AI Synthesis',
+      message: offlineMessage,
+      actionLabel: 'Cek AI Engine →',
+      actionTarget: 'settings_ai',
+    });
   };
 
   return (
@@ -383,7 +393,7 @@ export function AISynthesisTab({
                 <button
                   type="button"
                   onClick={onGoToFindings}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121224] hover:bg-[#1A1AFF] text-[#FBF8F0] text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
                 >
                   <span>Pilah di Hasil Temuan</span>
                   <ArrowRight className="w-3.5 h-3.5" />
@@ -641,7 +651,7 @@ export function AISynthesisTab({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121224] hover:bg-[#1A1AFF] text-[#FBF8F0] text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
               >
                 <span>Atur Endpoint &amp; API Key</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -800,7 +810,7 @@ export function AISynthesisTab({
                 <button
                   type="button"
                   onClick={onGoToHumanTalk}
-                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#111111] hover:bg-[#1A1AFF] text-white text-xs font-bold cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-bold cursor-pointer transition-colors"
                 >
                   <span>Review & Diskusikan di Human Talk</span>
                   <ArrowRight className="w-3.5 h-3.5" />

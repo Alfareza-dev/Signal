@@ -315,7 +315,7 @@ export function mapAuthFailureResult(
   if (authRes.outcome === 'captcha') {
     return {
       status: 'error',
-      message: `${label} meminta verifikasi Captcha / anti-bot. Gunakan tab "Tempel Cookie (Lanjutan)" agar lebih aman.`,
+      message: `${label} meminta verifikasi keamanan tambahan. Gunakan tab "Koneksi Manual (Lanjutan)" agar lebih aman.`,
     };
   }
 
@@ -336,27 +336,27 @@ export function mapAuthFailureResult(
   if (authRes.outcome === 'rate_limited') {
     return {
       status: 'error',
-      message: `${label} membatasi percobaan login sementara karena terlalu sering dicoba${detailSuffix}. Tunggu beberapa menit atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+      message: `${label} membatasi percobaan login sementara${detailSuffix}. Tunggu beberapa menit atau gunakan tab "Koneksi Manual (Lanjutan)".`,
     };
   }
 
   if (authRes.outcome === 'checkpoint') {
     return {
       status: 'error',
-      message: `${label} menahan login dengan pemeriksaan keamanan perangkat baru (checkpoint)${detailSuffix}. Setujui login di aplikasi ${label} atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+      message: `${label} memerlukan konfirmasi login perangkat baru${detailSuffix}. Setujui di aplikasi ${label} atau gunakan tab "Koneksi Manual (Lanjutan)".`,
     };
   }
 
   if (authRes.detail) {
     return {
       status: 'error',
-      message: `Login ${label} ditolak: ${authRes.detail}. Periksa akun Anda atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+      message: `Login ${label} ditolak: ${authRes.detail}. Periksa akun Anda atau gunakan tab "Koneksi Manual (Lanjutan)".`,
     };
   }
 
   return {
     status: 'error',
-    message: `Login ${label} belum memperoleh cookie ${cookieKeyName} hingga batas waktu habis (kemungkinan tertahan verifikasi ${label}). Silakan coba ulang atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+    message: `Login ${label} belum berhasil hingga batas waktu habis. Silakan coba ulang atau gunakan tab "Koneksi Manual (Lanjutan)".`,
   };
 }
 
@@ -383,7 +383,7 @@ async function runTwitterLogin(
     return {
       status: 'error',
       message:
-        'X / Twitter meminta verifikasi Captcha anti-bot. Silakan gunakan tab "Tempel Cookie (Lanjutan)".',
+        'X / Twitter meminta verifikasi keamanan anti-bot. Silakan gunakan tab "Koneksi Manual (Lanjutan)".',
     };
   }
 
@@ -414,7 +414,7 @@ async function runTwitterLogin(
     return {
       status: 'error',
       message:
-        'Akun X / Twitter tidak ditemukan atau membutuhkan konfirmasi tambahan. Pastikan username (@handle) benar atau gunakan tab "Tempel Cookie (Lanjutan)".',
+        'Akun X / Twitter tidak ditemukan atau membutuhkan konfirmasi tambahan. Pastikan username (@handle) benar atau gunakan tab "Koneksi Manual (Lanjutan)".',
     };
   }
 
@@ -770,7 +770,7 @@ export async function captureSocialSessionCookie(
       return {
         status: 'error',
         message:
-          'Browser Chromium Playwright belum terpasang di server. Jalankan `npx playwright install chromium` atau gunakan tab "Tempel Cookie (Lanjutan)".',
+          'Browser Chromium belum terpasang di server. Hubungi administrator atau gunakan tab "Koneksi Manual (Lanjutan)".',
       };
     }
 
@@ -809,13 +809,13 @@ export async function captureSocialSessionCookie(
     if (/Timeout|waiting for locator/i.test(rawMsg)) {
       return {
         status: 'error',
-        message: `Halaman ${label} berhasil terbuka, tetapi form login tidak muncul dalam batas waktu${alertText ? ` (${alertText})` : ''} — kemungkinan tertahan pembatasan bot atau perubahan halaman ${label}. Gunakan tab "Tempel Cookie (Lanjutan)".`,
+        message: `Halaman ${label} terbuka, tetapi form login tidak muncul dalam batas waktu${alertText ? ` (${alertText})` : ''}. Gunakan tab "Koneksi Manual (Lanjutan)".`,
       };
     }
 
     return {
       status: 'error',
-      message: `Login ${label} gagal diproses (${alertText || rawMsg.split('\n')[0].slice(0, 80) || 'kesalahan tidak diketahui'}). Gunakan tab "Tempel Cookie (Lanjutan)".`,
+      message: `Login ${label} gagal diproses (${alertText || rawMsg.split('\n')[0].slice(0, 80) || 'kesalahan tidak diketahui'}). Gunakan tab "Koneksi Manual (Lanjutan)".`,
     };
   } finally {
     await context?.close().catch(() => undefined);

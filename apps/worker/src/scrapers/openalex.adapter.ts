@@ -1,6 +1,6 @@
+import { parseOpenAlexSearchQueries } from '@signal/shared';
 import {
   AdapterScrapeResult,
-  extractSubQueries,
   ScrapeAdapterContext,
   ScrapedCandidate,
   SourceAdapter,
@@ -43,7 +43,7 @@ export class OpenAlexAdapter implements SourceAdapter {
   async scrapeWithReport(
     ctx: ScrapeAdapterContext
   ): Promise<AdapterScrapeResult> {
-    const subQueries = extractSubQueries(ctx.query, 3);
+    const subQueries = parseOpenAlexSearchQueries(ctx.query, 3);
     const terms = subQueries.length > 0 ? subQueries : [ctx.query];
     const perPage = Math.min(
       15,

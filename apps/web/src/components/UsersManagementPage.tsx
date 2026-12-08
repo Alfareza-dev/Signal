@@ -21,6 +21,7 @@ import {
   Users,
 } from 'lucide-react';
 import { Dialog } from '@/components/ui';
+import { useNotifications } from '@/components/NotificationProvider';
 import {
   extractApiErrorMessage,
   useAdminResetPasswordMutation,
@@ -47,6 +48,7 @@ export function UsersManagementPage({
   currentUserId,
   onShowToast,
 }: UsersManagementPageProps) {
+  const { notify } = useNotifications();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [email, setEmail] = useState('');
   const [customName, setCustomName] = useState('');
@@ -139,11 +141,21 @@ export function UsersManagementPage({
         name: customName.trim() || undefined,
       });
       setIsCreateOpen(false);
-      onShowToast?.(
-        `Akun ${created.email} ditambahkan. Anggota diminta mengganti password saat login pertama.`
-      );
+      notify({
+        type: 'success',
+        title: 'Anggota Tim Ditambahkan',
+        source: 'Kelola User',
+        message: `Akun ${created.email} ditambahkan. Anggota diminta mengganti password saat login pertama.`,
+      });
     } catch (err) {
-      setFormError(extractApiErrorMessage(err, 'Gagal menambahkan anggota.'));
+      const errMsg = extractApiErrorMessage(err, 'Gagal menambahkan anggota.');
+      setFormError(errMsg);
+      notify({
+        type: 'error',
+        title: 'Gagal Menambahkan Anggota',
+        source: 'Kelola User',
+        message: errMsg,
+      });
     }
   };
 
@@ -152,7 +164,12 @@ export function UsersManagementPage({
     targetEmail: string
   ) => {
     if (resetPasswordInput.trim().length < 8) {
-      onShowToast?.('Password sementara baru minimal 8 karakter.');
+      notify({
+        type: 'warning',
+        title: 'Password Terlalu Pendek',
+        source: 'Kelola User',
+        message: 'Password sementara baru minimal 8 karakter.',
+      });
       return;
     }
     try {
@@ -162,26 +179,44 @@ export function UsersManagementPage({
       });
       setResettingUserId(null);
       setResetPasswordInput('');
-      onShowToast?.(
-        `Password sementara untuk ${targetEmail} telah diperbarui.`
-      );
+      notify({
+        type: 'success',
+        title: 'Password Anggota Direset',
+        source: 'Kelola User',
+        message: `Password sementara untuk ${targetEmail} telah diperbarui.`,
+      });
     } catch (err) {
-      onShowToast?.(
-        extractApiErrorMessage(err, 'Gagal menyimpan password sementara.')
-      );
+      notify({
+        type: 'error',
+        title: 'Gagal Reset Password',
+        source: 'Kelola User',
+        message: extractApiErrorMessage(
+          err,
+          'Gagal menyimpan password sementara.'
+        ),
+      });
     }
   };
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     try {
+      const removedEmail = deleteTarget.email;
       await deleteUserMutation.mutateAsync(deleteTarget.id);
-      onShowToast?.(`Akses ${deleteTarget.email} telah dihapus.`);
+      notify({
+        type: 'info',
+        title: 'Anggota Tim Dihapus',
+        source: 'Kelola User',
+        message: `Akses ${removedEmail} telah dihapus.`,
+      });
       setDeleteTarget(null);
     } catch (err) {
-      onShowToast?.(
-        extractApiErrorMessage(err, 'Gagal menghapus akun pengguna.')
-      );
+      notify({
+        type: 'error',
+        title: 'Gagal Menghapus Anggota',
+        source: 'Kelola User',
+        message: extractApiErrorMessage(err, 'Gagal menghapus akun pengguna.'),
+      });
     }
   };
 
@@ -255,10 +290,10 @@ export function UsersManagementPage({
               <button
                 type="button"
                 onClick={() => setStatusTab('all')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                   statusTab === 'all'
-                    ? 'bg-[#121224] text-[#FAF6F0]'
-                    : 'text-[#5B5A6E] hover:bg-[#F4EFE2]'
+                    ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                    : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
                 }`}
               >
                 Semua ({users.length})
@@ -266,10 +301,10 @@ export function UsersManagementPage({
               <button
                 type="button"
                 onClick={() => setStatusTab('pending')}
-                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
                   statusTab === 'pending'
-                    ? 'bg-[#121224] text-[#FAF6F0]'
-                    : 'text-[#5B5A6E] hover:bg-[#F4EFE2]'
+                    ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                    : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
                 }`}
               >
                 Perlu Tindakan ({pendingActionCount})

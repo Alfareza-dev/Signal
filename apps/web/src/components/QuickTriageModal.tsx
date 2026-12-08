@@ -159,8 +159,8 @@ export function QuickTriageModal({
                 onClick={() => setFocusMode('all')}
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                   focusMode === 'all'
-                    ? 'bg-[#121224] text-[#FBF8F0]'
-                    : 'bg-[#FCFBF7] text-[#5B5A6E] hover:text-[#121224]'
+                    ? 'bg-[#1D28F2] text-white shadow-xs'
+                    : 'bg-[#FCFBF7] text-[#4A4754] hover:text-[#121224]'
                 }`}
               >
                 Semua ({rawFindings.length})

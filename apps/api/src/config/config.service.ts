@@ -248,7 +248,7 @@ export class ConfigService {
         return {
           status: 'error',
           platform: dto.platform,
-          message: `Format cookie tidak valid. Pastikan memuat nilai ${expectedKey} untuk ${label}.`,
+          message: `Token sesi tidak valid. Pastikan memuat nilai ${expectedKey} untuk ${label}.`,
         };
       }
 
@@ -263,7 +263,7 @@ export class ConfigService {
       return {
         status: 'connected',
         platform: dto.platform,
-        message: `Sesi ${label} berhasil disimpan dan terhubung.`,
+        message: `Akun ${label} berhasil terhubung dan siap digunakan untuk penarikan data.`,
         settings: this.maskSettings(updated),
       };
     }
@@ -291,7 +291,7 @@ export class ConfigService {
           status: 'error',
           platform: dto.platform,
           message:
-            'Antrean @signal/worker atau Redis belum aktif. Jalankan worker terlebih dahulu atau gunakan tab "Tempel Cookie (Lanjutan)".',
+            'Layanan penarikan data latar belum aktif. Jalankan layanan terlebih dahulu atau gunakan tab "Koneksi Manual (Lanjutan)".',
         };
       }
 
@@ -321,7 +321,7 @@ export class ConfigService {
       return {
         status: 'error',
         platform: dto.platform,
-        message: `Batas waktu koneksi login ${label} habis. Silakan coba kembali atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+        message: `Batas waktu koneksi login ${label} habis. Silakan coba kembali atau gunakan tab "Koneksi Manual (Lanjutan)".`,
       };
     }
   }
@@ -375,7 +375,7 @@ export class ConfigService {
       return {
         ok: false,
         platform,
-        message: `Belum ada cookie sesi tersimpan untuk ${label}.`,
+        message: `Akun ${label} belum terhubung. Hubungkan akun di Koneksi Kanal terlebih dahulu.`,
       };
     }
 
@@ -410,7 +410,7 @@ export class ConfigService {
         return {
           ok: false,
           platform,
-          message: `Sesi ${label} sudah kedaluwarsa (dialihkan ke halaman login). Silakan hubungkan ulang akun.`,
+          message: `Sesi login ${label} berakhir — silakan hubungkan ulang akun di Koneksi Kanal.`,
         };
       }
 
@@ -418,20 +418,20 @@ export class ConfigService {
         return {
           ok: true,
           platform,
-          message: `Sesi ${label} aktif (HTTP ${res.status}) dan siap digunakan oleh worker.`,
+          message: `Koneksi akun ${label} aktif dan siap digunakan untuk penarikan data.`,
         };
       }
 
       return {
         ok: false,
         platform,
-        message: `Sesi ${label} ditolak oleh platform (HTTP ${res.status}). Perbarui cookie atau hubungkan ulang akun.`,
+        message: `Sesi login ${label} berakhir atau ditolak platform — silakan hubungkan ulang akun di Koneksi Kanal.`,
       };
     } catch {
       return {
         ok: false,
         platform,
-        message: `Gagal menghubungi ${label} untuk memverifikasi sesi. Periksa jaringan atau proxy worker.`,
+        message: `Gagal memverifikasi koneksi ${label}. Periksa koneksi internet lalu coba lagi.`,
       };
     }
   }

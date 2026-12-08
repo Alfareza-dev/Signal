@@ -29,7 +29,7 @@ export class XAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — Akun belum terhubung',
+        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
       };
     }
 
@@ -84,7 +84,7 @@ export class XAdapter implements SourceAdapter {
             items: [],
             status: 'session_expired',
             message:
-              'Error — Sesi X / Twitter kedaluwarsa atau dialihkan ke halaman login.',
+              'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
           };
         }
 
@@ -156,7 +156,7 @@ export class InstagramAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — Akun belum terhubung',
+        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
       };
     }
 
@@ -228,7 +228,7 @@ export class InstagramAdapter implements SourceAdapter {
           detectedSessionIssue = {
             status: 'session_expired',
             message:
-              'Error — Sesi Instagram kedaluwarsa atau dialihkan ke halaman login.',
+              'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
           };
           break;
         }
@@ -316,7 +316,7 @@ export class InstagramAdapter implements SourceAdapter {
             detectedSessionIssue = {
               status: 'session_expired',
               message:
-                'Error — Sesi Instagram kedaluwarsa atau dialihkan ke halaman login.',
+                'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
             };
             break;
           }
@@ -481,8 +481,8 @@ export class PlayStoreAdapter implements SourceAdapter {
         status: 'success',
         message:
           collected.length > 0
-            ? `${collected.length} ulasan Play Store ditemukan`
-            : 'Tidak ada ulasan baru yang cocok di Play Store',
+            ? `Penarikan data selesai: ${collected.length} ulasan Play Store ditemukan.`
+            : 'Penarikan data selesai: tidak ada ulasan baru yang cocok di Play Store.',
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'kesalahan jaringan';

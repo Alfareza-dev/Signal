@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
   CheckCircle2,
   Clock,
-  Loader2,
   RefreshCw,
   Save,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -17,6 +17,7 @@ import {
   FarmingSchedule,
   KeywordEntry,
   SourcePlatform,
+  validateKeywordQuery,
   WorkspaceSettings,
 } from '@signal/shared';
 import { ChannelSelectorGuard } from './ChannelSelectorGuard';
@@ -45,6 +46,7 @@ interface KeywordDetailDrawerProps {
     payload: KeywordConfigUpdatePayload,
     clearRaw: boolean
   ) => Promise<void>;
+  onStopKeyword?: (keywordId: string) => Promise<void> | void;
   onOpenSettings: () => void;
 }
 
@@ -83,6 +85,12 @@ function getReportBadge(status: ChannelSyncStatus) {
       cls: 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]',
     };
   }
+  if (status === 'cancelled') {
+    return {
+      label: 'Dihentikan',
+      cls: 'bg-[#FDF2F2] text-[#991B1B] border-[#E5B8B8]',
+    };
+  }
   return {
     label: 'Error',
     cls: 'bg-rose-50 text-rose-800 border-rose-200',
@@ -98,6 +106,7 @@ export function KeywordDetailDrawer({
   onViewFindings,
   onSaveConfig,
   onSaveAndRescrape,
+  onStopKeyword,
   onOpenSettings,
 }: KeywordDetailDrawerProps) {
   const [query, setQuery] = useState('');
@@ -111,6 +120,8 @@ export function KeywordDetailDrawer({
   const [clearRaw, setClearRaw] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const queryValidation = useMemo(() => validateKeywordQuery(query), [query]);
 
   useEffect(() => {
     if (!keyword) return;
@@ -175,8 +186,11 @@ export function KeywordDetailDrawer({
 
   const buildPayload = (): KeywordConfigUpdatePayload | null => {
     const cleanQuery = query.trim();
-    if (!cleanQuery) {
-      setErrorMsg('Kata kunci pencarian tidak boleh kosong.');
+    if (!queryValidation.isValid) {
+      setErrorMsg(
+        queryValidation.errorMessage ||
+          'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+      );
       return null;
     }
     if (sources.length === 0) {
@@ -246,26 +260,51 @@ export function KeywordDetailDrawer({
         className="w-full max-w-xl h-full bg-[#F4EFE2] border-l border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA] space-y-3 shrink-0">
+          {/* Top Bar: Close (top-left) & View Findings CTA (top-right) */}
+          <div className="flex items-center justify-between gap-3">
+            <button
+              type="button"
+              aria-label="Tutup panel keyword"
+              title="Tutup panel keyword (Esc)"
+              disabled={isSaving}
+              onClick={onClose}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-xs font-semibold text-[#4A4754] hover:text-[#121224] cursor-pointer transition-colors disabled:opacity-50"
+            >
+              <X className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Tutup</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                onViewFindings(keyword.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors shrink-0"
+            >
+              <span>Lihat Hasil Temuan ({findingsCount})</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {/* Title, Status & Meta */}
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="disp text-sm font-bold text-[#121224]">
                 Detail &amp; Konfigurasi Keyword
               </h2>
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-semibold ${
                   running
-                    ? 'bg-[#DCDBFF]/60 text-[#1D28F2] border-[#1D28F2]/30'
+                    ? 'bg-[#FCFBF7] text-[#1D28F2] border-[#1D28F2]/35'
                     : keyword.syncStatus === 'error'
                     ? 'bg-rose-50 text-rose-800 border-rose-200'
                     : 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 }`}
               >
                 {running ? (
-                  <>
-                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
-                    <span>Menyinkronkan...</span>
-                  </>
+                  <span>Mengambil Data...</span>
                 ) : keyword.syncStatus === 'error' ? (
                   <>
                     <AlertTriangle className="w-2.5 h-2.5" />
@@ -278,38 +317,25 @@ export function KeywordDetailDrawer({
                   </>
                 )}
               </span>
+              {running && onStopKeyword && (
+                <button
+                  type="button"
+                  onClick={() => void onStopKeyword(keyword.id)}
+                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-[11px] font-semibold cursor-pointer transition-colors"
+                >
+                  <Square className="w-2.5 h-2.5 fill-current" />
+                  <span>Hentikan</span>
+                </button>
+              )}
             </div>
             <p className="text-[11px] font-mono text-[#5B5A6E] truncate">
               Dibuat {keyword.createdAt} · {findingsCount} temuan di versi ini
             </p>
           </div>
-
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                onViewFindings(keyword.id);
-                onClose();
-              }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors"
-            >
-              <span>Lihat Hasil Temuan ({findingsCount})</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              type="button"
-              aria-label="Tutup panel keyword"
-              disabled={isSaving}
-              onClick={onClose}
-              className="p-1.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[#121224] cursor-pointer transition-colors"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 pb-6 space-y-5 bg-[#F4EFE2]">
+        <div className="flex-1 overflow-y-auto p-5 pb-10 space-y-5 bg-[#F4EFE2]">
           {errorMsg && (
             <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
@@ -354,12 +380,45 @@ export function KeywordDetailDrawer({
                 placeholder='Contoh: ("biaya admin" OR "potongan saldo")'
                 className="w-full rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-3 py-2 font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
               />
+              {!queryValidation.isValid && (
+                <p className="text-[11.5px] text-rose-700 font-medium leading-snug pt-0.5">
+                  {queryValidation.errorMessage}
+                </p>
+              )}
+              {queryValidation.strayTokens.length > 0 &&
+                queryValidation.cleanedQuery.length > 0 && (
+                  <div className="rounded-xl bg-[#FDF6E7] border border-[#E6C685] text-[#5C3B09] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="flex items-start gap-1.5 leading-snug">
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#B47814] mt-0.5 shrink-0" />
+                      <span>
+                        Terdeteksi karakter tunggal{' '}
+                        <strong>
+                          {queryValidation.strayTokens
+                            .map((t) => `'${t}'`)
+                            .join(', ')}
+                        </strong>{' '}
+                        yang dapat menarik hasil tidak relevan
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isSaving || running}
+                      onClick={() => setQuery(queryValidation.cleanedQuery)}
+                      className="px-2.5 py-1 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#E6C685] text-[11px] font-semibold text-[#5C3B09] cursor-pointer transition-colors shrink-0 disabled:opacity-50"
+                    >
+                      Bersihkan{' '}
+                      {queryValidation.strayTokens
+                        .map((t) => `'${t}'`)
+                        .join(', ')}
+                    </button>
+                  </div>
+                )}
             </div>
 
             <div className="space-y-2 pt-3 border-t border-[#DFD7C5]">
               <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224]">
                 <CalendarClock className="w-3.5 h-3.5 text-[#5B5A6E]" />
-                <span>Jadwal Sinkronisasi Otomatis</span>
+                <span>Jadwal Penarikan Data Otomatis</span>
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <select
@@ -410,6 +469,7 @@ export function KeywordDetailDrawer({
                 onChange={setSources}
                 settings={settings}
                 disabled={isSaving || running}
+                isScanning={running}
                 onOpenSettings={() => {
                   onOpenSettings();
                   onClose();
@@ -433,26 +493,33 @@ export function KeywordDetailDrawer({
             {reports.length === 0 ? (
               <p className="text-xs text-[#5B5A6E] py-2">
                 Belum ada laporan eksekusi terstruktur. Klik{' '}
-                <strong>Simpan &amp; Scraping Ulang</strong> untuk melihat status
+                <strong>Simpan &amp; Tarik Data</strong> untuk melihat status
                 tiap kanal secara rinci.
               </p>
             ) : (
               <div className="divide-y divide-[#DFD7C5] rounded-xl border border-[#DFD7C5] bg-[#F4EFE2]/70 overflow-hidden">
                 {reports.map((rep, idx) => {
                   const badge = getReportBadge(rep.status);
+                  const isSystemEntry =
+                    (rep.source as string) === 'system' ||
+                    rep.channel === 'system';
                   return (
                     <div
                       key={`${rep.source}-${idx}`}
                       className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs"
                     >
                       <div className="flex items-start gap-2 min-w-0">
-                        <SourceIcon
-                          source={rep.source}
-                          className="w-4 h-4 mt-0.5 shrink-0"
-                        />
+                        {isSystemEntry ? (
+                          <Square className="w-3.5 h-3.5 text-[#991B1B] mt-0.5 shrink-0" />
+                        ) : (
+                          <SourceIcon
+                            source={rep.source as SourcePlatform}
+                            className="w-4 h-4 mt-0.5 shrink-0"
+                          />
+                        )}
                         <div className="min-w-0 space-y-0.5">
                           <p className="font-bold text-[#121224]">
-                            {rep.source}
+                            {isSystemEntry ? 'Sistem' : rep.source}
                           </p>
                           <p className="text-[11.5px] text-[#5B5A6E] leading-snug">
                             {rep.message}
@@ -490,7 +557,7 @@ export function KeywordDetailDrawer({
         {/* Footer Actions */}
         <div className="px-5 py-4 border-t border-[#DFD7C5] bg-[#EFE9DA] space-y-3 shrink-0">
           <div className="flex flex-wrap items-center gap-3 text-xs text-[#121224]">
-            <span className="font-semibold">Mode Scraping Ulang:</span>
+            <span className="font-semibold">Mode Penarikan Data:</span>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
                 type="radio"
@@ -500,7 +567,12 @@ export function KeywordDetailDrawer({
                 onChange={() => setClearRaw(false)}
                 className="accent-[#1D28F2]"
               />
-              <span>Tambahkan temuan baru saja</span>
+              <span>
+                Tambahkan ke data yang ada{' '}
+                <span className="text-[#5B5A6E] font-normal">
+                  (menyimpan kutipan baru tanpa menghapus hasil sebelumnya)
+                </span>
+              </span>
             </label>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
@@ -511,23 +583,43 @@ export function KeywordDetailDrawer({
                 onChange={() => setClearRaw(true)}
                 className="accent-[#1D28F2]"
               />
-              <span>Bersihkan Raw lama &amp; tarik ulang</span>
+              <span>
+                Perbarui data belum dipilah (Raw){' '}
+                <span className="text-[#5B5A6E] font-normal">
+                  (mengganti kutipan Raw lama dengan hasil penarikan terbaru)
+                </span>
+              </span>
             </label>
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
+            {running && onStopKeyword && (
+              <button
+                type="button"
+                onClick={() => void onStopKeyword(keyword.id)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-xs font-semibold cursor-pointer transition-colors"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Hentikan</span>
+              </button>
+            )}
             <button
               type="button"
-              disabled={isSaving}
+              disabled={isSaving || !queryValidation.isValid}
               onClick={handleSaveOnly}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-xs font-semibold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-xs font-semibold text-[#121224] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <Save className="w-3.5 h-3.5" />
               <span>Simpan Perubahan</span>
             </button>
             <button
               type="button"
-              disabled={isSaving || running || sources.length === 0}
+              disabled={
+                isSaving ||
+                running ||
+                sources.length === 0 ||
+                !queryValidation.isValid
+              }
               onClick={handleSaveAndSync}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-xs font-semibold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
@@ -536,10 +628,10 @@ export function KeywordDetailDrawer({
               />
               <span>
                 {running
-                  ? 'Menyinkronkan...'
+                  ? 'Mengambil Data...'
                   : isSaving
                   ? 'Memproses...'
-                  : 'Simpan & Scraping Ulang'}
+                  : 'Simpan & Tarik Data'}
               </span>
             </button>
           </div>

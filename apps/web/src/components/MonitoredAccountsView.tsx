@@ -226,7 +226,7 @@ export function MonitoredAccountsView({
                 1. Auto-Boost Skor &amp; Koleksi Mention
               </p>
               <p className="text-[#5B5A6E] leading-relaxed">
-                Setiap kutipan hasil scrape atau impor CSV yang menyebut handle
+                Setiap kutipan hasil penarikan data atau impor CSV yang menyebut handle
                 aktif (misal{' '}
                 <span className="font-mono text-[#121224]">@akun_produk</span>)
                 otomatis mendapat poin <strong>Tag Langsung</strong> dan masuk ke
@@ -262,10 +262,8 @@ export function MonitoredAccountsView({
                 3. Kanal Sosial Butuh Sesi Login
               </p>
               <p className="text-[#5B5A6E] leading-relaxed">
-                Instagram, X, TikTok, dan Threads menerapkan <em>login-wall</em>.
-                Hubungkan <strong>Sesi Sosial</strong> (atau <em>Tempel Cookie</em>)
-                di <strong>Pengaturan</strong> agar worker dapat menarik kiriman
-                langsung dari kanal tersebut.
+                Instagram, X, TikTok, dan Threads memerlukan login akun. Hubungkan akun melalui{' '}
+                <strong>Koneksi Kanal</strong> di menu <strong>Pengaturan</strong> agar sistem dapat menarik kiriman langsung dari platform tersebut.
               </p>
             </div>
           </div>

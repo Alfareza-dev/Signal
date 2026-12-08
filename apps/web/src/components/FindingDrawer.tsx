@@ -277,7 +277,7 @@ export function FindingDrawer({
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#121224] text-white text-xs font-medium hover:bg-[#1A1AFF] transition-colors"
+                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#1D28F2] text-white text-xs font-medium hover:bg-[#1520D6] transition-colors cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Tambah</span>

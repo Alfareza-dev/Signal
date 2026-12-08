@@ -351,7 +351,7 @@ export function HumanTalkTab({
         setAiError(
           err instanceof Error
             ? err.message
-            : 'Gagal menghubungi Signal AI. Periksa Endpoint & API Key di Pengaturan.'
+            : 'Gagal menghubungi Signal AI. Periksa pengaturan AI Engine lalu coba lagi.'
         );
       } finally {
         setIsAIThinking(false);
@@ -539,7 +539,7 @@ export function HumanTalkTab({
             onClick={onOpenSettings}
             className="underline font-bold cursor-pointer shrink-0"
           >
-            Atur Endpoint &amp; API Key
+            Atur Koneksi AI Engine
           </button>
         </div>
       )}

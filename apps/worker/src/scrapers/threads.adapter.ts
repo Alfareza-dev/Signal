@@ -28,7 +28,7 @@ export class ThreadsAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — Akun belum terhubung',
+        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
       };
     }
 

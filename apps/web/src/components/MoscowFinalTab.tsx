@@ -56,7 +56,7 @@ const MOSCOW_COLUMNS: {
     title: 'Could-Have (Nice-to-Have)',
     subtitle: 'Nilai tambah bila sempat',
     bgCls: 'bg-[#EFE9DA]/60 border-[#DFD7C5]',
-    badgeCls: 'bg-[#111111] text-white',
+    badgeCls: 'bg-[#EFE9DA] text-[#4A4754] border border-[#DFD7C5]',
   },
   {
     category: "Won't-Have",

@@ -23,8 +23,9 @@ export function createScrapeWorker(
       if (job.data.type === 'sync-keyword') {
         const res = await executeKeywordScrape(job.data.keywordId, {
           clearRaw: Boolean(job.data.clearRaw),
+          redis: connection,
         });
-        if (res.addedCount > 0 && clusterQueue) {
+        if (!res.cancelled && res.addedCount > 0 && clusterQueue) {
           await clusterQueue.add('run-local-clustering', {
             versionId: res.versionId,
           });
@@ -38,7 +39,19 @@ export function createScrapeWorker(
         });
         let totalAdded = 0;
         for (const kw of keywords) {
-          const res = await executeKeywordScrape(kw.id);
+          const cancelVal =
+            connection.status === 'ready'
+              ? await connection
+                  .get(`signal:cancel:keyword:${kw.id}`)
+                  .catch(() => null)
+              : null;
+          if (cancelVal === '1') {
+            await connection
+              .del(`signal:cancel:keyword:${kw.id}`)
+              .catch(() => undefined);
+            continue;
+          }
+          const res = await executeKeywordScrape(kw.id, { redis: connection });
           totalAdded += res.addedCount;
         }
         if (totalAdded > 0 && clusterQueue) {

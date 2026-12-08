@@ -86,13 +86,15 @@ export function inspectSocialResponse(
   if (res.status === 401 || res.status === 403) {
     return {
       status: 'session_expired',
-      message: `Error — Sesi ${platformLabel} kedaluwarsa atau ditolak (HTTP ${res.status}). Silakan hubungkan ulang akun di Pengaturan.`,
+      message:
+        'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
     };
   }
   if (res.status === 429) {
     return {
       status: 'rate_limited',
-      message: `Rate-limit — ${platformLabel} membatasi permintaan sementara (HTTP 429). Coba lagi beberapa saat.`,
+      message:
+        'Permintaan dibatasi sementara oleh platform — coba beberapa saat lagi.',
     };
   }
 
@@ -106,7 +108,8 @@ export function inspectSocialResponse(
   ) {
     return {
       status: 'session_expired',
-      message: `Error — Sesi ${platformLabel} kedaluwarsa (dialihkan ke halaman login). Silakan hubungkan ulang di Pengaturan.`,
+      message:
+        'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
     };
   }
 
@@ -122,14 +125,16 @@ export function inspectSocialResponse(
   ) {
     return {
       status: 'session_expired',
-      message: `Error — Sesi ${platformLabel} kedaluwarsa atau tertahan verifikasi/CAPTCHA. Perbarui cookie sesi di Pengaturan.`,
+      message:
+        'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
     };
   }
 
   if (lowerBody.includes('rate limit exceeded') || lowerBody.includes('please wait a few minutes')) {
     return {
       status: 'rate_limited',
-      message: `Rate-limit — ${platformLabel} membatasi permintaan sementara.`,
+      message:
+        'Permintaan dibatasi sementara oleh platform — coba beberapa saat lagi.',
     };
   }
 

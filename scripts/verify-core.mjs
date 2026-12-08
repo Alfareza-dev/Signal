@@ -6,6 +6,10 @@ const {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   deduplicateFindings,
+  extractCoreQueryTerms,
+  matchesCoreQueryTerms,
+  parseOpenAlexSearchQueries,
+  validateKeywordQuery,
 } = require('../packages/shared/dist/index.js');
 const { LlmClientService } = require('../apps/api/dist/ai/llm-client.service.js');
 
@@ -76,5 +80,40 @@ const badProtoRes = await llm.testConnection({
 });
 assert.equal(badProtoRes.ok, false);
 assert.match(badProtoRes.message, /protokol http atau https/i);
+
+// 4. Keyword hygiene & OpenAlex exact-phrase / relevance gate checks
+const invalidSingle = validateKeywordQuery('r');
+assert.equal(invalidSingle.isValid, false);
+assert.equal(
+  invalidSingle.errorMessage,
+  'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+);
+
+const invalidQuotedSingle = validateKeywordQuery('"r"');
+assert.equal(invalidQuotedSingle.isValid, false);
+
+const invalidDigits = validateKeywordQuery('12');
+assert.equal(invalidDigits.isValid, false);
+
+const invalidPunct = validateKeywordQuery('??? () OR AND');
+assert.equal(invalidPunct.isValid, false);
+
+const withStray = validateKeywordQuery('"biaya admin" r');
+assert.equal(withStray.isValid, true);
+assert.deepEqual(withStray.strayTokens, ['r']);
+assert.equal(withStray.cleanedQuery, '"biaya admin"');
+
+const orWithStray = validateKeywordQuery('("biaya admin" OR "r")');
+assert.equal(orWithStray.isValid, true);
+assert.deepEqual(orWithStray.strayTokens, ['r']);
+assert.equal(orWithStray.cleanedQuery, '"biaya admin"');
+
+const openAlexTerms = parseOpenAlexSearchQueries('("biaya admin" OR "potongan saldo") r');
+assert.deepEqual(openAlexTerms, ['"biaya admin"', '"potongan saldo"']);
+
+const coreTerms = extractCoreQueryTerms('"biaya admin" r');
+assert.deepEqual(coreTerms, ['biaya', 'admin']);
+assert.equal(matchesCoreQueryTerms('Keluhan biaya layanan tinggi', coreTerms), true);
+assert.equal(matchesCoreQueryTerms('Aplikasi sangat cepat sekali', coreTerms), false);
 
 console.log('[verify-core] All core production assertions passed.');

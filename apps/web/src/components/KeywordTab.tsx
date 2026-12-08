@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
@@ -8,6 +8,7 @@ import {
   Hash,
   RefreshCw,
   Search,
+  Square,
   Trash2,
 } from 'lucide-react';
 import {
@@ -16,11 +17,14 @@ import {
   KeywordEntry,
   MonitoredAccount,
   ResearchVersion,
+  SourcePlatform,
   ThresholdConfig,
+  WorkspaceSettings,
 } from '@/types/problemhub';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  getChannelReadiness,
 } from '@signal/shared';
 import { SourceIcon } from './SourceBadge';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
@@ -30,23 +34,49 @@ interface KeywordTabProps {
   version: ResearchVersion;
   thresholdConfig: ThresholdConfig;
   monitoredAccounts: MonitoredAccount[];
+  settings?: WorkspaceSettings;
   syncingKeywordIds?: Set<string>;
   keywordDeltas?: Record<string, number>;
   onOpenIntakeModal: () => void;
   onReScrapeKeyword: (keyword: KeywordEntry) => void;
+  onStopKeyword?: (keywordId: string) => void;
   onDeleteKeyword: (keywordId: string) => void;
   onSelectKeywordDetail: (keywordId: string) => void;
   onSelectStatusFilter: (status: FindingStatus) => void;
+}
+
+function getChannelScanTooltip(
+  src: string,
+  ready: boolean,
+  reason: string,
+  isRunning: boolean,
+  badgeLabel: string
+): string {
+  if (!isRunning) {
+    return `${src} · ${badgeLabel}`;
+  }
+  if (!ready) {
+    return reason === 'disabled'
+      ? `${src} · Nonaktif di pengaturan (akan dilewati)`
+      : `${src} · Belum terhubung (akan dilewati)`;
+  }
+  if (src === 'Play Store') return 'Play Store · Sedang memindai ulasan';
+  if (src === 'Jurnal (OpenAlex)') {
+    return 'Jurnal (OpenAlex) · Sedang memindai publikasi';
+  }
+  return `${src} · Sedang memindai postingan`;
 }
 
 export function KeywordTab({
   version,
   thresholdConfig,
   monitoredAccounts,
+  settings,
   syncingKeywordIds = new Set(),
   keywordDeltas = {},
   onOpenIntakeModal,
   onReScrapeKeyword,
+  onStopKeyword,
   onDeleteKeyword,
   onSelectKeywordDetail,
   onSelectStatusFilter,
@@ -59,9 +89,92 @@ export function KeywordTab({
     'All'
   );
   const [quickFilter, setQuickFilter] = useState<'all' | 'scheduled' | 'has_raw'>('all');
+  const [clickRipples, setClickRipples] = useState<
+    Array<{ id: number; keywordId: string; x: number; y: number }>
+  >([]);
+  const [liveDeltas, setLiveDeltas] = useState<Record<string, number>>({});
+
+  const prevTotalScrapedRef = useRef<Record<string, number>>({});
+  const wasRunningRef = useRef<Set<string>>(new Set());
+  const rippleTimersRef = useRef<number[]>([]);
+  const deltaTimersRef = useRef<Record<string, number>>({});
 
   const findings = version.findings;
   const keywords = version.keywords || [];
+
+  useEffect(() => {
+    for (const kw of keywords) {
+      const prevTotal = prevTotalScrapedRef.current[kw.id];
+      const isRunning =
+        syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running';
+      const trackedRunning = isRunning || wasRunningRef.current.has(kw.id);
+
+      if (prevTotal !== undefined && kw.totalScraped > prevTotal && trackedRunning) {
+        const diff = kw.totalScraped - prevTotal;
+        setLiveDeltas((prev) => ({ ...prev, [kw.id]: diff }));
+        if (deltaTimersRef.current[kw.id]) {
+          window.clearTimeout(deltaTimersRef.current[kw.id]);
+        }
+        deltaTimersRef.current[kw.id] = window.setTimeout(() => {
+          setLiveDeltas((prev) => {
+            const copy = { ...prev };
+            delete copy[kw.id];
+            return copy;
+          });
+          delete deltaTimersRef.current[kw.id];
+        }, 3000);
+      }
+
+      prevTotalScrapedRef.current[kw.id] = kw.totalScraped;
+      if (isRunning) {
+        wasRunningRef.current.add(kw.id);
+      } else {
+        wasRunningRef.current.delete(kw.id);
+      }
+    }
+  }, [keywords, syncingKeywordIds]);
+
+  useEffect(() => {
+    return () => {
+      for (const id of rippleTimersRef.current) {
+        window.clearTimeout(id);
+      }
+      for (const timer of Object.values(deltaTimersRef.current)) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, []);
+
+  const handleRowClick = (
+    e: React.MouseEvent<HTMLDivElement>,
+    keywordId: string
+  ) => {
+    const rect = e.currentTarget.getBoundingClientRect();
+    const hasCoords = e.clientX !== 0 || e.clientY !== 0;
+    const x = hasCoords ? e.clientX - rect.left : rect.width / 2;
+    const y = hasCoords ? e.clientY - rect.top : rect.height / 2;
+    const rippleId = Date.now() + Math.random();
+
+    setClickRipples((prev) => [...prev, { id: rippleId, keywordId, x, y }]);
+
+    const clearRippleTimer = window.setTimeout(() => {
+      setClickRipples((prev) => prev.filter((r) => r.id !== rippleId));
+    }, 560);
+    rippleTimersRef.current.push(clearRippleTimer);
+
+    const prefersReducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (prefersReducedMotion) {
+      onSelectKeywordDetail(keywordId);
+      return;
+    }
+
+    const openTimer = window.setTimeout(() => {
+      onSelectKeywordDetail(keywordId);
+    }, 160);
+    rippleTimersRef.current.push(openTimer);
+  };
   const monitoredHandles = monitoredAccounts.map((a) => a.handle);
   const authorFreqMap = useMemo(
     () => buildAuthorFrequencyMap(findings),
@@ -425,8 +538,8 @@ export function KeywordTab({
                   onClick={() => setQuickFilter(f.id)}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     quickFilter === f.id
-                      ? 'bg-[#FCFBF7] text-[#121224] shadow-2xs font-semibold'
-                      : 'text-[#5B5A6E] hover:text-[#121224]'
+                      ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF] font-semibold'
+                      : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
                   }`}
                 >
                   {f.label}
@@ -490,7 +603,11 @@ export function KeywordTab({
               const isRowSyncing =
                 syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running';
               const hasSyncError = kw.syncStatus === 'error' && !isRowSyncing;
-              const deltaCount = keywordDeltas[kw.id] || 0;
+              const deltaCount =
+                liveDeltas[kw.id] || keywordDeltas[kw.id] || 0;
+              const rowRipples = clickRipples.filter(
+                (r) => r.keywordId === kw.id
+              );
               const validRatio =
                 kwFindings.length > 0
                   ? Math.round((kwValidCount / kwFindings.length) * 100)
@@ -499,19 +616,42 @@ export function KeywordTab({
               return (
                 <div
                   key={kw.id}
-                  onClick={() => onSelectKeywordDetail(kw.id)}
-                  className="relative overflow-hidden px-4 py-3.5 hover:bg-[#F4EFE2] transition-colors duration-150 cursor-pointer grid grid-cols-1 lg:grid-cols-[1.5fr_1.2fr_auto] gap-3 items-center"
+                  onClick={(e) => handleRowClick(e, kw.id)}
+                  className={`relative px-4 py-3.5 transition-all duration-150 cursor-pointer grid grid-cols-1 lg:grid-cols-[1.5fr_1.2fr_auto] gap-3 items-center ${
+                    isRowSyncing
+                      ? 'bg-[#F4F6FF]/85 border-y border-[#1D28F2]/40 -my-px z-[1]'
+                      : 'hover:bg-[#F4EFE2]'
+                  }`}
                 >
-                  {isRowSyncing && (
-                    <motion.div
-                      initial={{ x: '-100%' }}
-                      animate={{ x: '200%' }}
-                      transition={{ duration: 0.65, ease: 'easeInOut' }}
-                      className="pointer-events-none absolute inset-y-0 left-0 w-1/2 bg-gradient-to-r from-transparent via-zinc-200/50 to-transparent"
-                    />
-                  )}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 overflow-hidden"
+                  >
+                    {isRowSyncing && (
+                      <>
+                        <div
+                          className="h-full w-full animate-signal-shimmer-sweep"
+                          style={{
+                            background:
+                              'linear-gradient(90deg, transparent, rgba(29, 40, 242, 0.065), rgba(220, 219, 255, 0.25), transparent)',
+                          }}
+                        />
+                        <div className="absolute inset-x-0 bottom-0 h-[2px] bg-[#DCDBFF]/70 overflow-hidden">
+                          <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-progress-bar" />
+                        </div>
+                      </>
+                    )}
+                    {rowRipples.map((r) => (
+                      <span
+                        key={r.id}
+                        style={{ left: r.x, top: r.y }}
+                        className="absolute w-24 h-24 rounded-full bg-[#DCDBFF] animate-signal-click-ripple"
+                      />
+                    ))}
+                  </div>
+
                   {/* Left: Query, Operator, Sources, Schedule */}
-                  <div className="space-y-1.5 min-w-0">
+                  <div className="relative z-[1] space-y-1.5 min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="px-1.5 py-0.5 rounded-md bg-[#EAE5D6] text-zinc-700 font-mono text-[10px] font-semibold">
                         {kw.operator || 'QUERY'}
@@ -520,42 +660,66 @@ export function KeywordTab({
                         {kw.query}
                       </span>
                       {isRowSyncing && (
-                        <Badge variant="neutral" className="font-mono text-[10px] bg-[#EDEBFF] text-[#1A1AFF] border-[#1A1AFF]/40">
-                          Menyinkronkan...
-                        </Badge>
+                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#FCFBF7] text-[#1D28F2] border border-[#1D28F2]/30">
+                          Mengambil Data...
+                        </span>
                       )}
                       {hasSyncError && (
                         <Badge variant="warning" className="font-mono text-[10px]">
                           Cek Log Kanal
                         </Badge>
                       )}
-                      <AnimatePresence>
-                        {deltaCount > 0 && (
-                          <motion.span
-                            initial={{ opacity: 0, scale: 0.9 }}
-                            animate={{ opacity: 1, scale: 1 }}
-                            exit={{ opacity: 0, scale: 0.9 }}
-                            transition={{ duration: 0.2 }}
-                          >
-                            <Badge variant="success" className="font-mono text-[10px]">
-                              +{deltaCount} baru
-                            </Badge>
-                          </motion.span>
-                        )}
-                      </AnimatePresence>
                     </div>
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#5B5A6E]">
                       <span>{kw.createdAt}</span>
                       <span>·</span>
                       <div className="inline-flex items-center gap-1.5">
-                        {kw.sources.map((src) => (
-                          <span key={src} title={src}>
-                            <SourceIcon
-                              source={src as Finding['source']}
-                              className="w-3.5 h-3.5"
-                            />
-                          </span>
-                        ))}
+                        {kw.sources.map((src, idx) => {
+                          const readiness = getChannelReadiness(
+                            src as SourcePlatform,
+                            settings
+                          );
+                          const tooltipText = getChannelScanTooltip(
+                            src,
+                            readiness.ready,
+                            readiness.reason,
+                            isRowSyncing,
+                            readiness.badgeLabel
+                          );
+                          return (
+                            <span
+                              key={src}
+                              title={tooltipText}
+                              className="relative group/ch inline-flex items-center"
+                            >
+                              <span
+                                style={
+                                  isRowSyncing && readiness.ready
+                                    ? { animationDelay: `${idx * 150}ms` }
+                                    : undefined
+                                }
+                                className={`inline-flex items-center justify-center rounded-md p-0.5 transition-opacity ${
+                                  isRowSyncing && readiness.ready
+                                    ? 'animate-signal-channel-wave bg-[#EEF0FF] ring-1 ring-[#1D28F2]/25'
+                                    : !readiness.ready
+                                    ? 'opacity-50 grayscale-[35%]'
+                                    : ''
+                                }`}
+                              >
+                                <SourceIcon
+                                  source={src as Finding['source']}
+                                  className="w-3.5 h-3.5"
+                                />
+                              </span>
+                              <span
+                                role="tooltip"
+                                className="pointer-events-none opacity-0 group-hover/ch:opacity-100 transition-opacity duration-150 absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-20 whitespace-nowrap rounded-lg bg-[#FCFBF7] text-[#121224] border border-[#DFD7C5] shadow-[0_6px_16px_rgba(18,18,36,0.12)] px-2 py-1 text-[10.5px] font-medium"
+                              >
+                                {tooltipText}
+                              </span>
+                            </span>
+                          );
+                        })}
                       </div>
                       {kw.schedule?.enabled && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-medium">
@@ -567,11 +731,19 @@ export function KeywordTab({
                   </div>
 
                   {/* Middle: Compact Funnel & Breakdown */}
-                  <div className="space-y-1">
+                  <div className="relative z-[1] space-y-1">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span className="font-mono font-semibold text-[#121224] tabular-nums">
                         {kwFindings.length} Mentah → {kwValidCount} Valid
                       </span>
+                      {deltaCount > 0 && (
+                        <span
+                          key={`${kw.id}-delta-${deltaCount}`}
+                          className="inline-flex items-center px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#EAF7EF] text-[#166534] border border-[#BCE3CA] animate-signal-count-pop"
+                        >
+                          +{deltaCount} baru
+                        </span>
+                      )}
                       {kwRaw > 0 && (
                         <span className="px-1.5 py-0.5 rounded-md bg-[#EAE5D6] text-zinc-700 font-mono text-[10.5px] font-medium">
                           {kwRaw} Raw
@@ -609,25 +781,35 @@ export function KeywordTab({
                   {/* Right: Subtle Actions */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="flex items-center gap-1.5 justify-end shrink-0"
+                    className="relative z-[1] flex items-center gap-1.5 justify-end shrink-0"
                   >
-                    <button
-                      type="button"
-                      disabled={isRowSyncing}
-                      onClick={() => onReScrapeKeyword(kw)}
-                      title={
-                        isRowSyncing
-                          ? 'Sedang sinkronisasi...'
-                          : 'Ambil Ulang keyword ini'
-                      }
-                      className="p-2 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <RefreshCw
-                        className={`w-3.5 h-3.5 ${
-                          isRowSyncing ? 'animate-spin text-[#1A1AFF]' : ''
-                        }`}
-                      />
-                    </button>
+                    {isRowSyncing && onStopKeyword ? (
+                      <button
+                        type="button"
+                        onClick={() => onStopKeyword(kw.id)}
+                        title="Hentikan penarikan data keyword ini"
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-[11px] font-semibold transition-colors cursor-pointer"
+                      >
+                        <Square className="w-2.5 h-2.5 fill-current" />
+                        <span>Hentikan</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isRowSyncing}
+                        onClick={() => onReScrapeKeyword(kw)}
+                        title={
+                          isRowSyncing ? 'Mengambil Data...' : 'Tarik Data'
+                        }
+                        className="p-2 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${
+                            isRowSyncing ? 'animate-spin text-[#1D28F2]' : ''
+                          }`}
+                        />
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => {

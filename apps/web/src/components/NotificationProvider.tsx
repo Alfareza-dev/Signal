@@ -4,6 +4,7 @@ import React, {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -11,6 +12,7 @@ import React, {
 import {
   AlertTriangle,
   Bell,
+  CheckCheck,
   CheckCircle2,
   Info,
   Trash2,
@@ -18,6 +20,13 @@ import {
 } from 'lucide-react';
 
 export type NotificationKind = 'error' | 'warning' | 'success' | 'info';
+export type NotificationFilterTab = 'all' | 'alerts' | 'activity';
+export type NotificationActionTarget =
+  | 'settings_channels'
+  | 'settings_quota'
+  | 'settings_ai'
+  | 'findings'
+  | 'users';
 
 export interface AppNotificationInput {
   type: NotificationKind;
@@ -25,14 +34,27 @@ export interface AppNotificationInput {
   message: string;
   source?: string;
   actionLabel?: string;
+  actionTarget?: NotificationActionTarget;
   onAction?: () => void;
   durationMs?: number;
 }
 
-export interface AppNotificationItem extends AppNotificationInput {
+export interface AppNotificationItem {
   id: string;
+  type: NotificationKind;
+  title?: string;
+  message: string;
+  source?: string;
+  actionLabel?: string;
+  actionTarget?: NotificationActionTarget;
   createdAt: string;
   read: boolean;
+}
+
+type PersistedNotification = Omit<AppNotificationItem, never>;
+
+interface RuntimeNotificationToast extends AppNotificationItem {
+  onAction?: () => void;
 }
 
 interface NotificationContextValue {
@@ -40,9 +62,18 @@ interface NotificationContextValue {
   unreadCount: number;
   notify: (input: AppNotificationInput) => void;
   markAllRead: () => void;
+  markRead: (id: string) => void;
   clearNotifications: () => void;
   dismissToast: (id: string) => void;
+  setWorkspaceScope: (scopeKey: string) => void;
+  registerActionHandlers: (
+    handlers: Partial<Record<NotificationActionTarget, () => void>>
+  ) => void;
+  triggerNotificationAction: (item: AppNotificationItem) => void;
 }
+
+const STORAGE_KEY_PREFIX = 'signal_notifications_history_v1';
+const MAX_NOTIFICATIONS = 50;
 
 const NotificationContext = createContext<NotificationContextValue | null>(null);
 
@@ -58,7 +89,7 @@ function getKindMeta(type: NotificationKind) {
   if (type === 'error') {
     return {
       icon: AlertTriangle,
-      badgeCls: 'bg-rose-100 text-rose-800 border-rose-300',
+      badgeCls: 'bg-rose-50 text-rose-800 border-rose-200',
       iconCls: 'text-rose-600',
       label: 'Error',
     };
@@ -74,17 +105,69 @@ function getKindMeta(type: NotificationKind) {
   if (type === 'success') {
     return {
       icon: CheckCircle2,
-      badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+      badgeCls: 'bg-[#EAF7EF] text-[#166534] border-[#BCE3CA]',
       iconCls: 'text-emerald-600',
       label: 'Berhasil',
     };
   }
   return {
     icon: Info,
-    badgeCls: 'bg-[#DCDBFF]/60 text-[#1D28F2] border-[#1D28F2]/30',
+    badgeCls: 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]',
     iconCls: 'text-[#1D28F2]',
     label: 'Info',
   };
+}
+
+function getStorageKey(scopeKey: string) {
+  const normalized = scopeKey.trim().toLowerCase() || 'default';
+  return `${STORAGE_KEY_PREFIX}:${normalized}`;
+}
+
+function loadStoredNotifications(scopeKey: string): AppNotificationItem[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw =
+      localStorage.getItem(getStorageKey(scopeKey)) ||
+      (scopeKey === 'default'
+        ? localStorage.getItem(STORAGE_KEY_PREFIX)
+        : null);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (n): n is PersistedNotification =>
+          Boolean(n && typeof n.id === 'string' && typeof n.message === 'string')
+      )
+      .slice(0, MAX_NOTIFICATIONS);
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredNotifications(
+  scopeKey: string,
+  items: AppNotificationItem[]
+) {
+  if (typeof window === 'undefined') return;
+  try {
+    const serializable: PersistedNotification[] = items
+      .slice(0, MAX_NOTIFICATIONS)
+      .map((item) => ({
+        id: item.id,
+        type: item.type,
+        title: item.title,
+        message: item.message,
+        source: item.source,
+        actionLabel: item.actionLabel,
+        actionTarget: item.actionTarget,
+        createdAt: item.createdAt,
+        read: Boolean(item.read),
+      }));
+    localStorage.setItem(getStorageKey(scopeKey), JSON.stringify(serializable));
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export function NotificationProvider({
@@ -92,10 +175,38 @@ export function NotificationProvider({
 }: {
   children: React.ReactNode;
 }) {
-  const [notifications, setNotifications] = useState<AppNotificationItem[]>([]);
-  const [activeToasts, setActiveToasts] = useState<AppNotificationItem[]>([]);
+  const [scopeKey, setScopeKey] = useState<string>('default');
+  const [notifications, setNotifications] = useState<AppNotificationItem[]>(() =>
+    loadStoredNotifications('default')
+  );
+  const [activeToasts, setActiveToasts] = useState<RuntimeNotificationToast[]>(
+    []
+  );
   const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(
     new Map()
+  );
+  const runtimeActionsRef = useRef<Map<string, () => void>>(new Map());
+  const registeredHandlersRef = useRef<
+    Partial<Record<NotificationActionTarget, () => void>>
+  >({});
+
+  useEffect(() => {
+    setNotifications(loadStoredNotifications(scopeKey));
+  }, [scopeKey]);
+
+  const setWorkspaceScope = useCallback((nextScope: string) => {
+    const clean = (nextScope || '').trim().toLowerCase() || 'default';
+    setScopeKey((prev) => (prev === clean ? prev : clean));
+  }, []);
+
+  const registerActionHandlers = useCallback(
+    (handlers: Partial<Record<NotificationActionTarget, () => void>>) => {
+      registeredHandlersRef.current = {
+        ...registeredHandlersRef.current,
+        ...handlers,
+      };
+    },
+    []
   );
 
   const dismissToast = useCallback((id: string) => {
@@ -110,9 +221,14 @@ export function NotificationProvider({
   const notify = useCallback(
     (input: AppNotificationInput) => {
       const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const item: AppNotificationItem = {
-        ...input,
+      const storedItem: AppNotificationItem = {
         id,
+        type: input.type,
+        title: input.title,
+        message: input.message,
+        source: input.source,
+        actionLabel: input.actionLabel,
+        actionTarget: input.actionTarget,
         createdAt: new Date().toLocaleTimeString('id-ID', {
           hour: '2-digit',
           minute: '2-digit',
@@ -121,8 +237,21 @@ export function NotificationProvider({
         read: false,
       };
 
-      setNotifications((prev) => [item, ...prev].slice(0, 50));
-      setActiveToasts((prev) => [item, ...prev].slice(0, 4));
+      if (input.onAction) {
+        runtimeActionsRef.current.set(id, input.onAction);
+      }
+
+      setNotifications((prev) => {
+        const next = [storedItem, ...prev].slice(0, MAX_NOTIFICATIONS);
+        saveStoredNotifications(scopeKey, next);
+        return next;
+      });
+
+      const toastItem: RuntimeNotificationToast = {
+        ...storedItem,
+        onAction: input.onAction,
+      };
+      setActiveToasts((prev) => [toastItem, ...prev].slice(0, 4));
 
       const duration =
         input.durationMs ??
@@ -132,16 +261,49 @@ export function NotificationProvider({
       }, duration);
       timersRef.current.set(id, timer);
     },
-    [dismissToast]
+    [dismissToast, scopeKey]
+  );
+
+  const markRead = useCallback(
+    (id: string) => {
+      setNotifications((prev) => {
+        const next = prev.map((n) => (n.id === id ? { ...n, read: true } : n));
+        saveStoredNotifications(scopeKey, next);
+        return next;
+      });
+    },
+    [scopeKey]
   );
 
   const markAllRead = useCallback(() => {
-    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
-  }, []);
+    setNotifications((prev) => {
+      const next = prev.map((n) => ({ ...n, read: true }));
+      saveStoredNotifications(scopeKey, next);
+      return next;
+    });
+  }, [scopeKey]);
 
   const clearNotifications = useCallback(() => {
+    runtimeActionsRef.current.clear();
     setNotifications([]);
-  }, []);
+    saveStoredNotifications(scopeKey, []);
+  }, [scopeKey]);
+
+  const triggerNotificationAction = useCallback(
+    (item: AppNotificationItem) => {
+      markRead(item.id);
+      const directFn = runtimeActionsRef.current.get(item.id);
+      if (directFn) {
+        directFn();
+        return;
+      }
+      if (item.actionTarget) {
+        const handler = registeredHandlersRef.current[item.actionTarget];
+        handler?.();
+      }
+    },
+    [markRead]
+  );
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -154,16 +316,24 @@ export function NotificationProvider({
       unreadCount,
       notify,
       markAllRead,
+      markRead,
       clearNotifications,
       dismissToast,
+      setWorkspaceScope,
+      registerActionHandlers,
+      triggerNotificationAction,
     }),
     [
       notifications,
       unreadCount,
       notify,
       markAllRead,
+      markRead,
       clearNotifications,
       dismissToast,
+      setWorkspaceScope,
+      registerActionHandlers,
+      triggerNotificationAction,
     ]
   );
 
@@ -179,6 +349,12 @@ export function NotificationProvider({
         {activeToasts.map((toast) => {
           const meta = getKindMeta(toast.type);
           const Icon = meta.icon;
+          const hasAction = Boolean(
+            toast.actionLabel &&
+              (toast.onAction ||
+                (toast.actionTarget &&
+                  registeredHandlersRef.current[toast.actionTarget]))
+          );
           return (
             <div
               key={toast.id}
@@ -194,11 +370,11 @@ export function NotificationProvider({
                 <p className="text-xs text-[#5B5A6E] leading-relaxed break-words">
                   {toast.message}
                 </p>
-                {toast.actionLabel && toast.onAction && (
+                {hasAction && (
                   <button
                     type="button"
                     onClick={() => {
-                      toast.onAction?.();
+                      triggerNotificationAction(toast);
                       dismissToast(toast.id);
                     }}
                     className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#1D28F2] hover:underline cursor-pointer pt-0.5"
@@ -224,23 +400,53 @@ export function NotificationProvider({
 }
 
 export function NotificationCenterBell() {
-  const { notifications, unreadCount, markAllRead, clearNotifications } =
-    useNotifications();
+  const {
+    notifications,
+    unreadCount,
+    markAllRead,
+    markRead,
+    clearNotifications,
+    triggerNotificationAction,
+  } = useNotifications();
   const [open, setOpen] = useState(false);
+  const [filterTab, setFilterTab] = useState<NotificationFilterTab>('all');
 
   const hasUrgentUnread = notifications.some(
     (n) => !n.read && (n.type === 'error' || n.type === 'warning')
   );
 
+  const alertCount = useMemo(
+    () =>
+      notifications.filter((n) => n.type === 'error' || n.type === 'warning')
+        .length,
+    [notifications]
+  );
+  const activityCount = useMemo(
+    () =>
+      notifications.filter((n) => n.type === 'success' || n.type === 'info')
+        .length,
+    [notifications]
+  );
+
+  const filteredNotifications = useMemo(() => {
+    if (filterTab === 'alerts') {
+      return notifications.filter(
+        (n) => n.type === 'error' || n.type === 'warning'
+      );
+    }
+    if (filterTab === 'activity') {
+      return notifications.filter(
+        (n) => n.type === 'success' || n.type === 'info'
+      );
+    }
+    return notifications;
+  }, [notifications, filterTab]);
+
   return (
     <div className="relative">
       <button
         type="button"
-        onClick={() => {
-          const next = !open;
-          setOpen(next);
-          if (next) markAllRead();
-        }}
+        onClick={() => setOpen((prev) => !prev)}
         title="Log Notifikasi & Error"
         aria-label="Buka Log Notifikasi & Error"
         className="relative p-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] transition-colors cursor-pointer shrink-0"
@@ -264,39 +470,95 @@ export function NotificationCenterBell() {
             className="fixed inset-0 z-40"
             aria-hidden="true"
           />
-          <div className="absolute right-0 mt-2 w-80 sm:w-96 z-50 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-bold text-[#121224]">
-                  Log Notifikasi &amp; Error
-                </h3>
-                <p className="text-[11px] text-[#5B5A6E]">
-                  {notifications.length} catatan aktivitas terbaru
-                </p>
+          <div className="absolute right-0 top-full mt-2 w-[400px] max-w-[calc(100vw-2rem)] origin-top-right z-50 bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] rounded-2xl overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-bold text-[#121224]">
+                    Pusat Notifikasi
+                  </h3>
+                  <p className="text-[11px] text-[#5B5A6E]">
+                    {notifications.length} catatan aktivitas tersimpan
+                    {unreadCount > 0 ? ` · ${unreadCount} belum dibaca` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {unreadCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={markAllRead}
+                      title="Tandai Semua Dibaca"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer transition-colors"
+                    >
+                      <CheckCheck className="w-3 h-3 text-[#1D28F2]" />
+                      <span>Tandai Semua Dibaca</span>
+                    </button>
+                  )}
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearNotifications}
+                      title="Bersihkan riwayat notifikasi"
+                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      <span>Bersihkan</span>
+                    </button>
+                  )}
+                </div>
               </div>
-              {notifications.length > 0 && (
-                <button
-                  type="button"
-                  onClick={clearNotifications}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[11px] font-semibold text-[#121224] cursor-pointer transition-colors"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Bersihkan</span>
-                </button>
-              )}
+
+              {/* Filter Tabs */}
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `Semua (${notifications.length})` },
+                    { id: 'alerts', label: `Error & Peringatan (${alertCount})` },
+                    { id: 'activity', label: `Aktivitas (${activityCount})` },
+                  ] as const
+                ).map((tab) => {
+                  const active = filterTab === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      onClick={() => setFilterTab(tab.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                          : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <div className="max-h-96 overflow-y-auto divide-y divide-[#DFD7C5]">
-              {notifications.length === 0 ? (
+              {filteredNotifications.length === 0 ? (
                 <div className="p-6 text-center text-xs text-[#5B5A6E]">
-                  Belum ada log error atau peringatan pada sesi ini.
+                  {notifications.length === 0
+                    ? 'Belum ada log error, peringatan, atau aktivitas pada workspace ini.'
+                    : 'Tidak ada notifikasi pada kategori ini.'}
                 </div>
               ) : (
-                notifications.map((item) => {
+                filteredNotifications.map((item) => {
                   const meta = getKindMeta(item.type);
                   const Icon = meta.icon;
                   return (
-                    <div key={item.id} className="p-3.5 space-y-1.5">
+                    <div
+                      key={item.id}
+                      onClick={() => {
+                        if (!item.read) markRead(item.id);
+                      }}
+                      className={`p-3.5 space-y-1.5 transition-colors ${
+                        item.read
+                          ? 'bg-[#FCFBF7]'
+                          : 'bg-[#F4F6FF]/70 border-l-2 border-l-[#1D28F2]'
+                      }`}
+                    >
                       <div className="flex items-center justify-between gap-2">
                         <span
                           className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.badgeCls}`}
@@ -310,21 +572,22 @@ export function NotificationCenterBell() {
                         </span>
                       </div>
                       {item.title && (
-                        <p className="text-xs font-bold text-[#18181B]">
+                        <p className="text-xs font-bold text-[#121224]">
                           {item.title}
                         </p>
                       )}
-                      <p className="text-xs text-[#3F3F46] leading-relaxed">
+                      <p className="text-xs text-[#4A4754] leading-relaxed">
                         {item.message}
                       </p>
-                      {item.actionLabel && item.onAction && (
+                      {item.actionLabel && (
                         <button
                           type="button"
-                          onClick={() => {
-                            item.onAction?.();
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            triggerNotificationAction(item);
                             setOpen(false);
                           }}
-                          className="text-[11px] font-bold text-[#1A1AFF] hover:underline cursor-pointer"
+                          className="text-[11px] font-bold text-[#1D28F2] hover:underline cursor-pointer"
                         >
                           {item.actionLabel}
                         </button>

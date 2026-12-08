@@ -271,7 +271,7 @@ export function ResumeTab({
               leadingIcon={<Download className="w-3.5 h-3.5" />}
               onClick={handleExportMarkdown}
             >
-              Export (.md)
+              Unduh Ringkasan (.md)
             </Button>
             <Button
               variant="primary"
@@ -279,7 +279,7 @@ export function ResumeTab({
               leadingIcon={<Printer className="w-3.5 h-3.5" />}
               onClick={() => window.print()}
             >
-              Print / Save PDF
+              Cetak / Simpan PDF
             </Button>
           </div>
         </div>

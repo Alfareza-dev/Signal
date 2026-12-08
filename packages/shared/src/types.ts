@@ -63,14 +63,17 @@ export type ChannelSyncStatus =
   | 'skipped_unauthenticated'
   | 'session_expired'
   | 'rate_limited'
-  | 'error';
+  | 'error'
+  | 'cancelled';
 
 export type KeywordSyncStatus = 'idle' | 'running' | 'error';
 
 export interface KeywordChannelSyncReport {
-  source: SourcePlatform;
+  source: SourcePlatform | 'system';
+  channel?: string;
   status: ChannelSyncStatus;
   collectedCount: number;
+  fetchedCount?: number;
   addedCount?: number;
   message: string;
   syncedAt: string;

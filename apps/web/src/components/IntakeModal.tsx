@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   BookmarkPlus,
   CalendarClock,
   CheckCircle2,
@@ -17,7 +18,7 @@ import {
   SourcePlatform,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import { getChannelReadiness } from '@signal/shared';
+import { getChannelReadiness, validateKeywordQuery } from '@signal/shared';
 import { parseCsvFindings } from '@/lib/workspaceDefaults';
 import { ChannelSelectorGuard, SCRAPABLE_CHANNELS } from './ChannelSelectorGuard';
 import { SourceIcon } from './SourceBadge';
@@ -156,10 +157,15 @@ export function IntakeModal({
 
     if (primaryList.length === 0 && secList.length === 0) return '';
 
+    const formatTerm = (t: string) =>
+      /^".*"$/.test(t) || /\s+(?:AND|OR)\s+/i.test(t) || t.includes('"')
+        ? t
+        : `"${t}"`;
+
     const formatGroup = (items: string[], op: 'AND' | 'OR') => {
       if (items.length === 0) return '';
-      if (items.length === 1) return `"${items[0]}"`;
-      return `(${items.map((t) => `"${t}"`).join(` ${op} `)})`;
+      if (items.length === 1) return formatTerm(items[0]);
+      return `(${items.map((t) => formatTerm(t)).join(` ${op} `)})`;
     };
 
     const g1 = formatGroup(primaryList, operator);
@@ -168,6 +174,26 @@ export function IntakeModal({
     if (g1 && g2) return `${g1} AND ${g2}`;
     return g1 || g2;
   }, [keywordTerms, keywordInput, operator, secondaryTerms, secondaryInput]);
+
+  const keywordValidation = useMemo(
+    () => validateKeywordQuery(builtQuery),
+    [builtQuery]
+  );
+
+  const handleCleanStrayTokens = () => {
+    const cleanField = (val: string) => {
+      const res = validateKeywordQuery(val).cleanedQuery;
+      return res.replace(/^"(.*)"$/, '$1').trim();
+    };
+    setKeywordTerms((prev) =>
+      prev.map(cleanField).filter((t) => t.length >= 2)
+    );
+    setSecondaryTerms((prev) =>
+      prev.map(cleanField).filter((t) => t.length >= 2)
+    );
+    setKeywordInput((prev) => cleanField(prev));
+    setSecondaryInput((prev) => cleanField(prev));
+  };
 
   const effectiveSingleKeyword = useMemo(() => {
     if (keywordTerms.length > 0) return keywordTerms[0];
@@ -245,10 +271,18 @@ export function IntakeModal({
     e.preventDefault();
     setSubmitError(null);
     if ((sourceTab === 'all' || sourceTab === 'social') && selectedChannels.length === 0) {
-      setSubmitError('Pilih minimal 1 kanal scraping sebelum memulai.');
+      setSubmitError('Pilih minimal 1 kanal sebelum memulai penarikan data.');
       return;
     }
-    if (sourceTab !== 'csv' && !builtQuery && !effectiveSingleKeyword) return;
+    if (sourceTab !== 'csv') {
+      if (!keywordValidation.isValid) {
+        setSubmitError(
+          keywordValidation.errorMessage ||
+            'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+        );
+        return;
+      }
+    }
     if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) return;
 
     const kwForMock = effectiveSingleKeyword || builtQuery || 'aplikasi';
@@ -297,7 +331,7 @@ export function IntakeModal({
         setSubmitError(
           err instanceof Error
             ? err.message
-            : 'Gagal menjalankan sinkronisasi data ke server.'
+            : 'Gagal menjalankan penarikan data ke server. Periksa koneksi lalu coba lagi.'
         );
       }
       return;
@@ -475,7 +509,7 @@ export function IntakeModal({
                 <p className="text-[11px] text-emerald-800 font-medium flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3 shrink-0" />
                   <span>
-                    Preset diterapkan ke form keyword &amp; jadwal. Ubah seperlunya lalu klik Mulai Scraping.
+                    Preset diterapkan ke form kata kunci &amp; jadwal. Ubah seperlunya lalu klik Mulai Tarik Data.
                   </span>
                 </p>
               )}
@@ -653,6 +687,41 @@ export function IntakeModal({
                   </code>
                 </div>
               )}
+
+              {builtQuery && !keywordValidation.isValid && (
+                <p className="text-[11.5px] text-rose-700 font-medium leading-snug">
+                  {keywordValidation.errorMessage}
+                </p>
+              )}
+
+              {keywordValidation.strayTokens.length > 0 &&
+                keywordValidation.cleanedQuery.length > 0 && (
+                  <div className="rounded-xl bg-[#FDF6E7] border border-[#E6C685] text-[#5C3B09] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="flex items-start gap-1.5 leading-snug">
+                      <AlertTriangle className="w-3.5 h-3.5 text-[#B47814] mt-0.5 shrink-0" />
+                      <span>
+                        Terdeteksi karakter tunggal{' '}
+                        <strong>
+                          {keywordValidation.strayTokens
+                            .map((t) => `'${t}'`)
+                            .join(', ')}
+                        </strong>{' '}
+                        yang dapat menarik hasil tidak relevan
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isLoading}
+                      onClick={handleCleanStrayTokens}
+                      className="px-2.5 py-1 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#E6C685] text-[11px] font-semibold text-[#5C3B09] cursor-pointer transition-colors shrink-0 disabled:opacity-50"
+                    >
+                      Bersihkan{' '}
+                      {keywordValidation.strayTokens
+                        .map((t) => `'${t}'`)
+                        .join(', ')}
+                    </button>
+                  </div>
+                )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -692,7 +761,7 @@ export function IntakeModal({
             <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#121224]">
-                  Cakupan Kanal Scraping ({selectedChannels.length} dipilih)
+                  Cakupan Kanal Data ({selectedChannels.length} dipilih)
                 </label>
               </div>
               <ChannelSelectorGuard
@@ -825,7 +894,11 @@ export function IntakeModal({
             <button
               type="button"
               onClick={handleSaveToPreset}
-              disabled={(!builtQuery && !effectiveSingleKeyword) || isLoading}
+              disabled={
+                (!builtQuery && !effectiveSingleKeyword) ||
+                !keywordValidation.isValid ||
+                isLoading
+              }
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-medium text-[#121224] disabled:opacity-40 cursor-pointer transition-colors"
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
@@ -849,6 +922,7 @@ export function IntakeModal({
               form="intake-form"
               disabled={
                 isLoading ||
+                (sourceTab !== 'csv' && !keywordValidation.isValid) ||
                 ((sourceTab === 'all' || sourceTab === 'social') &&
                   selectedChannels.length === 0)
               }
@@ -860,7 +934,7 @@ export function IntakeModal({
                   <span>Menarik Data...</span>
                 </>
               ) : (
-                <span>Mulai Scraping</span>
+                <span>Mulai Tarik Data</span>
               )}
             </button>
           </div>

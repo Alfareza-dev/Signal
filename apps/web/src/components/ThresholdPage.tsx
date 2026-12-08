@@ -116,7 +116,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               Threshold &amp; Parameter Skor
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Setiap temuan hasil scraping otomatis dihitung skornya. Temuan yang mencapai batas minimal ditandai sebagai{' '}
+              Setiap kutipan hasil penarikan data otomatis dihitung skornya. Temuan yang mencapai batas minimal ditandai sebagai{' '}
               <span className="font-semibold text-[#121224]">Prioritas &amp; Mention</span>{' '}
               di tab Hasil Temuan.
             </p>
@@ -137,7 +137,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#F4EFE2]/55 border border-[#DFD7C5]">
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-[#121224]">
-                Gunakan Penilaian Threshold Saat Scraping
+                Hitung Skor Threshold Saat Penarikan Data
               </p>
               <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
                 Hitung skor setiap data baru &amp; tandai otomatis temuan bernilai tinggi.
@@ -173,7 +173,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                 Auto-Arsip Noise di Bawah Threshold
               </p>
               <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
-                Jika aktif, data scraping yang tidak menyebut akun pantauan &amp; skornya di bawah batas langsung masuk Noise / Archived.
+                Jika aktif, kutipan hasil penarikan yang tidak menyebut akun pantauan &amp; skornya di bawah batas langsung masuk Noise / Archived.
               </p>
             </div>
             <button
@@ -436,7 +436,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                           <button
                             type="button"
                             onClick={() => handleAddKeyword(param)}
-                            className="px-3.5 py-1.5 rounded-lg bg-[#121224] hover:bg-[#1A1AFF] text-white text-xs font-semibold transition-colors cursor-pointer"
+                            className="px-3.5 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer"
                           >
                             Tambah
                           </button>

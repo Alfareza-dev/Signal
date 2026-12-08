@@ -23,6 +23,7 @@ interface ChannelSelectorGuardProps {
   onChange: (next: SourcePlatform[]) => void;
   settings: WorkspaceSettings;
   disabled?: boolean;
+  isScanning?: boolean;
   onOpenSettings?: () => void;
 }
 
@@ -31,6 +32,7 @@ export function ChannelSelectorGuard({
   onChange,
   settings,
   disabled = false,
+  isScanning = false,
   onOpenSettings,
 }: ChannelSelectorGuardProps) {
   const readinessMap = SCRAPABLE_CHANNELS.map((src) => ({
@@ -64,8 +66,8 @@ export function ChannelSelectorGuard({
               key={item.source}
               className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border transition-colors cursor-pointer ${
                 checked
-                  ? 'bg-[#EEF0FF]/70 border-[#1D28F2]'
-                  : 'bg-[#FCFBF7] border-[#DFD7C5] hover:border-[#C7BDA8]'
+                  ? 'bg-[#F4F6FF] border border-[#CFD6FF]'
+                  : 'bg-[#FCFBF7] border border-[#E5DEC9] hover:border-[#CFC6B2]'
               } ${disabled ? 'pointer-events-none opacity-60' : ''}`}
             >
               <span className="flex items-center gap-2.5 min-w-0">
@@ -76,7 +78,15 @@ export function ChannelSelectorGuard({
                   onChange={() => toggleSource(item.source)}
                   className="accent-[#1D28F2] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
                 />
-                <SourceIcon source={item.source} className="w-4 h-4 shrink-0" />
+                <span
+                  className={`inline-flex items-center justify-center rounded-md p-0.5 shrink-0 ${
+                    isScanning && checked && item.ready
+                      ? 'animate-signal-channel-wave bg-[#EEF0FF] ring-1 ring-[#1D28F2]/25'
+                      : ''
+                  }`}
+                >
+                  <SourceIcon source={item.source} className="w-4 h-4 shrink-0" />
+                </span>
                 <span className="text-xs font-semibold text-[#121224] whitespace-nowrap">
                   {item.source}
                 </span>
@@ -85,10 +95,8 @@ export function ChannelSelectorGuard({
               <span
                 className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold border shrink-0 whitespace-nowrap ${
                   item.ready
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                    : item.reason === 'disabled'
-                    ? 'bg-[#F4EFE2] text-[#5B5A6E] border-[#D5CCB8]'
-                    : 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]'
+                    ? 'bg-[#EAF7EF] text-[#166534] border border-[#BCE3CA]'
+                    : 'bg-[#F4EFE2] text-[#6B645C] border border-[#DFD7C5]'
                 }`}
               >
                 {item.ready ? (
@@ -112,9 +120,8 @@ export function ChannelSelectorGuard({
               <span className="font-semibold">
                 {selectedUnready.map((u) => u.source).join(', ')}
               </span>{' '}
-              berstatus <strong>Belum Terhubung / Nonaktif</strong> dan akan
-              dilewati saat scraping sebelum sesi/cookie dihubungkan di
-              Pengaturan.
+              memerlukan login akun sehingga akan dilewati sementara. Hubungkan
+              akun di Pengaturan untuk mengaktifkannya.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 pl-6">

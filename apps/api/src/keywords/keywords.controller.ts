@@ -49,6 +49,16 @@ export class KeywordsController {
     return this.keywordsService.syncKeyword(id, Boolean(dto?.clearRaw));
   }
 
+  @Post('keywords/:id/stop')
+  stopKeyword(@Param('id') id: string) {
+    return this.keywordsService.stopKeyword(id);
+  }
+
+  @Post('projects/:projectId/keywords/stop-all')
+  stopAllForProject(@Param('projectId') projectId: string) {
+    return this.keywordsService.stopAllForProject(projectId);
+  }
+
   @Post('versions/:versionId/sync-all')
   syncAll(@Param('versionId') versionId: string) {
     return this.keywordsService.syncAll(versionId);

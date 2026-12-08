@@ -1,14 +1,21 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { FindingStatusEnum, Prisma } from '@prisma/client';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   deduplicateFindings,
+  extractCoreQueryTerms,
   Finding,
   KeywordChannelSyncReport,
-  parseSearchSubQueries,
+  matchesCoreQueryTerms,
+  parseOpenAlexSearchQueries,
   SourcePlatform,
   ThresholdConfig,
+  validateKeywordQuery,
 } from '@signal/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
@@ -67,10 +74,18 @@ export class KeywordsService {
       throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
     }
 
+    const validation = validateKeywordQuery(dto.query);
+    if (!validation.isValid) {
+      throw new BadRequestException(
+        validation.errorMessage ||
+          'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+      );
+    }
+
     const created = await this.prisma.keyword.create({
       data: {
         versionId,
-        query: dto.query.trim(),
+        query: validation.cleanedQuery || dto.query.trim(),
         operator: dto.operator || 'AND',
         sources: (dto.sources || [
           'X / Twitter',
@@ -94,10 +109,22 @@ export class KeywordsService {
       throw new NotFoundException(`Keyword ${id} tidak ditemukan.`);
     }
 
+    let nextQuery: string | undefined;
+    if (dto.query !== undefined) {
+      const validation = validateKeywordQuery(dto.query);
+      if (!validation.isValid) {
+        throw new BadRequestException(
+          validation.errorMessage ||
+            'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+        );
+      }
+      nextQuery = validation.cleanedQuery || dto.query.trim();
+    }
+
     const updated = await this.prisma.keyword.update({
       where: { id },
       data: {
-        query: dto.query !== undefined ? dto.query.trim() : undefined,
+        query: nextQuery,
         operator: dto.operator,
         sources: dto.sources as Prisma.InputJsonValue | undefined,
         schedule:
@@ -207,6 +234,8 @@ export class KeywordsService {
       };
     }
 
+    await this.workerBridge.clearCancelKeywordFlag(kw.id);
+
     const enqueueRes = await this.workerBridge.enqueueScrapeKeyword(
       kw.id,
       3,
@@ -276,16 +305,18 @@ export class KeywordsService {
           syncedAt: nowIso,
         });
       } else {
-        const subQueries = parseSearchSubQueries(kw.query, undefined, 3);
-        const terms = subQueries.length > 0 ? subQueries : [kw.query];
+        const terms = parseOpenAlexSearchQueries(kw.query, 3);
+        const searchTerms = terms.length > 0 ? terms : [kw.query];
+        const coreTerms = extractCoreQueryTerms(kw.query);
         const perPage = Math.min(
           10,
-          Math.max(1, Math.ceil(maxItems / Math.max(1, terms.length)))
+          Math.max(1, Math.ceil(maxItems / Math.max(1, searchTerms.length)))
         );
         const seenUrls = new Set<string>();
         let openAlexErr = '';
+        let openAlexFilteredOut = 0;
 
-        for (const term of terms) {
+        for (const term of searchTerms) {
           try {
             const url = `https://api.openalex.org/works?search=${encodeURIComponent(
               term
@@ -314,6 +345,11 @@ export class KeywordsService {
               const refUrl = w.id || url;
               if (seenUrls.has(refUrl)) continue;
               seenUrls.add(refUrl);
+              const quoteText = `Studi (${w.publication_year || new Date().getFullYear()}): "${w.title}"`;
+              if (!matchesCoreQueryTerms(quoteText, coreTerms)) {
+                openAlexFilteredOut += 1;
+                continue;
+              }
               const authorName =
                 w.authorships?.[0]?.author?.display_name ||
                 'OpenAlex Researcher';
@@ -323,7 +359,7 @@ export class KeywordsService {
                 id: `FND-${maxNum + realCandidates.length + 1}`,
                 keywordId: kw.id,
                 keywordLabel: kw.query,
-                quote: `Studi (${year}): "${w.title}"`,
+                quote: quoteText,
                 author: `${authorName} (${year})`,
                 source: 'Jurnal (OpenAlex)',
                 referenceUrl: refUrl,
@@ -342,6 +378,11 @@ export class KeywordsService {
           }
         }
 
+        const filterSuffix =
+          openAlexFilteredOut > 0
+            ? ` · ${openAlexFilteredOut} hasil melenceng disaring otomatis`
+            : '';
+
         channelReports.push({
           source: 'Jurnal (OpenAlex)',
           status:
@@ -350,10 +391,12 @@ export class KeywordsService {
           addedCount: 0,
           message:
             realCandidates.length > 0
-              ? `${realCandidates.length} studi jurnal ditemukan`
+              ? `${realCandidates.length} studi jurnal ditemukan${filterSuffix}`
               : openAlexErr
               ? `Gagal menghubungi OpenAlex (${openAlexErr})`
-              : 'Tidak ada studi jurnal baru yang cocok',
+              : openAlexFilteredOut > 0
+              ? `Penarikan data selesai: 0 kutipan baru. ${openAlexFilteredOut} kutipan di luar konteks kata kunci disaring otomatis.`
+              : 'Penarikan data selesai: tidak ada studi jurnal baru yang cocok.',
           syncedAt: nowIso,
         });
       }
@@ -368,7 +411,7 @@ export class KeywordsService {
           collectedCount: 0,
           addedCount: 0,
           message:
-            'Worker scraping (@signal/worker) sedang offline — jalankan worker untuk menarik ulasan Play Store.',
+            'Layanan penarikan data sedang tidak aktif — jalankan worker latar untuk memindai ulasan Play Store.',
           syncedAt: nowIso,
         });
         continue;
@@ -388,8 +431,8 @@ export class KeywordsService {
         collectedCount: 0,
         addedCount: 0,
         message: hasCookie
-          ? 'Worker scraping (@signal/worker) sedang offline — jalankan worker untuk menarik kanal ini.'
-          : 'Dilewati — Akun belum terhubung',
+          ? 'Layanan penarikan data sedang tidak aktif — jalankan worker latar untuk memindai kanal ini.'
+          : 'Dilewati — akun belum terhubung di Koneksi Kanal.',
         syncedAt: nowIso,
       });
     }
@@ -471,9 +514,9 @@ export class KeywordsService {
           addedCount: insertResult.count,
           message:
             insertResult.count > 0
-              ? `${insertResult.count} studi baru (${rep.collectedCount} ditarik)`
+              ? `Penarikan data selesai: ${insertResult.count} kutipan baru berhasil dikumpulkan.`
               : rep.collectedCount > 0
-              ? `${rep.collectedCount} ditarik (semua sudah tersimpan sebelumnya)`
+              ? `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} studi sudah tersimpan sebelumnya).`
               : rep.message,
         };
       }
@@ -509,7 +552,114 @@ export class KeywordsService {
     };
   }
 
+  async stopKeyword(keywordId: string) {
+    const kw = await this.prisma.keyword.findUnique({
+      where: { id: keywordId },
+    });
+    if (!kw) {
+      throw new NotFoundException(`Keyword ${keywordId} tidak ditemukan.`);
+    }
+
+    await this.workerBridge.setCancelKeywordFlag(keywordId, 600);
+    await this.workerBridge.cancelQueuedKeywordJobs(keywordId);
+
+    const existingReports = Array.isArray(kw.lastSyncReport)
+      ? (kw.lastSyncReport as unknown as KeywordChannelSyncReport[])
+      : [];
+    const cancelReport: KeywordChannelSyncReport = {
+      source: 'system',
+      channel: 'system',
+      status: 'cancelled',
+      collectedCount: 0,
+      fetchedCount: 0,
+      addedCount: 0,
+      message: 'Penarikan data dihentikan oleh pengguna',
+      syncedAt: new Date().toISOString(),
+    };
+    const nextReports = [...existingReports, cancelReport];
+
+    await this.prisma.keyword.update({
+      where: { id: keywordId },
+      data: {
+        syncStatus: 'idle',
+        lastSyncReport: nextReports as unknown as Prisma.InputJsonValue,
+      },
+    });
+
+    return {
+      keywordId,
+      stopped: true,
+      syncStatus: 'idle' as const,
+      lastSyncReport: nextReports,
+      message: 'Penarikan data dihentikan',
+    };
+  }
+
+  async stopAllForProject(projectId: string) {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      include: {
+        versions: {
+          include: { keywords: true },
+        },
+      },
+    });
+    if (!project) {
+      throw new NotFoundException(`Project ${projectId} tidak ditemukan.`);
+    }
+
+    const stoppedKeywordIds: string[] = [];
+    for (const ver of project.versions) {
+      await this.workerBridge.cancelQueuedVersionJobs(ver.id);
+      for (const kw of ver.keywords) {
+        await this.workerBridge.setCancelKeywordFlag(kw.id, 600);
+        await this.workerBridge.cancelQueuedKeywordJobs(kw.id);
+        if (kw.syncStatus === 'running') {
+          const existingReports = Array.isArray(kw.lastSyncReport)
+            ? (kw.lastSyncReport as unknown as KeywordChannelSyncReport[])
+            : [];
+          const cancelReport: KeywordChannelSyncReport = {
+            source: 'system',
+            channel: 'system',
+            status: 'cancelled',
+            collectedCount: 0,
+            fetchedCount: 0,
+            addedCount: 0,
+            message: 'Penarikan data dihentikan oleh pengguna',
+            syncedAt: new Date().toISOString(),
+          };
+          await this.prisma.keyword.update({
+            where: { id: kw.id },
+            data: {
+              syncStatus: 'idle',
+              lastSyncReport: [
+                ...existingReports,
+                cancelReport,
+              ] as unknown as Prisma.InputJsonValue,
+            },
+          });
+          stoppedKeywordIds.push(kw.id);
+        }
+      }
+    }
+
+    return {
+      projectId,
+      stoppedKeywordIds,
+      stoppedCount: stoppedKeywordIds.length,
+      message: 'Penarikan data dihentikan',
+    };
+  }
+
   async syncAll(versionId: string) {
+    const versionKeywords = await this.prisma.keyword.findMany({
+      where: { versionId },
+      select: { id: true },
+    });
+    for (const kw of versionKeywords) {
+      await this.workerBridge.clearCancelKeywordFlag(kw.id);
+    }
+
     const enqueueRes = await this.workerBridge.enqueueScrapeVersion(versionId);
     if (enqueueRes.queued) {
       await this.prisma.keyword.updateMany({

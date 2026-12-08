@@ -17,10 +17,13 @@ import {
   PanelLeft,
   Plus,
   RefreshCw,
+  Square,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Badge, DropdownMenu } from '@/components/ui';
 import {
+  buildAuthorFrequencyMap,
+  calculateFindingScore,
   deduplicateFindings,
   KeywordChannelSyncReport,
   UserProfileDto,
@@ -77,7 +80,7 @@ import { PenguinAnalystBar } from '@/components/PenguinAnalystBar';
 import { PenguinActionType } from '@/utils/penguinInsights';
 import { ThresholdPage } from '@/components/ThresholdPage';
 import { MonitoredAccountsView } from '@/components/MonitoredAccountsView';
-import { SettingsPage } from '@/components/SettingsPage';
+import { SettingsPage, SettingsSectionId } from '@/components/SettingsPage';
 import { FindingDrawer } from '@/components/FindingDrawer';
 import {
   KeywordConfigUpdatePayload,
@@ -252,6 +255,8 @@ export function SignalWorkspaceApp({
   const [activeAdminView, setActiveAdminView] = useState<AdminView>(
     parsedInitialRoute.adminView || null
   );
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSectionId>('ai-engine');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [userId, setUserId] = useState('');
   const [userName, setUserName] = useState('');
@@ -267,7 +272,9 @@ export function SignalWorkspaceApp({
   const [keywordDeltas, setKeywordDeltas] = useState<Record<string, number>>(
     {}
   );
-  const { notify } = useNotifications();
+  const cancelledKeywordIdsRef = useRef<Set<string>>(new Set());
+  const { notify, setWorkspaceScope, registerActionHandlers } =
+    useNotifications();
 
   const currentUserQuery = useCurrentUserQuery(isHydrated && isAuthenticated);
   const bootstrapQuery = useWorkspaceBootstrapQuery(
@@ -299,38 +306,156 @@ export function SignalWorkspaceApp({
         if (rep.status === 'session_expired') {
           notify({
             type: 'error',
-            title: `Sesi ${rep.source} Kedaluwarsa`,
+            title: `Sesi ${rep.source} Berakhir`,
             source: rep.source,
-            message: `${rep.message} (Keyword: "${queryLabel}")`,
-            actionLabel: 'Buka Pengaturan Kanal →',
-            onAction: () => setActiveAdminView('settings'),
+            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
+            actionLabel: 'Buka Koneksi Kanal →',
+            actionTarget: 'settings_channels',
           });
         } else if (rep.status === 'rate_limited' || rep.status === 'error') {
           notify({
             type: 'warning',
             title: `Kendala Kanal ${rep.source}`,
             source: rep.source,
-            message: `${rep.message} (Keyword: "${queryLabel}")`,
-            actionLabel: isSocial ? 'Buka Pengaturan Kanal →' : undefined,
-            onAction: isSocial
-              ? () => setActiveAdminView('settings')
-              : undefined,
+            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
+            actionLabel: isSocial ? 'Buka Koneksi Kanal →' : undefined,
+            actionTarget: isSocial ? 'settings_channels' : undefined,
           });
         } else if (rep.status === 'skipped_unauthenticated') {
           notify({
             type: 'warning',
             title: `${rep.source} Dilewati`,
             source: rep.source,
-            message: `${rep.message} (Keyword: "${queryLabel}")`,
-            actionLabel: isSocial ? 'Buka Pengaturan Kanal →' : undefined,
-            onAction: isSocial
-              ? () => setActiveAdminView('settings')
-              : undefined,
+            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
+            actionLabel: isSocial ? 'Buka Koneksi Kanal →' : undefined,
+            actionTarget: isSocial ? 'settings_channels' : undefined,
           });
         }
       }
     },
     [notify]
+  );
+
+  useEffect(() => {
+    setWorkspaceScope(userEmail || 'default');
+  }, [userEmail, setWorkspaceScope]);
+
+  useEffect(() => {
+    registerActionHandlers({
+      settings_channels: () => {
+        setSettingsSection('scraping-worker');
+        setActiveAdminView('settings');
+      },
+      settings_quota: () => {
+        setSettingsSection('quota-cache');
+        setActiveAdminView('settings');
+      },
+      settings_ai: () => {
+        setSettingsSection('ai-engine');
+        setActiveAdminView('settings');
+      },
+      findings: () => {
+        setActiveAdminView(null);
+        setActiveTab('Hasil Temuan');
+      },
+      users: () => {
+        if (userRole === 'super_admin') {
+          setActiveAdminView('users');
+        }
+      },
+    });
+  }, [registerActionHandlers, userRole]);
+
+  const reportScrapeOutcome = useCallback(
+    (params: {
+      label: string;
+      reports?: KeywordChannelSyncReport[];
+      addedFindings: Finding[];
+      allVersionFindings: Finding[];
+      skipChannelIssues?: boolean;
+    }) => {
+      const {
+        label,
+        reports = [],
+        addedFindings,
+        allVersionFindings,
+        skipChannelIssues = false,
+      } = params;
+      if (!skipChannelIssues) {
+        reportChannelSyncIssues(label, reports);
+      }
+
+      const skippedChannels = reports.filter(
+        (r) =>
+          r.status === 'skipped_unauthenticated' ||
+          r.status === 'session_expired' ||
+          r.status === 'rate_limited' ||
+          r.status === 'error'
+      ).length;
+
+      const filteredNoiseCount = reports.reduce((acc, rep) => {
+        const match = rep.message?.match(
+          /(\d+)\s+(?:kutipan di luar konteks kata kunci|hasil\s+(?:melenceng|tidak relevan|noise))\s+disaring otomatis/i
+        );
+        return acc + (match ? Number(match[1]) : 0);
+      }, 0);
+
+      const summaryParts: string[] = [];
+      if (addedFindings.length > 0) {
+        summaryParts.push(
+          `Penarikan data selesai: ${addedFindings.length} kutipan baru berhasil dikumpulkan untuk "${label}".`
+        );
+      } else {
+        summaryParts.push(
+          `Penarikan data "${label}" selesai — belum ada kutipan baru yang cocok.`
+        );
+      }
+      if (skippedChannels > 0) {
+        summaryParts.push(`${skippedChannels} kanal dilewati.`);
+      }
+      if (filteredNoiseCount > 0) {
+        summaryParts.push(
+          `${filteredNoiseCount} kutipan di luar konteks kata kunci disaring otomatis.`
+        );
+      }
+
+      notify({
+        type: addedFindings.length > 0 ? 'success' : 'info',
+        title:
+          addedFindings.length > 0
+            ? 'Penarikan Data Selesai'
+            : 'Penarikan Data Selesai (Nihil Baru)',
+        source: 'Penarikan Data',
+        message: summaryParts.join(' '),
+        actionLabel: addedFindings.length > 0 ? 'Lihat Temuan →' : undefined,
+        actionTarget: addedFindings.length > 0 ? 'findings' : undefined,
+      });
+
+      if (addedFindings.length > 0) {
+        const authorFreqMap = buildAuthorFrequencyMap(allVersionFindings);
+        const monitoredHandles = monitoredAccounts.map((a) => a.handle);
+        const priorityMatches = addedFindings.filter((f) => {
+          const score = calculateFindingScore(
+            f,
+            thresholdConfig,
+            monitoredHandles,
+            authorFreqMap
+          );
+          return score.passedThreshold || score.isMentionCollection;
+        });
+        if (priorityMatches.length > 0) {
+          notify({
+            type: 'warning',
+            title: `${priorityMatches.length} Temuan Prioritas / Mention Baru`,
+            source: 'Triage & Prioritas',
+            message: `${priorityMatches.length} temuan baru pada "${label}" memenuhi skor threshold atau menyebut akun pantauan.`,
+            actionLabel: 'Tinjau Temuan →',
+            actionTarget: 'findings',
+          });
+        }
+      }
+    },
+    [monitoredAccounts, notify, reportChannelSyncIssues, thresholdConfig]
   );
 
   // Sync authenticated user profile from API (only clear token on 401/403)
@@ -907,8 +1032,11 @@ export function SignalWorkspaceApp({
         if (syncRes.workerOffline && syncRes.warning) {
           notify({
             type: 'warning',
-            title: 'Worker Scraping Offline',
+            title: 'Layanan Penarikan Data Tidak Aktif',
+            source: 'Penarikan Data',
             message: syncRes.warning,
+            actionLabel: 'Buka Koneksi Kanal →',
+            actionTarget: 'settings_channels',
           });
         }
         freshProjects = await refreshProjectsFromApi();
@@ -917,14 +1045,14 @@ export function SignalWorkspaceApp({
       const ver = freshProjects
         .flatMap((p) => p.versions)
         .find((v) => v.id === activeVersion.id);
-      const addedIds = (ver?.findings || [])
-        .map((f) => f.id)
-        .filter((id) => !prevIds.has(id));
+      const addedFindings = (ver?.findings || []).filter(
+        (f) => !prevIds.has(f.id)
+      );
+      const addedIds = addedFindings.map((f) => f.id);
 
       onStep(3);
       setSelectedKeywordId(createdKw.id);
       setActiveTab('Hasil Temuan');
-      reportChannelSyncIssues(query, syncReports);
 
       if (addedIds.length > 0) {
         const addedSet = new Set(addedIds);
@@ -936,17 +1064,14 @@ export function SignalWorkspaceApp({
             return next;
           });
         }, 8000);
-        showToast(
-          `Berhasil menarik ${addedIds.length} temuan dari kanal aktif untuk "${query}"`,
-          undefined,
-          undefined,
-          'success'
-        );
-      } else {
-        showToast(
-          `Keyword "${query}" tersimpan (belum ada hasil baru yang cocok, cek log kanal untuk detail)`
-        );
       }
+
+      reportScrapeOutcome({
+        label: query,
+        reports: syncReports,
+        addedFindings,
+        allVersionFindings: ver?.findings || [],
+      });
     } finally {
       setSyncingKeywordIds((prev) => {
         const next = new Set(prev);
@@ -1027,10 +1152,11 @@ export function SignalWorkspaceApp({
   ) => {
     if (!activeProject || !activeVersion) return;
     if (syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running') {
-      showToast(`Keyword "${kw.query}" sedang dalam proses sinkronisasi.`);
+      showToast(`Keyword "${kw.query}" sedang mengambil data.`);
       return;
     }
 
+    cancelledKeywordIdsRef.current.delete(kw.id);
     setSyncingKeywordIds((prev) => new Set(prev).add(kw.id));
 
     if (DATA_MODE === 'api') {
@@ -1058,8 +1184,11 @@ export function SignalWorkspaceApp({
           if (res.workerOffline && res.warning) {
             notify({
               type: 'warning',
-              title: 'Worker Scraping Offline',
+              title: 'Layanan Penarikan Data Tidak Aktif',
+              source: 'Penarikan Data',
               message: res.warning,
+              actionLabel: 'Buka Koneksi Kanal →',
+              actionTarget: 'settings_channels',
             });
           }
           fresh = await refreshProjectsFromApi();
@@ -1068,11 +1197,14 @@ export function SignalWorkspaceApp({
         const ver = fresh
           .flatMap((p) => p.versions)
           .find((v) => v.id === activeVersion.id);
-        const addedIds = (ver?.findings || [])
-          .map((f) => f.id)
-          .filter((id) => !prevIds.has(id));
+        const addedFindings = (ver?.findings || []).filter(
+          (f) => !prevIds.has(f.id)
+        );
 
-        setKeywordDeltas((prev) => ({ ...prev, [kw.id]: addedIds.length }));
+        setKeywordDeltas((prev) => ({
+          ...prev,
+          [kw.id]: addedFindings.length,
+        }));
         setTimeout(() => {
           setKeywordDeltas((prev) => {
             const copy = { ...prev };
@@ -1081,23 +1213,25 @@ export function SignalWorkspaceApp({
           });
         }, 4000);
 
-        reportChannelSyncIssues(kw.query, reports);
+        const wasCancelled =
+          cancelledKeywordIdsRef.current.has(kw.id) ||
+          reports.some((r) => r.status === 'cancelled');
 
-        showToast(
-          addedIds.length > 0
-            ? `+${addedIds.length} temuan riil baru ditambahkan untuk "${kw.query}"`
-            : `Sinkronisasi selesai untuk "${kw.query}" (belum ada postingan baru yang belum terambil)`,
-          undefined,
-          undefined,
-          addedIds.length > 0 ? 'success' : 'info'
-        );
+        if (!wasCancelled) {
+          reportScrapeOutcome({
+            label: kw.query,
+            reports,
+            addedFindings,
+            allVersionFindings: ver?.findings || [],
+          });
+        }
       } catch (err) {
         notify({
           type: 'error',
-          title: 'Sinkronisasi Keyword Gagal',
+          title: 'Pengambilan Data Keyword Gagal',
           message: extractApiErrorMessage(
             err,
-            'Gagal menyinkronkan keyword dengan server'
+            'Gagal mengambil data keyword dari server'
           ),
         });
       } finally {
@@ -1116,7 +1250,7 @@ export function SignalWorkspaceApp({
       return next;
     });
     showToast(
-      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal',
+      'Penarikan data kanal eksternal memerlukan koneksi aktif ke server API Signal. Hubungkan server API lalu coba lagi.',
       undefined,
       undefined,
       'warning'
@@ -1155,12 +1289,12 @@ export function SignalWorkspaceApp({
       await refreshProjectsFromApi();
     }
 
-    showToast(
-      `Konfigurasi keyword "${payload.query}" disimpan`,
-      undefined,
-      undefined,
-      'success'
-    );
+    notify({
+      type: 'success',
+      title: 'Konfigurasi Keyword Disimpan',
+      source: 'Keyword',
+      message: `Konfigurasi keyword "${payload.query}" berhasil disimpan.`,
+    });
   };
 
   const handleSaveAndRescrapeKeyword = async (
@@ -1214,6 +1348,82 @@ export function SignalWorkspaceApp({
     showToast('Keyword beserta temuannya dihapus dari versi ini');
   };
 
+  const handleStopKeyword = async (keywordId: string) => {
+    cancelledKeywordIdsRef.current.add(keywordId);
+    setSyncingKeywordIds((prev) => {
+      const next = new Set(prev);
+      next.delete(keywordId);
+      return next;
+    });
+    updateActiveVersion((ver) => ({
+      ...ver,
+      keywords: (ver.keywords || []).map((k) =>
+        k.id === keywordId ? { ...k, syncStatus: 'idle' } : k
+      ),
+    }));
+
+    if (DATA_MODE === 'api') {
+      try {
+        await apiFetch(`/keywords/${keywordId}/stop`, { method: 'POST' });
+        await refreshProjectsFromApi();
+      } catch (err) {
+        notify({
+          type: 'error',
+          title: 'Gagal Menghentikan Penarikan Data',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal membatalkan penarikan data keyword'
+          ),
+        });
+        return;
+      }
+    }
+    notify({
+      type: 'info',
+      title: 'Penarikan Data Dihentikan',
+      source: 'Penarikan Data',
+      message: 'Penarikan data keyword dihentikan atas permintaan Anda.',
+    });
+  };
+
+  const handleStopAllKeywords = async () => {
+    if (!activeProject || !activeVersion) return;
+    for (const k of activeVersion.keywords || []) {
+      cancelledKeywordIdsRef.current.add(k.id);
+    }
+    setSyncingKeywordIds(new Set());
+    updateActiveVersion((ver) => ({
+      ...ver,
+      keywords: (ver.keywords || []).map((k) => ({ ...k, syncStatus: 'idle' })),
+    }));
+
+    if (DATA_MODE === 'api') {
+      try {
+        await apiFetch(`/projects/${activeProject.id}/keywords/stop-all`, {
+          method: 'POST',
+        });
+        await refreshProjectsFromApi();
+      } catch (err) {
+        notify({
+          type: 'error',
+          title: 'Gagal Menghentikan Penarikan Data',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal membatalkan penarikan data pada project ini'
+          ),
+        });
+        return;
+      }
+    }
+    notify({
+      type: 'info',
+      title: 'Penarikan Data Dihentikan',
+      source: 'Penarikan Data',
+      message:
+        'Seluruh penarikan data yang berjalan pada project ini telah dihentikan.',
+    });
+  };
+
   const handleReScrape = async () => {
     if (!activeProject || !activeVersion) return;
     if (syncingKeywordIds.size > 0) return;
@@ -1224,6 +1434,7 @@ export function SignalWorkspaceApp({
     }
 
     const kwIds = new Set(allKeywords.map((k) => k.id));
+    for (const id of kwIds) cancelledKeywordIdsRef.current.delete(id);
     setSyncingKeywordIds(kwIds);
 
     if (DATA_MODE === 'api') {
@@ -1256,8 +1467,11 @@ export function SignalWorkspaceApp({
           if (syncRes.workerOffline && syncRes.warning) {
             notify({
               type: 'warning',
-              title: 'Worker Scraping Offline',
+              title: 'Layanan Penarikan Data Tidak Aktif',
+              source: 'Penarikan Data',
               message: syncRes.warning,
+              actionLabel: 'Buka Koneksi Kanal →',
+              actionTarget: 'settings_channels',
             });
           }
           fresh = await refreshProjectsFromApi();
@@ -1266,9 +1480,10 @@ export function SignalWorkspaceApp({
         const targetVer = fresh
           .flatMap((p) => p.versions)
           .find((v) => v.id === activeVersion.id);
-        const addedIds = (targetVer?.findings || [])
-          .map((f) => f.id)
-          .filter((id) => !prevIds.has(id));
+        const addedFindings = (targetVer?.findings || []).filter(
+          (f) => !prevIds.has(f.id)
+        );
+        const addedIds = addedFindings.map((f) => f.id);
 
         if (addedIds.length > 0) {
           const addedSet = new Set(addedIds);
@@ -1276,23 +1491,32 @@ export function SignalWorkspaceApp({
           setTimeout(() => setNewFindingIds(new Set()), 8000);
         }
 
-        for (const kw of targetVer?.keywords || []) {
-          reportChannelSyncIssues(kw.query, kw.lastSyncReport || []);
-        }
-
-        showToast(
-          `Sinkronisasi ${allKeywords.length} keyword selesai (+${addedIds.length} temuan riil baru)`,
-          undefined,
-          undefined,
-          addedIds.length > 0 ? 'success' : 'info'
+        const anyCancelled = (targetVer?.keywords || []).some((k) =>
+          cancelledKeywordIdsRef.current.has(k.id)
         );
+        if (!anyCancelled) {
+          const aggregatedReports: KeywordChannelSyncReport[] = [];
+          for (const kw of targetVer?.keywords || []) {
+            const kwReports = kw.lastSyncReport || [];
+            aggregatedReports.push(...kwReports);
+            reportChannelSyncIssues(kw.query, kwReports);
+          }
+
+          reportScrapeOutcome({
+            label: `${allKeywords.length} keyword`,
+            reports: aggregatedReports,
+            addedFindings,
+            allVersionFindings: targetVer?.findings || [],
+            skipChannelIssues: true,
+          });
+        }
       } catch (err) {
         notify({
           type: 'error',
-          title: 'Sync Semua Keyword Gagal',
+          title: 'Tarik Semua Data Gagal',
           message: extractApiErrorMessage(
             err,
-            'Gagal menyinkronkan semua keyword'
+            'Gagal menarik data semua keyword'
           ),
         });
       } finally {
@@ -1303,7 +1527,7 @@ export function SignalWorkspaceApp({
 
     setSyncingKeywordIds(new Set());
     showToast(
-      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal',
+      'Penarikan data kanal eksternal memerlukan koneksi aktif ke server API Signal. Hubungkan server API lalu coba lagi.',
       undefined,
       undefined,
       'warning'
@@ -1535,22 +1759,23 @@ export function SignalWorkspaceApp({
         body: JSON.stringify({ clusterIds: selectedClusterIds }),
       });
       await refreshProjectsFromApi();
-      showToast(
-        'Ekstraksi poin masalah & sintesis AI berhasil disimpan',
-        undefined,
-        undefined,
-        'success'
-      );
+      notify({
+        type: 'success',
+        title: 'Sintesis AI Selesai',
+        source: 'AI Synthesis',
+        message: 'Ekstraksi poin masalah & sintesis AI berhasil disimpan.',
+      });
     } catch (err) {
       notify({
         type: 'error',
         title: 'Sintesis AI Gagal',
+        source: 'AI Synthesis',
         message: extractApiErrorMessage(
           err,
           'Gagal menjalankan ekstraksi sintesis AI'
         ),
-        actionLabel: 'Buka Pengaturan AI →',
-        onAction: () => setActiveAdminView('settings'),
+        actionLabel: 'Cek AI Engine →',
+        actionTarget: 'settings_ai',
       });
       throw err;
     }
@@ -1561,12 +1786,12 @@ export function SignalWorkspaceApp({
     saveSettingsMutation.mutate(newSettings, {
       onSuccess: (saved) => {
         setSettings(saved);
-        showToast(
-          'Pengaturan workspace berhasil disimpan ke server',
-          undefined,
-          undefined,
-          'success'
-        );
+        notify({
+          type: 'success',
+          title: 'Pengaturan Disimpan',
+          source: 'Pengaturan',
+          message: 'Pengaturan workspace berhasil disimpan ke server.',
+        });
       },
       onError: (err) => {
         notify({
@@ -1666,6 +1891,48 @@ export function SignalWorkspaceApp({
       0
     );
   }, [projects, settings.monthlyTokensUsed]);
+
+  const lastQuotaAlertRef = useRef<'none' | 'warn' | 'full'>('none');
+  useEffect(() => {
+    if (!isAuthenticated || settings.monthlyTokenCap <= 0) return;
+    const pct = Math.round((totalTokensUsed / settings.monthlyTokenCap) * 100);
+    const warnThreshold = settings.quotaWarningPct || 80;
+
+    if (pct >= 100 && lastQuotaAlertRef.current !== 'full') {
+      lastQuotaAlertRef.current = 'full';
+      notify({
+        type: 'error',
+        title: 'Kuota Token AI Tercapai (100%)',
+        source: 'Kuota & Cache',
+        message: `Pemakaian mencapai ${totalTokensUsed.toLocaleString('id-ID')} / ${settings.monthlyTokenCap.toLocaleString('id-ID')} token.${settings.blockOnQuotaFull ? ' Hard cap aktif: fitur AI sementara diblokir.' : ''}`,
+        actionLabel: 'Cek Kuota →',
+        actionTarget: 'settings_quota',
+      });
+    } else if (
+      pct >= warnThreshold &&
+      pct < 100 &&
+      lastQuotaAlertRef.current === 'none'
+    ) {
+      lastQuotaAlertRef.current = 'warn';
+      notify({
+        type: 'warning',
+        title: `Kuota Token AI Mencapai ${pct}%`,
+        source: 'Kuota & Cache',
+        message: `Pemakaian saat ini ${totalTokensUsed.toLocaleString('id-ID')} dari batas ${settings.monthlyTokenCap.toLocaleString('id-ID')} token per bulan.`,
+        actionLabel: 'Cek Kuota →',
+        actionTarget: 'settings_quota',
+      });
+    } else if (pct < warnThreshold) {
+      lastQuotaAlertRef.current = 'none';
+    }
+  }, [
+    isAuthenticated,
+    notify,
+    settings.blockOnQuotaFull,
+    settings.monthlyTokenCap,
+    settings.quotaWarningPct,
+    totalTokensUsed,
+  ]);
 
   const handleCreateProject = async (name: string, description: string) => {
     if (DATA_MODE === 'api') {
@@ -1835,6 +2102,9 @@ export function SignalWorkspaceApp({
   }
 
   const hasActiveProject = Boolean(activeProject && activeVersion);
+  const hasRunningKeywords =
+    syncingKeywordIds.size > 0 ||
+    (activeVersion?.keywords || []).some((k) => k.syncStatus === 'running');
   const showFullReader =
     isReaderMode &&
     activeAdminView === null &&
@@ -1853,7 +2123,7 @@ export function SignalWorkspaceApp({
             userName={userName}
             userEmail={userEmail}
             userRole={userRole}
-            isSyncing={syncingKeywordIds.size > 0}
+            isSyncing={hasRunningKeywords}
             isDesktopCollapsed={isSidebarCollapsed}
             isMobileOpen={isMobileSidebarOpen}
             onCloseMobile={() => setIsMobileSidebarOpen(false)}
@@ -2034,30 +2304,32 @@ export function SignalWorkspaceApp({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <NotificationCenterBell />
                   {activeAdminView === null && activeProject && activeVersion ? (
                     <>
-                      <button
-                        type="button"
-                        onClick={handleReScrape}
-                        disabled={syncingKeywordIds.size > 0}
-                        title="Sinkronkan ulang semua keyword pada versi ini"
-                        className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60"
-                      >
-                        <RefreshCw
-                          aria-hidden="true"
-                          className={`w-3.5 h-3.5 text-[#5B5A6E] ${
-                            syncingKeywordIds.size > 0
-                              ? 'animate-spin text-[#1D28F2]'
-                              : ''
-                          }`}
-                        />
-                        <span>
-                          {syncingKeywordIds.size > 0
-                            ? 'Menyinkronkan...'
-                            : 'Sync Semua'}
-                        </span>
-                      </button>
+                      {hasRunningKeywords ? (
+                        <button
+                          type="button"
+                          onClick={handleStopAllKeywords}
+                          title="Hentikan seluruh penarikan data yang sedang berjalan"
+                          className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                        >
+                          <Square className="w-3 h-3 fill-current" />
+                          <span>Hentikan Semua</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleReScrape}
+                          title="Tarik data ulang semua keyword pada versi ini"
+                          className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                        >
+                          <RefreshCw
+                            aria-hidden="true"
+                            className="w-3.5 h-3.5 text-[#5B5A6E]"
+                          />
+                          <span>Tarik Semua Data</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => setIsIntakeOpen(true)}
@@ -2077,6 +2349,7 @@ export function SignalWorkspaceApp({
                       <span>Project Baru</span>
                     </button>
                   ) : null}
+                  <NotificationCenterBell />
                 </div>
               </div>
 
@@ -2105,8 +2378,8 @@ export function SignalWorkspaceApp({
                         onClick={() => setActiveTab(tab)}
                         className={`relative px-3.5 py-1.5 rounded-full text-[13px] transition-colors cursor-pointer inline-flex items-center gap-1.5 border whitespace-nowrap ${
                           isActive
-                            ? 'text-[#FBF8F0] font-semibold border-[#121224]'
-                            : 'text-[#121224] font-medium border-transparent hover:border-[#CFC6B2] hover:bg-[#F4EFE2]/70'
+                            ? 'text-white font-semibold border-[#1D28F2]'
+                            : 'text-[#4A4754] font-medium border-transparent hover:text-[#121224] hover:bg-[#E7E0D0]/60'
                         }`}
                       >
                         {isActive && (
@@ -2117,7 +2390,7 @@ export function SignalWorkspaceApp({
                               stiffness: 380,
                               damping: 32,
                             }}
-                            className="absolute inset-0 rounded-full bg-[#121224]"
+                            className="absolute inset-0 rounded-full bg-[#1D28F2] shadow-xs"
                           />
                         )}
                         <span className="relative z-10">{tab}</span>
@@ -2125,7 +2398,7 @@ export function SignalWorkspaceApp({
                           <span
                             className={`relative z-10 font-mono text-[11px] px-1.5 py-0.5 rounded-full tabular-nums leading-none ${
                               isActive
-                                ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold'
+                                ? 'bg-white/20 text-white font-semibold'
                                 : 'bg-[#EAE5D6] text-[#121224] font-medium'
                             }`}
                           >
@@ -2265,6 +2538,7 @@ export function SignalWorkspaceApp({
                     settings={settings}
                     projects={projects}
                     totalTokensUsed={totalTokensUsed}
+                    initialSection={settingsSection}
                     onSaveSettings={handleSaveSettings}
                     onSyncSavedSettings={setSettings}
                     onImportBackup={handleImportBackup}
@@ -2315,10 +2589,12 @@ export function SignalWorkspaceApp({
                         version={activeVersion}
                         thresholdConfig={thresholdConfig}
                         monitoredAccounts={monitoredAccounts}
+                        settings={settings}
                         syncingKeywordIds={syncingKeywordIds}
                         keywordDeltas={keywordDeltas}
                         onOpenIntakeModal={() => setIsIntakeOpen(true)}
                         onReScrapeKeyword={handleReScrapeKeyword}
+                        onStopKeyword={handleStopKeyword}
                         onDeleteKeyword={handleDeleteKeyword}
                         onSelectKeywordDetail={(kwId) => {
                           setSelectedKeywordDetailId(kwId);
@@ -2535,11 +2811,28 @@ export function SignalWorkspaceApp({
                         onSendMessageApi={
                           DATA_MODE === 'api'
                             ? async (pointId, payload) => {
-                                await apiFetch(`/points/${pointId}/messages`, {
-                                  method: 'POST',
-                                  body: JSON.stringify(payload),
-                                });
-                                await refreshProjectsFromApi();
+                                try {
+                                  await apiFetch(`/points/${pointId}/messages`, {
+                                    method: 'POST',
+                                    body: JSON.stringify(payload),
+                                  });
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  if (payload.messageType === 'ai_chat') {
+                                    notify({
+                                      type: 'error',
+                                      title: 'Respon AI Gagal',
+                                      source: 'Human Talk',
+                                      message: extractApiErrorMessage(
+                                        err,
+                                        'Gagal menghubungi AI Engine.'
+                                      ),
+                                      actionLabel: 'Cek AI Engine →',
+                                      actionTarget: 'settings_ai',
+                                    });
+                                  }
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
@@ -2692,6 +2985,7 @@ export function SignalWorkspaceApp({
               }}
               onSaveConfig={handleSaveKeywordConfig}
               onSaveAndRescrape={handleSaveAndRescrapeKeyword}
+              onStopKeyword={handleStopKeyword}
               onOpenSettings={() => setActiveAdminView('settings')}
             />
 

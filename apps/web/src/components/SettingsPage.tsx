@@ -43,6 +43,7 @@ interface SettingsPageProps {
   settings: WorkspaceSettings;
   projects: Project[];
   totalTokensUsed: number;
+  initialSection?: SettingsSectionId;
   onSaveSettings: (next: WorkspaceSettings) => void;
   onSyncSavedSettings?: (saved: WorkspaceSettings) => void;
   onImportBackup?: (payload: {
@@ -52,7 +53,7 @@ interface SettingsPageProps {
   onClearAICache: () => void;
 }
 
-type SettingsSectionId =
+export type SettingsSectionId =
   | 'ai-engine'
   | 'quota-cache'
   | 'scraping-worker'
@@ -79,8 +80,8 @@ const SECTIONS: {
   },
   {
     id: 'scraping-worker',
-    label: 'Scraping & Cookie',
-    desc: 'Kanal data, sesi login & jadwal',
+    label: 'Koneksi Kanal',
+    desc: 'Platform publik, akun sosial & jadwal',
     icon: Globe,
   },
   {
@@ -113,6 +114,7 @@ export function SettingsPage({
   settings,
   projects,
   totalTokensUsed,
+  initialSection,
   onSaveSettings,
   onSyncSavedSettings,
   onImportBackup,
@@ -125,7 +127,13 @@ export function SettingsPage({
   }, [settings]);
 
   const [activeSection, setActiveSection] =
-    useState<SettingsSectionId>('ai-engine');
+    useState<SettingsSectionId>(initialSection || 'ai-engine');
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveSection(initialSection);
+    }
+  }, [initialSection]);
   const [showApiKey, setShowApiKey] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [connectModalPlatform, setConnectModalPlatform] =
@@ -433,7 +441,7 @@ export function SettingsPage({
               Pengaturan Workspace
             </h1>
             <p className="text-xs text-[#5B5A6E]">
-              Atur model lokal &amp; endpoint AI, batas pemakaian token, kanal scraping data riil, serta preferensi laporan UXR.
+              Atur model lokal &amp; koneksi AI Engine, batas pemakaian token, koneksi kanal data, serta preferensi laporan UXR.
             </p>
           </div>
 
@@ -482,13 +490,13 @@ export function SettingsPage({
                   onClick={() => handleSelectTab(sec.id)}
                   className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                     active
-                      ? 'bg-[#121224] text-[#FBF8F0] shadow-sm'
-                      : 'text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2]'
+                      ? 'bg-[#1D28F2] text-white shadow-xs'
+                      : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#F4EFE2]'
                   }`}
                 >
                   <Icon
                     className={`w-3.5 h-3.5 ${
-                      active ? 'text-[#FBF8F0]' : 'text-[#5B5A6E]'
+                      active ? 'text-white' : 'text-[#5B5A6E]'
                     }`}
                   />
                   <span>{sec.label}</span>
@@ -858,7 +866,7 @@ export function SettingsPage({
                             type="button"
                             onClick={handleTestConnection}
                             disabled={pingResult.status === 'testing'}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#121224] hover:bg-[#1A1AFF] text-[#FBF8F0] text-xs font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-60"
                           >
                             <Wifi className="w-3.5 h-3.5" />
                             <span>
@@ -1272,10 +1280,10 @@ export function SettingsPage({
                       <div>
                         <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                           <Globe className="w-4 h-4 text-[#1A1AFF]" />
-                          <span>Status Kanal Scraping</span>
+                          <span>Status Kesiapan Kanal</span>
                         </h2>
                         <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Google Play Store &amp; Jurnal OpenAlex aktif langsung tanpa cookie. Kanal sosial (X, Instagram, TikTok, Threads) aktif setelah Login / Session Cookie dihubungkan.
+                          Google Play Store &amp; Jurnal OpenAlex siap diakses publik secara langsung. Kanal media sosial akan aktif setelah Anda menghubungkan akun.
                         </p>
                       </div>
                       <span className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 shrink-0">
@@ -1289,45 +1297,45 @@ export function SettingsPage({
                           {
                             key: 'playStore',
                             label: 'Google Play Store',
-                            route: 'Aktif Gratis · google-play-scraper',
+                            route: 'Akses Publik · Siap',
                             ready: true,
                           },
                           {
                             key: 'openAlex',
                             label: 'Jurnal Ilmiah OpenAlex',
-                            route: 'Aktif Gratis · REST API Resmi',
+                            route: 'Akses Publik · Siap',
                             ready: true,
                           },
                           {
                             key: 'twitter',
                             label: 'X / Twitter',
                             route: draft.sessionCookies?.twitter
-                              ? 'Siap · Session Cookie'
-                              : 'Butuh Login Cookie',
+                              ? 'Akun Terhubung · Siap'
+                              : 'Perlu Login Akun',
                             ready: Boolean(draft.sessionCookies?.twitter),
                           },
                           {
                             key: 'instagram',
                             label: 'Instagram',
                             route: draft.sessionCookies?.instagram
-                              ? 'Siap · Session Cookie'
-                              : 'Butuh Login Cookie',
+                              ? 'Akun Terhubung · Siap'
+                              : 'Perlu Login Akun',
                             ready: Boolean(draft.sessionCookies?.instagram),
                           },
                           {
                             key: 'tiktok',
                             label: 'TikTok',
                             route: draft.sessionCookies?.tiktok
-                              ? 'Siap · Session Cookie'
-                              : 'Butuh Login Cookie',
+                              ? 'Akun Terhubung · Siap'
+                              : 'Perlu Login Akun',
                             ready: Boolean(draft.sessionCookies?.tiktok),
                           },
                           {
                             key: 'threads',
                             label: 'Threads',
                             route: draft.sessionCookies?.threads
-                              ? 'Siap · Session Cookie'
-                              : 'Butuh Login Cookie',
+                              ? 'Akun Terhubung · Siap'
+                              : 'Perlu Login Akun',
                             ready: Boolean(draft.sessionCookies?.threads),
                           },
                         ] as const
@@ -1384,10 +1392,10 @@ export function SettingsPage({
                   <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div>
                       <h3 className="text-sm font-bold text-[#121224]">
-                        Login Sesi / Cookie Media Sosial (Opsional)
+                        Koneksi Akun Media Sosial (Opsional)
                       </h3>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Hubungkan akun melalui login browser atau tempel session cookie. Jika belum dihubungkan, kanal sosial dilewati bersih dan worker fokus menarik Play Store &amp; OpenAlex.
+                        Masuk dengan akun media sosial Anda agar Signal dapat membaca keluhan dan diskusi secara langsung. Jika belum dihubungkan, kanal sosial dilewati dan penarikan tetap berjalan pada Play Store &amp; OpenAlex.
                       </p>
                     </div>
 
@@ -1440,12 +1448,12 @@ export function SettingsPage({
                                 {hasSession ? (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10.5px] font-bold shrink-0">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                                    Sesi Terhubung
+                                    Akun Terhubung
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#CFC6B2] text-[#5B5A6E] text-[10.5px] font-semibold shrink-0">
                                     <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
-                                    Belum Terhubung
+                                    Perlu Login Akun
                                   </span>
                                 )}
                               </div>
@@ -1489,7 +1497,7 @@ export function SettingsPage({
                                               [card.key]: {
                                                 ok: true,
                                                 message:
-                                                  'Cookie tersimpan di browser lokal.',
+                                                  'Koneksi akun tersimpan secara lokal di browser.',
                                               },
                                             }));
                                           } else {
@@ -1619,7 +1627,7 @@ export function SettingsPage({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-[#DFD7C5]">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Batas Data per Scrape
+                          Batas Kutipan per Penarikan
                         </label>
                         <input
                           type="number"
@@ -1641,7 +1649,7 @@ export function SettingsPage({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Jeda Antar Request (ms)
+                          Jeda Antar Permintaan (ms)
                         </label>
                         <input
                           type="number"
@@ -1687,7 +1695,7 @@ export function SettingsPage({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Proxy Endpoint URL (Opsional)
+                          Server Proxy (Opsional)
                         </label>
                         <input
                           type="text"
@@ -1745,7 +1753,7 @@ export function SettingsPage({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Jam Sinkronisasi Terjadwal Default
+                          Jam Penarikan Terjadwal Default
                         </label>
                         <input
                           type="time"
@@ -2022,14 +2030,14 @@ export function SettingsPage({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 12 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto max-w-2xl mx-auto bg-[#121224] text-[#FBF8F0] rounded-2xl px-4 py-3 shadow-[0_14px_34px_rgba(18,18,36,0.22)] border border-[#2C2C46] flex flex-wrap items-center justify-between gap-3"
+              className="pointer-events-auto max-w-2xl mx-auto bg-[#EFE9DA] text-[#121224] rounded-2xl px-4 py-3 shadow-[0_14px_34px_rgba(18,18,36,0.14)] border border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3"
             >
               <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
+                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
                 <span className="text-xs font-medium truncate">
                   Perubahan pengaturan belum disimpan
                   {dirtyTabCount > 0 && (
-                    <span className="text-[#B9B6CC] ml-1.5 font-mono text-[11px]">
+                    <span className="text-[#5B5A6E] ml-1.5 font-mono text-[11px]">
                       ({dirtyTabCount} kategori)
                     </span>
                   )}
@@ -2043,14 +2051,14 @@ export function SettingsPage({
                     setDraft(settings);
                     setPingResult({ status: 'idle' });
                   }}
-                  className="px-3 py-1.5 rounded-xl bg-transparent hover:bg-white/10 border border-white/20 text-xs font-semibold text-[#FBF8F0] transition-colors cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
                 >
                   Batalkan
                 </button>
                 <button
                   type="button"
                   onClick={() => onSaveSettings(draft)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Simpan Pengaturan</span>

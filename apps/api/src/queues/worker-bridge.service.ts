@@ -128,7 +128,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         available: false,
         reason: 'redis_offline',
         warning:
-          'Koneksi Redis belum aktif. Worker antrean tidak dapat dihubungi.',
+          'Layanan antrean penarikan data belum aktif. Pastikan Redis dan layanan latar sedang berjalan.',
       };
     }
 
@@ -140,7 +140,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
           available: false,
           reason: 'worker_offline',
           warning:
-            'Worker scraping (@signal/worker) sedang tidak aktif/offline. Jalankan worker agar Play Store dan kanal sosial dapat ditarik.',
+            'Layanan penarikan data latar (@signal/worker) sedang tidak aktif. Jalankan worker agar Play Store dan kanal sosial dapat dipindai.',
         };
       }
       return { available: true };
@@ -149,7 +149,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         available: false,
         reason: 'redis_offline',
         warning:
-          'Gagal memeriksa antrean Redis/worker. Jalankan ulang Redis dan @signal/worker.',
+          'Gagal memeriksa status antrean penarikan data. Jalankan ulang Redis dan layanan @signal/worker.',
       };
     }
   }
@@ -173,6 +173,69 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     } catch {
       return null;
     }
+  }
+
+  async setCancelKeywordFlag(keywordId: string, ttlSeconds = 600) {
+    if (!this.redis || this.redis.status !== 'ready') return;
+    try {
+      await this.redis.set(
+        `signal:cancel:keyword:${keywordId}`,
+        '1',
+        'EX',
+        ttlSeconds
+      );
+    } catch {
+      // ignore
+    }
+  }
+
+  async clearCancelKeywordFlag(keywordId: string) {
+    if (!this.redis || this.redis.status !== 'ready') return;
+    try {
+      await this.redis.del(`signal:cancel:keyword:${keywordId}`);
+    } catch {
+      // ignore
+    }
+  }
+
+  async cancelQueuedKeywordJobs(keywordId: string): Promise<number> {
+    if (!this.scrapeQueue) return 0;
+    let removed = 0;
+    try {
+      const jobs = await this.scrapeQueue.getJobs(['waiting', 'delayed']);
+      for (const job of jobs) {
+        const data = job?.data as
+          | { type?: string; keywordId?: string }
+          | undefined;
+        if (data?.type === 'sync-keyword' && data.keywordId === keywordId) {
+          await job.remove().catch(() => undefined);
+          removed += 1;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return removed;
+  }
+
+  async cancelQueuedVersionJobs(versionId: string): Promise<number> {
+    if (!this.scrapeQueue) return 0;
+    let removed = 0;
+    try {
+      const jobs = await this.scrapeQueue.getJobs(['waiting', 'delayed']);
+      for (const job of jobs) {
+        const data = job?.data as
+          | { type?: string; versionId?: string }
+          | undefined;
+        if (data?.type === 'sync-version' && data.versionId === versionId) {
+          await job.remove().catch(() => undefined);
+          removed += 1;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return removed;
   }
 
   async enqueueScrapeKeyword(

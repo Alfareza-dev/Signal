@@ -1,10 +1,13 @@
 import { FindingStatusEnum, Prisma } from '@prisma/client';
+import type IORedis from 'ioredis';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   deduplicateFindings,
+  extractCoreQueryTerms,
   Finding,
   KeywordChannelSyncReport,
+  matchesCoreQueryTerms,
   SourcePlatform,
   ThresholdConfig,
 } from '@signal/shared';
@@ -66,12 +69,14 @@ export interface ScrapePipelineOptions {
   monitoredHandles?: string[];
   monitoredInstagramHandles?: string[];
   existingFindings?: { code: string; author: string; quote?: string }[];
+  isCancelled?: () => Promise<boolean>;
 }
 
 export interface ScrapePipelineResult {
   rawCollectedCount: number;
   findings: ScoredScrapedFinding[];
   channelReports: KeywordChannelSyncReport[];
+  cancelled?: boolean;
 }
 
 function isSourceEnabledInSettings(
@@ -123,7 +128,7 @@ export async function runScrapePipeline(
         status: 'skipped_unauthenticated',
         collectedCount: 0,
         addedCount: 0,
-        message: 'Dilewati — Kanal dinonaktifkan di Pengaturan Workspace',
+        message: 'Dilewati — kanal dinonaktifkan di Koneksi Kanal.',
         syncedAt: nowIso,
       });
       return false;
@@ -148,8 +153,15 @@ export async function runScrapePipeline(
           )
           .map((h) => h.slice(1));
 
+  const coreTerms = extractCoreQueryTerms(options.query);
   const collected: RawScrapedItem[] = [];
+  const filteredOutBySource = new Map<string, number>();
+  let cancelled = false;
   for (let i = 0; i < activeAdapters.length; i++) {
+    if (options.isCancelled && (await options.isCancelled())) {
+      cancelled = true;
+      break;
+    }
     const adapter = activeAdapters[i];
     if (i > 0 && delayMs > 0) {
       await delay(Math.min(delayMs, 1500));
@@ -182,11 +194,25 @@ export async function runScrapePipeline(
           message: 'Selesai',
         };
 
-    collected.push(...res.items);
+    const relevantItems =
+      coreTerms.length > 0
+        ? res.items.filter((item) =>
+            matchesCoreQueryTerms(item.quote, coreTerms)
+          )
+        : res.items;
+    const filteredOutCount = res.items.length - relevantItems.length;
+    if (filteredOutCount > 0) {
+      filteredOutBySource.set(
+        adapter.platform,
+        (filteredOutBySource.get(adapter.platform) || 0) + filteredOutCount
+      );
+    }
+
+    collected.push(...relevantItems);
     channelReports.push({
       source: adapter.platform,
       status: res.status,
-      collectedCount: res.items.length,
+      collectedCount: relevantItems.length,
       addedCount: 0,
       message: res.message,
       syncedAt: new Date().toISOString(),
@@ -263,22 +289,37 @@ export async function runScrapePipeline(
     };
   });
 
-  const addedBySource = new Map<SourcePlatform, number>();
+  const addedBySource = new Map<string, number>();
   for (const item of scored) {
     addedBySource.set(item.source, (addedBySource.get(item.source) || 0) + 1);
   }
 
   const finalReports: KeywordChannelSyncReport[] = channelReports.map((rep) => {
     const addedCount = addedBySource.get(rep.source) || 0;
-    if (rep.status === 'success' && rep.collectedCount > 0) {
-      return {
-        ...rep,
-        addedCount,
-        message:
-          addedCount > 0
-            ? `${addedCount} temuan baru (${rep.collectedCount} ditarik)`
-            : `${rep.collectedCount} ditarik (semua sudah tersimpan sebelumnya)`,
-      };
+    const filteredOutCount = filteredOutBySource.get(rep.source) || 0;
+    const filterNote =
+      filteredOutCount > 0
+        ? ` ${filteredOutCount} kutipan di luar konteks kata kunci disaring otomatis.`
+        : '';
+
+    if (rep.status === 'success') {
+      if (rep.collectedCount > 0) {
+        return {
+          ...rep,
+          addedCount,
+          message:
+            addedCount > 0
+              ? `Penarikan data selesai: ${addedCount} kutipan baru berhasil dikumpulkan.${filterNote}`
+              : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} kutipan relevan sudah tersimpan).${filterNote}`,
+        };
+      }
+      if (filteredOutCount > 0) {
+        return {
+          ...rep,
+          addedCount: 0,
+          message: `Penarikan data selesai: 0 kutipan baru.${filterNote}`,
+        };
+      }
     }
     return { ...rep, addedCount };
   });
@@ -287,20 +328,46 @@ export async function runScrapePipeline(
     rawCollectedCount: collected.length,
     findings: scored,
     channelReports: finalReports,
+    cancelled,
   };
 }
 
 export async function executeKeywordScrape(
   keywordId: string,
-  options?: { clearRaw?: boolean }
+  options?: { clearRaw?: boolean; redis?: IORedis }
 ): Promise<{
   versionId: string;
   addedCount: number;
   channelReports: KeywordChannelSyncReport[];
+  cancelled?: boolean;
 }> {
   const kw = await prisma.keyword.findUnique({ where: { id: keywordId } });
   if (!kw) {
     throw new Error(`Keyword ${keywordId} not found`);
+  }
+
+  const cancelKey = `signal:cancel:keyword:${keywordId}`;
+  const isCancelled = async (): Promise<boolean> => {
+    if (!options?.redis || options.redis.status !== 'ready') return false;
+    try {
+      return (await options.redis.get(cancelKey)) === '1';
+    } catch {
+      return false;
+    }
+  };
+  const clearCancelFlag = async () => {
+    if (!options?.redis || options.redis.status !== 'ready') return;
+    await options.redis.del(cancelKey).catch(() => undefined);
+  };
+
+  if (await isCancelled()) {
+    await clearCancelFlag();
+    return {
+      versionId: kw.versionId,
+      addedCount: 0,
+      channelReports: [],
+      cancelled: true,
+    };
   }
 
   await prisma.keyword.update({
@@ -362,7 +429,24 @@ export async function executeKeywordScrape(
         .map((a) => a.handle.trim().replace(/^@+/, ''))
         .filter(Boolean),
       existingFindings,
+      isCancelled,
     });
+
+    if (pipelineRes.cancelled || (await isCancelled())) {
+      await clearCancelFlag();
+      await prisma.keyword
+        .updateMany({
+          where: { id: kw.id, syncStatus: 'running' },
+          data: { syncStatus: 'idle' },
+        })
+        .catch(() => undefined);
+      return {
+        versionId: kw.versionId,
+        addedCount: 0,
+        channelReports: pipelineRes.channelReports,
+        cancelled: true,
+      };
+    }
 
     const rowsToInsert = pipelineRes.findings.map((item) => {
       const autoNoise =
@@ -437,7 +521,7 @@ export async function executeKeywordScrape(
     };
   } catch (err) {
     const errMsg =
-      err instanceof Error ? err.message : 'Kesalahan internal saat scraping';
+      err instanceof Error ? err.message : 'Terjadi kendala saat menarik data';
     await prisma.keyword
       .update({
         where: { id: kw.id },
@@ -449,7 +533,7 @@ export async function executeKeywordScrape(
               status: 'error',
               collectedCount: 0,
               addedCount: 0,
-              message: `Sinkronisasi gagal: ${errMsg}`,
+              message: `Penarikan data gagal: ${errMsg}. Coba jalankan ulang.`,
               syncedAt: new Date().toISOString(),
             },
           ] as unknown as Prisma.InputJsonValue,

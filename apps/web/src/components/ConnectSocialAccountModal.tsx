@@ -135,7 +135,7 @@ export function ConnectSocialAccountModal({
       setFeedback({
         type: 'error',
         message:
-          'Mode lokal aktif. Jalankan server @signal/api & @signal/worker untuk login otomatis Playwright, atau gunakan tab "Tempel Cookie (Lanjutan)".',
+          'Mode luring aktif. Jalankan server API & worker Signal untuk login otomatis, atau gunakan tab "Koneksi Manual (Lanjutan)".',
       });
       return;
     }
@@ -194,7 +194,7 @@ export function ConnectSocialAccountModal({
     if (!cleaned) {
       setFeedback({
         type: 'error',
-        message: `Tempelkan nilai ${meta.cookieKey} terlebih dahulu.`,
+        message: `Tempelkan token akses (${meta.cookieKey}) terlebih dahulu.`,
       });
       return;
     }
@@ -240,7 +240,7 @@ export function ConnectSocialAccountModal({
         message:
           err instanceof Error
             ? err.message
-            : 'Gagal menyimpan cookie sesi ke server.',
+            : 'Gagal menyimpan token akses ke server. Periksa koneksi lalu coba lagi.',
       });
     } finally {
       setIsSubmitting(false);
@@ -303,8 +303,8 @@ export function ConnectSocialAccountModal({
                 }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   activeTab === 'auto'
-                    ? 'bg-[#121224] text-[#FAF6F0]'
-                    : 'text-[#121224] hover:bg-white/80'
+                    ? 'bg-[#1D28F2] text-white shadow-xs'
+                    : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
                 }`}
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -319,12 +319,12 @@ export function ConnectSocialAccountModal({
                 }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   activeTab === 'manual'
-                    ? 'bg-[#121224] text-[#FAF6F0]'
-                    : 'text-[#121224] hover:bg-white/80'
+                    ? 'bg-[#1D28F2] text-white shadow-xs'
+                    : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
                 }`}
               >
                 <KeyRound className="w-3.5 h-3.5" />
-                <span>Tempel Cookie (Lanjutan)</span>
+                <span>Koneksi Manual (Lanjutan)</span>
               </button>
             </div>
           </div>
@@ -428,7 +428,7 @@ export function ConnectSocialAccountModal({
                   <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
                     <strong className="text-[#121224]">Catatan Privasi:</strong>{' '}
-                    Password hanya digunakan sekali untuk mengambil cookie sesi di worker terisolasi dan <strong>tidak disimpan di database</strong> maupun log server.
+                    Password hanya digunakan sekali untuk membuat sesi akses terenkripsi dan <strong>tidak disimpan di database</strong> maupun log server.
                   </p>
                 </div>
 
@@ -468,7 +468,7 @@ export function ConnectSocialAccountModal({
               <form onSubmit={handleManualConnect} className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
                   <p className="text-xs font-bold text-[#121224]">
-                    Panduan Singkat 3 Langkah (Tanpa Password):
+                    Opsi Lanjutan — Token Sesi Browser (Tanpa Password):
                   </p>
                   <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-[#5B5A6E] leading-relaxed">
                     <li>
@@ -492,7 +492,7 @@ export function ConnectSocialAccountModal({
 
                 <div>
                   <label className="block text-xs font-bold text-[#121224] mb-1.5">
-                    Session Cookie ({meta.cookieKey})
+                    Token Sesi Browser ({meta.cookieKey})
                   </label>
                   <textarea
                     rows={3}

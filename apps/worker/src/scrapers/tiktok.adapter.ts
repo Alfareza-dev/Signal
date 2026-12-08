@@ -28,7 +28,7 @@ export class TikTokAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — Akun belum terhubung',
+        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
       };
     }
 
@@ -88,7 +88,7 @@ export class TikTokAdapter implements SourceAdapter {
             items: [],
             status: 'session_expired',
             message:
-              'Error — Sesi TikTok kedaluwarsa atau respons dialihkan ke halaman verifikasi/CAPTCHA.',
+              'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
           };
         }
 

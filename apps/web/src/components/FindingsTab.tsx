@@ -371,8 +371,8 @@ export function FindingsTab({
             onClick={() => onSelectKeywordId('All')}
             className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
               selectedKeywordId === 'All'
-                ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
-                : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5] hover:border-[#C7BDA8]'
+                ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
             }`}
           >
             Semua Keyword ({findings.length})
@@ -387,8 +387,8 @@ export function FindingsTab({
                 onClick={() => onSelectKeywordId(kw.id)}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer max-w-[240px] truncate ${
                   active
-                    ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
-                    : 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5] hover:border-[#C7BDA8]'
+                    ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                    : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
                 }`}
                 title={kw.query}
               >
@@ -400,7 +400,7 @@ export function FindingsTab({
             <button
               type="button"
               onClick={() => onStatusFilterChange('All')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-zinc-200 text-[#121224] hover:bg-zinc-300 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[#EFE9DA] text-[#121224] border border-[#DFD7C5] hover:bg-[#E7E0D0] transition-colors cursor-pointer"
             >
               <span>Filter: {statusFilter}</span>
               <X className="w-3 h-3" />
@@ -441,8 +441,8 @@ export function FindingsTab({
                 onClick={() => setSourceFilter(src)}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#1A1AFF] text-white'
-                    : 'text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6]'
+                    ? 'bg-[#1D28F2] text-white shadow-xs'
+                    : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#F4EFE2]'
                 }`}
               >
                 {src !== 'All' && (
@@ -458,8 +458,8 @@ export function FindingsTab({
             onClick={() => setMentionCollectionOnly((prev) => !prev)}
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
               mentionCollectionOnly
-                ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
-                : 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5] hover:bg-[#EFE9DA]'
+                ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
             }`}
           >
             <AtSign className="w-3.5 h-3.5" />
@@ -516,8 +516,8 @@ export function FindingsTab({
               onClick={() => setViewMode('cards')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'cards'
-                  ? 'bg-[#FCFBF7] text-[#121224] shadow-2xs'
-                  : 'text-[#5B5A6E] hover:text-[#121224]'
+                  ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                  : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
               }`}
             >
               <LayoutGrid className="w-3.5 h-3.5" />
@@ -528,8 +528,8 @@ export function FindingsTab({
               onClick={() => setViewMode('list')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-[#FCFBF7] text-[#121224] shadow-2xs'
-                  : 'text-[#5B5A6E] hover:text-[#121224]'
+                  ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                  : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
               }`}
             >
               <List className="w-3.5 h-3.5" />
