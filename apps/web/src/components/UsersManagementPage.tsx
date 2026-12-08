@@ -32,7 +32,6 @@ import {
 
 interface UsersManagementPageProps {
   currentUserId: string;
-  onShowToast?: (message: string) => void;
 }
 
 function generateTempPassword(): string {
@@ -46,7 +45,6 @@ function generateTempPassword(): string {
 
 export function UsersManagementPage({
   currentUserId,
-  onShowToast,
 }: UsersManagementPageProps) {
   const { notify } = useNotifications();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -473,9 +471,24 @@ export function UsersManagementPage({
               );
             })}
 
-            {!usersQuery.isLoading && filteredUsers.length === 0 && (
+            {usersQuery.isError && (
+              <div className="px-5 py-10 text-center space-y-3">
+                <p className="text-xs font-semibold text-rose-700">
+                  Gagal memuat daftar anggota workspace. Periksa koneksi server lalu coba lagi.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void usersQuery.refetch()}
+                  className="px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+                >
+                  Muat Ulang
+                </button>
+              </div>
+            )}
+
+            {!usersQuery.isLoading && !usersQuery.isError && filteredUsers.length === 0 && (
               <p className="px-5 py-12 text-center text-xs text-[#5B5A6E]">
-                Tidak ada akun yang cocok dengan filter saat ini.
+                Tidak ada akun yang cocok dengan pencarian Anda.
               </p>
             )}
           </div>
@@ -525,7 +538,7 @@ export function UsersManagementPage({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@perusahaan.com"
+                placeholder="nama@domain.com"
                 className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-xs text-[#121224] placeholder:text-[#5B5A6E]"
               />
             </div>

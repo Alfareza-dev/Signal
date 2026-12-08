@@ -49,6 +49,7 @@ interface SettingsPageProps {
   projects: Project[];
   totalTokensUsed: number;
   initialSection?: SettingsSectionId;
+  isSaving?: boolean;
   onSaveSettings: (next: WorkspaceSettings) => void;
   onSyncSavedSettings?: (saved: WorkspaceSettings) => void;
   onImportBackup?: (payload: {
@@ -120,15 +121,29 @@ export function SettingsPage({
   projects,
   totalTokensUsed,
   initialSection,
+  isSaving = false,
   onSaveSettings,
   onSyncSavedSettings,
   onImportBackup,
   onClearAICache,
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<WorkspaceSettings>(settings);
+  const prevSettingsRef = useRef<WorkspaceSettings>(settings);
 
   useEffect(() => {
-    setDraft(settings);
+    const prev = prevSettingsRef.current;
+    prevSettingsRef.current = settings;
+    const { sessionCookies: prevCookies, ...prevRest } = prev;
+    const { sessionCookies: nextCookies, ...nextRest } = settings;
+    const onlySessionChanged =
+      JSON.stringify(prevRest) === JSON.stringify(nextRest) &&
+      JSON.stringify(prevCookies) !== JSON.stringify(nextCookies);
+
+    if (onlySessionChanged) {
+      setDraft((curr) => ({ ...curr, sessionCookies: nextCookies }));
+    } else {
+      setDraft(settings);
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -525,15 +540,10 @@ export function SettingsPage({
                 <Sliders className="w-3 h-3 text-[#1D28F2]" />
                 Konfigurasi Sistem
               </span>
-              {isDirty ? (
+              {isDirty && (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FDF6E7] border border-[#E6C685] text-[#5C3B09] text-[11px] font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#B47814]" />
-                  Perubahan belum disimpan ({dirtyTabCount} bagian)
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                  Sinkron dengan Server
+                  Perubahan belum disimpan
                 </span>
               )}
             </div>
@@ -541,7 +551,7 @@ export function SettingsPage({
               Pengaturan Workspace
             </h1>
             <p className="text-xs text-[#5B5A6E]">
-              Atur AI Engine, kuota token, sumber data, dan preferensi laporan UXR.
+              Kelola koneksi model AI, batas token, sumber data, dan format laporan.
             </p>
           </div>
 
@@ -560,12 +570,21 @@ export function SettingsPage({
             )}
             <button
               type="button"
-              disabled={!isDirty}
+              disabled={!isDirty || isSaving}
               onClick={() => onSaveSettings(draft)}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] text-white text-xs font-semibold border border-transparent transition-all cursor-pointer disabled:cursor-not-allowed"
             >
-              <Save className="w-3.5 h-3.5" />
-              <span>Simpan Perubahan</span>
+              {isSaving ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Menyimpan...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Simpan Perubahan</span>
+                </>
+              )}
             </button>
           </div>
         </div>
@@ -709,10 +728,10 @@ export function SettingsPage({
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
                       <div>
                         <h2 className="text-sm font-bold text-[#121224]">
-                          Tier 2: Local Semantic Clustering (0 Token)
+                          Pengelompokan Semantik Lokal (0 Token)
                         </h2>
                         <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Mengelompokkan ribuan keluhan multibahasa secara lokal di proses <code className="font-mono">@signal/worker</code> tanpa biaya API.
+                          Kelompokkan ribuan keluhan multibahasa secara lokal tanpa biaya token.
                         </p>
                       </div>
                       <span className="text-[11px] font-mono font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
@@ -747,7 +766,7 @@ export function SettingsPage({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Worker Concurrency
+                          Kapasitas Pemrosesan Lokal
                         </label>
                         <select
                           value={draft.clusteringConcurrency}
@@ -868,12 +887,7 @@ export function SettingsPage({
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <label className="block text-xs font-semibold text-[#121224]">
-                            Model ID{' '}
-                            <span className="font-normal text-[#5B5A6E]">
-                              {draft.llmProvider === 'custom-openai'
-                                ? '(Sesuai provider tujuan)'
-                                : '(Opsional override)'}
-                            </span>
+                            Model ID
                           </label>
                           {availableModels.length > 0 && (
                             <button
@@ -982,14 +996,8 @@ export function SettingsPage({
                         <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
                           <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" />
                           <span>
-                            Endpoint Base URL{' '}
-                            {draft.llmProvider === 'custom-openai' ? (
-                              <span className="text-rose-600">*</span>
-                            ) : (
-                              <span className="font-normal text-[#5B5A6E]">
-                                (Opsional proxy)
-                              </span>
-                            )}
+                            Base URL Endpoint{' '}
+                            <span className="text-rose-600">*</span>
                           </span>
                         </label>
                         <input
@@ -1001,24 +1009,17 @@ export function SettingsPage({
                         />
                         <p className="text-[11px] text-[#5B5A6E] mt-1">
                           {draft.llmProvider === 'claude'
-                            ? 'Kosongkan untuk endpoint resmi Anthropic (/v1/messages).'
+                            ? 'Kosongkan untuk memakai endpoint resmi Anthropic.'
                             : draft.llmProvider === 'openrouter'
-                            ? 'Kosongkan untuk endpoint resmi https://openrouter.ai/api/v1.'
-                            : 'Masukkan Base URL sampai /v1 (Signal memanggil <BaseURL>/chat/completions).'}
+                            ? 'Kosongkan untuk memakai endpoint resmi OpenRouter.'
+                            : 'Gunakan URL dasar hingga /v1 (tanpa /chat/completions).'}
                         </p>
                       </div>
 
                       <div>
                         <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
                           <KeyRound className="w-3.5 h-3.5 text-[#5B5A6E]" />
-                          <span>
-                            API Key{' '}
-                            {draft.llmProvider === 'custom-openai' && (
-                              <span className="font-normal text-[#5B5A6E]">
-                                (Opsional untuk server lokal tanpa auth)
-                              </span>
-                            )}
-                          </span>
+                          <span>API Key</span>
                         </label>
                         <div className="flex gap-2">
                           <div className="relative flex-1">
@@ -1069,32 +1070,23 @@ export function SettingsPage({
                           </button>
                         </div>
                         <p className="text-[11px] text-[#5B5A6E] mt-1">
-                          Token disimpan termasking (<code className="font-mono">••••••••</code>) di server.
+                          Kosongkan jika memakai server lokal tanpa autentikasi. Kunci dienkripsi setelah disimpan.
                         </p>
                       </div>
                     </div>
 
                     {/* Panduan Cara Cari Endpoint & Key */}
                     <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11.5px] text-[#5B5A6E] space-y-1">
-                      <p className="font-bold text-[#121224] flex items-center gap-1.5">
-                        <Info className="w-3.5 h-3.5 text-[#1A1AFF]" />
+                      <p className="font-semibold text-[#121224] flex items-center gap-1.5">
+                        <Info className="w-3.5 h-3.5 text-[#1D28F2]" />
                         <span>Cara Mengisi Endpoint &amp; API Key</span>
                       </p>
-                      {draft.llmProvider === 'claude' && (
-                        <p>
-                          Buat key di <code className="font-mono text-[#121224]">console.anthropic.com</code> (menu API Keys), lalu isi kolom API Key. Biarkan Endpoint Base URL kosong agar memakai endpoint resmi <code className="font-mono text-[#121224]">https://api.anthropic.com/v1</code>.
-                        </p>
-                      )}
-                      {draft.llmProvider === 'openrouter' && (
-                        <p>
-                          Ambil key <code className="font-mono text-[#121224]">sk-or-v1-...</code> dari <code className="font-mono text-[#121224]">openrouter.ai/keys</code> dan salin slug model dari <code className="font-mono text-[#121224]">openrouter.ai/models</code> (misal <code className="font-mono text-[#121224]">anthropic/claude-3.5-sonnet</code>). Biarkan Base URL kosong untuk memakai <code className="font-mono text-[#121224]">https://openrouter.ai/api/v1</code>.
-                        </p>
-                      )}
-                      {draft.llmProvider === 'custom-openai' && (
-                        <p>
-                          Buka dokumentasi bagian <strong>OpenAI Compatibility</strong> layanan Anda dan salin URL dasar sampai <code className="font-mono text-[#121224]">/v1</code> (tanpa <code className="font-mono text-[#121224]">/chat/completions</code>). Contoh: OpenAI <code className="font-mono text-[#121224]">https://api.openai.com/v1</code>, Groq <code className="font-mono text-[#121224]">https://api.groq.com/openai/v1</code>, DeepSeek <code className="font-mono text-[#121224]">https://api.deepseek.com/v1</code>, atau Ollama lokal <code className="font-mono text-[#121224]">http://localhost:11434/v1</code>.
-                        </p>
-                      )}
+                      <p className="leading-relaxed">
+                        Salin URL dasar yang kompatibel dengan format OpenAI hingga akhiran{' '}
+                        <code className="font-mono text-[#121224]">/v1</code>.
+                        <br />
+                        Contoh: OpenAI (<code className="font-mono text-[#121224]">https://api.openai.com/v1</code>), Groq (<code className="font-mono text-[#121224]">https://api.groq.com/openai/v1</code>), atau Ollama lokal (<code className="font-mono text-[#121224]">http://localhost:11434/v1</code>).
+                      </p>
                     </div>
 
                     {/* Ping Result Feedback */}
@@ -1138,9 +1130,9 @@ export function SettingsPage({
                       <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold text-[#121224]">
-                            Temperature Ekstraksi
+                            Temperature
                           </span>
-                          <span className="font-mono font-bold text-[#1A1AFF] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
+                          <span className="font-mono font-bold text-[#1D28F2] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
                             {draft.temperature.toFixed(1)}
                           </span>
                         </div>
@@ -1156,10 +1148,10 @@ export function SettingsPage({
                               temperature: parseFloat(e.target.value),
                             }))
                           }
-                          className="w-full accent-[#1A1AFF] cursor-pointer"
+                          className="w-full accent-[#1D28F2] cursor-pointer"
                         />
                         <p className="text-[11px] text-[#5B5A6E]">
-                          Nilai <code className="font-mono">0.2</code> direkomendasikan agar ringkasan riset konsisten dan faktual.
+                          Nilai rendah (0.1–0.3) menjaga ringkasan tetap konsisten dan faktual.
                         </p>
                       </div>
 
@@ -1188,10 +1180,10 @@ export function SettingsPage({
                         <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                           <div className="space-y-0.5">
                             <span className="block text-xs font-semibold text-[#121224]">
-                              Strict Structured JSON Output (wajib bukti FND-xxx)
+                              Wajibkan Sitasi Kutipan (FND-xxx)
                             </span>
                             <span className="block text-[11px] text-[#5B5A6E] leading-snug">
-                              Memaksa output skema JSON terstruktur &amp; mewajibkan setiap klaim masalah menyertakan ID kutipan asli (<code className="font-mono">FND-xxx</code>) untuk mencegah halusinasi AI.
+                              Setiap poin masalah wajib merujuk pada ID kutipan asli agar hasil sintesis tetap akurat.
                             </span>
                           </div>
                           <input
@@ -1221,17 +1213,17 @@ export function SettingsPage({
                     <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                         <Gauge className="w-4 h-4 text-[#1A1AFF]" />
-                        <span>Kuota Token Bulanan &amp; Cost Guardrails</span>
+                        <span>Kuota Token Bulanan</span>
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Jaga biaya API tetap terkendali melalui batas token bulanan dan pembatasan payload per panggilan AI.
+                        Kendalikan pemakaian token bulanan dan jumlah kutipan tiap analisis AI.
                       </p>
                     </div>
 
                     <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[#121224]">
-                          Pemakaian Token Bulan Ini (Diterapkan di Server)
+                          Pemakaian Token Bulan Berjalan
                         </span>
                         <span className="font-mono font-bold tabular-nums text-[#121224]">
                           {totalTokensUsed.toLocaleString('id-ID')} /{' '}
@@ -1474,7 +1466,7 @@ export function SettingsPage({
                         <span>Sumber Data &amp; Platform</span>
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Play Store dan OpenAlex dapat diakses langsung. Hubungkan akun media sosial untuk mengambil keluhan dan diskusi publik.
+                        Aktifkan atau nonaktifkan platform penarikan data untuk riset.
                       </p>
                     </div>
 
@@ -1582,7 +1574,7 @@ export function SettingsPage({
                         Koneksi Akun Media Sosial (Opsional)
                       </h3>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Masuk dengan akun media sosial untuk menarik keluhan dan diskusi secara langsung. Platform yang belum dihubungkan dilewati saat penarikan.
+                        Hubungkan akun media sosial opsional untuk mengambil diskusi dan komentar langsung.
                       </p>
                     </div>
 
@@ -1592,7 +1584,7 @@ export function SettingsPage({
                             {
                               key: 'twitter' as SocialPlatformKey,
                               label: 'X / Twitter',
-                              subtitle: ' Sesi pencarian & mention publik x.com',
+                              subtitle: 'Sesi pencarian & mention publik x.com',
                             },
                             {
                               key: 'instagram' as SocialPlatformKey,
@@ -2100,7 +2092,11 @@ export function SettingsPage({
                                                 { method: 'POST' }
                                               );
                                               if (res.settings) {
-                                                setDraft(res.settings);
+                                                setDraft((p) => ({
+                                                  ...p,
+                                                  sessionCookies:
+                                                    res.settings!.sessionCookies,
+                                                }));
                                                 onSyncSavedSettings?.(
                                                   res.settings
                                                 );
@@ -2122,6 +2118,17 @@ export function SettingsPage({
                                                 },
                                               }));
                                             }
+                                          } catch (err) {
+                                            setSocialCardStatus((prev) => ({
+                                              ...prev,
+                                              [card.key]: {
+                                                ok: false,
+                                                message:
+                                                  err instanceof Error
+                                                    ? err.message
+                                                    : `Gagal memutuskan koneksi ${card.label}.`,
+                                              },
+                                            }));
                                           } finally {
                                             setSocialActionLoading((prev) => ({
                                               ...prev,
@@ -2485,7 +2492,7 @@ export function SettingsPage({
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] font-mono">
                           {projects.length} Project · {totalVersionsCount} Versi · ~
-                          {estimatedStorageKb} KB payload
+                          {estimatedStorageKb} KB
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2.5">
@@ -2541,7 +2548,7 @@ export function SettingsPage({
                       <h3 className="text-sm font-bold">Pemulihan Konfigurasi</h3>
                     </div>
                     <p className="text-xs text-[#5B5A6E]">
-                      Kembalikan nilai parameter AI, kuota token, dan preferensi PDF ke setelan standar pabrik tanpa menghapus data riset di database.
+                      Kembalikan setelan AI, kuota token, dan format PDF ke awal tanpa menghapus project dan temuan riset Anda.
                     </p>
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <button
@@ -2597,11 +2604,21 @@ export function SettingsPage({
                 </button>
                 <button
                   type="button"
+                  disabled={isSaving}
                   onClick={() => onSaveSettings(draft)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
                 >
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Simpan Pengaturan</span>
+                  {isSaving ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Menyimpan...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Simpan Pengaturan</span>
+                    </>
+                  )}
                 </button>
               </div>
             </motion.div>
@@ -2628,7 +2645,10 @@ export function SettingsPage({
           updatedAccounts
         ) => {
           if (updatedSettings) {
-            setDraft(updatedSettings);
+            setDraft((prev) => ({
+              ...prev,
+              sessionCookies: updatedSettings.sessionCookies,
+            }));
             onSyncSavedSettings?.(updatedSettings);
           } else {
             setDraft((prev) => ({
@@ -2687,7 +2707,7 @@ export function SettingsPage({
         }
       >
         <p className="text-xs text-[#5B5A6E] leading-relaxed">
-          Data riset, temuan, dan proyek Anda di database tidak akan terhapus. Hanya konfigurasi sistem yang kembali ke setelan standar.
+          Project dan temuan riset Anda tetap aman. Hanya setelan workspace yang kembali ke standar awal.
         </p>
       </Dialog>
     </div>

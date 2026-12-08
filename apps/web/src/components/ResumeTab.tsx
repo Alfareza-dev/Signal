@@ -139,9 +139,9 @@ export function ResumeTab({
       return version.brief.problemStatement;
     }
     if (validFindings.length === 0) {
-      return 'Belum ada temuan valid yang dirangkum pada versi ini. Tambahkan keyword atau lakukan triage pada tab Hasil Temuan.';
+      return 'Belum ada temuan valid yang dirangkum. Tarik data dari tab Keyword lalu pilah di Hasil Temuan.';
     }
-    return `Dari ${validFindings.length} temuan valid yang dihimpun melalui ${keywords.length} keyword riset, teridentifikasi ${painCount} keluhan utama (Pain Point), ${workCount} perilaku akal-akalan (Workaround), dan ${posCount} sinyal positif. Jalankan AI Synthesis untuk menghasilkan rumusan masalah terstruktur.`;
+    return `Dari ${validFindings.length} temuan valid pada ${keywords.length} keyword riset, tercatat ${painCount} Pain Point, ${workCount} Workaround, dan ${posCount} apresiasi. Jalankan AI Synthesis untuk menyusun ringkasan terstruktur.`;
   }, [
     version.brief,
     validFindings.length,
@@ -176,7 +176,7 @@ export function ResumeTab({
       `- Keyword: ${keywords.length}`,
       `- Temuan Valid: ${validFindings.length}`,
       `- Akurasi Human Talk: ${accurateCount}/${aiPoints.length} (${accuracyPct}%)`,
-      `- Item Prioritas MoSCoW: ${moscowItems.length}`,
+      `- Poin Prioritas MoSCoW: ${moscowItems.length}`,
       ``,
       `## 01 · Intisari Masalah`,
       fallbackSummary,
@@ -186,7 +186,7 @@ export function ResumeTab({
         const items = moscowItems
           .filter((i) => i.category === col.category)
           .map((i) => `- **${i.title}**${i.notes ? `: ${i.notes}` : ''}`);
-        return `### ${col.title}\n${items.join('\n') || '- Tidak ada item'}`;
+        return `### ${col.title}\n${items.join('\n') || '- Belum ada poin'}`;
       }),
       ``,
       `## 03 · Intisari Suara Pengguna (Empathy Map)`,
@@ -337,7 +337,7 @@ export function ResumeTab({
                 </span>
               </div>
               <div>
-                <span className="text-[#5B5A6E]">Item Prioritas: </span>
+                <span className="text-[#5B5A6E]">Poin Prioritas: </span>
                 <span className="font-mono font-bold text-[#121224] tabular-nums">
                   {moscowItems.length}
                 </span>
@@ -490,7 +490,7 @@ export function ResumeTab({
                     </div>
                     {topThree.length === 0 ? (
                       <p className="text-[11px] text-[#5B5A6E] italic">
-                        Belum ada item.
+                        Belum ada kutipan.
                       </p>
                     ) : (
                       <ul className="space-y-1.5">
@@ -545,7 +545,7 @@ export function ResumeTab({
               className="w-full flex items-center justify-between py-2 text-left text-xs font-semibold text-[#5B5A6E] hover:text-[#121224] transition-colors cursor-pointer print:hidden"
             >
               <span>
-                Lihat Lampiran: Daftar Keyword, Validasi Literatur &amp; Bukti Kutipan ({appendixCount} item)
+                Lihat Lampiran: Daftar Keyword, Validasi Literatur &amp; Bukti Kutipan ({appendixCount} data)
               </span>
               {isAppendixOpen ? (
                 <ChevronUp className="w-4 h-4 shrink-0" />

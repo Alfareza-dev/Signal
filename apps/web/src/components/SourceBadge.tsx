@@ -183,7 +183,7 @@ export function StatusIcon({
 
 export function getLabelColorClass(label: string): string {
   const palette = [
-    'bg-[#F8F8F6] text-[#0000FF] border-[#0000FF]/35/60',
+    'bg-[#F8F8F6] text-[#1D28F2] border-[#1D28F2]/30',
     'bg-amber-50 text-amber-700 border-amber-200/60',
     'bg-purple-50 text-purple-700 border-purple-200/60',
     'bg-emerald-50 text-emerald-700 border-emerald-200/60',

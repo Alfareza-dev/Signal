@@ -132,12 +132,11 @@ export function ConnectSocialAccountModal({
     return () => window.removeEventListener('keydown', onKey);
   }, [isOpen, isSubmitting, onClose]);
 
-  if (!isOpen || !platform) return null;
-
-  const meta = PLATFORM_META[platform];
+  const meta = platform ? PLATFORM_META[platform] : null;
 
   const handleAutoConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!platform || !meta) return;
     if (!username.trim() || !password) {
       setFeedback({
         type: 'error',
@@ -162,7 +161,7 @@ export function ConnectSocialAccountModal({
       setFeedback({
         type: 'error',
         message:
-          'Mode luring aktif. Jalankan server API & worker Signal untuk login otomatis, atau gunakan tab "Koneksi Manual (Lanjutan)".',
+          'Mode luring aktif. Gunakan tab "Koneksi Manual (Lanjutan)" atau hubungkan aplikasi ke server Signal.',
       });
       return;
     }
@@ -219,6 +218,7 @@ export function ConnectSocialAccountModal({
 
   const handleManualConnect = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!platform || !meta) return;
     const cleaned = manualCookie.trim();
     if (!cleaned) {
       setFeedback({
@@ -279,11 +279,12 @@ export function ConnectSocialAccountModal({
   };
 
   const handleCheckExtensionSync = async () => {
+    if (!platform || !meta) return;
     if (DATA_MODE === 'local') {
       setFeedback({
         type: 'error',
         message:
-          'Mode luring aktif. Jalankan server API Signal untuk menyinkronkan sesi dari Ekstensi Chrome.',
+          'Mode luring aktif. Jalankan server API Signal untuk menghubungkan sesi dari Ekstensi Chrome.',
       });
       return;
     }
@@ -332,10 +333,11 @@ export function ConnectSocialAccountModal({
 
   return (
     <AnimatePresence>
-      <div
-        onClick={() => !isSubmitting && onClose()}
-        className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#18181B]/55 backdrop-blur-[2px]"
-      >
+      {isOpen && platform && meta && (
+        <div
+          onClick={() => !isSubmitting && onClose()}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#121224]/35 backdrop-blur-[2px]"
+        >
         <motion.div
           onClick={(e) => e.stopPropagation()}
           initial={{ opacity: 0, scale: 0.97, y: 8 }}
@@ -457,65 +459,38 @@ export function ConnectSocialAccountModal({
               <div className="space-y-4">
                 <div className="p-3.5 rounded-xl bg-[#EEF0FF] border border-[#CFD6FF] text-xs text-[#121224] leading-relaxed">
                   <p className="font-bold text-[#1D28F2]">
-                    Direkomendasikan untuk TikTok &amp; Instagram (Bebas Kendala CAPTCHA)
+                    Direkomendasikan untuk TikTok &amp; Instagram
                   </p>
                   <p className="text-[11.5px] text-[#4A4754] mt-1">
-                    Anda login langsung di laman resmi <strong>{meta.domain}</strong> lewat Chrome (mendukung QR Code HP, Google SSO, dan puzzle CAPTCHA), lalu ekstensi menyinkronkan sesinya ke Signal tanpa menyimpan password.
+                    Masuk langsung di laman resmi <strong>{meta.domain}</strong> lewat Chrome (mendukung QR Code, Google SSO, dan CAPTCHA), lalu kirim sesi via ekstensi tanpa menyimpan password.
                   </p>
                 </div>
 
                 <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-3 text-xs">
-                  <div className="space-y-2 text-[11.5px] text-[#4A4754] leading-relaxed">
-                    <div className="flex items-start gap-2.5">
-                      <span className="w-5 h-5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] font-mono text-[10.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
-                        1
-                      </span>
-                      <div className="space-y-1.5 flex-1">
-                        <p>
-                          Pasang ekstensi <strong>Signal Connector</strong> di Chrome (cukup sekali): buka{' '}
-                          <code className="font-mono text-[#121224]">chrome://extensions</code> → aktifkan{' '}
-                          <strong>Developer mode</strong> → klik <strong>Load unpacked</strong> dan pilih folder{' '}
-                          <code className="font-mono text-[#121224]">extensions/signal-connector</code>.
-                        </p>
-                        <a
-                          href="/signal-connector.zip"
-                          download="signal-connector.zip"
-                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] transition-colors"
-                        >
-                          <Download className="w-3.5 h-3.5 text-[#1D28F2]" />
-                          <span>Unduh Paket Ekstensi (.zip)</span>
-                        </a>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2.5">
-                      <span className="w-5 h-5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] font-mono text-[10.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
-                        2
-                      </span>
-                      <div className="space-y-1.5 flex-1">
-                        <p>
-                          Login seperti biasa di laman resmi <strong>{meta.name}</strong>:
-                        </p>
-                        <a
-                          href={meta.loginUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#1D28F2] transition-colors"
-                        >
-                          <ExternalLink className="w-3.5 h-3.5" />
-                          <span>Buka Laman Resmi {meta.name}</span>
-                        </a>
-                      </div>
-                    </div>
-
-                    <div className="flex items-start gap-2.5">
-                      <span className="w-5 h-5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] font-mono text-[10.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
-                        3
-                      </span>
-                      <p>
-                        Klik ikon <strong>Signal Connector</strong> di pojok kanan atas Chrome, lalu sinkronkan akun <strong>{meta.name}</strong> dan tekan tombol cek di bawah.
-                      </p>
-                    </div>
+                  <p className="text-[11.5px] text-[#4A4754] leading-relaxed">
+                    Pasang <strong>Signal Connector</strong> lewat{' '}
+                    <code className="font-mono text-[#121224]">chrome://extensions</code> (Load unpacked folder{' '}
+                    <code className="font-mono text-[#121224]">extensions/signal-connector</code>), login di{' '}
+                    <strong>{meta.name}</strong>, lalu klik <strong>Kirim Sesi</strong> pada ekstensi.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <a
+                      href="/signal-connector.zip"
+                      download="signal-connector.zip"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] transition-colors"
+                    >
+                      <Download className="w-3.5 h-3.5 text-[#1D28F2]" />
+                      <span>Unduh Ekstensi (.zip)</span>
+                    </a>
+                    <a
+                      href={meta.loginUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#1D28F2] transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Buka Laman {meta.name}</span>
+                    </a>
                   </div>
                 </div>
 
@@ -629,7 +604,7 @@ export function ConnectSocialAccountModal({
                   <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
                     <strong className="text-[#121224]">Catatan Privasi:</strong>{' '}
-                    Password hanya digunakan sekali untuk membuat sesi akses terenkripsi dan <strong>tidak disimpan di database</strong> maupun log server.
+                    Password hanya dipakai sekali untuk membuat sesi akses terenkripsi dan <strong>tidak pernah disimpan</strong> di sistem.
                   </p>
                 </div>
 
@@ -681,34 +656,13 @@ export function ConnectSocialAccountModal({
                   />
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
-                  <p className="text-xs font-bold text-[#121224]">
-                    Opsi Lanjutan — Token Sesi Browser (Tanpa Password):
-                  </p>
-                  <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-[#5B5A6E] leading-relaxed">
-                    <li>
-                      Buka <code className="font-mono text-[#121224]">{meta.domain}</code> di browser Anda dan pastikan sudah login.
-                    </li>
-                    <li>
-                      Tekan <code className="font-mono text-[#121224]">F12</code> (Inspect) → buka tab{' '}
-                      <strong>Application</strong> (Chrome) atau{' '}
-                      <strong>Storage</strong> (Firefox) → pilih{' '}
-                      <strong>Cookies</strong>.
-                    </li>
-                    <li>
-                      Cari baris bernama{' '}
-                      <code className="font-mono font-bold text-[#121224]">
-                        {meta.cookieKey}
-                      </code>
-                      , salin nilainya, lalu tempel pada kolom di bawah.
-                    </li>
-                  </ol>
-                </div>
-
                 <div>
-                  <label className="block text-xs font-bold text-[#121224] mb-1.5">
-                    Token Sesi Browser ({meta.cookieKey})
+                  <label className="block text-xs font-bold text-[#121224] mb-1">
+                    Token Akses ({meta.cookieKey})
                   </label>
+                  <p className="text-[11px] text-[#5B5A6E] mb-2">
+                    Salin nilai cookie <code className="font-mono font-semibold text-[#121224]">{meta.cookieKey}</code> dari DevTools browser saat login di {meta.domain}.
+                  </p>
                   <textarea
                     rows={3}
                     required
@@ -718,10 +672,6 @@ export function ConnectSocialAccountModal({
                     placeholder={meta.cookiePlaceholder}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                   />
-                  <p className="text-[11px] text-[#5B5A6E] mt-1">
-                    Anda boleh menempel nilai token langsung maupun format lengkap{' '}
-                    <code className="font-mono">{meta.cookieKey}=...</code>
-                  </p>
                 </div>
 
                 <div className="flex items-center justify-end gap-2.5 pt-1">
@@ -756,6 +706,7 @@ export function ConnectSocialAccountModal({
           </div>
         </motion.div>
       </div>
+      )}
     </AnimatePresence>
   );
 }

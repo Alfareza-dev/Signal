@@ -295,6 +295,8 @@ export async function runScrapePipeline(
       };
 
       let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+      let cancelPollHandle: ReturnType<typeof setInterval> | null = null;
+      let cancelledMidAdapter = false;
 
       try {
         const adapterPromise = adapter.scrapeWithReport
@@ -312,28 +314,64 @@ export async function runScrapePipeline(
           }, timeoutMs);
         });
 
+        if (options.isCancelled) {
+          cancelPollHandle = setInterval(() => {
+            void options.isCancelled?.().then((isCanc) => {
+              if (isCanc) {
+                cancelledMidAdapter = true;
+                controller.abort();
+              }
+            });
+          }, 2000);
+        }
+
         res = await Promise.race([adapterPromise, timeoutPromise]);
       } catch (err) {
         controller.abort();
-        if (err instanceof AdapterTimeoutError || isAbortOrTimeoutError(err) || controller.signal.aborted) {
-          const dedupedPartial = partialItems.slice(0, perChannelTarget);
+        const dedupePartial = (items: RawScrapedItem[]) => {
+          const seen = new Set<string>();
+          const out: RawScrapedItem[] = [];
+          for (const it of items) {
+            const key = (it.referenceUrl || it.quote || '').trim().toLowerCase();
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            out.push(it);
+            if (out.length >= perChannelTarget) break;
+          }
+          return out;
+        };
+        if (cancelledMidAdapter) {
+          cancelled = true;
+          res = {
+            items: dedupePartial(partialItems),
+            status: 'cancelled',
+            message: 'Penarikan data dihentikan oleh pengguna.',
+          };
+        } else if (
+          err instanceof AdapterTimeoutError ||
+          isAbortOrTimeoutError(err) ||
+          controller.signal.aborted
+        ) {
+          const dedupedPartial = dedupePartial(partialItems);
           res = {
             items: dedupedPartial,
             status: 'timeout',
-            message: `Batas waktu ${timeoutSeconds} detik tercapai (${dedupedPartial.length} kutipan tersimpan)`,
+            message: `Batas waktu ${timeoutSeconds} detik tercapai (${dedupedPartial.length} kutipan tersimpan). Coba jalankan ulang atau naikkan batas waktu.`,
           };
         } else {
           const errMsg =
             err instanceof Error ? err.message : 'kesalahan tidak terduga';
           res = {
-            items: partialItems.slice(0, perChannelTarget),
+            items: dedupePartial(partialItems),
             status: 'error',
-            message: `Gagal menarik data (${errMsg})`,
+            message: `Gagal menarik data (${errMsg.slice(0, 100)}). Coba jalankan ulang.`,
           };
         }
       } finally {
         if (timeoutHandle) clearTimeout(timeoutHandle);
+        if (cancelPollHandle) clearInterval(cancelPollHandle);
       }
+      if (cancelled) break;
 
       if (socialKey) {
         await reportSocialAccountOutcome({
@@ -720,6 +758,13 @@ export async function executeKeywordScrape(
           data: { syncStatus: 'idle', syncStartedAt: null },
         })
         .catch(() => undefined);
+      await publishWorkspaceEvent({
+        type: 'keyword-updated',
+        ownerId,
+        projectId,
+        versionId: kw.versionId,
+        keywordId: kw.id,
+      });
       return {
         versionId: kw.versionId,
         addedCount: 0,
@@ -906,11 +951,11 @@ export async function executeKeywordScrape(
           syncStartedAt: null,
           lastSyncReport: [
             {
-              source: 'Play Store',
+              source: 'system',
               status: 'error',
               collectedCount: 0,
               addedCount: 0,
-              message: `Penarikan data gagal: ${errMsg}. Coba jalankan ulang.`,
+              message: `Penarikan data gagal: ${errMsg}. Periksa koneksi atau coba jalankan ulang.`,
               syncedAt: new Date().toISOString(),
             },
           ] as unknown as Prisma.InputJsonValue,

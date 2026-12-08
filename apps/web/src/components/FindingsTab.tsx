@@ -27,6 +27,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button, Dialog, Input, Select, Textarea } from '@/components/ui';
+import { useNotifications } from './NotificationProvider';
 import {
   EmpathyQuadrant,
   Finding,
@@ -167,9 +168,20 @@ export function FindingsTab({
   const [sortBy, setSortBy] = useState<'newest' | 'score' | 'likes' | 'interactions'>('newest');
   const [isQuickTriageOpen, setIsQuickTriageOpen] = useState(false);
   const [isManualModalOpen, setIsManualModalOpen] = useState(false);
+  const { notify } = useNotifications();
   const [manualKeywordId, setManualKeywordId] = useState<string>(
     versionKeywords[0]?.id || 'kw-manual'
   );
+
+  useEffect(() => {
+    if (
+      manualKeywordId &&
+      versionKeywords.some((k) => k.id === manualKeywordId)
+    ) {
+      return;
+    }
+    setManualKeywordId(versionKeywords[0]?.id || 'kw-manual');
+  }, [versionKeywords, manualKeywordId]);
   const [manualSource, setManualSource] = useState<SourcePlatform>('CSV / Manual');
   const [manualQuote, setManualQuote] = useState('');
   const [manualAuthor, setManualAuthor] = useState('Responden UXR');
@@ -495,6 +507,16 @@ export function FindingsTab({
       anchor.click();
       anchor.remove();
       URL.revokeObjectURL(url);
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Ekspor CSV Gagal',
+        source: 'Hasil Temuan',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengekspor data temuan ke CSV.',
+      });
     } finally {
       setIsExportingCsv(false);
     }
@@ -1040,7 +1062,7 @@ export function FindingsTab({
                                 type="submit"
                                 className="px-2 py-1 rounded-lg bg-[#1A1AFF] text-white text-[11px] font-semibold cursor-pointer"
                               >
-                                Add
+                                Tambah
                               </button>
                             </form>
                             {suggestions.length > 0 && (
@@ -1315,7 +1337,11 @@ export function FindingsTab({
         onClose={() => setIsQuickTriageOpen(false)}
         onTriageItem={(id, status) => onUpdateFinding(id, { status })}
         onBulkTriage={(ids, status) => {
-          ids.forEach((id) => onUpdateFinding(id, { status }));
+          if (onBulkUpdateFindingsStatus) {
+            void onBulkUpdateFindingsStatus(ids, status);
+          } else {
+            ids.forEach((id) => onUpdateFinding(id, { status }));
+          }
         }}
       />
 
@@ -1467,8 +1493,8 @@ export function FindingsTab({
 
       {/* Floating Bulk Action Bar */}
       {selectedFindingIds.size > 0 && (
-        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-2xl bg-[#121224] text-[#FCFBF7] border border-[#DFD7C5]/30 shadow-[0_14px_34px_rgba(18,18,36,0.28)] flex flex-wrap items-center gap-2">
-          <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-[#FCFBF7]/15 tabular-nums">
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-2xl bg-[#EFE9DA] text-[#121224] border border-[#DFD7C5] shadow-[0_14px_34px_rgba(18,18,36,0.16)] flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-[#FCFBF7] border border-[#DFD7C5] text-[#121224] tabular-nums">
             {selectedFindingIds.size} dipilih
           </span>
           <button

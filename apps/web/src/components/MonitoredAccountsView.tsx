@@ -2,14 +2,13 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   AtSign,
   CheckCircle2,
-  Info,
   Plus,
   Radio,
   Search,
-  Smartphone,
   Tag,
   Trash2,
 } from 'lucide-react';
@@ -65,6 +64,8 @@ export function MonitoredAccountsView({
   const [categoryFilter, setCategoryFilter] = useState<string>('All');
   const [searchFilter, setSearchFilter] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const availableCategories = useMemo(() => {
     const set = new Set<string>(PRESET_CATEGORIES);
@@ -128,10 +129,10 @@ export function MonitoredAccountsView({
 
   const placeholderByPlatform =
     platform === 'Play Store'
-      ? 'Contoh Package ID Android: id.dana atau com.gojek.app'
+      ? 'Contoh: id.dana atau com.gojek.app'
       : platform === 'Jurnal (OpenAlex)'
-      ? 'Contoh topik pantauan: digital payment UX'
-      : 'Contoh handle akun resmi: @akun_produk';
+      ? 'Contoh: pengalaman pengguna pembayaran digital'
+      : 'Contoh: @namaproduk';
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -151,6 +152,7 @@ export function MonitoredAccountsView({
 
     if (onAddAccountApi) {
       setIsSubmitting(true);
+      setActionError(null);
       try {
         await onAddAccountApi({
           handle: normalizedHandle,
@@ -163,6 +165,12 @@ export function MonitoredAccountsView({
           setCustomCategory('');
           setIsCustomCategory(false);
         }
+      } catch (err) {
+        setActionError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menambahkan target pantauan. Coba lagi.'
+        );
       } finally {
         setIsSubmitting(false);
       }
@@ -192,15 +200,15 @@ export function MonitoredAccountsView({
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#DFD7C5]">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1D28F2]">
               <Radio className="w-3.5 h-3.5" />
-              <span>Target Pantauan &amp; Deteksi Mention</span>
+              <span>DETEKSI MENTION</span>
             </div>
             <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
-              Akun Pantauan
+              Target Pantauan
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Daftarkan akun media sosial atau Package ID Play Store untuk menandai mention dan memfilter temuan terkait.
+              Pantau akun produk atau kompetitor untuk menandai penyebutan langsung pada temuan.
             </p>
           </div>
           {onInspectAccountFindings && activeProjectName && (
@@ -210,63 +218,9 @@ export function MonitoredAccountsView({
               className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white shadow-sm text-xs font-semibold cursor-pointer transition-colors"
             >
               <AtSign className="w-3.5 h-3.5" />
-              <span>Buka Mention di {activeProjectName}</span>
+              <span>Lihat Mention di {activeProjectName}</span>
             </button>
           )}
-        </div>
-
-        {/* Penjelasan Cara Kerja Nyata (Menjawab fungsi halaman ini secara jelas) */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-2xl bg-[#FBF8F0] border border-[#D8D3C4] p-4 flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-[#EDEBFF] text-[#1A1AFF] flex items-center justify-center shrink-0">
-              <AtSign className="w-4 h-4" />
-            </div>
-            <div className="space-y-0.5 text-xs">
-              <p className="font-bold text-[#121224]">
-                1. Auto-Boost Skor &amp; Koleksi Mention
-              </p>
-              <p className="text-[#5B5A6E] leading-relaxed">
-                Setiap kutipan hasil penarikan data atau impor CSV yang menyebut handle
-                aktif (misal{' '}
-                <span className="font-mono text-[#121224]">@akun_produk</span>)
-                otomatis mendapat poin <strong>Tag Langsung</strong> dan masuk ke
-                filter <strong>Mention</strong> di Hasil Temuan.
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#FBF8F0] border border-[#D8D3C4] p-4 flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-              <Smartphone className="w-4 h-4" />
-            </div>
-            <div className="space-y-0.5 text-xs">
-              <p className="font-bold text-[#121224]">
-                2. Pantau Tanpa Login Sosial
-              </p>
-              <p className="text-[#5B5A6E] leading-relaxed">
-                Tanpa akun sosial yang login, worker tetap menarik data publik
-                dari <strong>Play Store</strong> (Package ID seperti{' '}
-                <span className="font-mono text-[#121224]">id.dana</span>) dan{' '}
-                <strong>Jurnal (OpenAlex)</strong>, lalu menandai mention secara
-                otomatis.
-              </p>
-            </div>
-          </div>
-
-          <div className="rounded-2xl bg-[#FBF8F0] border border-[#D8D3C4] p-4 flex items-start gap-3">
-            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-              <Radio className="w-4 h-4" />
-            </div>
-            <div className="space-y-0.5 text-xs">
-              <p className="font-bold text-[#121224]">
-                3. Sesi Akun Media Sosial
-              </p>
-              <p className="text-[#5B5A6E] leading-relaxed">
-                Instagram, X, TikTok, dan Threads memerlukan login akun. Hubungkan melalui{' '}
-                <strong>Sumber Data</strong> di menu <strong>Pengaturan</strong> agar postingan dapat ditarik langsung.
-              </p>
-            </div>
-          </div>
         </div>
 
         {/* Form Tambah Pantauan */}
@@ -274,15 +228,9 @@ export function MonitoredAccountsView({
           onSubmit={handleAdd}
           className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 sm:p-6 space-y-4"
         >
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="disp text-base font-bold text-[#121224]">
-              Tambah Target Pantauan Baru
-            </h2>
-            <span className="inline-flex items-center gap-1 text-[11px] text-[#5B5A6E]">
-              <Info className="w-3.5 h-3.5" />
-              Tersimpan ke database workspace
-            </span>
-          </div>
+          <h2 className="disp text-base font-bold text-[#121224]">
+            Tambah Target Pantauan
+          </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-[180px_1fr_190px_auto] gap-3 items-end">
             <div className="space-y-1.5">
@@ -305,10 +253,10 @@ export function MonitoredAccountsView({
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#121224]">
                 {platform === 'Play Store'
-                  ? 'Package ID Aplikasi Android'
+                  ? 'Package ID Play Store'
                   : platform === 'Jurnal (OpenAlex)'
-                  ? 'Topik / Kata Kunci Jurnal'
-                  : 'Username / Handle Akun'}
+                  ? 'Topik Jurnal'
+                  : 'Username / Handle'}
               </label>
               <input
                 type="text"
@@ -323,7 +271,7 @@ export function MonitoredAccountsView({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="block text-xs font-semibold text-[#121224]">
-                  Label Kategori
+                  Kategori
                 </label>
                 {isCustomCategory && (
                   <button
@@ -332,7 +280,7 @@ export function MonitoredAccountsView({
                       setIsCustomCategory(false);
                       setCustomCategory('');
                     }}
-                    className="text-[11px] font-semibold text-[#1A1AFF] hover:underline cursor-pointer"
+                    className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
                   >
                     Pilih preset
                   </button>
@@ -380,6 +328,20 @@ export function MonitoredAccountsView({
               <span>{isSubmitting ? 'Menyimpan...' : 'Tambah'}</span>
             </button>
           </div>
+
+          <p className="text-[11.5px] text-[#5B5A6E]">
+            Penyebutan handle atau aplikasi yang terdaftar di sini otomatis ditandai pada tab Hasil Temuan.
+          </p>
+
+          {actionError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-600" />
+              <span>{actionError}</span>
+            </div>
+          )}
         </form>
 
         {/* Daftar Target Aktif */}
@@ -388,7 +350,7 @@ export function MonitoredAccountsView({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <h2 className="disp text-sm font-bold text-[#121224]">
-                  Daftar Target Terpantau ({filteredAccounts.length}
+                  Target Dipantau ({filteredAccounts.length}
                   {effectiveCategoryFilter !== 'All' || searchFilter
                     ? ` dari ${accounts.length}`
                     : ''}
@@ -450,12 +412,11 @@ export function MonitoredAccountsView({
 
           {accounts.length === 0 ? (
             <div className="px-6 py-10 text-center text-xs text-[#5B5A6E]">
-              Belum ada akun atau ID aplikasi yang dipantau. Tambahkan melalui
-              form di atas.
+              Belum ada target yang dipantau.
             </div>
           ) : filteredAccounts.length === 0 ? (
             <div className="px-6 py-10 text-center text-xs text-[#5B5A6E]">
-              Tidak ada target pantauan yang cocok dengan filter kategori atau pencarian.
+              Tidak ada target yang cocok dengan pencarian Anda.
             </div>
           ) : (
             <div className="divide-y divide-[#121224]/12">
@@ -497,9 +458,22 @@ export function MonitoredAccountsView({
 
                       <button
                         type="button"
-                        onClick={() => {
+                        disabled={busyAccountId === acc.id}
+                        onClick={async () => {
+                          setActionError(null);
                           if (onToggleAccountApi) {
-                            onToggleAccountApi(acc.id, !acc.active);
+                            setBusyAccountId(acc.id);
+                            try {
+                              await onToggleAccountApi(acc.id, !acc.active);
+                            } catch (err) {
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Gagal memperbarui status target pantauan.'
+                              );
+                            } finally {
+                              setBusyAccountId(null);
+                            }
                           } else {
                             onUpdateAccounts(
                               accounts.map((a) =>
@@ -508,10 +482,10 @@ export function MonitoredAccountsView({
                             );
                           }
                         }}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer ${
+                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
                           acc.active
                             ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                            : 'bg-zinc-100 text-[#5B5A6E] border-zinc-300'
+                            : 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5]'
                         }`}
                       >
                         {acc.active && <CheckCircle2 className="w-3 h-3" />}
@@ -520,17 +494,31 @@ export function MonitoredAccountsView({
 
                       <button
                         type="button"
-                        onClick={() => {
+                        disabled={busyAccountId === acc.id}
+                        onClick={async () => {
+                          setActionError(null);
                           if (onDeleteAccountApi) {
-                            onDeleteAccountApi(acc.id);
+                            setBusyAccountId(acc.id);
+                            try {
+                              await onDeleteAccountApi(acc.id);
+                            } catch (err) {
+                              setActionError(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Gagal menghapus target pantauan.'
+                              );
+                            } finally {
+                              setBusyAccountId(null);
+                            }
                           } else {
                             onUpdateAccounts(
                               accounts.filter((a) => a.id !== acc.id)
                             );
                           }
                         }}
+                        aria-label={`Hapus ${acc.handle}`}
                         title={`Hapus ${acc.handle}`}
-                        className="p-2 rounded-xl text-[#5B5A6E] hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+                        className="p-2 rounded-xl text-[#5B5A6E] hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-60"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>

@@ -42,8 +42,8 @@ async function resetStaleRunningKeywordsOnStartup() {
         message: 'Dihentikan otomatis karena layanan dimulai ulang',
         syncedAt,
       };
-      await prisma.keyword.update({
-        where: { id: kw.id },
+      await prisma.keyword.updateMany({
+        where: { id: kw.id, syncStatus: 'running' },
         data: {
           syncStatus: 'idle',
           syncStartedAt: null,

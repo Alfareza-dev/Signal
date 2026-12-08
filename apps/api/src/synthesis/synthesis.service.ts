@@ -384,7 +384,7 @@ export class SynthesisService {
       usedTokens >= (settings?.monthlyTokenCap ?? 20000)
     ) {
       throw new BadRequestException(
-        'Kuota token bulanan sudah mencapai batas 100%.'
+        'Kuota token bulanan sudah mencapai batas 100%. Naikkan batas kuota di Pengaturan > Kuota & Cache atau gunakan mode Catatan.'
       );
     }
 
@@ -576,7 +576,7 @@ export class SynthesisService {
     const rawPoints = llmRes.data?.points;
     if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
       throw new BadRequestException(
-        'Model AI tidak mengembalikan daftar poin JSON yang valid. Coba ulangi atau periksa kompatibilitas model JSON di Pengaturan.'
+        'Respons AI belum sesuai format yang dibutuhkan. Coba ulangi atau pilih model AI lain di Pengaturan.'
       );
     }
 

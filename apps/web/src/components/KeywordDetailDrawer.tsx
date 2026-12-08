@@ -309,7 +309,7 @@ export function KeywordDetailDrawer({
       setErrorMsg(
         err instanceof Error
           ? err.message
-          : 'Gagal menjalankan scraping ulang keyword.'
+          : 'Gagal menarik ulang data keyword.'
       );
     } finally {
       setIsSaving(false);

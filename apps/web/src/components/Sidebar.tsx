@@ -230,7 +230,7 @@ export function Sidebar({
                     }
                     title={`Hapus ${project.name}`}
                     aria-label={`Hapus project ${project.name}`}
-                    className={`mr-1.5 p-1.5 rounded-lg opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0 ${
+                    className={`mr-1.5 p-1.5 rounded-lg opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0 ${
                       isActive
                         ? 'text-[#FBF8F0]/85 hover:text-[#FBF8F0]'
                         : 'text-[#5B5A6E] hover:text-rose-700'
@@ -322,7 +322,7 @@ export function Sidebar({
                   className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
                 />
               )}
-              <span className="truncate">Akun Pantauan</span>
+              <span className="truncate">Target Pantauan</span>
             </button>
 
             <button
@@ -445,7 +445,7 @@ export function Sidebar({
         onClose={() => setDeleteTarget(null)}
         maxWidthClass="max-w-md"
         title={`Hapus Project "${deleteTarget?.name || ''}"?`}
-        subtitle="Seluruh data project ini akan dihapus permanen dari database."
+        subtitle="Seluruh versi, kata kunci, dan temuan di project ini akan dihapus permanen."
         footer={
           <>
             <button

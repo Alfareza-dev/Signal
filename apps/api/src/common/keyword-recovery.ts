@@ -29,10 +29,18 @@ export async function recoverStaleRunningKeywords<
     | 'lastSyncedAt'
     | 'createdAt'
     | 'lastSyncReport'
-  >,
+  > & { versionId?: string },
 >(prisma: PrismaService, keywords: T[]): Promise<T[]> {
   const nowMs = Date.now();
   const staleUpdates: Promise<unknown>[] = [];
+
+  const runningPerVersion = new Map<string, number>();
+  for (const kw of keywords) {
+    if (kw.syncStatus === 'running') {
+      const vKey = kw.versionId || '__single__';
+      runningPerVersion.set(vKey, (runningPerVersion.get(vKey) || 0) + 1);
+    }
+  }
 
   const next = keywords.map((kw) => {
     if (kw.syncStatus !== 'running') return kw;
@@ -40,7 +48,12 @@ export async function recoverStaleRunningKeywords<
     const sourcesList = Array.isArray(kw.sources) ? kw.sources : [];
     const activeSourcesCount = Math.max(1, sourcesList.length);
     const timeoutSec = clampTimeoutSeconds(kw.timeoutSeconds);
-    const staleThresholdMs = (activeSourcesCount * timeoutSec + 45) * 1000;
+    const siblingMultiplier = Math.max(
+      1,
+      runningPerVersion.get(kw.versionId || '__single__') || 1
+    );
+    const staleThresholdMs =
+      siblingMultiplier * (activeSourcesCount * timeoutSec + 45) * 1000;
     const anchorDate = kw.syncStartedAt || kw.lastSyncedAt || kw.createdAt;
     const elapsedMs = nowMs - new Date(anchorDate).getTime();
 

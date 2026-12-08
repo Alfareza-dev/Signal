@@ -372,7 +372,10 @@ export class KeywordsService {
     }
 
     // Anti double-sync check against active BullMQ job
-    const activeJobId = await this.workerBridge.hasActiveKeywordJob(kw.id);
+    const activeJobId = await this.workerBridge.hasActiveKeywordJob(
+      kw.id,
+      kw.versionId
+    );
     if (activeJobId && kw.syncStatus === 'running') {
       return {
         keywordId: kw.id,
@@ -394,17 +397,19 @@ export class KeywordsService {
       batchId
     );
     if (enqueueRes.queued) {
-      await this.prisma.keyword.update({
-        where: { id: kw.id },
-        data: { syncStatus: 'running', syncStartedAt: new Date() },
-      });
-      await this.events.emitWorkspaceEvent({
-        type: 'keyword-updated',
-        ownerId: userId,
-        projectId: owned.projectId,
-        versionId: kw.versionId,
-        keywordId: kw.id,
-      });
+      if (!enqueueRes.alreadyRunning) {
+        await this.prisma.keyword.update({
+          where: { id: kw.id },
+          data: { syncStatus: 'running', syncStartedAt: new Date() },
+        });
+        await this.events.emitWorkspaceEvent({
+          type: 'keyword-updated',
+          ownerId: userId,
+          projectId: owned.projectId,
+          versionId: kw.versionId,
+          keywordId: kw.id,
+        });
+      }
       return {
         keywordId: kw.id,
         queued: true,
@@ -414,14 +419,15 @@ export class KeywordsService {
       };
     }
 
-    // Worker / Redis offline fallback: run OpenAlex directly and report explicit status per channel
+    // Offline fallback: run OpenAlex directly and report explicit status per channel
     const {
-      maxItems,
       enabledSources,
       sessionCookies,
       thresholdConfig,
       handles,
     } = await this.getScoringContext();
+    const perChannelTarget = clampTargetPerChannel(kw.targetPerChannel);
+    const timeoutMs = clampTimeoutSeconds(kw.timeoutSeconds) * 1000;
 
     if (clearRaw) {
       await this.prisma.finding.deleteMany({
@@ -479,19 +485,26 @@ export class KeywordsService {
         const searchTerms = terms.length > 0 ? terms : [kw.query];
         const coreTerms = extractCoreQueryTerms(kw.query);
         const perPage = Math.min(
-          10,
-          Math.max(1, Math.ceil(maxItems / Math.max(1, searchTerms.length)))
+          50,
+          Math.max(
+            1,
+            Math.ceil(perChannelTarget / Math.max(1, searchTerms.length))
+          )
         );
         const seenUrls = new Set<string>();
         let openAlexErr = '';
         let openAlexFilteredOut = 0;
 
         for (const term of searchTerms) {
+          if (realCandidates.length >= perChannelTarget) break;
+          const abortCtrl = new AbortController();
+          const timer = setTimeout(() => abortCtrl.abort(), timeoutMs);
           try {
             const url = `https://api.openalex.org/works?search=${encodeURIComponent(
               term
             )}&per-page=${perPage}`;
             const res = await fetch(url, {
+              signal: abortCtrl.signal,
               headers: {
                 'User-Agent': 'SignalUXR/2.1 (mailto:research@signal.app)',
                 Accept: 'application/json',
@@ -511,6 +524,7 @@ export class KeywordsService {
               }[];
             };
             for (const w of json.results || []) {
+              if (realCandidates.length >= perChannelTarget) break;
               if (!w.title?.trim()) continue;
               const refUrl = w.id || url;
               if (seenUrls.has(refUrl)) continue;
@@ -543,8 +557,14 @@ export class KeywordsService {
               });
             }
           } catch (err) {
-            openAlexErr =
-              err instanceof Error ? err.message : 'Kesalahan jaringan';
+            if (abortCtrl.signal.aborted) {
+              openAlexErr = `Batas waktu ${Math.round(timeoutMs / 1000)} detik tercapai`;
+            } else {
+              openAlexErr =
+                err instanceof Error ? err.message : 'Kesalahan jaringan';
+            }
+          } finally {
+            clearTimeout(timer);
           }
         }
 
@@ -581,7 +601,7 @@ export class KeywordsService {
           collectedCount: 0,
           addedCount: 0,
           message:
-            'Layanan penarikan data tidak aktif. Jalankan worker latar untuk memindai ulasan Play Store.',
+            'Layanan pengumpul data otomatis belum aktif. Aktifkan layanan latar untuk memindai ulasan Play Store.',
           syncedAt: nowIso,
         });
         continue;
@@ -601,7 +621,7 @@ export class KeywordsService {
         collectedCount: 0,
         addedCount: 0,
         message: hasCookie
-          ? 'Layanan penarikan data tidak aktif. Jalankan worker latar untuk memindai platform ini.'
+          ? 'Layanan pengumpul data otomatis belum aktif. Aktifkan layanan latar untuk memindai platform ini.'
           : 'Akun belum terhubung di Pengaturan > Sumber Data.',
         syncedAt: nowIso,
       });
@@ -759,7 +779,16 @@ export class KeywordsService {
     });
 
     const hasSuccess = mergedReports.some((r) => r.status === 'success');
-    const nextSyncStatus: KeywordSyncStatus = hasSuccess ? 'idle' : 'error';
+    const hasErrorChannel = mergedReports.some(
+      (r) =>
+        r.status === 'error' ||
+        r.status === 'session_expired' ||
+        r.status === 'rate_limited'
+    );
+    const nextSyncStatus: KeywordSyncStatus =
+      !hasSuccess && hasErrorChannel && insertResult.count === 0
+        ? 'error'
+        : 'idle';
 
     await this.prisma.keyword.update({
       where: { id: kw.id },
@@ -818,6 +847,17 @@ export class KeywordsService {
       syncedAt: new Date().toISOString(),
     };
     const nextReports = [...existingReports, cancelReport];
+
+    await this.prisma.scrapeLog
+      .updateMany({
+        where: { keywordId, status: 'running' },
+        data: {
+          status: 'cancelled',
+          message: 'Penarikan data dihentikan oleh pengguna.',
+          finishedAt: new Date(),
+        },
+      })
+      .catch(() => undefined);
 
     await this.prisma.keyword.update({
       where: { id: keywordId },
@@ -879,6 +919,16 @@ export class KeywordsService {
             message: 'Penarikan data dihentikan oleh pengguna',
             syncedAt: new Date().toISOString(),
           };
+          await this.prisma.scrapeLog
+            .updateMany({
+              where: { keywordId: kw.id, status: 'running' },
+              data: {
+                status: 'cancelled',
+                message: 'Penarikan data dihentikan oleh pengguna.',
+                finishedAt: new Date(),
+              },
+            })
+            .catch(() => undefined);
           await this.prisma.keyword.update({
             where: { id: kw.id },
             data: {
@@ -921,16 +971,18 @@ export class KeywordsService {
 
     const enqueueRes = await this.workerBridge.enqueueScrapeVersion(versionId);
     if (enqueueRes.queued) {
-      await this.prisma.keyword.updateMany({
-        where: { versionId },
-        data: { syncStatus: 'running', syncStartedAt: new Date() },
-      });
-      await this.events.emitWorkspaceEvent({
-        type: 'keyword-updated',
-        ownerId: userId,
-        projectId: owned.projectId,
-        versionId,
-      });
+      if (!enqueueRes.alreadyRunning) {
+        await this.prisma.keyword.updateMany({
+          where: { versionId },
+          data: { syncStatus: 'running', syncStartedAt: new Date() },
+        });
+        await this.events.emitWorkspaceEvent({
+          type: 'keyword-updated',
+          ownerId: userId,
+          projectId: owned.projectId,
+          versionId,
+        });
+      }
       return {
         versionId,
         queued: true,
@@ -955,9 +1007,18 @@ export class KeywordsService {
 
     const allCreated = [];
     for (const kw of keywords) {
-      const res = await this.syncKeyword(kw.id, userId, false);
-      if ('findings' in res && res.findings) {
-        allCreated.push(...res.findings);
+      try {
+        const res = await this.syncKeyword(kw.id, userId, false);
+        if ('findings' in res && res.findings) {
+          allCreated.push(...res.findings);
+        }
+      } catch {
+        await this.prisma.keyword
+          .updateMany({
+            where: { id: kw.id, syncStatus: 'running' },
+            data: { syncStatus: 'idle', syncStartedAt: null },
+          })
+          .catch(() => undefined);
       }
     }
 

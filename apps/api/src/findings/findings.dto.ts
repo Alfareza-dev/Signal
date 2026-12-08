@@ -6,7 +6,19 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  MaxLength,
+  MinLength,
 } from 'class-validator';
+
+const VALID_FINDING_STATUSES = [
+  'Raw / Perlu Triage',
+  'Pain Point',
+  'Workaround',
+  'Positif / Delighter',
+  'Noise / Archived',
+] as const;
+
+const VALID_EMPATHY_QUADRANTS = ['Says', 'Thinks', 'Feels', 'Does'] as const;
 
 export class CreateFindingDto {
   @IsOptional()
@@ -15,13 +27,17 @@ export class CreateFindingDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(300)
   keywordLabel?: string;
 
   @IsString()
+  @MinLength(1)
+  @MaxLength(5000)
   quote!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(160)
   author?: string;
 
   @IsOptional()
@@ -30,18 +46,20 @@ export class CreateFindingDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   referenceUrl?: string;
 
   @IsOptional()
-  @IsString()
+  @IsIn(VALID_FINDING_STATUSES)
   status?: string;
 
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   labels?: string[];
 
   @IsOptional()
-  @IsString()
+  @IsIn(VALID_EMPATHY_QUADRANTS)
   empathyQuadrant?: string;
 
   @IsOptional()
@@ -68,18 +86,21 @@ export class CreateFindingDto {
 export class UpdateFindingDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(5000)
   quote?: string;
 
   @IsOptional()
-  @IsString()
+  @IsIn(VALID_FINDING_STATUSES)
   status?: string;
 
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   labels?: string[];
 
   @IsOptional()
-  @IsString()
+  @IsIn(VALID_EMPATHY_QUADRANTS)
   empathyQuadrant?: string | null;
 }
 

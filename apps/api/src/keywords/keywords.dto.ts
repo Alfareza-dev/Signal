@@ -8,11 +8,25 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
+  MinLength,
 } from 'class-validator';
+
+const VALID_SOURCES = [
+  'X / Twitter',
+  'Instagram',
+  'TikTok',
+  'Threads',
+  'Play Store',
+  'Jurnal (OpenAlex)',
+  'CSV / Manual',
+] as const;
 
 export class CreateKeywordDto {
   @IsString()
+  @MinLength(1)
+  @MaxLength(300)
   query!: string;
 
   @IsOptional()
@@ -21,6 +35,7 @@ export class CreateKeywordDto {
 
   @IsOptional()
   @IsArray()
+  @IsIn(VALID_SOURCES, { each: true })
   sources?: string[];
 
   @IsOptional()
@@ -45,6 +60,8 @@ export class CreateKeywordDto {
 export class UpdateKeywordDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(300)
   query?: string;
 
   @IsOptional()
@@ -53,6 +70,7 @@ export class UpdateKeywordDto {
 
   @IsOptional()
   @IsArray()
+  @IsIn(VALID_SOURCES, { each: true })
   sources?: string[];
 
   @IsOptional()

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Check,
   GitBranch,
@@ -10,7 +10,14 @@ import {
 } from 'lucide-react';
 import { ResearchVersion } from '@/types/problemhub';
 import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
-import { Badge, Button, Drawer, Input, Textarea } from '@/components/ui';
+import {
+  Badge,
+  Button,
+  Dialog,
+  Drawer,
+  Input,
+  Textarea,
+} from '@/components/ui';
 
 interface VersionHistoryDrawerProps {
   isOpen: boolean;
@@ -23,7 +30,7 @@ interface VersionHistoryDrawerProps {
     versionId: string,
     updates: { label: string; notes: string }
   ) => void;
-  onDeleteVersion: (versionId: string) => void;
+  onDeleteVersion: (versionId: string) => void | Promise<void>;
   onOpenNewVersionModal: () => void;
 }
 
@@ -41,6 +48,17 @@ export function VersionHistoryDrawer({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const [confirmDeleteVersion, setConfirmDeleteVersion] =
+    useState<ResearchVersion | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setEditingId(null);
+      setConfirmDeleteVersion(null);
+      setIsDeleting(false);
+    }
+  }, [isOpen]);
 
   const startEdit = (v: ResearchVersion) => {
     setEditingId(v.id);
@@ -58,6 +76,7 @@ export function VersionHistoryDrawer({
   };
 
   return (
+    <>
     <Drawer
       open={isOpen}
       onClose={onClose}
@@ -142,16 +161,9 @@ export function VersionHistoryDrawer({
                       <Button
                         variant="ghost"
                         size="icon"
-                        onClick={() => {
-                          if (
-                            window.confirm(
-                              `Hapus versi "${version.label}" dari project ini?`
-                            )
-                          ) {
-                            onDeleteVersion(version.id);
-                          }
-                        }}
+                        onClick={() => setConfirmDeleteVersion(version)}
                         title="Hapus Versi"
+                        aria-label={`Hapus versi ${version.label}`}
                         className="hover:text-rose-600"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -246,5 +258,48 @@ export function VersionHistoryDrawer({
           })}
       </div>
     </Drawer>
+
+    <Dialog
+      open={confirmDeleteVersion !== null}
+      onClose={() => !isDeleting && setConfirmDeleteVersion(null)}
+      maxWidthClass="max-w-sm"
+      title={`Hapus versi "${confirmDeleteVersion?.label ?? ''}"?`}
+      subtitle="Seluruh keyword, temuan, dan prioritas pada versi ini akan ikut terhapus."
+      footer={
+        <>
+          <Button
+            variant="secondary"
+            disabled={isDeleting}
+            onClick={() => setConfirmDeleteVersion(null)}
+          >
+            Batal
+          </Button>
+          <Button
+            variant="destructive"
+            disabled={isDeleting}
+            onClick={async () => {
+              if (!confirmDeleteVersion) return;
+              setIsDeleting(true);
+              try {
+                await onDeleteVersion(confirmDeleteVersion.id);
+                setConfirmDeleteVersion(null);
+              } catch {
+                // Keep dialog closed or let parent toast handle it
+                setConfirmDeleteVersion(null);
+              } finally {
+                setIsDeleting(false);
+              }
+            }}
+          >
+            {isDeleting ? 'Menghapus...' : 'Hapus Versi'}
+          </Button>
+        </>
+      }
+    >
+      <p className="text-xs text-[#5B5A6E]">
+        Tindakan ini tidak dapat dibatalkan setelah versi dihapus.
+      </p>
+    </Dialog>
+    </>
   );
 }

@@ -121,7 +121,7 @@ export function Drawer({
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[1px]">
+    <div className="fixed inset-0 z-50 flex justify-end bg-[#121224]/35 backdrop-blur-[1px]">
       <div className="flex-1" onClick={onClose} />
       <aside
         className={`w-full ${widthClass} bg-[#F4EFE2] h-full border-l border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] flex flex-col overflow-hidden`}

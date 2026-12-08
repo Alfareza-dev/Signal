@@ -14,7 +14,7 @@ interface NewVersionModalProps {
     label: string;
     notes: string;
     mode: 'empty' | 'continue_keywords';
-  }) => void;
+  }) => void | Promise<void>;
 }
 
 export function NewVersionModal({
@@ -39,25 +39,43 @@ export function NewVersionModal({
     }
   }, [isOpen, nextLabel]);
 
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setIsSubmitting(false);
+      setSubmitError(null);
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isSubmitting) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    onCreateVersion({
-      label: versionName.trim() || nextLabel,
-      notes: notes.trim() || `Iterasi riset ${versionName.trim() || nextLabel}`,
-      mode,
-    });
-    onClose();
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onCreateVersion({
+        label: versionName.trim() || nextLabel,
+        notes: notes.trim() || `Iterasi riset ${versionName.trim() || nextLabel}`,
+        mode,
+      });
+      onClose();
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Gagal membuat versi baru.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
@@ -82,7 +100,7 @@ export function NewVersionModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 rounded-lg text-[#52525B] hover:text-[#18181B] hover:bg-black/5 transition-colors cursor-pointer shrink-0"
+            className="p-1.5 rounded-lg text-[#52525B] hover:text-[#18181B] hover:bg-[#EFE9DA] transition-colors cursor-pointer shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
@@ -183,19 +201,26 @@ export function NewVersionModal({
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-2">
+            {submitError && (
+              <p className="text-xs font-medium text-rose-700 mr-auto">
+                {submitError}
+              </p>
+            )}
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer"
+              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer shadow-sm"
+              disabled={isSubmitting}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer shadow-sm disabled:opacity-60"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Buat Versi</span>
+              <span>{isSubmitting ? 'Menyimpan...' : 'Buat Versi'}</span>
             </button>
           </div>
         </form>

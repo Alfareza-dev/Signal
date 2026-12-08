@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowRight,
   FileEdit,
   ListChecks,
@@ -79,6 +80,8 @@ export function MoscowFinalTab({
   const [addingCol, setAddingCol] = useState<MoscowCategory | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
   const [movedItemId, setMovedItemId] = useState<string | null>(null);
+  const [isAdding, setIsAdding] = useState(false);
+  const [boardError, setBoardError] = useState<string | null>(null);
 
   const moscowItems = useMemo(
     () => getEffectiveMoscowItems(version),
@@ -87,16 +90,30 @@ export function MoscowFinalTab({
   const researchNotes = version.researchNotes || '';
 
   const handleAddItem = async (category: MoscowCategory) => {
-    if (!draftTitle.trim()) return;
+    if (!draftTitle.trim() || isAdding) return;
     const title = draftTitle.trim();
-    setDraftTitle('');
-    setAddingCol(null);
+    setBoardError(null);
 
     if (onAddItemApi) {
-      await onAddItemApi({ title, category });
+      setIsAdding(true);
+      try {
+        await onAddItemApi({ title, category });
+        setDraftTitle('');
+        setAddingCol(null);
+      } catch (err) {
+        setBoardError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menambahkan poin prioritas.'
+        );
+      } finally {
+        setIsAdding(false);
+      }
       return;
     }
 
+    setDraftTitle('');
+    setAddingCol(null);
     const newItem: MoscowItem = {
       id: `msc-${Date.now()}`,
       title,
@@ -107,12 +124,23 @@ export function MoscowFinalTab({
   };
 
   const handleMoveItem = (id: string, category: MoscowCategory) => {
+    const prevItems = moscowItems;
+    setBoardError(null);
     onUpdateMoscowItems(
       moscowItems.map((item) =>
         item.id === id ? { ...item, category } : item
       )
     );
-    void onMoveItemApi?.(id, category);
+    if (onMoveItemApi) {
+      void onMoveItemApi(id, category).catch((err) => {
+        onUpdateMoscowItems(prevItems);
+        setBoardError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memindahkan kategori poin prioritas.'
+        );
+      });
+    }
     setMovedItemId(id);
     setTimeout(() => {
       setMovedItemId((prev) => (prev === id ? null : prev));
@@ -120,8 +148,19 @@ export function MoscowFinalTab({
   };
 
   const handleDeleteItem = (id: string) => {
+    const prevItems = moscowItems;
+    setBoardError(null);
     onUpdateMoscowItems(moscowItems.filter((item) => item.id !== id));
-    void onDeleteItemApi?.(id);
+    if (onDeleteItemApi) {
+      void onDeleteItemApi(id).catch((err) => {
+        onUpdateMoscowItems(prevItems);
+        setBoardError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menghapus poin prioritas.'
+        );
+      });
+    }
   };
 
   return (
@@ -150,13 +189,20 @@ export function MoscowFinalTab({
         {/* 4-Column MoSCoW Board */}
         <section className="space-y-3 print-avoid-break">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E]">
-            Papan Prioritas MoSCoW ({moscowItems.length} Item)
+            Papan Prioritas MoSCoW ({moscowItems.length} Poin)
           </h3>
+
+          {boardError && (
+            <div className="p-3 rounded-xl border border-rose-200 bg-rose-50 text-xs text-rose-800 flex items-center gap-2 print:hidden">
+              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+              <span>{boardError}</span>
+            </div>
+          )}
 
           {moscowItems.length === 0 && (
             <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs text-[#5B5A6E] flex flex-wrap items-center justify-between gap-2">
               <span>
-                Belum ada item prioritas pada versi ini. Lakukan sintesis di AI Synthesis, validasi di Human Talk, atau klik Tambah Item di kolom mana saja.
+                Belum ada poin prioritas. Ekstrak poin di AI Synthesis atau tambah langsung di salah satu kolom.
               </span>
             </div>
           )}
@@ -198,7 +244,7 @@ export function MoscowFinalTab({
                     className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer print:hidden"
                   >
                     <Plus className="w-3 h-3 text-[#121224]" />
-                    <span>Tambah Item</span>
+                    <span>Tambah Poin</span>
                   </button>
 
                   {isAdding && (
@@ -208,7 +254,7 @@ export function MoscowFinalTab({
                         autoFocus
                         value={draftTitle}
                         onChange={(e) => setDraftTitle(e.target.value)}
-                        placeholder={`Item ${col.category}...`}
+                        placeholder={`Judul poin ${col.category}...`}
                         className="w-full px-2.5 py-1.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs focus:border-[#1D28F2] focus:outline-none"
                       />
                       <div className="flex justify-end gap-1.5">
@@ -258,6 +304,8 @@ export function MoscowFinalTab({
                             <button
                               type="button"
                               onClick={() => handleDeleteItem(item.id)}
+                              aria-label={`Hapus ${item.title}`}
+                              title="Hapus poin"
                               className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer shrink-0 print:hidden"
                             >
                               <Trash2 className="w-3.5 h-3.5" />

@@ -1,7 +1,9 @@
-import { IsOptional, IsString } from 'class-validator';
+import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
 
 export class CreateMoscowItemDto {
   @IsString()
+  @MinLength(1)
+  @MaxLength(240)
   title!: string;
 
   @IsString()
@@ -17,16 +19,20 @@ export class CreateMoscowItemDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(3000)
   notes?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   decisionNote?: string;
 }
 
 export class UpdateMoscowItemDto {
   @IsOptional()
   @IsString()
+  @MinLength(1)
+  @MaxLength(240)
   title?: string;
 
   @IsOptional()
@@ -35,9 +41,11 @@ export class UpdateMoscowItemDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(3000)
   notes?: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(1000)
   decisionNote?: string;
 }

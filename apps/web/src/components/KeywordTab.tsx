@@ -485,7 +485,7 @@ export function KeywordTab({
       </div>
 
       {/* Actionable Keyword List */}
-      <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
+      <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-visible">
         {/* Search & Quick Filter Toolbar */}
         <div className="px-4 py-3 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/60">
           <div className="flex items-center gap-2">

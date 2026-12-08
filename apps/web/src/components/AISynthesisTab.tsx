@@ -130,6 +130,7 @@ export function AISynthesisTab({
 
   // Manual cluster creator
   const [isAddingCluster, setIsAddingCluster] = useState(false);
+  const [isCreatingCluster, setIsCreatingCluster] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
   const [manualDesc, setManualDesc] = useState('');
   const [manualColor, setManualColor] =
@@ -226,20 +227,32 @@ export function AISynthesisTab({
 
   const handleCreateManualCluster = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualTitle.trim()) return;
+    if (!manualTitle.trim() || isCreatingCluster) return;
     const desc =
       manualDesc.trim() || 'Cluster masalah manual yang disusun peneliti.';
 
     if (onCreateManualClusterApi) {
-      await onCreateManualClusterApi({
-        theme: manualTitle.trim(),
-        description: desc,
-        findingIds: manualFindingIds,
-      });
-      setManualTitle('');
-      setManualDesc('');
-      setManualFindingIds([]);
-      setIsAddingCluster(false);
+      setIsCreatingCluster(true);
+      setSynthesisError(null);
+      try {
+        await onCreateManualClusterApi({
+          theme: manualTitle.trim(),
+          description: desc,
+          findingIds: manualFindingIds,
+        });
+        setManualTitle('');
+        setManualDesc('');
+        setManualFindingIds([]);
+        setIsAddingCluster(false);
+      } catch (err) {
+        setSynthesisError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan cluster manual.'
+        );
+      } finally {
+        setIsCreatingCluster(false);
+      }
       return;
     }
 
@@ -403,7 +416,11 @@ export function AISynthesisTab({
               title={
                 eligibleCount === 0
                   ? 'Belum ada temuan aktif pada cakupan yang dipilih.'
-                  : `Kelompokkan ${eligibleCount} temuan dengan MiniLM-L12-v2 lokal`
+                  : `Kelompokkan ${eligibleCount} temuan dengan ${
+                      settings.localClusteringModel === 'minilm-l12-v2'
+                        ? 'MiniLM-L12-v2'
+                        : 'TF-IDF Fast'
+                    } lokal`
               }
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] hover:bg-[#F4EFE2] text-xs font-bold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
@@ -476,7 +493,7 @@ export function AISynthesisTab({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="space-y-0.5 leading-relaxed">
                   <p className="font-semibold">
-                    Tombol clustering belum aktif karena semua temuan ({totalRaw} item) masih berstatus Raw / Perlu Triage.
+                    Tombol clustering belum aktif karena semua temuan ({totalRaw}) masih berstatus Raw / Perlu Triage.
                   </p>
                   <p className="text-amber-800">
                     Pilah minimal 1 temuan menjadi <strong>Pain Point</strong>, <strong>Workaround</strong>, atau <strong>Positif / Delighter</strong> di tab <strong>Hasil Temuan</strong> agar hanya sinyal valid yang masuk ke engine MiniLM.
@@ -615,6 +632,7 @@ export function AISynthesisTab({
                     key={cluster.id}
                     onClick={() => {
                       const nextSelected = !cluster.selected;
+                      const prevClusters = clusters;
                       onUpdateClusters(
                         clusters.map((c) =>
                           c.id === cluster.id
@@ -622,10 +640,11 @@ export function AISynthesisTab({
                             : c
                         )
                       );
-                      void onToggleClusterSelectedApi?.(
-                        cluster.id,
-                        nextSelected
-                      );
+                      void onToggleClusterSelectedApi
+                        ?.(cluster.id, nextSelected)
+                        .catch(() => {
+                          onUpdateClusters(prevClusters);
+                        });
                     }}
                     className={`p-4 rounded-xl border cursor-pointer transition-all flex flex-col justify-between gap-2.5 ${
                       cluster.selected
@@ -679,10 +698,15 @@ export function AISynthesisTab({
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
+                                const prevClusters = clusters;
                                 onUpdateClusters(
                                   clusters.filter((c) => c.id !== cluster.id)
                                 );
-                                void onDeleteClusterApi?.(cluster.id);
+                                void onDeleteClusterApi
+                                  ?.(cluster.id)
+                                  .catch(() => {
+                                    onUpdateClusters(prevClusters);
+                                  });
                               }}
                               className="p-1 text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
                             >
@@ -827,10 +851,10 @@ export function AISynthesisTab({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div>
                   <p className="font-semibold">
-                    Kredensial LLM Tier 3 belum diisi.
+                    Kredensial model AI belum diisi.
                   </p>
                   <p className="text-[11px] text-amber-800 mt-0.5">
-                    Masukkan API Key Claude / OpenRouter atau Endpoint URL Custom Provider di Pengaturan untuk menjalankan sintesis AI.
+                    Isi API Key atau Base URL Endpoint di Pengaturan untuk menjalankan sintesis AI.
                   </p>
                 </div>
               </div>

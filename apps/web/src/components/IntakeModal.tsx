@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookmarkPlus,
@@ -140,7 +140,12 @@ export function IntakeModal({
     [settings, enabledSources]
   );
 
+  const prevOpenRef = useRef(false);
+
   useEffect(() => {
+    const wasOpen = prevOpenRef.current;
+    prevOpenRef.current = isOpen;
+
     if (!isOpen) {
       setIsLoading(false);
       setProgressStep(0);
@@ -148,19 +153,27 @@ export function IntakeModal({
       setAppliedPresetId(null);
       return;
     }
-    setSelectedChannels(
-      SCRAPABLE_CHANNELS.filter(
-        (src) => getChannelReadiness(src, effectiveSettings).reason !== 'disabled'
-      )
-    );
-    setTargetPerChannel(25);
-    setTimeoutSeconds(60);
+
+    if (!wasOpen) {
+      setSubmitError(null);
+      setSelectedChannels(
+        SCRAPABLE_CHANNELS.filter(
+          (src) => getChannelReadiness(src, effectiveSettings).reason !== 'disabled'
+        )
+      );
+      setTargetPerChannel(25);
+      setTimeoutSeconds(60);
+    }
+  }, [isOpen, effectiveSettings]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isLoading) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isLoading, onClose, effectiveSettings]);
+  }, [isOpen, isLoading, onClose]);
 
   const builtQuery = useMemo(() => {
     const primaryList = [...keywordTerms];
@@ -300,7 +313,10 @@ export function IntakeModal({
         return;
       }
     }
-    if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) return;
+    if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) {
+      setSubmitError('Masukkan minimal 1 baris kutipan pada kolom CSV / Teks.');
+      return;
+    }
 
     const kwForMock = effectiveSingleKeyword || builtQuery || 'aplikasi';
     const queryLabel = builtQuery || kwForMock;
@@ -895,7 +911,7 @@ export function IntakeModal({
                 <div className="flex items-center gap-2">
                   <CalendarClock className="w-4 h-4 text-[#5B5A6E]" />
                   <span className="text-xs font-semibold text-[#121224]">
-                    Jadwal Otomatis (Auto-Farming)
+                    Penarikan Terjadwal
                   </span>
                 </div>
                 <button
@@ -961,7 +977,7 @@ export function IntakeModal({
             </div>
           )}
 
-          {/* Scraping Progress */}
+          {/* Progres Penarikan Data */}
           {isLoading && (sourceTab === 'all' || sourceTab === 'social') && (
             <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
               <p className="text-xs font-semibold text-[#121224]">

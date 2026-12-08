@@ -117,7 +117,7 @@ export function QuickTriageModal({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#121224]/35 backdrop-blur-[2px] p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -144,6 +144,7 @@ export function QuickTriageModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Tutup mode pilah cepat"
             className="p-2 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />

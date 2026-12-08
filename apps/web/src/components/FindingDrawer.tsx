@@ -52,6 +52,10 @@ export function FindingDrawer({
   const [newLabel, setNewLabel] = useState('');
 
   useEffect(() => {
+    setNewLabel('');
+  }, [finding?.id]);
+
+  useEffect(() => {
     if (!finding) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
@@ -92,7 +96,7 @@ export function FindingDrawer({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-40 flex justify-end bg-black/15 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[#121224]/30 backdrop-blur-[1px]"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -100,7 +104,7 @@ export function FindingDrawer({
       >
         <div className="px-5 py-3.5 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
-            <span className="text-xs font-mono font-semibold text-[#5B5A6E] bg-gray-100 px-2 py-0.5 rounded">
+            <span className="text-xs font-mono font-semibold text-[#5B5A6E] bg-[#EFE9DA] px-2 py-0.5 rounded">
               {finding.id}
             </span>
             <SourceBadge source={finding.source} />
@@ -294,7 +298,7 @@ export function FindingDrawer({
                     <button
                       key={lbl}
                       onClick={() => toggleSuggestedLabel(lbl)}
-                      className="px-2 py-0.5 rounded border border-dashed border-gray-300 text-[11px] text-gray-600 hover:bg-gray-50 hover:border-gray-400 transition-colors"
+                      className="px-2 py-0.5 rounded border border-dashed border-[#D5CCB8] text-[11px] text-[#5B5A6E] hover:bg-[#EFE9DA] hover:border-[#B5AD99] transition-colors"
                     >
                       + {lbl}
                     </button>

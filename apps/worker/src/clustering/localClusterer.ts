@@ -503,8 +503,8 @@ export async function clusterFindingsLocally(
         theme,
         description:
           rawCount > 0
-            ? `${findingIds.length} temuan (${validCount} valid, ${rawCount} raw) dikelompokkan lokal (${engine})`
-            : `${findingIds.length} temuan valid dikelompokkan secara semantik (${engine})`,
+            ? `${findingIds.length} temuan (${validCount} valid, ${rawCount} raw) dikelompokkan berdasarkan kemiripan makna.`
+            : `${findingIds.length} temuan valid dikelompokkan berdasarkan kemiripan makna.`,
         findingIds,
         frequency: findingIds.length,
         lane,

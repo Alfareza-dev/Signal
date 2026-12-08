@@ -223,7 +223,7 @@ export class HumanTalkService {
       usedTokens >= (settings?.monthlyTokenCap ?? 20000)
     ) {
       throw new BadRequestException(
-        'Kuota token bulanan sudah mencapai batas 100%.'
+        'Kuota token bulanan mencapai 100%. Naikkan batas kuota di Pengaturan > Kuota & Cache atau gunakan mode Catatan (0 token).'
       );
     }
 
@@ -425,5 +425,46 @@ export class HumanTalkService {
       versionId: owned.versionId,
     });
     return updated;
+  }
+
+  async resolveMessage(
+    pointId: string,
+    messageId: string,
+    userId: string,
+    resolved: boolean
+  ) {
+    const owned = await this.ownership.assertPointOwner(pointId, userId);
+    const messages = await this.prisma.discussionMessage.findMany({
+      where: { pointId },
+      orderBy: { createdAt: 'asc' },
+    });
+    const idx = messages.findIndex((m) => m.id === messageId);
+    if (idx === -1) {
+      throw new NotFoundException(`Pesan ${messageId} tidak ditemukan.`);
+    }
+    const targetIds = [messageId];
+    const current = messages[idx];
+    const nextMsg = messages[idx + 1];
+    if (
+      current.sender === 'user' &&
+      nextMsg &&
+      nextMsg.sender === 'ai' &&
+      nextMsg.messageType === 'ai_chat'
+    ) {
+      targetIds.push(nextMsg.id);
+    }
+
+    await this.prisma.discussionMessage.updateMany({
+      where: { id: { in: targetIds } },
+      data: { resolved },
+    });
+
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
+    return { id: messageId, resolved };
   }
 }

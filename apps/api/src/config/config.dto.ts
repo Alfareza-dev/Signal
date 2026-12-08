@@ -7,44 +7,45 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  Max,
   Min,
 } from 'class-validator';
 import { SocialPlatformKey, SourcePlatform } from '@signal/shared';
 
 export class UpdateSettingsDto {
   @IsOptional() @IsBoolean() strictZeroAI?: boolean;
-  @IsOptional() @IsString() localClusteringModel?: string;
-  @IsOptional() @IsNumber() clusteringSimilarityThreshold?: number;
-  @IsOptional() @IsInt() clusteringConcurrency?: number;
-  @IsOptional() @IsString() llmProvider?: string;
+  @IsOptional() @IsIn(['minilm-l12-v2', 'tfidf-fast']) localClusteringModel?: string;
+  @IsOptional() @IsNumber() @Min(0.4) @Max(0.75) clusteringSimilarityThreshold?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(2) clusteringConcurrency?: number;
+  @IsOptional() @IsIn(['claude', 'openrouter', 'custom-openai']) llmProvider?: string;
   @IsOptional() @IsString() apiKey?: string;
   @IsOptional() @IsString() llmBaseUrl?: string;
   @IsOptional() @IsString() llmModelName?: string;
   @IsOptional() @IsString() ollamaBaseUrl?: string;
-  @IsOptional() @IsNumber() temperature?: number;
-  @IsOptional() @IsString() synthesisLanguage?: string;
+  @IsOptional() @IsNumber() @Min(0) @Max(1) temperature?: number;
+  @IsOptional() @IsIn(['id', 'en']) synthesisLanguage?: string;
   @IsOptional() @IsBoolean() strictStructuredJson?: boolean;
   @IsOptional() @IsInt() @Min(0) monthlyTokenCap?: number;
-  @IsOptional() @IsInt() quotaWarningPct?: number;
+  @IsOptional() @IsInt() @Min(10) @Max(100) quotaWarningPct?: number;
   @IsOptional() @IsBoolean() blockOnQuotaFull?: boolean;
-  @IsOptional() @IsInt() maxQuotesPerCall?: number;
-  @IsOptional() @IsInt() maxOutputTokens?: number;
+  @IsOptional() @IsInt() @Min(5) @Max(100) maxQuotesPerCall?: number;
+  @IsOptional() @IsInt() @Min(256) @Max(8192) maxOutputTokens?: number;
   @IsOptional() @IsBoolean() enableCache?: boolean;
-  @IsOptional() @IsString() cacheTtl?: string;
-  @IsOptional() @IsInt() cacheHits?: number;
+  @IsOptional() @IsIn(['permanent', '30d', '7d']) cacheTtl?: string;
+  @IsOptional() @IsInt() @Min(0) cacheHits?: number;
   @IsOptional() @IsObject() enabledSources?: Record<string, boolean>;
   @IsOptional() @IsObject() sessionCookies?: Record<string, string>;
-  @IsOptional() @IsInt() maxItemsPerScrape?: number;
-  @IsOptional() @IsInt() requestDelayMs?: number;
-  @IsOptional() @IsInt() maxRetries?: number;
+  @IsOptional() @IsInt() @Min(1) @Max(500) maxItemsPerScrape?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(10000) requestDelayMs?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(10) maxRetries?: number;
   @IsOptional() @IsString() proxyEndpoint?: string;
   @IsOptional() @IsBoolean() rotateUserAgent?: boolean;
   @IsOptional() @IsString() schedulerTimezone?: string;
   @IsOptional() @IsString() schedulerDefaultTime?: string;
   @IsOptional() @IsBoolean() separateJournalFromEmpathy?: boolean;
   @IsOptional() @IsBoolean() autoHighlightKeywords?: boolean;
-  @IsOptional() @IsInt() humanTalkAccuracyTarget?: number;
-  @IsOptional() @IsString() pdfPaperSize?: string;
+  @IsOptional() @IsInt() @Min(10) @Max(100) humanTalkAccuracyTarget?: number;
+  @IsOptional() @IsIn(['A4', 'Letter']) pdfPaperSize?: string;
   @IsOptional() @IsObject() pdfSections?: Record<string, boolean>;
 }
 

@@ -52,6 +52,7 @@ import { subscribeWorkspaceEvents } from '@/lib/realtime';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLD_CONFIG,
+  getEffectiveMoscowItems,
 } from '@/lib/workspaceDefaults';
 import {
   ActiveTab,
@@ -144,13 +145,14 @@ const SLUG_TO_TAB: Record<string, ActiveTab> = {
 
 const ADMIN_TO_SLUG: Record<Exclude<AdminView, null>, string> = {
   threshold: 'threshold',
-  accounts: 'akun-pantauan',
+  accounts: 'target-pantauan',
   settings: 'pengaturan',
   users: 'kelola-user',
 };
 
 const SLUG_TO_ADMIN: Record<string, Exclude<AdminView, null>> = {
   threshold: 'threshold',
+  'target-pantauan': 'accounts',
   'akun-pantauan': 'accounts',
   accounts: 'accounts',
   pengaturan: 'settings',
@@ -465,7 +467,7 @@ export function SignalWorkspaceApp({
             type: 'warning',
             title: `${priorityMatches.length} Temuan Prioritas / Mention Baru`,
             source: 'Triage & Prioritas',
-            message: `${priorityMatches.length} temuan baru pada "${label}" memenuhi skor threshold atau menyebut akun pantauan.`,
+            message: `${priorityMatches.length} temuan baru pada "${label}" memenuhi skor threshold atau menyebut target pantauan.`,
             actionLabel: 'Tinjau Temuan →',
             actionTarget: 'findings',
           });
@@ -773,7 +775,14 @@ export function SignalWorkspaceApp({
       typeof window !== 'undefined' &&
       window.location.pathname !== nextPath
     ) {
-      window.history.pushState(null, '', nextPath);
+      if (
+        window.location.pathname === '/konfigurasi/akun-pantauan' ||
+        window.location.pathname === '/konfigurasi/accounts'
+      ) {
+        window.history.replaceState(null, '', nextPath);
+      } else {
+        window.history.pushState(null, '', nextPath);
+      }
     }
   }, [
     isHydrated,
@@ -1120,7 +1129,7 @@ export function SignalWorkspaceApp({
       onStep(3);
       setActiveTab('Hasil Temuan');
       showToast(
-        `Berhasil mengimpor ${lines.length} baris CSV ke database`,
+        `Berhasil mengimpor ${lines.length} baris CSV`,
         undefined,
         undefined,
         'success'
@@ -1703,7 +1712,15 @@ export function SignalWorkspaceApp({
 
         let fresh: Project[] = [];
         if (syncRes.queued) {
-          for (let attempt = 0; attempt < 24; attempt++) {
+          const maxKwTimeoutSec = Math.max(
+            ...allKeywords.map((k) => k.timeoutSeconds || 60),
+            60
+          );
+          const maxAttempts = Math.min(
+            200,
+            Math.max(24, Math.ceil((allKeywords.length * maxKwTimeoutSec + 20) / 1.5))
+          );
+          for (let attempt = 0; attempt < maxAttempts; attempt++) {
             await sleep(1500);
             fresh = await apiFetch<Project[]>('/projects');
             const targetVer = fresh
@@ -1739,9 +1756,18 @@ export function SignalWorkspaceApp({
         const addedIds = addedFindings.map((f) => f.id);
 
         if (addedIds.length > 0) {
-          const addedSet = new Set(addedIds);
-          setNewFindingIds(addedSet);
-          setTimeout(() => setNewFindingIds(new Set()), 8000);
+          setNewFindingIds((prev) => {
+            const next = new Set(prev);
+            addedIds.forEach((id) => next.add(id));
+            return next;
+          });
+          setTimeout(() => {
+            setNewFindingIds((prev) => {
+              const next = new Set(prev);
+              addedIds.forEach((id) => next.delete(id));
+              return next;
+            });
+          }, 8000);
         }
 
         const anyCancelled = (targetVer?.keywords || []).some((k) =>
@@ -1833,9 +1859,14 @@ export function SignalWorkspaceApp({
         setActiveTab('Keyword');
         showToast(`Versi ${label} berhasil dibuat & diaktifkan`);
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : 'Gagal membuat versi baru'
-        );
+        const msg = extractApiErrorMessage(err, 'Gagal membuat versi baru.');
+        notify({
+          type: 'error',
+          title: 'Gagal Membuat Versi',
+          source: 'Versi Riset',
+          message: msg,
+        });
+        throw err;
       }
       return;
     }
@@ -1909,6 +1940,27 @@ export function SignalWorkspaceApp({
 
   const handleDeleteVersion = async (versionId: string) => {
     if (!activeProject || activeProject.versions.length <= 1) return;
+    if (DATA_MODE === 'api') {
+      try {
+        await apiFetch(`/versions/${versionId}`, { method: 'DELETE' });
+        await refreshProjectsFromApi();
+        showToast('Versi dihapus dari project');
+      } catch (err) {
+        void refreshProjectsFromApi();
+        notify({
+          type: 'error',
+          title: 'Gagal Menghapus Versi',
+          source: 'Versi Riset',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal menghapus versi di server.'
+          ),
+        });
+        throw err;
+      }
+      return;
+    }
+
     setProjects((prev) =>
       prev.map((proj) => {
         if (proj.id !== activeProject.id || proj.versions.length <= 1) {
@@ -1926,15 +1978,6 @@ export function SignalWorkspaceApp({
         };
       })
     );
-    if (DATA_MODE === 'api') {
-      try {
-        await apiFetch(`/versions/${versionId}`, { method: 'DELETE' });
-        await refreshProjectsFromApi();
-      } catch {
-        showToast('Gagal menghapus versi di server');
-        return;
-      }
-    }
     showToast('Versi dihapus dari project');
   };
 
@@ -2065,7 +2108,7 @@ export function SignalWorkspaceApp({
         await refreshProjectsFromApi();
         showToast(
           mode === 'archive_generic_noise'
-            ? `${res.updatedCount} item noise generik dipindahkan ke Noise`
+            ? `${res.updatedCount} temuan noise generik dipindahkan ke Noise`
             : `${res.updatedCount} saran kategori AI lokal dikonfirmasi`
         );
       } catch (err) {
@@ -2119,7 +2162,7 @@ export function SignalWorkspaceApp({
     }));
     showToast(
       mode === 'archive_generic_noise'
-        ? `${localUpdated} item noise generik dipindahkan ke Noise`
+        ? `${localUpdated} temuan noise generik dipindahkan ke Noise`
         : `${localUpdated} saran kategori lokal dikonfirmasi`
     );
   };
@@ -2209,6 +2252,7 @@ export function SignalWorkspaceApp({
   };
 
   const handleSaveSettings = (newSettings: WorkspaceSettings) => {
+    const prevSettings = settings;
     setSettings(newSettings);
     saveSettingsMutation.mutate(newSettings, {
       onSuccess: (saved) => {
@@ -2221,10 +2265,12 @@ export function SignalWorkspaceApp({
         });
       },
       onError: (err) => {
+        setSettings(prevSettings);
         notify({
           type: 'error',
           title: 'Gagal Menyimpan Pengaturan',
-          message: extractApiErrorMessage(err, 'Gagal menyimpan pengaturan'),
+          source: 'Pengaturan',
+          message: extractApiErrorMessage(err, 'Gagal menyimpan pengaturan.'),
         });
       },
     });
@@ -2376,9 +2422,13 @@ export function SignalWorkspaceApp({
         setSelectedFindingId(null);
         showToast(`Project "${target.name}" berhasil dibuat`);
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : 'Gagal membuat project baru'
-        );
+        notify({
+          type: 'error',
+          title: 'Gagal Membuat Project',
+          source: 'Project',
+          message: extractApiErrorMessage(err, 'Gagal membuat project baru.'),
+        });
+        throw err;
       }
       return;
     }
@@ -2659,7 +2709,7 @@ export function SignalWorkspaceApp({
                       {activeAdminView === 'threshold'
                         ? 'Threshold & Parameter'
                         : activeAdminView === 'accounts'
-                        ? 'Akun Pantauan'
+                        ? 'Target Pantauan'
                         : activeAdminView === 'settings'
                         ? 'Pengaturan Workspace'
                         : activeAdminView === 'users'
@@ -2850,7 +2900,7 @@ export function SignalWorkspaceApp({
                         : tab === 'Human Talk'
                         ? (activeVersion.extractedPoints?.length ?? 0) || null
                         : tab === 'MoSCoW'
-                        ? (activeVersion.moscowItems?.length ?? 0) || null
+                        ? getEffectiveMoscowItems(activeVersion).length || null
                         : null;
 
                     return (
@@ -2943,12 +2993,25 @@ export function SignalWorkspaceApp({
                   <ThresholdPage
                     config={thresholdConfig}
                     onUpdateConfig={(next) => {
+                      const prevConfig = thresholdConfig;
                       setThresholdConfig(next);
                       saveThresholdMutation.mutate(next, {
                         onSuccess: () => {
                           if (DATA_MODE === 'api') {
                             void refreshProjectsFromApi();
                           }
+                        },
+                        onError: (err) => {
+                          setThresholdConfig(prevConfig);
+                          notify({
+                            type: 'error',
+                            title: 'Gagal Menyimpan Threshold',
+                            source: 'Threshold',
+                            message: extractApiErrorMessage(
+                              err,
+                              'Gagal menyimpan konfigurasi threshold.'
+                            ),
+                          });
                         },
                       });
                     }}
@@ -2970,46 +3033,85 @@ export function SignalWorkspaceApp({
                     onAddAccountApi={
                       DATA_MODE === 'api'
                         ? async (payload) => {
-                            const created = await apiFetch<MonitoredAccount>(
-                              '/monitored-accounts',
-                              {
-                                method: 'POST',
-                                body: JSON.stringify(payload),
-                              }
-                            );
-                            setMonitoredAccounts((prev) => [created, ...prev]);
-                            void refreshProjectsFromApi();
-                            showToast(`Pantauan "${created.handle}" ditambahkan`);
+                            try {
+                              const created = await apiFetch<MonitoredAccount>(
+                                '/monitored-accounts',
+                                {
+                                  method: 'POST',
+                                  body: JSON.stringify(payload),
+                                }
+                              );
+                              setMonitoredAccounts((prev) => [created, ...prev]);
+                              void refreshProjectsFromApi();
+                              showToast(`Pantauan "${created.handle}" ditambahkan`);
+                            } catch (err) {
+                              notify({
+                                type: 'error',
+                                title: 'Gagal Menambah Target Pantauan',
+                                source: 'Target Pantauan',
+                                message: extractApiErrorMessage(
+                                  err,
+                                  'Gagal menambahkan target pantauan.'
+                                ),
+                              });
+                              throw err;
+                            }
                           }
                         : undefined
                     }
                     onToggleAccountApi={
                       DATA_MODE === 'api'
                         ? async (id, active) => {
-                            await apiFetch(`/monitored-accounts/${id}`, {
-                              method: 'PATCH',
-                              body: JSON.stringify({ active }),
-                            });
-                            setMonitoredAccounts((prev) =>
-                              prev.map((a) =>
-                                a.id === id ? { ...a, active } : a
-                              )
-                            );
-                            void refreshProjectsFromApi();
+                            try {
+                              await apiFetch(`/monitored-accounts/${id}`, {
+                                method: 'PATCH',
+                                body: JSON.stringify({ active }),
+                              });
+                              setMonitoredAccounts((prev) =>
+                                prev.map((a) =>
+                                  a.id === id ? { ...a, active } : a
+                                )
+                              );
+                              void refreshProjectsFromApi();
+                            } catch (err) {
+                              notify({
+                                type: 'error',
+                                title: 'Gagal Mengubah Status Pantauan',
+                                source: 'Target Pantauan',
+                                message: extractApiErrorMessage(
+                                  err,
+                                  'Gagal memperbarui status target pantauan.'
+                                ),
+                              });
+                              throw err;
+                            }
                           }
                         : undefined
                     }
                     onDeleteAccountApi={
                       DATA_MODE === 'api'
                         ? async (id) => {
-                            await apiFetch(`/monitored-accounts/${id}`, {
-                              method: 'DELETE',
-                            });
-                            setMonitoredAccounts((prev) =>
-                              prev.filter((a) => a.id !== id)
-                            );
-                            void refreshProjectsFromApi();
-                            showToast('Target pantauan dihapus');
+                            try {
+                              await apiFetch(`/monitored-accounts/${id}`, {
+                                method: 'DELETE',
+                              });
+                              setMonitoredAccounts((prev) =>
+                                prev.filter((a) => a.id !== id)
+                              );
+                              void refreshProjectsFromApi();
+                              showToast('Target pantauan dihapus');
+                            } catch (err) {
+                              notify({
+                                type: 'error',
+                                title: 'Gagal Menghapus Target Pantauan',
+                                source: 'Target Pantauan',
+                                message: extractApiErrorMessage(
+                                  err,
+                                  'Gagal menghapus target pantauan.'
+                                ),
+                              });
+                              throw err;
+                            }
                           }
                         : undefined
                     }
@@ -3020,16 +3122,14 @@ export function SignalWorkspaceApp({
                     projects={projects}
                     totalTokensUsed={totalTokensUsed}
                     initialSection={settingsSection}
+                    isSaving={saveSettingsMutation.isPending}
                     onSaveSettings={handleSaveSettings}
                     onSyncSavedSettings={setSettings}
                     onImportBackup={handleImportBackup}
                     onClearAICache={handleClearAICache}
                   />
                 ) : activeAdminView === 'users' && userRole === 'super_admin' ? (
-                  <UsersManagementPage
-                    currentUserId={userId}
-                    onShowToast={(msg) => showToast(msg)}
-                  />
+                  <UsersManagementPage currentUserId={userId} />
                 ) : !activeProject || !activeVersion ? (
                   <div className="h-full overflow-y-auto p-6 flex items-center justify-center">
                     <div className="max-w-lg w-full bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_12px_32px_rgba(18,18,36,0.08)] p-7 space-y-5">
@@ -3117,28 +3217,43 @@ export function SignalWorkspaceApp({
                         }
                         onAutoTriageFindings={handleAutoTriageFindings}
                         onAddManualFinding={(newFnd) => {
+                          const versionId = activeVersion.id;
                           updateActiveVersion((ver) => ({
                             ...ver,
                             findings: [newFnd, ...ver.findings],
                           }));
                           if (DATA_MODE === 'api') {
-                            void apiFetch(
-                              `/versions/${activeVersion.id}/findings`,
-                              {
-                                method: 'POST',
-                                body: JSON.stringify({
-                                  quote: newFnd.quote,
-                                  author: newFnd.author,
-                                  source: newFnd.source,
-                                  referenceUrl: newFnd.referenceUrl,
-                                  status: newFnd.status,
-                                  labels: newFnd.labels,
-                                  empathyQuadrant: newFnd.quadrant,
-                                }),
-                              }
-                            ).then(() => refreshProjectsFromApi());
+                            void apiFetch(`/versions/${versionId}/findings`, {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                quote: newFnd.quote,
+                                author: newFnd.author,
+                                source: newFnd.source,
+                                referenceUrl: newFnd.referenceUrl,
+                                status: newFnd.status,
+                                labels: newFnd.labels,
+                                empathyQuadrant: newFnd.quadrant,
+                              }),
+                            })
+                              .then(() => {
+                                showToast(`${newFnd.id} ditambahkan secara manual`);
+                                return refreshProjectsFromApi();
+                              })
+                              .catch((err) => {
+                                void refreshProjectsFromApi();
+                                notify({
+                                  type: 'error',
+                                  title: 'Gagal Menambah Temuan',
+                                  source: 'Hasil Temuan',
+                                  message: extractApiErrorMessage(
+                                    err,
+                                    'Gagal menyimpan temuan manual ke server.'
+                                  ),
+                                });
+                              });
+                          } else {
+                            showToast(`${newFnd.id} ditambahkan secara manual`);
                           }
-                          showToast(`${newFnd.id} ditambahkan secara manual`);
                         }}
                         onSelectFinding={(f) => setSelectedFindingId(f.id)}
                         onOpenIntakeModal={() => setIsIntakeOpen(true)}
@@ -3164,7 +3279,18 @@ export function SignalWorkspaceApp({
                             void apiFetch(`/versions/${activeVersion.id}`, {
                               method: 'PATCH',
                               body: JSON.stringify({ stickyNotes: notes }),
-                            }).catch(() => undefined);
+                            }).catch((err) => {
+                              void refreshProjectsFromApi();
+                              notify({
+                                type: 'error',
+                                title: 'Gagal Menyimpan Sticky Note',
+                                source: 'Empathy Map',
+                                message: extractApiErrorMessage(
+                                  err,
+                                  'Gagal menyimpan perubahan catatan tempel.'
+                                ),
+                              });
+                            });
                           }
                         }}
                         onSelectFinding={(f) => setSelectedFindingId(f.id)}
@@ -3205,35 +3331,76 @@ export function SignalWorkspaceApp({
                         onCreateManualClusterApi={
                           DATA_MODE === 'api'
                             ? async (payload) => {
-                                await apiFetch(
-                                  `/versions/${activeVersion.id}/clusters`,
-                                  {
-                                    method: 'POST',
-                                    body: JSON.stringify(payload),
-                                  }
-                                );
-                                await refreshProjectsFromApi();
-                                showToast('Cluster manual berhasil disimpan');
+                                try {
+                                  await apiFetch(
+                                    `/versions/${activeVersion.id}/clusters`,
+                                    {
+                                      method: 'POST',
+                                      body: JSON.stringify(payload),
+                                    }
+                                  );
+                                  await refreshProjectsFromApi();
+                                  showToast('Cluster manual berhasil disimpan');
+                                } catch (err) {
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Membuat Cluster',
+                                    source: 'AI Synthesis',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menyimpan cluster manual.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
                         onToggleClusterSelectedApi={
                           DATA_MODE === 'api'
                             ? async (id, selected) => {
-                                await apiFetch(`/clusters/${id}`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify({ selected }),
-                                });
+                                try {
+                                  await apiFetch(`/clusters/${id}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ selected }),
+                                  });
+                                } catch (err) {
+                                  void refreshProjectsFromApi();
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Mengubah Pilihan Cluster',
+                                    source: 'AI Synthesis',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal memperbarui status cluster.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
                         onDeleteClusterApi={
                           DATA_MODE === 'api'
                             ? async (id) => {
-                                await apiFetch(`/clusters/${id}`, {
-                                  method: 'DELETE',
-                                });
-                                await refreshProjectsFromApi();
+                                try {
+                                  await apiFetch(`/clusters/${id}`, {
+                                    method: 'DELETE',
+                                  });
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  void refreshProjectsFromApi();
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Menghapus Cluster',
+                                    source: 'AI Synthesis',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menghapus cluster.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
@@ -3272,27 +3439,54 @@ export function SignalWorkspaceApp({
                         onCreatePointApi={
                           DATA_MODE === 'api'
                             ? async (payload) => {
-                                const created = await apiFetch<{ id: string }>(
-                                  `/versions/${activeVersion.id}/points`,
-                                  {
-                                    method: 'POST',
-                                    body: JSON.stringify(payload),
-                                  }
-                                );
-                                await refreshProjectsFromApi();
-                                showToast('Poin kandidat baru berhasil disimpan');
-                                return created.id;
+                                try {
+                                  const created = await apiFetch<{ id: string }>(
+                                    `/versions/${activeVersion.id}/points`,
+                                    {
+                                      method: 'POST',
+                                      body: JSON.stringify(payload),
+                                    }
+                                  );
+                                  await refreshProjectsFromApi();
+                                  showToast('Poin kandidat baru berhasil disimpan');
+                                  return created.id;
+                                } catch (err) {
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Menambah Poin',
+                                    source: 'Human Talk',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menyimpan poin kandidat baru.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
                         onUpdatePointApi={
                           DATA_MODE === 'api'
                             ? async (pointId, payload) => {
-                                await apiFetch(`/points/${pointId}`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify(payload),
-                                });
-                                await refreshProjectsFromApi();
+                                try {
+                                  await apiFetch(`/points/${pointId}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify(payload),
+                                  });
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  void refreshProjectsFromApi();
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Memperbarui Poin',
+                                    source: 'Human Talk',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal memperbarui status poin.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
@@ -3327,14 +3521,55 @@ export function SignalWorkspaceApp({
                         onApplyRevisionApi={
                           DATA_MODE === 'api'
                             ? async (pointId, messageId) => {
-                                await apiFetch(
-                                  `/points/${pointId}/messages/${messageId}/apply`,
-                                  { method: 'POST' }
-                                );
-                                await refreshProjectsFromApi();
-                                showToast(
-                                  'Revisi AI diterapkan & disinkronkan ke MoSCoW'
-                                );
+                                try {
+                                  await apiFetch(
+                                    `/points/${pointId}/messages/${messageId}/apply`,
+                                    { method: 'POST' }
+                                  );
+                                  await refreshProjectsFromApi();
+                                  showToast(
+                                    'Revisi AI diterapkan & diperbarui di MoSCoW'
+                                  );
+                                } catch (err) {
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Menerapkan Revisi AI',
+                                    source: 'Human Talk',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menerapkan revisi dari percakapan AI.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
+                              }
+                            : undefined
+                        }
+                        onToggleCommentResolveApi={
+                          DATA_MODE === 'api'
+                            ? async (pointId, messageId, resolved) => {
+                                try {
+                                  await apiFetch(
+                                    `/points/${pointId}/messages/${messageId}`,
+                                    {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ resolved }),
+                                    }
+                                  );
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  void refreshProjectsFromApi();
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Memperbarui Status Diskusi',
+                                    source: 'Human Talk',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal mengubah status diskusi.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
@@ -3352,11 +3587,29 @@ export function SignalWorkspaceApp({
                               body: JSON.stringify({
                                 researchNotes: nextNotes,
                               }),
-                            }).catch(() => undefined);
+                            })
+                              .then(() => {
+                                showToast(
+                                  'Kesimpulan diskusi ditambahkan ke Catatan Riset'
+                                );
+                              })
+                              .catch((err) => {
+                                void refreshProjectsFromApi();
+                                notify({
+                                  type: 'error',
+                                  title: 'Gagal Menyimpan Catatan',
+                                  source: 'Human Talk',
+                                  message: extractApiErrorMessage(
+                                    err,
+                                    'Gagal menambahkan kesimpulan ke catatan riset.'
+                                  ),
+                                });
+                              });
+                          } else {
+                            showToast(
+                              'Kesimpulan diskusi ditambahkan ke Catatan Riset'
+                            );
                           }
-                          showToast(
-                            'Kesimpulan diskusi ditambahkan ke Research Notes'
-                          );
                         }}
                         onGoToMoscow={() => setActiveTab('MoSCoW')}
                       />
@@ -3374,35 +3627,76 @@ export function SignalWorkspaceApp({
                         onAddItemApi={
                           DATA_MODE === 'api'
                             ? async (payload) => {
-                                await apiFetch(
-                                  `/versions/${activeVersion.id}/moscow`,
-                                  {
-                                    method: 'POST',
-                                    body: JSON.stringify(payload),
-                                  }
-                                );
-                                await refreshProjectsFromApi();
+                                try {
+                                  await apiFetch(
+                                    `/versions/${activeVersion.id}/moscow`,
+                                    {
+                                      method: 'POST',
+                                      body: JSON.stringify(payload),
+                                    }
+                                  );
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Menambah Poin MoSCoW',
+                                    source: 'MoSCoW',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menambahkan poin prioritas.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
                         onMoveItemApi={
                           DATA_MODE === 'api'
                             ? async (id, category) => {
-                                await apiFetch(`/moscow/${id}`, {
-                                  method: 'PATCH',
-                                  body: JSON.stringify({ category }),
-                                });
-                                await refreshProjectsFromApi();
+                                try {
+                                  await apiFetch(`/moscow/${id}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ category }),
+                                  });
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  void refreshProjectsFromApi();
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Memindahkan Poin',
+                                    source: 'MoSCoW',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal memindahkan kategori poin prioritas.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
                         onDeleteItemApi={
                           DATA_MODE === 'api'
                             ? async (id) => {
-                                await apiFetch(`/moscow/${id}`, {
-                                  method: 'DELETE',
-                                });
-                                await refreshProjectsFromApi();
+                                try {
+                                  await apiFetch(`/moscow/${id}`, {
+                                    method: 'DELETE',
+                                  });
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  void refreshProjectsFromApi();
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Menghapus Poin',
+                                    source: 'MoSCoW',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menghapus poin prioritas.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
                               }
                             : undefined
                         }
@@ -3415,7 +3709,18 @@ export function SignalWorkspaceApp({
                             void apiFetch(`/versions/${activeVersion.id}`, {
                               method: 'PATCH',
                               body: JSON.stringify({ researchNotes: notes }),
-                            }).catch(() => undefined);
+                            }).catch((err) => {
+                              void refreshProjectsFromApi();
+                              notify({
+                                type: 'error',
+                                title: 'Gagal Menyimpan Catatan Riset',
+                                source: 'MoSCoW',
+                                message: extractApiErrorMessage(
+                                  err,
+                                  'Gagal menyimpan catatan riset.'
+                                ),
+                              });
+                            });
                           }
                         }}
                         onGoToResume={() => setActiveTab('Resume')}

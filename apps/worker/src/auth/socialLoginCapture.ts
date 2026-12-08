@@ -684,7 +684,7 @@ export async function captureSocialSessionCookie(
       return {
         status: 'error',
         message:
-          'Browser Chromium belum terpasang di server. Hubungi administrator atau gunakan tab "Koneksi Manual (Lanjutan)".',
+          'Komponen browser otomatis belum terpasang di sistem. Hubungi administrator atau gunakan tab "Koneksi Manual (Lanjutan)".',
       };
     }
 
@@ -716,7 +716,7 @@ export async function captureSocialSessionCookie(
     if (/net::ERR_|ENOTFOUND|ECONNREFUSED|ECONNRESET|ERR_PROXY/i.test(rawMsg)) {
       return {
         status: 'error',
-        message: `Koneksi jaringan atau proxy ke ${label} gagal (${rawMsg.split('\n')[0].slice(0, 80)}). Periksa internet server atau Proxy Endpoint di Pengaturan.`,
+        message: `Koneksi ke ${label} gagal. Periksa koneksi internet atau pengaturan Proxy di Pengaturan > Sumber Data.`,
       };
     }
 

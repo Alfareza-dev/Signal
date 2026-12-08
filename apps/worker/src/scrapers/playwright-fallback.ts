@@ -819,7 +819,7 @@ export async function runPlaywrightSocialFallback(
       status: 'success',
       message:
         items.length > 0
-          ? `${items.length} kutipan ${platformName} ditemukan (mode browser).`
+          ? `${items.length} kutipan ${platformName} ditemukan.`
           : `Tidak ada kutipan ${platformName} baru yang cocok.`,
     };
   } catch (err) {

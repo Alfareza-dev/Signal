@@ -62,6 +62,11 @@ interface HumanTalkTabProps {
     payload: { messageType: 'note' | 'ai_chat'; text: string }
   ) => Promise<void>;
   onApplyRevisionApi?: (pointId: string, messageId: string) => Promise<void>;
+  onToggleCommentResolveApi?: (
+    pointId: string,
+    messageId: string,
+    resolved: boolean
+  ) => Promise<void>;
   onAppendResearchNote: (noteLine: string) => void;
   onGoToMoscow: () => void;
 }
@@ -93,10 +98,15 @@ export function HumanTalkTab({
   onUpdatePointApi,
   onSendMessageApi,
   onApplyRevisionApi,
+  onToggleCommentResolveApi,
   onAppendResearchNote,
   onGoToMoscow,
 }: HumanTalkTabProps) {
   const [aiError, setAiError] = useState<string | null>(null);
+  const [isSavingPoint, setIsSavingPoint] = useState(false);
+  const [applyingRevisionId, setApplyingRevisionId] = useState<string | null>(
+    null
+  );
   const [selectedPointId, setSelectedPointId] = useState<string | null>(
     extractedPoints[0]?.id || null
   );
@@ -253,21 +263,33 @@ export function HumanTalkTab({
 
   const handleAddManualPoint = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!manualTitle.trim()) return;
+    if (!manualTitle.trim() || isSavingPoint) return;
     const desc =
       manualDesc.trim() || 'Poin ditambahkan manual oleh peneliti.';
 
     if (onCreatePointApi) {
-      const newId = await onCreatePointApi({
-        title: manualTitle.trim(),
-        description: desc,
-        suggestedMoscow: manualMoscow,
-        evidenceIds: [],
-      });
-      if (newId) setSelectedPointId(newId);
-      setManualTitle('');
-      setManualDesc('');
-      setIsAddingManual(false);
+      setIsSavingPoint(true);
+      setAiError(null);
+      try {
+        const newId = await onCreatePointApi({
+          title: manualTitle.trim(),
+          description: desc,
+          suggestedMoscow: manualMoscow,
+          evidenceIds: [],
+        });
+        if (newId) setSelectedPointId(newId);
+        setManualTitle('');
+        setManualDesc('');
+        setIsAddingManual(false);
+      } catch (err) {
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menyimpan poin kandidat baru.'
+        );
+      } finally {
+        setIsSavingPoint(false);
+      }
       return;
     }
 
@@ -370,11 +392,23 @@ export function HumanTalkTab({
     replyId: string,
     revision: HumanTalkRevision
   ) => {
-    if (!effectiveSelectedId) return;
+    if (!effectiveSelectedId || applyingRevisionId === replyId) return;
 
     if (onApplyRevisionApi) {
-      await onApplyRevisionApi(effectiveSelectedId, replyId);
-      setSyncedPointBanner(effectiveSelectedId);
+      setApplyingRevisionId(replyId);
+      setAiError(null);
+      try {
+        await onApplyRevisionApi(effectiveSelectedId, replyId);
+        setSyncedPointBanner(effectiveSelectedId);
+      } catch (err) {
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menerapkan revisi AI ke MoSCoW.'
+        );
+      } finally {
+        setApplyingRevisionId(null);
+      }
       return;
     }
 
@@ -426,16 +460,29 @@ export function HumanTalkTab({
     replyId: string,
     idea: NonNullable<HumanTalkRevision['newPointIdea']>
   ) => {
+    if (isSavingPoint) return;
     if (onCreatePointApi) {
-      const createdId = await onCreatePointApi({
-        title: idea.title,
-        description: idea.description,
-        suggestedMoscow: idea.suggestedMoscow,
-        evidenceIds: selectedPoint?.evidenceIds || [],
-      });
-      if (createdId) {
-        setSelectedPointId(createdId);
-        setSyncedPointBanner(createdId);
+      setIsSavingPoint(true);
+      setAiError(null);
+      try {
+        const createdId = await onCreatePointApi({
+          title: idea.title,
+          description: idea.description,
+          suggestedMoscow: idea.suggestedMoscow,
+          evidenceIds: selectedPoint?.evidenceIds || [],
+        });
+        if (createdId) {
+          setSelectedPointId(createdId);
+          setSyncedPointBanner(createdId);
+        }
+      } catch (err) {
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal membuat poin baru dari diskusi AI.'
+        );
+      } finally {
+        setIsSavingPoint(false);
       }
       return;
     }
@@ -474,12 +521,28 @@ export function HumanTalkTab({
     setSyncedPointBanner(newPt.id);
   };
 
-  const handleToggleResolve = (commentId: string) => {
+  const handleToggleResolve = async (commentId: string) => {
+    const target = humanComments.find((c) => c.id === commentId);
+    if (!target) return;
+    const nextResolved = !target.resolved;
+    const prevComments = humanComments;
     onUpdateHumanComments(
       humanComments.map((c) =>
-        c.id === commentId ? { ...c, resolved: !c.resolved } : c
+        c.id === commentId ? { ...c, resolved: nextResolved } : c
       )
     );
+    if (onToggleCommentResolveApi) {
+      try {
+        await onToggleCommentResolveApi(target.pointId, target.id, nextResolved);
+      } catch (err) {
+        onUpdateHumanComments(prevComments);
+        setAiError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memperbarui status diskusi.'
+        );
+      }
+    }
   };
 
   return (
@@ -564,7 +627,7 @@ export function HumanTalkTab({
       {/* 2-Column Layout: Left 62% Points | Right 38% Human <-> AI Discussion */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[62%_38%] overflow-hidden">
         {/* Left Column: AI Extraction Points */}
-        <div className="overflow-y-auto p-6 space-y-3 border-r border-[#DFD7C5]">
+        <div className="overflow-y-auto min-h-0 max-h-[38vh] lg:max-h-none p-6 space-y-3 lg:border-r border-b lg:border-b-0 border-[#DFD7C5]">
           {isAddingManual && (
             <Card className="p-4 space-y-3">
               <form onSubmit={handleAddManualPoint} className="space-y-3">
@@ -616,7 +679,7 @@ export function HumanTalkTab({
 
           {extractedPoints.length === 0 ? (
             <Card className="p-8 text-center text-xs text-[#5B5A6E]">
-              Belum ada poin hasil ekstraksi. Jalankan ekstraksi di tab AI Synthesis atau klik Tambah Poin.
+              Belum ada poin sintesis. Jalankan ekstraksi di AI Synthesis atau tambah poin manual.
             </Card>
           ) : (
             extractedPoints.map((pt) => {
@@ -895,7 +958,7 @@ export function HumanTalkTab({
             <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-xs text-emerald-800 shrink-0">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                Tersinkron ke MoSCoW &amp; Resume
+                Diperbarui di MoSCoW &amp; Resume
               </span>
               <button
                 type="button"
@@ -998,7 +1061,7 @@ export function HumanTalkTab({
 
             {visibleEntries.length === 0 && !isAIThinking ? (
               <p className="py-8 text-center text-xs text-[#5B5A6E]">
-                Belum ada catatan atau diskusi AI di sini. Pilih quick prompt atau tulis arahan di atas.
+                Belum ada catatan atau diskusi. Pilih prompt cepat atau tulis arahan di atas.
               </p>
             ) : (
               visibleEntries.map((entry) => {

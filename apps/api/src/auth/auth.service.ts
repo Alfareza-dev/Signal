@@ -274,7 +274,7 @@ export class AuthService {
       ok: true,
       emailSent: false,
       message:
-        'Permintaan reset password dicatat. Karena server email (SMTP) belum diatur di .env, Super Admin dapat menerbitkan password sementara atau cek kode 6 digit di log server.',
+        'Layanan email belum tersedia saat ini. Hubungi Super Admin untuk mereset password melalui menu Kelola User.',
     };
   }
 

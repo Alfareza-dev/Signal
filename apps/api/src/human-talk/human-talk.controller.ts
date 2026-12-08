@@ -16,6 +16,7 @@ import {
 import {
   CreateMessageDto,
   CreatePointDto,
+  ResolveMessageDto,
   ResolvePointDto,
   UpdatePointDto,
 } from './human-talk.dto';
@@ -82,5 +83,20 @@ export class HumanTalkController {
     @Body() dto: ResolvePointDto
   ) {
     return this.humanTalkService.resolvePoint(id, requireActorId(req), dto);
+  }
+
+  @Patch('points/:id/messages/:messageId')
+  resolveMessage(
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ResolveMessageDto
+  ) {
+    return this.humanTalkService.resolveMessage(
+      id,
+      messageId,
+      requireActorId(req),
+      dto.resolved
+    );
   }
 }

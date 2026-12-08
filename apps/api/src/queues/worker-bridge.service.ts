@@ -128,7 +128,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         available: false,
         reason: 'redis_offline',
         warning:
-          'Layanan antrean penarikan data belum aktif. Pastikan Redis dan layanan latar sedang berjalan.',
+          'Layanan antrean penarikan data belum aktif. Pastikan layanan antrean dan pengumpul data sedang berjalan.',
       };
     }
 
@@ -140,7 +140,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
           available: false,
           reason: 'worker_offline',
           warning:
-            'Layanan penarikan data latar (@signal/worker) sedang tidak aktif. Jalankan worker agar Play Store dan platform sosial dapat dipindai.',
+            'Layanan pengumpul data otomatis sedang tidak aktif. Aktifkan layanan latar agar Play Store dan platform sosial dapat dipindai.',
         };
       }
       return { available: true };
@@ -149,12 +149,15 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         available: false,
         reason: 'redis_offline',
         warning:
-          'Gagal memeriksa status antrean penarikan data. Jalankan ulang Redis dan layanan @signal/worker.',
+          'Gagal memeriksa status layanan penarikan data. Pastikan layanan antrean aktif dan coba lagi.',
       };
     }
   }
 
-  async hasActiveKeywordJob(keywordId: string): Promise<string | null> {
+  async hasActiveKeywordJob(
+    keywordId: string,
+    versionId?: string
+  ): Promise<string | null> {
     if (!this.scrapeQueue) return null;
     try {
       const jobs = await this.scrapeQueue.getJobs([
@@ -162,13 +165,23 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         'waiting',
         'delayed',
       ]);
-      const match = jobs.find(
-        (j) =>
-          j?.data &&
-          (j.data as { type?: string; keywordId?: string }).type ===
-            'sync-keyword' &&
-          (j.data as { keywordId?: string }).keywordId === keywordId
-      );
+      const match = jobs.find((j) => {
+        const data = j?.data as
+          | { type?: string; keywordId?: string; versionId?: string }
+          | undefined;
+        if (!data) return false;
+        if (data.type === 'sync-keyword' && data.keywordId === keywordId) {
+          return true;
+        }
+        if (
+          versionId &&
+          data.type === 'sync-version' &&
+          data.versionId === versionId
+        ) {
+          return true;
+        }
+        return false;
+      });
       return match ? String(match.id) : null;
     } catch {
       return null;
@@ -262,7 +275,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         queued: false,
         reason: avail.available ? 'worker_offline' : avail.reason,
         warning: avail.available
-          ? 'Worker scraping tidak tersedia.'
+          ? 'Layanan pengumpul data otomatis tidak tersedia.'
           : avail.warning,
       };
     }
@@ -311,7 +324,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
         queued: false,
         reason: avail.available ? 'worker_offline' : avail.reason,
         warning: avail.available
-          ? 'Worker scraping tidak tersedia.'
+          ? 'Layanan pengumpul data otomatis tidak tersedia.'
           : avail.warning,
       };
     }
@@ -400,7 +413,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
 
     const result = (await job.waitUntilFinished(
       this.socialAuthEvents,
-      45000
+      75000
     )) as SocialLoginJobResult;
 
     return result;

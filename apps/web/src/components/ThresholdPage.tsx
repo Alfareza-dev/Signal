@@ -116,8 +116,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               Threshold &amp; Parameter Skor
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Setiap kutipan hasil penarikan data otomatis dihitung skornya. Temuan yang mencapai batas minimal ditandai sebagai{' '}
-              <span className="font-semibold text-[#121224]">Prioritas &amp; Mention</span>{' '}
+              Skor setiap temuan dihitung otomatis; temuan yang mencapai ambang batas ditandai{' '}
+              <span className="font-semibold text-[#121224]">Prioritas</span>{' '}
               di tab Hasil Temuan.
             </p>
           </div>
@@ -156,7 +156,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors cursor-pointer ${
                 config.enabled !== false
                   ? 'bg-[#1A1AFF] border-[#1A1AFF]'
-                  : 'bg-zinc-300 border-zinc-400'
+                  : 'bg-[#DFD7C5] border-[#C9C0AA]'
               }`}
             >
               <span
@@ -173,7 +173,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                 Auto-Arsip Noise di Bawah Threshold
               </p>
               <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
-                Jika aktif, kutipan hasil penarikan yang tidak menyebut akun pantauan &amp; skornya di bawah batas langsung masuk Noise / Archived.
+                Temuan baru di bawah ambang skor dan tanpa penyebutan target pantauan otomatis masuk ke Noise.
               </p>
             </div>
             <button
@@ -190,7 +190,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors cursor-pointer disabled:opacity-45 ${
                 config.autoArchiveBelowThreshold && config.enabled !== false
                   ? 'bg-[#1A1AFF] border-[#1A1AFF]'
-                  : 'bg-zinc-300 border-zinc-400'
+                  : 'bg-[#DFD7C5] border-[#C9C0AA]'
               }`}
             >
               <span
@@ -342,7 +342,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                           className={`mt-0.5 relative inline-flex h-6 w-11 shrink-0 rounded-full border transition-colors cursor-pointer ${
                             param.active
                               ? 'bg-[#1A1AFF] border-[#1A1AFF]'
-                              : 'bg-zinc-300 border-zinc-400'
+                              : 'bg-[#DFD7C5] border-[#C9C0AA]'
                           }`}
                         >
                           <span
@@ -613,7 +613,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
               </div>
 
               {simResult.breakdown.length > 0 ? (
-                <div className="pt-2 border-t border-black/10 space-y-1.5">
+                <div className="pt-2 border-t border-[#DFD7C5] space-y-1.5">
                   {simResult.breakdown.map((b, i) => (
                     <div
                       key={i}
@@ -640,8 +640,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
         open={isResetConfirmOpen}
         onClose={() => setIsResetConfirmOpen(false)}
         maxWidthClass="max-w-md"
-        title="Reset Threshold ke Default?"
-        subtitle="Skor temuan yang tersimpan di workspace akan dihitung ulang."
+        title="Reset Parameter Skor?"
+        subtitle="Skor seluruh temuan akan dihitung ulang mengikuti setelan awal."
         footer={
           <>
             <button

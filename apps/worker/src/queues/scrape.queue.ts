@@ -60,8 +60,15 @@ export function createScrapeWorker(
               .catch(() => undefined);
             continue;
           }
-          const res = await executeKeywordScrape(kw.id, { redis: connection });
-          totalAdded += res.addedCount;
+          try {
+            const res = await executeKeywordScrape(kw.id, { redis: connection });
+            totalAdded += res.addedCount;
+          } catch (err) {
+            console.warn(
+              `[scrape-queue] Keyword ${kw.id} failed in sync-version:`,
+              err instanceof Error ? err.message : ''
+            );
+          }
         }
         if (totalAdded > 0 && clusterQueue) {
           await clusterQueue.add('run-local-clustering', {

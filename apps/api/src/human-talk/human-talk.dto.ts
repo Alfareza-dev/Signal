@@ -4,14 +4,19 @@ import {
   IsIn,
   IsOptional,
   IsString,
+  MaxLength,
+  MinLength,
 } from 'class-validator';
 
 export class CreatePointDto {
   @IsString()
+  @MinLength(1)
+  @MaxLength(240)
   title!: string;
 
   @IsOptional()
   @IsString()
+  @MaxLength(3000)
   description?: string;
 
   @IsOptional()
@@ -20,6 +25,7 @@ export class CreatePointDto {
 
   @IsOptional()
   @IsArray()
+  @IsString({ each: true })
   evidenceIds?: string[];
 }
 
@@ -62,6 +68,8 @@ export class CreateMessageDto {
   messageType!: 'note' | 'ai_chat';
 
   @IsString()
+  @MinLength(1)
+  @MaxLength(4000)
   text!: string;
 }
 
@@ -73,4 +81,9 @@ export class ResolvePointDto {
   @IsOptional()
   @IsString()
   suggestedMoscow?: string;
+}
+
+export class ResolveMessageDto {
+  @IsBoolean()
+  resolved!: boolean;
 }

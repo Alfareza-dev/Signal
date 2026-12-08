@@ -34,14 +34,14 @@ function assertSafeEndpointUrl(rawUrl: string): string {
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new Error('Format Endpoint URL tidak valid.');
+    throw new Error('Format Alamat Server AI tidak valid.');
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error('Endpoint URL wajib menggunakan protokol http atau https.');
+    throw new Error('Alamat Server AI wajib menggunakan protokol http atau https.');
   }
   const host = parsed.hostname.toLowerCase();
   if (BLOCKED_METADATA_HOSTS.has(host) || host.startsWith('169.254.')) {
-    throw new Error('Endpoint URL menuju alamat metadata internal tidak diizinkan.');
+    throw new Error('Alamat Server AI menuju alamat metadata internal tidak diizinkan.');
   }
   return rawUrl.replace(/\/+$/, '');
 }
@@ -247,7 +247,7 @@ export class LlmClientService {
         (err instanceof Error && err.name === 'AbortError')
       ) {
         throw new Error(
-          `Batas waktu koneksi AI Engine (${Math.round(timeoutMs / 1000)} detik) habis sebelum respons selesai. Periksa apakah endpoint/model aktif atau sedang memuat.`
+          `Batas waktu koneksi AI (${Math.round(timeoutMs / 1000)} detik) tercapai sebelum respons selesai. Pastikan layanan AI aktif lalu coba ulangi.`
         );
       }
       throw err;
@@ -293,7 +293,7 @@ export class LlmClientService {
         latencyMs: 0,
         message:
           provider === 'custom-openai'
-            ? 'Endpoint Base URL wajib diisi untuk Custom Provider.'
+            ? 'Base URL Endpoint wajib diisi untuk Custom Provider.'
             : 'API Key belum diisi untuk provider yang dipilih.',
       };
     }
@@ -353,7 +353,7 @@ export class LlmClientService {
         ok: false,
         provider,
         models: [],
-        message: 'Isi Endpoint Base URL terlebih dahulu untuk mengambil daftar model.',
+        message: 'Isi Base URL Endpoint terlebih dahulu untuk mengambil daftar model.',
       };
     }
 

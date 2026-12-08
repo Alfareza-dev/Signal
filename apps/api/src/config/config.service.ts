@@ -263,7 +263,7 @@ export class ConfigService implements OnModuleInit {
       where: { id },
     });
     if (!existing) {
-      throw new NotFoundException(`Akun scraper ${id} tidak ditemukan.`);
+      throw new NotFoundException(`Akun media sosial tidak ditemukan.`);
     }
 
     const nextActive =
@@ -305,7 +305,7 @@ export class ConfigService implements OnModuleInit {
       where: { id },
     });
     if (!existing) {
-      throw new NotFoundException(`Akun scraper ${id} tidak ditemukan.`);
+      throw new NotFoundException(`Akun media sosial tidak ditemukan.`);
     }
     await this.prisma.socialScraperAccount.delete({ where: { id } });
     const [settings, accounts, monthlyTokensUsed] = await Promise.all([

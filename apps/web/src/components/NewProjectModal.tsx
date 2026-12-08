@@ -6,7 +6,7 @@ import { X } from 'lucide-react';
 interface NewProjectModalProps {
   isOpen: boolean;
   onClose: () => void;
-  onCreateProject: (name: string, description: string) => void;
+  onCreateProject: (name: string, description: string) => void | Promise<void>;
 }
 
 export function NewProjectModal({
@@ -16,31 +16,47 @@ export function NewProjectModal({
 }: NewProjectModalProps) {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setIsSubmitting(false);
+      setSubmitError(null);
+      return;
+    }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !isSubmitting) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
-    onCreateProject(name.trim(), description.trim());
-    setName('');
-    setDescription('');
-    onClose();
+    if (!name.trim() || isSubmitting) return;
+    setIsSubmitting(true);
+    setSubmitError(null);
+    try {
+      await onCreateProject(name.trim(), description.trim());
+      setName('');
+      setDescription('');
+      onClose();
+    } catch (err) {
+      setSubmitError(
+        err instanceof Error ? err.message : 'Gagal membuat project baru.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <div
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-[1px] p-4"
+      onClick={() => !isSubmitting && onClose()}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#121224]/35 backdrop-blur-[1px] p-4"
     >
         <div
           onClick={(e) => e.stopPropagation()}
@@ -98,18 +114,25 @@ export function NewProjectModal({
           </div>
 
           <div className="flex items-center justify-end gap-2 pt-1">
+            {submitError && (
+              <p className="text-xs font-medium text-rose-700 mr-auto">
+                {submitError}
+              </p>
+            )}
             <button
               type="button"
+              disabled={isSubmitting}
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer"
+              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer disabled:opacity-50"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
+              disabled={isSubmitting}
+              className="px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
             >
-              Buat Project
+              {isSubmitting ? 'Menyimpan...' : 'Buat Project'}
             </button>
           </div>
         </form>

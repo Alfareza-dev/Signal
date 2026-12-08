@@ -200,7 +200,7 @@ export async function pickSocialAccountForScrape(
     cookie: '',
     hasConfiguredSlots: true,
     fallbackStatus: 'skipped_unauthenticated',
-    fallbackMessage: 'Belum ada akun aktif terhubung di Sumber Data.',
+    fallbackMessage: 'Belum ada akun aktif terhubung di Pengaturan > Sumber Data.',
   };
 }
 
