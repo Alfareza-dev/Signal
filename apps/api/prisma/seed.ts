@@ -73,7 +73,7 @@ async function main() {
       id: 'default',
       strictZeroAI: false,
       localClusteringModel: 'minilm-l12-v2',
-      clusteringSimilarityThreshold: 0.72,
+      clusteringSimilarityThreshold: 0.52,
       clusteringConcurrency: 1,
       llmProvider: 'claude',
       apiKey: '',

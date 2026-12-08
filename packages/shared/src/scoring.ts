@@ -131,9 +131,16 @@ export function calculateFindingScore(
   };
 }
 
+function normalizeDedupUrl(url: string | undefined): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed || trimmed.startsWith('local://')) return '';
+  return trimmed.toLowerCase();
+}
+
 export function deduplicateFindings(findings: Finding[]): Finding[] {
   const seenIds = new Set<string>();
   const seenQuotes = new Set<string>();
+  const seenUrls = new Set<string>();
   let maxIdNum = 100;
 
   for (const f of findings) {
@@ -143,6 +150,14 @@ export function deduplicateFindings(findings: Finding[]): Finding[] {
 
   const result: Finding[] = [];
   for (const f of findings) {
+    const normalizedUrl = normalizeDedupUrl(f.referenceUrl);
+    if (normalizedUrl) {
+      if (seenUrls.has(normalizedUrl)) {
+        continue;
+      }
+      seenUrls.add(normalizedUrl);
+    }
+
     const normalizedQuote = (f.quote || '')
       .trim()
       .replace(/\s+/g, ' ')

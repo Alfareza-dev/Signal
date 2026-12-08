@@ -13,6 +13,18 @@ async function resetStaleRunningKeywordsOnStartup() {
       where: { syncStatus: 'running' },
       select: { id: true, lastSyncReport: true },
     });
+    await prisma.scrapeLog
+      .updateMany({
+        where: { status: 'running' },
+        data: {
+          status: 'cancelled',
+          message: 'Dihentikan otomatis karena layanan dimulai ulang',
+          errorMessage: 'Layanan dimulai ulang',
+          finishedAt: new Date(),
+        },
+      })
+      .catch(() => undefined);
+
     if (stuckKeywords.length === 0) return;
 
     const syncedAt = new Date().toISOString();

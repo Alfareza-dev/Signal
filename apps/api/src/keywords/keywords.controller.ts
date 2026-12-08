@@ -11,6 +11,7 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
   CreateKeywordDto,
+  RetryKeywordSourceDto,
   SyncKeywordDto,
   UpdateKeywordDto,
 } from './keywords.dto';
@@ -39,6 +40,11 @@ export class KeywordsController {
     return this.keywordsService.findOne(id);
   }
 
+  @Get('keywords/:id/logs')
+  findLogs(@Param('id') id: string) {
+    return this.keywordsService.getLogs(id);
+  }
+
   @Patch('keywords/:id')
   update(@Param('id') id: string, @Body() dto: UpdateKeywordDto) {
     return this.keywordsService.update(id, dto);
@@ -52,6 +58,24 @@ export class KeywordsController {
   @Post('keywords/:id/sync')
   syncKeyword(@Param('id') id: string, @Body() dto?: SyncKeywordDto) {
     return this.keywordsService.syncKeyword(id, Boolean(dto?.clearRaw));
+  }
+
+  @Post('keywords/:id/retry-source')
+  retrySource(
+    @Param('id') id: string,
+    @Body() dto: RetryKeywordSourceDto
+  ) {
+    return this.keywordsService.retrySource(
+      id,
+      dto.source as
+        | 'X / Twitter'
+        | 'Instagram'
+        | 'TikTok'
+        | 'Threads'
+        | 'Play Store'
+        | 'Jurnal (OpenAlex)',
+      Boolean(dto.clearRaw)
+    );
   }
 
   @Post('keywords/:id/stop')

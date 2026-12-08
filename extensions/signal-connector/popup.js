@@ -37,6 +37,9 @@ const state = {
   workspaceOrigin: '',
   cookieMap: {},
   signalSessions: {}, // { [key]: boolean } from GET /settings
+  signalAccounts: {}, // { [key]: Array<{ id, label, status, active, hasSession }> }
+  targetAccountByPlatform: {}, // { [key]: string } accountId or '__new__'
+  customLabelByPlatform: {}, // { [key]: string }
   signalVerify: {}, // { [key]: 'unknown' | 'valid' | 'revoked' }
   busyKey: null,
 };
@@ -191,19 +194,57 @@ async function readPlatformCookies(platform) {
 async function fetchSignalSettingsStatus() {
   if (!state.jwt) return;
   try {
-    const res = await fetch(`${normalizeApiBase(state.apiBase)}/settings`, {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${state.jwt}`,
-      },
-    });
-    if (!res.ok) return;
-    const settings = await res.json();
-    const cookies = settings?.sessionCookies || {};
-    for (const p of PLATFORMS) {
-      state.signalSessions[p.key] = Boolean(
-        cookies[p.key] && String(cookies[p.key]).trim().length > 0
-      );
+    const apiBase = normalizeApiBase(state.apiBase);
+    const [settingsRes, accountsRes] = await Promise.all([
+      fetch(`${apiBase}/settings`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${state.jwt}` },
+      }),
+      fetch(`${apiBase}/settings/social-accounts`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${state.jwt}` },
+      }).catch(() => null),
+    ]);
+
+    if (settingsRes.ok) {
+      const settings = await settingsRes.json();
+      const cookies = settings?.sessionCookies || {};
+      for (const p of PLATFORMS) {
+        state.signalSessions[p.key] = Boolean(
+          cookies[p.key] && String(cookies[p.key]).trim().length > 0
+        );
+      }
+    }
+
+    if (accountsRes && accountsRes.ok) {
+      const rows = await accountsRes.json();
+      const grouped = {};
+      for (const p of PLATFORMS) grouped[p.key] = [];
+      if (Array.isArray(rows)) {
+        for (const row of rows) {
+          if (row && row.platform && grouped[row.platform]) {
+            grouped[row.platform].push(row);
+          }
+        }
+      }
+      state.signalAccounts = grouped;
+      for (const p of PLATFORMS) {
+        const list = grouped[p.key] || [];
+        const currentTarget = state.targetAccountByPlatform[p.key];
+        const stillExists =
+          currentTarget === '__new__' ||
+          list.some((acc) => acc.id === currentTarget);
+        if (!stillExists) {
+          state.targetAccountByPlatform[p.key] =
+            list[0]?.id || '__new__';
+        }
+        const activeCount = list.filter(
+          (acc) => acc.active && acc.status === 'active' && acc.hasSession
+        ).length;
+        if (list.length > 0) {
+          state.signalSessions[p.key] = activeCount > 0;
+        }
+      }
     }
   } catch {
     // ignore background status check errors
@@ -217,8 +258,14 @@ async function testSignalSession(platformKey, silent = false) {
     renderPlatforms();
   }
   try {
+    const selectedTarget = state.targetAccountByPlatform[platformKey];
+    const selectedAccountId =
+      selectedTarget && selectedTarget !== '__new__' ? selectedTarget : '';
+    const testUrl = selectedAccountId
+      ? `${normalizeApiBase(state.apiBase)}/settings/social-test/${platformKey}?accountId=${encodeURIComponent(selectedAccountId)}`
+      : `${normalizeApiBase(state.apiBase)}/settings/social-test/${platformKey}`;
     const res = await fetch(
-      `${normalizeApiBase(state.apiBase)}/settings/social-test/${platformKey}`,
+      testUrl,
       {
         method: 'POST',
         headers: {
@@ -328,6 +375,12 @@ async function pushPlatformSession(platformKey) {
   showNotice('info', `Mengirim & memverifikasi sesi ${platform.name} ke Signal...`);
 
   try {
+    const selectedTarget = state.targetAccountByPlatform[platformKey];
+    const selectedAccountId =
+      selectedTarget && selectedTarget !== '__new__'
+        ? selectedTarget
+        : undefined;
+    const customLabel = (state.customLabelByPlatform[platformKey] || '').trim();
     const res = await fetch(
       `${normalizeApiBase(state.apiBase)}/settings/social-connect`,
       {
@@ -339,6 +392,8 @@ async function pushPlatformSession(platformKey) {
         body: JSON.stringify({
           platform: platform.key,
           mode: 'manual_cookie',
+          accountId: selectedAccountId,
+          label: !selectedAccountId && customLabel ? customLabel : undefined,
           manualCookie: info.cookieHeader,
         }),
       }
@@ -352,6 +407,11 @@ async function pushPlatformSession(platformKey) {
       throw new Error(data.message || `Gagal menghubungkan ${platform.name}.`);
     }
 
+    if (data.account?.id) {
+      state.targetAccountByPlatform[platform.key] = data.account.id;
+      state.customLabelByPlatform[platform.key] = '';
+    }
+    await fetchSignalSettingsStatus();
     state.signalSessions[platform.key] = true;
     const isAlive = await testSignalSession(platform.key, true);
 
@@ -388,7 +448,14 @@ function renderPlatforms() {
 
   for (const platform of PLATFORMS) {
     const info = state.cookieMap[platform.key] || { hasAuth: false, cookieCount: 0 };
-    const inSignal = Boolean(state.signalSessions[platform.key]);
+    const accounts = state.signalAccounts[platform.key] || [];
+    const activeAccountsCount = accounts.filter(
+      (acc) => acc.active && acc.status === 'active' && acc.hasSession
+    ).length;
+    const inSignal =
+      accounts.length > 0
+        ? activeAccountsCount > 0
+        : Boolean(state.signalSessions[platform.key]);
     const verifyState = state.signalVerify[platform.key] || 'unknown';
 
     if (info.hasAuth) syncableCount += 1;
@@ -401,7 +468,10 @@ function renderPlatforms() {
 
     const title = document.createElement('div');
     title.className = 'platform-name';
-    title.textContent = platform.name;
+    title.textContent =
+      accounts.length > 0
+        ? `${platform.name} (${activeAccountsCount}/${accounts.length})`
+        : platform.name;
 
     const badge = document.createElement('span');
     if (verifyState === 'revoked') {
@@ -439,6 +509,60 @@ function renderPlatforms() {
       status.textContent = `Masuk lewat ${platform.domains[0]}.`;
     }
     row.appendChild(status);
+
+    if (state.jwt && (info.hasAuth || accounts.length > 0)) {
+      const slotRow = document.createElement('div');
+      slotRow.className = 'slot-row';
+
+      const selectedVal =
+        state.targetAccountByPlatform[platform.key] ||
+        accounts[0]?.id ||
+        '__new__';
+
+      const select = document.createElement('select');
+      select.className = 'slot-select';
+      select.disabled = state.busyKey !== null;
+
+      for (const acc of accounts) {
+        const opt = document.createElement('option');
+        opt.value = acc.id;
+        const stText =
+          !acc.active || acc.status === 'disabled'
+            ? 'Dijeda'
+            : acc.status === 'active'
+            ? 'Aktif'
+            : 'Perlu Login';
+        opt.textContent = `${acc.label} (${stText})`;
+        select.appendChild(opt);
+      }
+
+      const newOpt = document.createElement('option');
+      newOpt.value = '__new__';
+      newOpt.textContent = '+ Slot Akun Baru';
+      select.appendChild(newOpt);
+      select.value = selectedVal;
+
+      select.addEventListener('change', () => {
+        state.targetAccountByPlatform[platform.key] = select.value;
+        renderPlatforms();
+      });
+      slotRow.appendChild(select);
+
+      if (selectedVal === '__new__' && info.hasAuth) {
+        const labelInput = document.createElement('input');
+        labelInput.type = 'text';
+        labelInput.className = 'slot-input';
+        labelInput.placeholder = 'Label (opsional)';
+        labelInput.value = state.customLabelByPlatform[platform.key] || '';
+        labelInput.disabled = state.busyKey !== null;
+        labelInput.addEventListener('input', () => {
+          state.customLabelByPlatform[platform.key] = labelInput.value;
+        });
+        slotRow.appendChild(labelInput);
+      }
+
+      row.appendChild(slotRow);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'platform-actions';

@@ -4,7 +4,7 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { SocialPlatformKey } from '@signal/shared';
+import { ClusteringScope, SocialPlatformKey, SourcePlatform } from '@signal/shared';
 import { Queue, QueueEvents } from 'bullmq';
 import IORedis from 'ioredis';
 
@@ -241,7 +241,9 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
   async enqueueScrapeKeyword(
     keywordId: string,
     attempts = 3,
-    clearRaw = false
+    clearRaw = false,
+    onlySources?: SourcePlatform[],
+    batchId?: string
   ): Promise<
     | {
         queued: true;
@@ -272,7 +274,13 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
 
     const job = await this.scrapeQueue.add(
       'sync-keyword',
-      { type: 'sync-keyword', keywordId, clearRaw },
+      {
+        type: 'sync-keyword',
+        keywordId,
+        clearRaw,
+        ...(onlySources && onlySources.length > 0 ? { onlySources } : {}),
+        ...(batchId ? { batchId } : {}),
+      },
       {
         jobId: `sync-kw-${keywordId}-${Date.now()}`,
         attempts: Math.max(1, attempts),
@@ -345,7 +353,8 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
   }
 
   async enqueueLocalClustering(
-    versionId: string
+    versionId: string,
+    options?: { similarityThreshold?: number; scope?: ClusteringScope }
   ): Promise<{ queued: true; jobId: string } | null> {
     if (!this.clusterQueue || !this.redis || this.redis.status !== 'ready') {
       return null;
@@ -354,6 +363,10 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     if (!workers || workers.length === 0) return null;
     const job = await this.clusterQueue.add('run-local-clustering', {
       versionId,
+      ...(options?.similarityThreshold !== undefined
+        ? { similarityThreshold: options.similarityThreshold }
+        : {}),
+      ...(options?.scope ? { scope: options.scope } : {}),
     });
     return { queued: true, jobId: String(job.id) };
   }

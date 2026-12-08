@@ -1,3 +1,4 @@
+import { ClusteringScope } from '@signal/shared';
 import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { runLocalSemanticClustering } from '../clustering/localClusterer';
@@ -6,6 +7,8 @@ export const CLUSTER_QUEUE_NAME = 'cluster-queue';
 
 export interface ClusterJobData {
   versionId: string;
+  similarityThreshold?: number;
+  scope?: ClusteringScope;
 }
 
 export function createClusterQueue(connection: IORedis) {
@@ -16,7 +19,10 @@ export function createClusterWorker(connection: IORedis) {
   const worker = new Worker<ClusterJobData>(
     CLUSTER_QUEUE_NAME,
     async (job) => {
-      return runLocalSemanticClustering(job.data.versionId);
+      return runLocalSemanticClustering(job.data.versionId, {
+        similarityThreshold: job.data.similarityThreshold,
+        scope: job.data.scope,
+      });
     },
     {
       connection,

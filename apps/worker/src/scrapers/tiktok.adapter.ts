@@ -1,3 +1,4 @@
+import { runPlaywrightSocialFallback } from './playwright-fallback';
 import {
   AdapterScrapeResult,
   extractSubQueries,
@@ -78,6 +79,7 @@ export class TikTokAdapter implements SourceAdapter {
     const limit = Math.max(1, ctx.limit);
     const collected: RawScrapedItem[] = [];
     const seenUrls = new Set<string>();
+    let needsPlaywrightFallback = false;
 
     for (const term of searchTerms) {
       if (ctx.signal?.aborted || collected.length >= limit) break;
@@ -92,7 +94,8 @@ export class TikTokAdapter implements SourceAdapter {
           ctx.proxyEndpoint,
           Math.min(10000, ctx.timeoutMs ?? 10000),
           undefined,
-          ctx.signal
+          ctx.signal,
+          ctx.capturedSetCookies
         );
         const rawText = await res.text().catch(() => '');
         const sessionIssue = inspectSocialResponse(res, this.platform, rawText);
@@ -100,14 +103,8 @@ export class TikTokAdapter implements SourceAdapter {
           return { items: [], ...sessionIssue };
         }
         if (!res.ok) {
-          return {
-            items: collected,
-            status: collected.length > 0 ? 'success' : 'error',
-            message:
-              collected.length > 0
-                ? `${collected.length} kiriman ditemukan`
-                : `Gagal mengambil data TikTok (HTTP ${res.status})`,
-          };
+          needsPlaywrightFallback = true;
+          break;
         }
 
         let json: {
@@ -140,14 +137,8 @@ export class TikTokAdapter implements SourceAdapter {
                 'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
             };
           }
-          return {
-            items: collected,
-            status: collected.length > 0 ? 'success' : 'error',
-            message:
-              collected.length > 0
-                ? `${collected.length} video/kiriman ditemukan`
-                : 'TikTok membatasi respons pencarian otomatis (sesi akun Anda masih aktif). Coba lagi beberapa saat atau gunakan Play Store / OpenAlex / impor CSV.',
-          };
+          needsPlaywrightFallback = true;
+          break;
         }
 
         for (const entry of json?.data || []) {
@@ -184,13 +175,32 @@ export class TikTokAdapter implements SourceAdapter {
         }
         const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:tiktok] Direct cookie request gagal:`, msg);
-        if (collected.length === 0) {
-          return {
-            items: [],
-            status: 'error',
-            message: `Gagal menghubungi TikTok (${msg})`,
-          };
-        }
+        needsPlaywrightFallback = true;
+        break;
+      }
+    }
+
+    if (
+      !ctx.signal?.aborted &&
+      (needsPlaywrightFallback || collected.length === 0)
+    ) {
+      const remaining = Math.max(1, limit - collected.length);
+      const fb = await runPlaywrightSocialFallback(
+        'tiktok',
+        cookie,
+        searchTerms,
+        { ...ctx, limit: remaining }
+      );
+      if (fb.items.length === 0 && collected.length === 0) {
+        return fb;
+      }
+      const seenFallback = new Set(seenUrls);
+      for (const item of fb.items) {
+        if (collected.length >= limit) break;
+        const key = item.referenceUrl || `${item.author}:${item.quote.slice(0, 80)}`;
+        if (seenFallback.has(key)) continue;
+        seenFallback.add(key);
+        collected.push(item);
       }
     }
 

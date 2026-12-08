@@ -50,7 +50,7 @@ model WorkspaceSetting {
   id                            String   @id @default("default")
   strictZeroAI                  Boolean  @default(false)
   localClusteringModel          String   @default("minilm-l12-v2")
-  clusteringSimilarityThreshold Float    @default(0.72)
+  clusteringSimilarityThreshold Float    @default(0.52)
   clusteringConcurrency         Int      @default(1)
   llmProvider                   String   @default("claude")
   apiKey                        String   @default("")
@@ -103,6 +103,23 @@ model MonitoredAccount {
   lastChecked String   @default("")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+}
+
+model SocialScraperAccount {
+  id         String      @id @default(cuid())
+  platform   String
+  label      String
+  sessionEnc String      @default("")
+  status     String      @default("needs_login")
+  active     Boolean     @default(true)
+  lastUsedAt DateTime?
+  lastError  String?
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+  scrapeLogs ScrapeLog[]
+
+  @@unique([platform, label])
+  @@index([platform, active, status])
 }
 
 model Project {
@@ -160,9 +177,32 @@ model Keyword {
   lastSyncedAt     DateTime?
   createdAt        DateTime        @default(now())
 
-  findings Finding[]
+  findings   Finding[]
+  scrapeLogs ScrapeLog[]
 
   @@index([versionId])
+}
+
+model ScrapeLog {
+  id             String                @id @default(cuid())
+  keywordId      String
+  keyword        Keyword               @relation(fields: [keywordId], references: [id], onDelete: Cascade)
+  batchId        String
+  platform       String
+  accountId      String?
+  account        SocialScraperAccount? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  accountLabel   String?
+  status         String                @default("running")
+  collectedCount Int                   @default(0)
+  addedCount     Int                   @default(0)
+  message        String                @default("")
+  errorMessage   String?
+  startedAt      DateTime              @default(now())
+  finishedAt     DateTime?
+
+  @@index([keywordId, startedAt])
+  @@index([batchId])
+  @@index([status])
 }
 
 model Finding {
@@ -188,9 +228,12 @@ model Finding {
   comments            Int               @default(0)
   isVerified          Boolean           @default(false)
   hasMedia            Boolean           @default(false)
-  isDirectTag         Boolean           @default(false)
-  mentionedAccount    String?
-  createdAt           DateTime          @default(now())
+  isDirectTag          Boolean            @default(false)
+  mentionedAccount     String?
+  suggestedStatus      FindingStatusEnum?
+  suggestionConfidence Float?
+  suggestionReason     String?
+  createdAt            DateTime           @default(now())
 
   @@unique([versionId, code])
   @@index([versionId])

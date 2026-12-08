@@ -12,6 +12,7 @@ import {
 import { HumanTalkRevision } from '@signal/shared';
 import { LlmClientService, LlmRuntimeConfig } from '../ai/llm-client.service';
 import { toMoscowCategoryEnum } from '../common/mappers';
+import { decryptSecret } from '../common/secret-crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateMessageDto,
@@ -216,7 +217,7 @@ export class HumanTalkService {
     const provider = settings?.llmProvider || 'claude';
     const runtimeConfig: LlmRuntimeConfig = {
       llmProvider: provider,
-      apiKey: settings?.apiKey || '',
+      apiKey: decryptSecret(settings?.apiKey),
       llmBaseUrl: settings?.llmBaseUrl || '',
       llmModelName: settings?.llmModelName || '',
       ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',

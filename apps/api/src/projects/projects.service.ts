@@ -94,6 +94,14 @@ export class ProjectsService {
           hasMedia: Boolean(f.hasMedia),
           isDirectTag: Boolean(f.isDirectTag),
           mentionedAccount: f.mentionedAccount || undefined,
+          suggestedStatus: f.suggestedStatus
+            ? fromFindingStatusEnum(f.suggestedStatus)
+            : undefined,
+          suggestionConfidence:
+            typeof f.suggestionConfidence === 'number'
+              ? f.suggestionConfidence
+              : undefined,
+          suggestionReason: f.suggestionReason || undefined,
         })),
         clusters: (v.clusters || []).map((c: any) => ({
           id: c.id,

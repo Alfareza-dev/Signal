@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   BadRequestException,
   Injectable,
@@ -7,17 +8,23 @@ import { FindingStatusEnum, Prisma } from '@prisma/client';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  classifyFindingHeuristic,
   deduplicateFindings,
   extractCoreQueryTerms,
   Finding,
   KeywordChannelSyncReport,
+  KeywordSyncStatus,
   matchesCoreQueryTerms,
   parseOpenAlexSearchQueries,
+  RetryKeywordSourceResponseDto,
+  ScrapeLogEntryDto,
+  ScrapeLogStatus,
   SourcePlatform,
   ThresholdConfig,
   validateKeywordQuery,
 } from '@signal/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { decryptSecret } from '../common/secret-crypto';
 import {
   clampTargetPerChannel,
   clampTimeoutSeconds,
@@ -97,6 +104,57 @@ export class KeywordsService {
     }
     const [recovered] = await recoverStaleRunningKeywords(this.prisma, [kw]);
     return this.serializeKeyword(recovered);
+  }
+
+  async getLogs(keywordId: string, limit = 40): Promise<ScrapeLogEntryDto[]> {
+    const kw = await this.prisma.keyword.findUnique({
+      where: { id: keywordId },
+      select: { id: true },
+    });
+    if (!kw) {
+      throw new NotFoundException(`Keyword ${keywordId} tidak ditemukan.`);
+    }
+
+    const rows = await this.prisma.scrapeLog.findMany({
+      where: { keywordId },
+      orderBy: { startedAt: 'desc' },
+      take: Math.min(100, Math.max(1, limit)),
+    });
+
+    return rows.map((row) => ({
+      id: row.id,
+      keywordId: row.keywordId,
+      batchId: row.batchId,
+      platform: row.platform,
+      accountId: row.accountId ?? null,
+      accountLabel: row.accountLabel ?? null,
+      status: row.status as ScrapeLogStatus,
+      collectedCount: row.collectedCount,
+      addedCount: row.addedCount,
+      message: row.message,
+      errorMessage: row.errorMessage ?? null,
+      startedAt: row.startedAt.toISOString(),
+      finishedAt: row.finishedAt ? row.finishedAt.toISOString() : null,
+    }));
+  }
+
+  async retrySource(
+    keywordId: string,
+    source: SourcePlatform,
+    clearRaw = false
+  ): Promise<RetryKeywordSourceResponseDto> {
+    const res = await this.syncKeyword(keywordId, clearRaw, [source]);
+    return {
+      keywordId: res.keywordId,
+      source,
+      queued: Boolean(res.queued),
+      alreadyRunning: 'alreadyRunning' in res ? Boolean(res.alreadyRunning) : false,
+      workerOffline: 'workerOffline' in res ? Boolean(res.workerOffline) : false,
+      warning: 'warning' in res ? res.warning : undefined,
+      syncStatus: res.syncStatus,
+      lastSyncReport: 'lastSyncReport' in res ? res.lastSyncReport : undefined,
+      addedCount: 'addedCount' in res ? res.addedCount : undefined,
+    };
   }
 
   async create(versionId: string, dto: CreateKeywordDto) {
@@ -232,10 +290,25 @@ export class KeywordsService {
       playStore: true,
       openAlex: true,
     };
-    const sessionCookies = (settingsRow?.sessionCookies || {}) as Record<
+    const rawSessionCookies = (settingsRow?.sessionCookies || {}) as Record<
       string,
       string | undefined
     >;
+    const sessionCookies: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(rawSessionCookies)) {
+      sessionCookies[k] = v ? decryptSecret(v) : '';
+    }
+    const activeAccounts = await this.prisma.socialScraperAccount
+      .findMany({
+        where: { active: true, status: 'active', NOT: { sessionEnc: '' } },
+        orderBy: [{ lastUsedAt: 'asc' }, { createdAt: 'asc' }],
+      })
+      .catch(() => []);
+    for (const acc of activeAccounts) {
+      if (!sessionCookies[acc.platform]) {
+        sessionCookies[acc.platform] = decryptSecret(acc.sessionEnc);
+      }
+    }
 
     const thresholdConfig: ThresholdConfig = {
       enabled: thresholdRow?.enabled ?? true,
@@ -257,7 +330,11 @@ export class KeywordsService {
     };
   }
 
-  async syncKeyword(keywordId: string, clearRaw = false) {
+  async syncKeyword(
+    keywordId: string,
+    clearRaw = false,
+    onlySources?: SourcePlatform[]
+  ) {
     const kw = await this.prisma.keyword.findUnique({
       where: { id: keywordId },
     });
@@ -279,10 +356,13 @@ export class KeywordsService {
 
     await this.workerBridge.clearCancelKeywordFlag(kw.id);
 
+    const batchId = randomUUID();
     const enqueueRes = await this.workerBridge.enqueueScrapeKeyword(
       kw.id,
       3,
-      clearRaw
+      clearRaw,
+      onlySources,
+      batchId
     );
     if (enqueueRes.queued) {
       await this.prisma.keyword.update({
@@ -312,19 +392,30 @@ export class KeywordsService {
         where: {
           keywordId: kw.id,
           status: FindingStatusEnum.raw,
+          ...(onlySources && onlySources.length > 0
+            ? { source: { in: onlySources } }
+            : {}),
         },
       });
     }
 
     const kwSources = (
-      Array.isArray(kw.sources) && kw.sources.length > 0
+      onlySources && onlySources.length > 0
+        ? onlySources
+        : Array.isArray(kw.sources) && kw.sources.length > 0
         ? kw.sources
         : ['Play Store', 'Jurnal (OpenAlex)']
     ) as SourcePlatform[];
 
     const existingFindings = await this.prisma.finding.findMany({
       where: { versionId: kw.versionId },
-      select: { id: true, code: true, author: true, quote: true },
+      select: {
+        id: true,
+        code: true,
+        author: true,
+        quote: true,
+        referenceUrl: true,
+      },
     });
 
     let maxNum = 100;
@@ -487,7 +578,7 @@ export class KeywordsService {
       quote: e.quote,
       author: e.author,
       source: 'CSV / Manual',
-      referenceUrl: '',
+      referenceUrl: e.referenceUrl || '',
       createdAt: '',
       status: 'Raw / Perlu Triage',
       labels: [],
@@ -539,6 +630,28 @@ export class KeywordsService {
         hasMedia: Boolean(item.hasMedia),
         isDirectTag: Boolean(item.isDirectTag),
         mentionedAccount: item.mentionedAccount,
+        ...(() => {
+          const h = classifyFindingHeuristic({
+            quote: item.quote,
+            author: item.author,
+            source: item.source,
+          });
+          const sEnum =
+            h.suggestedStatus === 'Pain Point'
+              ? FindingStatusEnum.pain
+              : h.suggestedStatus === 'Workaround'
+              ? FindingStatusEnum.workaround
+              : h.suggestedStatus === 'Positif / Delighter'
+              ? FindingStatusEnum.positive
+              : h.suggestedStatus === 'Noise / Archived'
+              ? FindingStatusEnum.noise
+              : FindingStatusEnum.raw;
+          return {
+            suggestedStatus: sEnum,
+            suggestionConfidence: h.confidence,
+            suggestionReason: h.reason,
+          };
+        })(),
       };
     });
 
@@ -566,12 +679,51 @@ export class KeywordsService {
       return rep;
     });
 
+    const finishedAt = new Date();
+    for (const rep of finalReports) {
+      const isFail =
+        rep.status === 'error' ||
+        rep.status === 'session_expired' ||
+        rep.status === 'rate_limited';
+      await this.prisma.scrapeLog
+        .create({
+          data: {
+            keywordId: kw.id,
+            batchId,
+            platform: rep.source,
+            status: rep.status,
+            collectedCount: rep.collectedCount,
+            addedCount: rep.addedCount ?? 0,
+            message: rep.message,
+            errorMessage: isFail ? rep.message : null,
+            startedAt: finishedAt,
+            finishedAt,
+          },
+        })
+        .catch(() => undefined);
+    }
+
+    const existingReports = Array.isArray(kw.lastSyncReport)
+      ? (kw.lastSyncReport as unknown as KeywordChannelSyncReport[])
+      : [];
+    const mergedReports =
+      onlySources && onlySources.length > 0
+        ? [
+            ...existingReports.filter(
+              (r) =>
+                r.source !== 'system' &&
+                !onlySources.includes(r.source as SourcePlatform)
+            ),
+            ...finalReports,
+          ]
+        : finalReports;
+
     const totalCountForKeyword = await this.prisma.finding.count({
       where: { keywordId: kw.id },
     });
 
-    const hasSuccess = finalReports.some((r) => r.status === 'success');
-    const nextSyncStatus = hasSuccess ? 'idle' : 'error';
+    const hasSuccess = mergedReports.some((r) => r.status === 'success');
+    const nextSyncStatus: KeywordSyncStatus = hasSuccess ? 'idle' : 'error';
 
     await this.prisma.keyword.update({
       where: { id: kw.id },
@@ -579,8 +731,8 @@ export class KeywordsService {
         totalScraped: totalCountForKeyword,
         syncStatus: nextSyncStatus,
         syncStartedAt: null,
-        lastSyncReport: finalReports as unknown as Prisma.InputJsonValue,
-        lastSyncedAt: new Date(),
+        lastSyncReport: mergedReports as unknown as Prisma.InputJsonValue,
+        lastSyncedAt: finishedAt,
       },
     });
 
@@ -590,7 +742,7 @@ export class KeywordsService {
       workerOffline: true,
       warning: enqueueRes.warning,
       syncStatus: nextSyncStatus,
-      lastSyncReport: finalReports,
+      lastSyncReport: mergedReports,
       addedCount: insertResult.count,
       findings: rowsToInsert,
     };

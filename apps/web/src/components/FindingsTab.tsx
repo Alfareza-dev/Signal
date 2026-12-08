@@ -9,8 +9,11 @@ import {
   AtSign,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
+  Download,
+  EyeOff,
   Heart,
   LayoutGrid,
   List,
@@ -18,6 +21,7 @@ import {
   Plus,
   Search,
   Share2,
+  Square,
   Wrench,
   X,
   Zap,
@@ -34,8 +38,12 @@ import {
 } from '@/types/problemhub';
 import {
   buildAuthorFrequencyMap,
+  buildFindingsCsv,
   calculateFindingScore,
+  classifyFindingHeuristic,
+  isGenericNoiseFinding,
 } from '@signal/shared';
+import { apiFetch, DATA_MODE } from '@/lib/apiClient';
 import { getActiveKeywords, HighlightQuote } from './HighlightQuote';
 import { QuickTriageModal } from './QuickTriageModal';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
@@ -48,6 +56,8 @@ import {
 } from './SourceBadge';
 
 interface FindingsTabProps {
+  versionId?: string;
+  versionLabel?: string;
   findings: Finding[];
   keywords: KeywordEntry[];
   selectedKeywordId: string | 'All';
@@ -68,6 +78,13 @@ interface FindingsTabProps {
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
   onAddManualFinding: (finding: Finding) => void;
   onSelectFinding: (finding: Finding) => void;
+  onBulkUpdateFindingsStatus?: (
+    findingIds: string[],
+    status: FindingStatus
+  ) => Promise<void> | void;
+  onAutoTriageFindings?: (
+    mode: 'apply_suggestions' | 'archive_generic_noise'
+  ) => Promise<void> | void;
   onOpenIntakeModal: () => void;
   onGoToEmpathyMap: () => void;
 }
@@ -108,6 +125,8 @@ function getStatusStripColor(status: FindingStatus): string {
 }
 
 export function FindingsTab({
+  versionId,
+  versionLabel,
   findings,
   keywords: versionKeywords,
   selectedKeywordId,
@@ -128,6 +147,8 @@ export function FindingsTab({
   onUpdateFinding,
   onAddManualFinding,
   onSelectFinding,
+  onBulkUpdateFindingsStatus,
+  onAutoTriageFindings,
   onOpenIntakeModal,
   onGoToEmpathyMap,
 }: FindingsTabProps) {
@@ -161,6 +182,12 @@ export function FindingsTab({
   const [newTagText, setNewTagText] = useState('');
   const [statusMenuForId, setStatusMenuForId] = useState<string | null>(null);
   const [flashedFindingId, setFlashedFindingId] = useState<string | null>(null);
+  const [anonymizeExport, setAnonymizeExport] = useState(false);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
+  const [selectedFindingIds, setSelectedFindingIds] = useState<Set<string>>(
+    new Set()
+  );
+  const [isBulkProcessing, setIsBulkProcessing] = useState(false);
 
   const triggerTriageUpdate = (id: string, status: FindingStatus) => {
     onUpdateFinding(id, { status });
@@ -199,6 +226,42 @@ export function FindingsTab({
   // Stats
   const rawFindings = findings.filter((f) => f.status === 'Raw / Perlu Triage');
   const rawCount = rawFindings.length;
+
+  const getSuggestionForFinding = (f: Finding) => {
+    if (f.suggestedStatus && (f.suggestionConfidence ?? 0) > 0) {
+      return {
+        suggestedStatus: f.suggestedStatus,
+        confidence: f.suggestionConfidence ?? 0.85,
+        reason: f.suggestionReason || 'Saran AI lokal',
+      };
+    }
+    return classifyFindingHeuristic({
+      quote: f.quote,
+      author: f.author,
+      source: f.source,
+    });
+  };
+
+  const highConfidenceSuggestionCount = useMemo(
+    () =>
+      rawFindings.filter((f) => {
+        const s = getSuggestionForFinding(f);
+        return s.suggestedStatus !== 'Raw / Perlu Triage' && s.confidence >= 0.72;
+      }).length,
+    [rawFindings]
+  );
+
+  const genericNoiseCount = useMemo(
+    () =>
+      rawFindings.filter((f) => {
+        const s = getSuggestionForFinding(f);
+        return (
+          (s.suggestedStatus === 'Noise / Archived' && s.confidence >= 0.85) ||
+          isGenericNoiseFinding(f)
+        );
+      }).length,
+    [rawFindings]
+  );
 
   const monitoredHandles = useMemo(
     () => monitoredAccounts.map((a) => a.handle),
@@ -308,6 +371,77 @@ export function FindingsTab({
     sortBy,
   ]);
 
+  const toggleSelectFinding = (id: string) => {
+    setSelectedFindingIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const allVisibleSelected =
+    filteredFindings.length > 0 &&
+    filteredFindings.every((f) => selectedFindingIds.has(f.id));
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedFindingIds(new Set());
+      return;
+    }
+    setSelectedFindingIds(new Set(filteredFindings.map((f) => f.id)));
+  };
+
+  const handleBulkStatus = async (status: FindingStatus) => {
+    const ids = Array.from(selectedFindingIds);
+    if (ids.length === 0 || isBulkProcessing) return;
+    setIsBulkProcessing(true);
+    try {
+      if (onBulkUpdateFindingsStatus) {
+        await onBulkUpdateFindingsStatus(ids, status);
+      } else {
+        for (const id of ids) {
+          onUpdateFinding(id, { status });
+        }
+      }
+      setSelectedFindingIds(new Set());
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
+  const handleAutoTriageAction = async (
+    mode: 'apply_suggestions' | 'archive_generic_noise'
+  ) => {
+    if (isBulkProcessing) return;
+    setIsBulkProcessing(true);
+    try {
+      if (onAutoTriageFindings) {
+        await onAutoTriageFindings(mode);
+      } else {
+        for (const f of rawFindings) {
+          const s = getSuggestionForFinding(f);
+          if (mode === 'archive_generic_noise') {
+            if (
+              (s.suggestedStatus === 'Noise / Archived' &&
+                s.confidence >= 0.85) ||
+              isGenericNoiseFinding(f)
+            ) {
+              onUpdateFinding(f.id, { status: 'Noise / Archived' });
+            }
+          } else if (
+            s.suggestedStatus !== 'Raw / Perlu Triage' &&
+            s.confidence >= 0.72
+          ) {
+            onUpdateFinding(f.id, { status: s.suggestedStatus });
+          }
+        }
+      }
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
   const handleAddTag = (finding: Finding, tagValue?: string) => {
     const trimmed = (tagValue ?? newTagText).trim();
     if (trimmed && !finding.labels.includes(trimmed)) {
@@ -315,6 +449,55 @@ export function FindingsTab({
     }
     setNewTagText('');
     setAddingTagForId(null);
+  };
+
+  const handleExportCsv = async () => {
+    if (isExportingCsv || filteredFindings.length === 0) return;
+    setIsExportingCsv(true);
+    try {
+      let csvText = '';
+      const today = new Date().toISOString().slice(0, 10);
+      const slug = (versionLabel || 'riset')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      let filename = `signal-temuan-${slug || 'riset'}-${today}.csv`;
+
+      if (DATA_MODE === 'api' && versionId) {
+        const params = new URLSearchParams();
+        if (anonymizeExport) params.set('anonymize', '1');
+        if (selectedKeywordId !== 'All') params.set('keywordId', selectedKeywordId);
+        if (statusFilter !== 'All') params.set('status', statusFilter);
+        if (sourceFilter !== 'All') params.set('source', sourceFilter);
+        if (searchQuery.trim()) params.set('q', searchQuery.trim());
+        if (mentionCollectionOnly) {
+          params.set('codes', filteredFindings.map((f) => f.id).join(','));
+        }
+        const res = await apiFetch<{ filename: string; csv: string }>(
+          `/versions/${versionId}/findings/export?${params.toString()}`
+        );
+        csvText = res.csv;
+        if (res.filename) filename = res.filename;
+      } else {
+        csvText = buildFindingsCsv(filteredFindings, {
+          anonymizeAuthors: anonymizeExport,
+        });
+      }
+
+      const blob = new Blob([csvText], {
+        type: 'text/csv;charset=utf-8;',
+      });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setIsExportingCsv(false);
+    }
   };
 
   const handleRemoveTag = (finding: Finding, tagToRemove: string) => {
@@ -405,7 +588,73 @@ export function FindingsTab({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-2 flex-wrap shrink-0">
+          {filteredFindings.length > 0 && (
+            <button
+              type="button"
+              onClick={toggleSelectAllVisible}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
+                allVisibleSelected
+                  ? 'bg-[#EEF0FF] border-[#1D28F2] text-[#1D28F2]'
+                  : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#4A4754] hover:bg-[#F4EFE2]'
+              }`}
+            >
+              {allVisibleSelected ? (
+                <CheckSquare className="w-3.5 h-3.5" />
+              ) : (
+                <Square className="w-3.5 h-3.5" />
+              )}
+              <span>
+                {allVisibleSelected ? 'Batal Pilih' : `Pilih Tampak (${filteredFindings.length})`}
+              </span>
+            </button>
+          )}
+          {highConfidenceSuggestionCount > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isBulkProcessing}
+              leadingIcon={<Check className="w-3.5 h-3.5 text-[#1D28F2]" />}
+              onClick={() => void handleAutoTriageAction('apply_suggestions')}
+              title="Konfirmasi seluruh saran kategori AI lokal berkeyakinan tinggi"
+            >
+              Terapkan Saran AI Lokal ({highConfidenceSuggestionCount})
+            </Button>
+          )}
+          {genericNoiseCount > 0 && (
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={isBulkProcessing}
+              leadingIcon={<Archive className="w-3.5 h-3.5 text-[#5B5A6E]" />}
+              onClick={() => void handleAutoTriageAction('archive_generic_noise')}
+              title="Pindahkan pujian generik 5 bintang dan abstrak metode teknis ke Noise"
+            >
+              Arsipkan Noise Generik ({genericNoiseCount})
+            </Button>
+          )}
+          <label
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] text-[11px] font-semibold text-[#4A4754] cursor-pointer hover:bg-[#F4EFE2]"
+            title="Ganti username/penulis dengan alias HMAC konsisten di file CSV"
+          >
+            <input
+              type="checkbox"
+              checked={anonymizeExport}
+              onChange={(e) => setAnonymizeExport(e.target.checked)}
+              className="accent-[#1D28F2] cursor-pointer"
+            />
+            <EyeOff className="w-3 h-3 text-[#5B5A6E]" />
+            <span>Samarkan Penulis</span>
+          </label>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={isExportingCsv || filteredFindings.length === 0}
+            leadingIcon={<Download className="w-3.5 h-3.5" />}
+            onClick={() => void handleExportCsv()}
+          >
+            {isExportingCsv ? 'Menyiapkan...' : `Ekspor CSV (${filteredFindings.length})`}
+          </Button>
           <Button
             variant="secondary"
             size="sm"
@@ -572,12 +821,28 @@ export function FindingsTab({
                       : ''
                   }`}
                 >
-                  {/* Card Header: Brand Logo + ID + Status + 3D Score Badge */}
+                  {/* Card Header: Checkbox + Brand Logo + ID + Status */}
                   <div className="flex items-start justify-between gap-2">
                     <div
                       className="relative flex items-center gap-2 flex-wrap"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectFinding(finding.id)}
+                        aria-label={`Pilih ${finding.id}`}
+                        className={`p-0.5 rounded cursor-pointer transition-colors ${
+                          selectedFindingIds.has(finding.id)
+                            ? 'text-[#1D28F2]'
+                            : 'text-[#8C8798] hover:text-[#121224]'
+                        }`}
+                      >
+                        {selectedFindingIds.has(finding.id) ? (
+                          <CheckSquare className="w-4 h-4" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
                       <SourceIcon source={finding.source} className="w-4 h-4 shrink-0" />
                       <span
                         onClick={() => onSelectFinding(finding)}
@@ -600,6 +865,33 @@ export function FindingsTab({
                         <StatusIcon status={finding.status} className="w-3.5 h-3.5" />
                         <span>{finding.status}</span>
                       </button>
+
+                      {finding.status === 'Raw / Perlu Triage' && (() => {
+                        const s = getSuggestionForFinding(finding);
+                        if (s.confidence < 0.72 || s.suggestedStatus === 'Raw / Perlu Triage') {
+                          return null;
+                        }
+                        const badgeCls =
+                          s.suggestedStatus === 'Pain Point'
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : s.suggestedStatus === 'Workaround'
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : s.suggestedStatus === 'Positif / Delighter'
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-[#EFE9DA] text-[#5B5A6E] border-[#D5CCB8]';
+                        return (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              triggerTriageUpdate(finding.id, s.suggestedStatus)
+                            }
+                            title={`${s.reason} — klik untuk terapkan (${Math.round(s.confidence * 100)}%)`}
+                            className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer hover:opacity-85 ${badgeCls}`}
+                          >
+                            Saran: {s.suggestedStatus === 'Noise / Archived' ? 'Noise Generik' : s.suggestedStatus}
+                          </button>
+                        );
+                      })()}
 
                       {newFindingIds.has(finding.id) && (
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#1A1AFF] text-white">
@@ -950,6 +1242,25 @@ export function FindingsTab({
                               className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-[#F4EFE2] cursor-pointer transition-colors"
                             >
                               <div className="flex items-center gap-3 min-w-0 flex-1">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSelectFinding(finding.id);
+                                  }}
+                                  aria-label={`Pilih ${finding.id}`}
+                                  className={`p-0.5 rounded cursor-pointer shrink-0 ${
+                                    selectedFindingIds.has(finding.id)
+                                      ? 'text-[#1D28F2]'
+                                      : 'text-[#8C8798] hover:text-[#121224]'
+                                  }`}
+                                >
+                                  {selectedFindingIds.has(finding.id) ? (
+                                    <CheckSquare className="w-4 h-4" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
+                                </button>
                                 <SourceIcon
                                   source={finding.source}
                                   className="w-4 h-4 shrink-0"
@@ -1153,6 +1464,55 @@ export function FindingsTab({
           </div>
         </form>
       </Dialog>
+
+      {/* Floating Bulk Action Bar */}
+      {selectedFindingIds.size > 0 && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-40 max-w-[calc(100vw-24px)] px-4 py-2.5 rounded-2xl bg-[#121224] text-[#FCFBF7] border border-[#DFD7C5]/30 shadow-[0_14px_34px_rgba(18,18,36,0.28)] flex flex-wrap items-center gap-2">
+          <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-[#FCFBF7]/15 tabular-nums">
+            {selectedFindingIds.size} dipilih
+          </span>
+          <button
+            type="button"
+            disabled={isBulkProcessing}
+            onClick={() => void handleBulkStatus('Pain Point')}
+            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Tandai Pain Point
+          </button>
+          <button
+            type="button"
+            disabled={isBulkProcessing}
+            onClick={() => void handleBulkStatus('Workaround')}
+            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Tandai Workaround
+          </button>
+          <button
+            type="button"
+            disabled={isBulkProcessing}
+            onClick={() => void handleBulkStatus('Positif / Delighter')}
+            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Tandai Positif
+          </button>
+          <button
+            type="button"
+            disabled={isBulkProcessing}
+            onClick={() => void handleBulkStatus('Noise / Archived')}
+            className="px-2.5 py-1 rounded-lg bg-[#FCFBF7]/15 hover:bg-[#FCFBF7]/25 text-[#FCFBF7] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+          >
+            Jadikan Noise
+          </button>
+          <button
+            type="button"
+            disabled={isBulkProcessing}
+            onClick={() => setSelectedFindingIds(new Set())}
+            className="px-2 py-1 rounded-lg text-[11px] font-medium text-[#DFD7C5] hover:text-white cursor-pointer"
+          >
+            Batal
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,9 +1,40 @@
+import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
+  IsIn,
+  IsNumber,
   IsOptional,
   IsString,
+  Max,
+  Min,
 } from 'class-validator';
+import { ClusteringScope } from '@signal/shared';
+
+export class RunLocalClusteringDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber()
+  @Min(0.4)
+  @Max(0.75)
+  similarityThreshold?: number;
+
+  @IsOptional()
+  @IsIn(['valid_only', 'valid_and_raw'])
+  scope?: ClusteringScope;
+}
+
+export class ClusterBulkTriageDto {
+  @IsString()
+  @IsIn([
+    'Raw / Perlu Triage',
+    'Pain Point',
+    'Workaround',
+    'Positif / Delighter',
+    'Noise / Archived',
+  ])
+  status!: string;
+}
 
 export class ExtractSynthesisDto {
   @IsOptional()

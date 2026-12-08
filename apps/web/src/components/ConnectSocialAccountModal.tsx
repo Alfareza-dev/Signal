@@ -21,17 +21,20 @@ import { apiFetch, DATA_MODE } from '@/lib/apiClient';
 import {
   SocialConnectResponseDto,
   SocialPlatformKey,
+  SocialScraperAccountDto,
   WorkspaceSettings,
 } from '@/types/problemhub';
 
 export interface ConnectSocialAccountModalProps {
   isOpen: boolean;
   platform: SocialPlatformKey | null;
+  targetAccount?: { id?: string; label?: string } | null;
   onClose: () => void;
   onConnected: (
     platform: SocialPlatformKey,
     cookieMarker: string,
-    updatedSettings?: WorkspaceSettings
+    updatedSettings?: WorkspaceSettings,
+    updatedAccounts?: SocialScraperAccountDto[]
   ) => void;
 }
 
@@ -83,12 +86,14 @@ const PLATFORM_META: Record<
 export function ConnectSocialAccountModal({
   isOpen,
   platform,
+  targetAccount,
   onClose,
   onConnected,
 }: ConnectSocialAccountModalProps) {
   const [activeTab, setActiveTab] = useState<'extension' | 'auto' | 'manual'>(
     'extension'
   );
+  const [accountLabel, setAccountLabel] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -105,6 +110,7 @@ export function ConnectSocialAccountModal({
   useEffect(() => {
     if (isOpen) {
       setActiveTab('extension');
+      setAccountLabel(targetAccount?.label || '');
       setUsername('');
       setPassword('');
       setShowPassword(false);
@@ -169,6 +175,8 @@ export function ConnectSocialAccountModal({
           body: JSON.stringify({
             platform,
             mode: 'credentials',
+            accountId: targetAccount?.id || undefined,
+            label: accountLabel.trim() || undefined,
             username: username.trim(),
             password,
             verificationCode: verificationCode.trim() || undefined,
@@ -178,7 +186,7 @@ export function ConnectSocialAccountModal({
 
       if (res.status === 'connected') {
         setPassword('');
-        onConnected(platform, '••••••••', res.settings);
+        onConnected(platform, '••••••••', res.settings, res.accounts);
         onClose();
         return;
       }
@@ -240,13 +248,15 @@ export function ConnectSocialAccountModal({
           body: JSON.stringify({
             platform,
             mode: 'manual_cookie',
+            accountId: targetAccount?.id || undefined,
+            label: accountLabel.trim() || undefined,
             manualCookie: cleaned,
           }),
         }
       );
 
       if (res.status === 'connected') {
-        onConnected(platform, '••••••••', res.settings);
+        onConnected(platform, '••••••••', res.settings, res.accounts);
         onClose();
         return;
       }
@@ -281,16 +291,31 @@ export function ConnectSocialAccountModal({
     setIsCheckingSync(true);
     setFeedback(null);
     try {
-      const latest = await apiFetch<WorkspaceSettings>('/settings');
-      const hasToken = Boolean(latest.sessionCookies?.[platform]?.trim());
+      const [latest, latestAccounts] = await Promise.all([
+        apiFetch<WorkspaceSettings>('/settings'),
+        apiFetch<SocialScraperAccountDto[]>('/settings/social-accounts').catch(
+          () => []
+        ),
+      ]);
+      const matchedTarget = targetAccount?.id
+        ? latestAccounts.find((a) => a.id === targetAccount.id)
+        : undefined;
+      const hasToken = matchedTarget
+        ? Boolean(matchedTarget.hasSession && matchedTarget.status === 'active')
+        : Boolean(latest.sessionCookies?.[platform]?.trim());
       if (hasToken) {
-        onConnected(platform, '••••••••', latest);
+        onConnected(
+          platform,
+          '••••••••',
+          latest,
+          latestAccounts.length > 0 ? latestAccounts : undefined
+        );
         onClose();
         return;
       }
       setFeedback({
         type: 'info',
-        message: `Sesi ${meta.name} belum masuk ke server. Login di ${meta.domain}, buka ikon Signal Connector di toolbar Chrome, lalu klik "Hubungkan".`,
+        message: `Sesi ${meta.name} belum masuk ke server. Login di ${meta.domain}, buka Signal Connector di toolbar Chrome, lalu kirim sesi ke workspace.`,
       });
     } catch (err) {
       setFeedback({
@@ -326,8 +351,15 @@ export function ConnectSocialAccountModal({
                 Koneksi Akun Media Sosial
               </span>
               <h3 className="disp text-base font-bold text-[#121224] mt-0.5">
-                Hubungkan {meta.name}
+                {targetAccount?.id
+                  ? `Hubungkan Ulang ${meta.name}`
+                  : `Hubungkan ${meta.name}`}
               </h3>
+              {targetAccount?.label && (
+                <p className="text-[11px] font-medium text-[#5B5A6E] mt-0.5">
+                  Akun target: <strong className="text-[#121224]">{targetAccount.label}</strong>
+                </p>
+              )}
             </div>
             <button
               type="button"
@@ -481,7 +513,7 @@ export function ConnectSocialAccountModal({
                         3
                       </span>
                       <p>
-                        Klik ikon <strong>Signal Connector</strong> di pojok kanan atas Chrome → klik <strong>Hubungkan</strong> pada <strong>{meta.name}</strong>, lalu tekan tombol cek di bawah.
+                        Klik ikon <strong>Signal Connector</strong> di pojok kanan atas Chrome, lalu sinkronkan akun <strong>{meta.name}</strong> dan tekan tombol cek di bawah.
                       </p>
                     </div>
                   </div>
@@ -513,6 +545,20 @@ export function ConnectSocialAccountModal({
               </div>
             ) : activeTab === 'auto' ? (
               <form onSubmit={handleAutoConnect} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#121224] mb-1.5">
+                    Label Akun <span className="font-normal text-[#5B5A6E]">(opsional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    disabled={isSubmitting}
+                    value={accountLabel}
+                    onChange={(e) => setAccountLabel(e.target.value)}
+                    placeholder="Contoh: Akun Utama atau @handle"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none disabled:opacity-60 transition-all"
+                  />
+                </div>
+
                 <div>
                   <label className="block text-xs font-bold text-[#121224] mb-1.5">
                     Username atau Email
@@ -621,6 +667,20 @@ export function ConnectSocialAccountModal({
               </form>
             ) : (
               <form onSubmit={handleManualConnect} className="space-y-4">
+                <div>
+                  <label className="block text-xs font-bold text-[#121224] mb-1.5">
+                    Label Akun <span className="font-normal text-[#5B5A6E]">(opsional)</span>
+                  </label>
+                  <input
+                    type="text"
+                    disabled={isSubmitting}
+                    value={accountLabel}
+                    onChange={(e) => setAccountLabel(e.target.value)}
+                    placeholder="Contoh: Akun Utama atau @handle"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none disabled:opacity-60 transition-all"
+                  />
+                </div>
+
                 <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
                   <p className="text-xs font-bold text-[#121224]">
                     Opsi Lanjutan — Token Sesi Browser (Tanpa Password):

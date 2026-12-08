@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { FindingStatusEnum, Prisma } from '@prisma/client';
 import type IORedis from 'ioredis';
 import {
@@ -11,7 +12,17 @@ import {
   SourcePlatform,
   ThresholdConfig,
 } from '@signal/shared';
+import { decryptSecret } from '../common/secret-crypto';
 import { prisma } from '../prisma';
+import {
+  classifyFindingsForPreTriage,
+  findingStatusToEnum,
+} from '../triage/autoTriage';
+import {
+  mapSourcePlatformToSocialKey,
+  pickSocialAccountForScrape,
+  reportSocialAccountOutcome,
+} from './account-pool';
 import { OpenAlexAdapter } from './openalex.adapter';
 import {
   InstagramAdapter,
@@ -56,10 +67,16 @@ export interface ScoredScrapedFinding extends Finding {
   isMentionCollection: boolean;
 }
 
+export interface ChannelAccountMeta {
+  accountId: string | null;
+  accountLabel: string | null;
+}
+
 export interface ScrapePipelineOptions {
   query: string;
   keywordId?: string;
   sources?: SourcePlatform[];
+  onlySources?: SourcePlatform[];
   enabledSources?: Record<string, boolean>;
   maxItemsPerScrape?: number;
   targetPerChannel?: number;
@@ -72,14 +89,22 @@ export interface ScrapePipelineOptions {
   thresholdConfig?: ThresholdConfig;
   monitoredHandles?: string[];
   monitoredInstagramHandles?: string[];
-  existingFindings?: { code: string; author: string; quote?: string }[];
+  existingFindings?: {
+    code: string;
+    author: string;
+    quote?: string;
+    referenceUrl?: string;
+  }[];
   isCancelled?: () => Promise<boolean>;
+  onChannelStart?: (platform: SourcePlatform) => Promise<string | null>;
 }
 
 export interface ScrapePipelineResult {
   rawCollectedCount: number;
   findings: ScoredScrapedFinding[];
   channelReports: KeywordChannelSyncReport[];
+  channelLogIds: Map<string, string>;
+  channelAccountMeta: Map<string, ChannelAccountMeta>;
   cancelled?: boolean;
 }
 
@@ -129,10 +154,15 @@ export async function runScrapePipeline(
   };
   const handles = options.monitoredHandles || [];
   const existingFindings = options.existingFindings || [];
-  const kwSources = options.sources || [];
+  const kwSources =
+    options.onlySources && options.onlySources.length > 0
+      ? options.onlySources
+      : options.sources || [];
 
   const nowIso = new Date().toISOString();
   const channelReports: KeywordChannelSyncReport[] = [];
+  const channelLogIds = new Map<string, string>();
+  const channelAccountMeta = new Map<string, ChannelAccountMeta>();
 
   const activeAdapters = ADAPTERS.filter((a) => {
     if (kwSources.length > 0 && !kwSources.includes(a.platform)) {
@@ -182,66 +212,149 @@ export async function runScrapePipeline(
     if (i > 0 && delayMs > 0) {
       await delay(Math.min(delayMs, 1500));
     }
-    const controller = new AbortController();
-    const partialItems: RawScrapedItem[] = [];
-    const ctx = {
-      query: options.query,
-      limit: perChannelTarget,
-      userAgent: pickUserAgent(rotateUa, i),
-      language,
-      proxyEndpoint: options.proxyEndpoint,
-      sessionCookies: options.sessionCookies,
-      monitoredAppIds,
-      monitoredInstagramHandles,
-      signal: controller.signal,
-      timeoutMs,
-      partialItems,
-    };
+
+    if (options.onChannelStart) {
+      const logId = await options
+        .onChannelStart(adapter.platform)
+        .catch(() => null);
+      if (logId) {
+        channelLogIds.set(adapter.platform, logId);
+      }
+    }
+
+    const socialKey = mapSourcePlatformToSocialKey(adapter.platform);
+    const triedAccountIds = new Set<string>();
+    const maxAttempts = socialKey ? 2 : 1;
+    let lastPickedAccountId: string | null = null;
+    let lastPickedAccountLabel: string | null = null;
 
     let res: {
       items: RawScrapedItem[];
       status: KeywordChannelSyncReport['status'];
       message: string;
+    } = {
+      items: [],
+      status: 'skipped_unauthenticated',
+      message: 'Belum ada akun aktif terhubung di Sumber Data.',
     };
-    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
-    try {
-      const adapterPromise = adapter.scrapeWithReport
-        ? adapter.scrapeWithReport(ctx)
-        : adapter.scrape(ctx).then((items) => ({
-            items,
-            status: 'success' as const,
-            message: 'Selesai',
-          }));
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      let pickedAccountId: string | null = null;
+      let originalCookie = '';
+      let adapterSessionCookies = options.sessionCookies;
 
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        timeoutHandle = setTimeout(() => {
-          controller.abort();
-          reject(new AdapterTimeoutError());
-        }, timeoutMs);
-      });
-
-      res = await Promise.race([adapterPromise, timeoutPromise]);
-    } catch (err) {
-      controller.abort();
-      if (err instanceof AdapterTimeoutError || isAbortOrTimeoutError(err) || controller.signal.aborted) {
-        const dedupedPartial = partialItems.slice(0, perChannelTarget);
-        res = {
-          items: dedupedPartial,
-          status: 'timeout',
-          message: `Batas waktu ${timeoutSeconds} detik tercapai (${dedupedPartial.length} kutipan tersimpan)`,
-        };
-      } else {
-        const errMsg =
-          err instanceof Error ? err.message : 'kesalahan tidak terduga';
-        res = {
-          items: partialItems.slice(0, perChannelTarget),
-          status: 'error',
-          message: `Gagal menarik data (${errMsg})`,
+      if (socialKey) {
+        const picked = await pickSocialAccountForScrape(
+          socialKey,
+          options.sessionCookies || {},
+          triedAccountIds
+        );
+        if (!picked.cookie) {
+          if (attempt === 0) {
+            lastPickedAccountLabel = picked.label;
+            res = {
+              items: [],
+              status: picked.fallbackStatus || 'skipped_unauthenticated',
+              message:
+                picked.fallbackMessage ||
+                'Belum ada akun aktif terhubung di Sumber Data.',
+            };
+          }
+          break;
+        }
+        pickedAccountId = picked.accountId;
+        lastPickedAccountId = picked.accountId;
+        lastPickedAccountLabel = picked.label;
+        originalCookie = picked.cookie;
+        if (pickedAccountId) {
+          triedAccountIds.add(pickedAccountId);
+        }
+        adapterSessionCookies = {
+          ...(options.sessionCookies || {}),
+          [socialKey]: picked.cookie,
         };
       }
-    } finally {
-      if (timeoutHandle) clearTimeout(timeoutHandle);
+
+      const controller = new AbortController();
+      const partialItems: RawScrapedItem[] = [];
+      const capturedSetCookies: string[] = [];
+      const ctx = {
+        query: options.query,
+        limit: perChannelTarget,
+        userAgent: pickUserAgent(rotateUa, i + attempt),
+        language,
+        proxyEndpoint: options.proxyEndpoint,
+        sessionCookies: adapterSessionCookies,
+        monitoredAppIds,
+        monitoredInstagramHandles,
+        signal: controller.signal,
+        timeoutMs,
+        partialItems,
+        capturedSetCookies,
+      };
+
+      let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
+
+      try {
+        const adapterPromise = adapter.scrapeWithReport
+          ? adapter.scrapeWithReport(ctx)
+          : adapter.scrape(ctx).then((items) => ({
+              items,
+              status: 'success' as const,
+              message: 'Selesai',
+            }));
+
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutHandle = setTimeout(() => {
+            controller.abort();
+            reject(new AdapterTimeoutError());
+          }, timeoutMs);
+        });
+
+        res = await Promise.race([adapterPromise, timeoutPromise]);
+      } catch (err) {
+        controller.abort();
+        if (err instanceof AdapterTimeoutError || isAbortOrTimeoutError(err) || controller.signal.aborted) {
+          const dedupedPartial = partialItems.slice(0, perChannelTarget);
+          res = {
+            items: dedupedPartial,
+            status: 'timeout',
+            message: `Batas waktu ${timeoutSeconds} detik tercapai (${dedupedPartial.length} kutipan tersimpan)`,
+          };
+        } else {
+          const errMsg =
+            err instanceof Error ? err.message : 'kesalahan tidak terduga';
+          res = {
+            items: partialItems.slice(0, perChannelTarget),
+            status: 'error',
+            message: `Gagal menarik data (${errMsg})`,
+          };
+        }
+      } finally {
+        if (timeoutHandle) clearTimeout(timeoutHandle);
+      }
+
+      if (socialKey) {
+        await reportSocialAccountOutcome({
+          accountId: pickedAccountId,
+          platformKey: socialKey,
+          status: res.status,
+          message: res.message,
+          originalCookie,
+          capturedSetCookies,
+        }).catch((err) => {
+          console.warn('[worker] Gagal memperbarui status akun sosial:', err);
+        });
+
+        if (
+          (res.status === 'session_expired' || res.status === 'rate_limited') &&
+          pickedAccountId &&
+          attempt + 1 < maxAttempts
+        ) {
+          continue;
+        }
+      }
+      break;
     }
 
     const cappedItems = res.items.slice(0, perChannelTarget);
@@ -259,6 +372,10 @@ export async function runScrapePipeline(
       );
     }
 
+    channelAccountMeta.set(adapter.platform, {
+      accountId: lastPickedAccountId,
+      accountLabel: lastPickedAccountLabel,
+    });
     collected.push(...relevantItems);
     channelReports.push({
       source: adapter.platform,
@@ -290,7 +407,7 @@ export async function runScrapePipeline(
     quote: e.quote || '',
     author: e.author,
     source: 'CSV / Manual',
-    referenceUrl: '',
+    referenceUrl: e.referenceUrl || '',
     createdAt: today,
     status: 'Raw / Perlu Triage',
     labels: [],
@@ -390,13 +507,41 @@ export async function runScrapePipeline(
     rawCollectedCount: collected.length,
     findings: scored,
     channelReports: finalReports,
+    channelLogIds,
+    channelAccountMeta,
     cancelled,
   };
 }
 
+function mergeChannelReports(
+  existing: KeywordChannelSyncReport[],
+  incoming: KeywordChannelSyncReport[],
+  replaceOnlySources?: SourcePlatform[]
+): KeywordChannelSyncReport[] {
+  if (!replaceOnlySources || replaceOnlySources.length === 0) {
+    return incoming;
+  }
+  const replaceSet = new Set<string>(replaceOnlySources);
+  const incomingBySource = new Map<string, KeywordChannelSyncReport>(
+    incoming.map((r) => [r.source, r])
+  );
+  const kept = existing.filter(
+    (r) =>
+      r.source !== 'system' &&
+      !replaceSet.has(r.source) &&
+      !incomingBySource.has(r.source)
+  );
+  return [...kept, ...incoming];
+}
+
 export async function executeKeywordScrape(
   keywordId: string,
-  options?: { clearRaw?: boolean; redis?: IORedis }
+  options?: {
+    clearRaw?: boolean;
+    onlySources?: SourcePlatform[];
+    batchId?: string;
+    redis?: IORedis;
+  }
 ): Promise<{
   versionId: string;
   addedCount: number;
@@ -432,6 +577,9 @@ export async function executeKeywordScrape(
     };
   }
 
+  const batchId = options?.batchId || randomUUID();
+  const createdLogIds: string[] = [];
+
   await prisma.keyword.update({
     where: { id: kw.id },
     data: { syncStatus: 'running', syncStartedAt: new Date() },
@@ -443,6 +591,9 @@ export async function executeKeywordScrape(
         where: {
           keywordId: kw.id,
           status: FindingStatusEnum.raw,
+          ...(options.onlySources && options.onlySources.length > 0
+            ? { source: { in: options.onlySources } }
+            : {}),
         },
       });
     }
@@ -454,7 +605,13 @@ export async function executeKeywordScrape(
         prisma.monitoredAccount.findMany({ where: { active: true } }),
         prisma.finding.findMany({
           where: { versionId: kw.versionId },
-          select: { id: true, code: true, author: true, quote: true },
+          select: {
+            id: true,
+            code: true,
+            author: true,
+            quote: true,
+            referenceUrl: true,
+          },
         }),
       ]);
 
@@ -476,6 +633,7 @@ export async function executeKeywordScrape(
       query: kw.query,
       keywordId: kw.id,
       sources: kwSources,
+      onlySources: options?.onlySources,
       enabledSources:
         (settings?.enabledSources as Record<string, boolean>) || undefined,
       maxItemsPerScrape: settings?.maxItemsPerScrape ?? 50,
@@ -485,7 +643,20 @@ export async function executeKeywordScrape(
       rotateUserAgent: settings?.rotateUserAgent ?? true,
       language: settings?.synthesisLanguage === 'en' ? 'en' : 'id',
       proxyEndpoint: settings?.proxyEndpoint || undefined,
-      sessionCookies: (settings?.sessionCookies || {}) as SessionCookiesConfig,
+      sessionCookies: {
+        twitter: decryptSecret(
+          ((settings?.sessionCookies || {}) as SessionCookiesConfig).twitter
+        ),
+        instagram: decryptSecret(
+          ((settings?.sessionCookies || {}) as SessionCookiesConfig).instagram
+        ),
+        tiktok: decryptSecret(
+          ((settings?.sessionCookies || {}) as SessionCookiesConfig).tiktok
+        ),
+        threads: decryptSecret(
+          ((settings?.sessionCookies || {}) as SessionCookiesConfig).threads
+        ),
+      },
       thresholdConfig,
       monitoredHandles: accounts.map((a) => a.handle),
       monitoredInstagramHandles: accounts
@@ -494,10 +665,35 @@ export async function executeKeywordScrape(
         .filter(Boolean),
       existingFindings,
       isCancelled,
+      onChannelStart: async (platform) => {
+        const row = await prisma.scrapeLog.create({
+          data: {
+            keywordId: kw.id,
+            batchId,
+            platform,
+            status: 'running',
+            message: 'Sedang menarik data...',
+          },
+        });
+        createdLogIds.push(row.id);
+        return row.id;
+      },
     });
 
     if (pipelineRes.cancelled || (await isCancelled())) {
       await clearCancelFlag();
+      if (createdLogIds.length > 0) {
+        await prisma.scrapeLog
+          .updateMany({
+            where: { id: { in: createdLogIds }, status: 'running' },
+            data: {
+              status: 'cancelled',
+              message: 'Dihentikan sebelum selesai',
+              finishedAt: new Date(),
+            },
+          })
+          .catch(() => undefined);
+      }
       await prisma.keyword
         .updateMany({
           where: { id: kw.id, syncStatus: 'running' },
@@ -512,11 +708,24 @@ export async function executeKeywordScrape(
       };
     }
 
-    const rowsToInsert = pipelineRes.findings.map((item) => {
+    const triageSuggestions =
+      pipelineRes.findings.length > 0
+        ? await classifyFindingsForPreTriage(
+            pipelineRes.findings.map((f) => ({
+              quote: f.quote,
+              author: f.author,
+              source: f.source,
+            })),
+            settings?.localClusteringModel || 'minilm-l12-v2'
+          )
+        : [];
+
+    const rowsToInsert = pipelineRes.findings.map((item, idx) => {
       const autoNoise =
         thresholdConfig.enabled !== false &&
         thresholdConfig.autoArchiveBelowThreshold &&
         !item.isMentionCollection;
+      const suggestion = triageSuggestions[idx];
       return {
         code: item.id,
         versionId: kw.versionId,
@@ -538,6 +747,11 @@ export async function executeKeywordScrape(
         hasMedia: Boolean(item.hasMedia),
         isDirectTag: Boolean(item.isDirectTag),
         mentionedAccount: item.mentionedAccount,
+        suggestedStatus: suggestion
+          ? findingStatusToEnum(suggestion.suggestedStatus)
+          : null,
+        suggestionConfidence: suggestion ? suggestion.confidence : null,
+        suggestionReason: suggestion ? suggestion.reason : null,
       };
     });
 
@@ -549,14 +763,71 @@ export async function executeKeywordScrape(
           })
         : { count: 0 };
 
+    const finishedAt = new Date();
+    for (const rep of pipelineRes.channelReports) {
+      const logId = pipelineRes.channelLogIds.get(rep.source);
+      const acctMeta = pipelineRes.channelAccountMeta.get(rep.source);
+      const isFailure =
+        rep.status === 'error' ||
+        rep.status === 'session_expired' ||
+        rep.status === 'rate_limited' ||
+        rep.status === 'timeout';
+      const errDetail = isFailure ? rep.message : null;
+      if (logId) {
+        await prisma.scrapeLog
+          .update({
+            where: { id: logId },
+            data: {
+              accountId: acctMeta?.accountId ?? null,
+              accountLabel: acctMeta?.accountLabel ?? null,
+              status: rep.status,
+              collectedCount: rep.collectedCount,
+              addedCount: rep.addedCount ?? 0,
+              message: rep.message,
+              errorMessage: errDetail,
+              finishedAt,
+            },
+          })
+          .catch(() => undefined);
+      } else {
+        await prisma.scrapeLog
+          .create({
+            data: {
+              keywordId: kw.id,
+              batchId,
+              platform: rep.source,
+              accountId: acctMeta?.accountId ?? null,
+              accountLabel: acctMeta?.accountLabel ?? null,
+              status: rep.status,
+              collectedCount: rep.collectedCount,
+              addedCount: rep.addedCount ?? 0,
+              message: rep.message,
+              errorMessage: errDetail,
+              startedAt: finishedAt,
+              finishedAt,
+            },
+          })
+          .catch(() => undefined);
+      }
+    }
+
     const totalCountForKeyword = await prisma.finding.count({
       where: { keywordId: kw.id },
     });
 
-    const hasSuccessChannel = pipelineRes.channelReports.some(
+    const existingReports = Array.isArray(kw.lastSyncReport)
+      ? (kw.lastSyncReport as unknown as KeywordChannelSyncReport[])
+      : [];
+    const mergedReports = mergeChannelReports(
+      existingReports,
+      pipelineRes.channelReports,
+      options?.onlySources
+    );
+
+    const hasSuccessChannel = mergedReports.some(
       (r) => r.status === 'success'
     );
-    const hasErrorChannel = pipelineRes.channelReports.some(
+    const hasErrorChannel = mergedReports.some(
       (r) =>
         r.status === 'error' ||
         r.status === 'session_expired' ||
@@ -574,19 +845,32 @@ export async function executeKeywordScrape(
         syncStatus: nextSyncStatus,
         syncStartedAt: null,
         lastSyncReport:
-          pipelineRes.channelReports as unknown as Prisma.InputJsonValue,
-        lastSyncedAt: new Date(),
+          mergedReports as unknown as Prisma.InputJsonValue,
+        lastSyncedAt: finishedAt,
       },
     });
 
     return {
       versionId: kw.versionId,
       addedCount: insertResult.count,
-      channelReports: pipelineRes.channelReports,
+      channelReports: mergedReports,
     };
   } catch (err) {
     const errMsg =
       err instanceof Error ? err.message : 'Terjadi kendala saat menarik data';
+    if (createdLogIds.length > 0) {
+      await prisma.scrapeLog
+        .updateMany({
+          where: { id: { in: createdLogIds }, status: 'running' },
+          data: {
+            status: 'error',
+            message: errMsg,
+            errorMessage: errMsg,
+            finishedAt: new Date(),
+          },
+        })
+        .catch(() => undefined);
+    }
     await prisma.keyword
       .update({
         where: { id: kw.id },

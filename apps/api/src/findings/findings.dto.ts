@@ -1,6 +1,8 @@
 import {
+  ArrayNotEmpty,
   IsArray,
   IsBoolean,
+  IsIn,
   IsInt,
   IsOptional,
   IsString,
@@ -79,4 +81,27 @@ export class UpdateFindingDto {
   @IsOptional()
   @IsString()
   empathyQuadrant?: string | null;
+}
+
+export class BulkUpdateFindingsStatusDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  findingIds!: string[];
+
+  @IsString()
+  @IsIn([
+    'Raw / Perlu Triage',
+    'Pain Point',
+    'Workaround',
+    'Positif / Delighter',
+    'Noise / Archived',
+  ])
+  status!: string;
+}
+
+export class AutoTriageFindingsDto {
+  @IsString()
+  @IsIn(['apply_suggestions', 'archive_generic_noise'])
+  mode!: 'apply_suggestions' | 'archive_generic_noise';
 }

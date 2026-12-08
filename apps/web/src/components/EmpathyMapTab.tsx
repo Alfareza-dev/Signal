@@ -126,20 +126,30 @@ export function EmpathyMapTab({
   const [draftText, setDraftText] = useState('');
   const [draftColor, setDraftColor] = useState<StickyNote['color']>('peach');
 
+  const isValidForEmpathy = (f: Finding) =>
+    f.status === 'Pain Point' ||
+    f.status === 'Workaround' ||
+    f.status === 'Positif / Delighter';
+
+  // Hanya temuan valid atau yang sudah dipetakan eksplisit ke kuadran oleh peneliti (kecuali Noise)
   const activeFindings = findings.filter(
-    (f) => f.status !== 'Noise / Archived'
+    (f) =>
+      f.status !== 'Noise / Archived' &&
+      (isValidForEmpathy(f) || Boolean(f.quadrant))
   );
   const userVoiceFindings = separateJournalFromEmpathy
     ? activeFindings.filter((f) => f.source !== 'Jurnal (OpenAlex)')
     : activeFindings;
   const academicFindings = separateJournalFromEmpathy
-    ? activeFindings.filter((f) => f.source === 'Jurnal (OpenAlex)')
+    ? activeFindings.filter(
+        (f) => f.source === 'Jurnal (OpenAlex)' && isValidForEmpathy(f)
+      )
     : [];
 
   const unmappedValidFindings = useMemo(
     () =>
       userVoiceFindings.filter(
-        (f) => f.status !== 'Raw / Perlu Triage' && !f.quadrant
+        (f) => isValidForEmpathy(f) && !f.quadrant
       ),
     [userVoiceFindings]
   );
@@ -149,26 +159,30 @@ export function EmpathyMapTab({
   const handleAutoMapToQuadrants = () => {
     if (unmappedValidFindings.length === 0) return;
 
+    const STRONG_WORKAROUND_RE =
+      /(terpaksa|akhirnya\s+pakai|akhirnya\s+pindah|akalin|akal-akalan|cara\s+lain|pakai\s+aplikasi\s+lain|pindah\s+ke|manual\s+dulu|ganti\s+ke|uninstall)/i;
     const FEELS_RE =
-      /(kesal|kecewa|frustrasi|bingung|takut|cemas|panik|kesel|marah|puas|senang|nyaman|parah|capek|lelah|khawatir)/i;
+      /(kesal|kecewa|frustrasi|frustasi|bingung|takut|cemas|panik|kesel|marah|jengkel|muak|capek|lelah|khawatir|keberatan|mengecewakan|parah\s+banget|puas|senang|nyaman|terbantu)/i;
     const THINKS_RE =
-      /(kira|pikir|harusnya|seharusnya|ekspektasi|berharap|kenapa|mungkin|kok|mengapa|asumsi|mestinya)/i;
-    const DOES_RE =
-      /(terpaksa|akhirnya|pindah|ganti|coba|akali|manual|screenshot|install|uninstall|hapus|ulang|laporkan|pakai cara)/i;
+      /(kira-kira|pikir|harusnya|seharusnya|mestinya|ekspektasi|berharap|semoga|kenapa\s+ya|kok\s+bisa|asumsi|menurutku|menurut\s+saya)/i;
+    const ACTION_RE =
+      /(screenshot|instal|hapus|transfer\s+lewat|buka\s+lewat|hubungi\s+cs|laporkan)/i;
 
     for (const f of unmappedValidFindings) {
       let targetQuad: EmpathyQuadrant = 'Says';
-      if (f.status === 'Workaround' || DOES_RE.test(f.quote)) {
+      if (f.status === 'Workaround' || STRONG_WORKAROUND_RE.test(f.quote)) {
         targetQuad = 'Does';
       } else if (FEELS_RE.test(f.quote)) {
         targetQuad = 'Feels';
       } else if (THINKS_RE.test(f.quote)) {
         targetQuad = 'Thinks';
+      } else if (ACTION_RE.test(f.quote)) {
+        targetQuad = 'Does';
       }
       onUpdateFinding(f.id, { quadrant: targetQuad });
     }
     setAutoMapMsg(
-      `${unmappedValidFindings.length} temuan valid otomatis dipetakan ke kuadran Says / Thinks / Feels / Does.`
+      `${unmappedValidFindings.length} temuan valid otomatis dipetakan ke kuadran Says, Thinks, Feels, atau Does.`
     );
     setTimeout(() => setAutoMapMsg(null), 4000);
   };
@@ -188,6 +202,7 @@ export function EmpathyMapTab({
     if (!modalQuad) return [];
     const q = postSearch.toLowerCase().trim();
     return userVoiceFindings.filter((f) => {
+      if (!isValidForEmpathy(f)) return false;
       if (f.quadrant === modalQuad) return false;
       if (postKeywordFilter !== 'All' && f.keywordId !== postKeywordFilter) {
         return false;
@@ -494,11 +509,10 @@ export function EmpathyMapTab({
                   value={postStatusFilter}
                   onChange={(e) => setPostStatusFilter(e.target.value)}
                 >
-                  <option value="All">Semua Status</option>
+                  <option value="All">Semua Status Valid</option>
                   <option value="Pain Point">Pain Point</option>
                   <option value="Workaround">Workaround</option>
                   <option value="Positif / Delighter">Positif / Delighter</option>
-                  <option value="Raw / Perlu Triage">Raw / Perlu Triage</option>
                 </Select>
               </div>
 

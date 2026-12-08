@@ -80,6 +80,36 @@ export interface KeywordChannelSyncReport {
   syncedAt: string;
 }
 
+export type ScrapeLogStatus = ChannelSyncStatus | 'running';
+
+export interface ScrapeLogEntryDto {
+  id: string;
+  keywordId: string;
+  batchId: string;
+  platform: string;
+  accountId: string | null;
+  accountLabel: string | null;
+  status: ScrapeLogStatus;
+  collectedCount: number;
+  addedCount: number;
+  message: string;
+  errorMessage: string | null;
+  startedAt: string;
+  finishedAt: string | null;
+}
+
+export interface RetryKeywordSourceResponseDto {
+  keywordId: string;
+  source: SourcePlatform;
+  queued: boolean;
+  alreadyRunning?: boolean;
+  workerOffline?: boolean;
+  warning?: string;
+  syncStatus: KeywordSyncStatus;
+  lastSyncReport?: KeywordChannelSyncReport[];
+  addedCount?: number;
+}
+
 export interface FarmingPreset {
   id: string;
   name: string;
@@ -129,6 +159,30 @@ export interface Finding {
   hasMedia?: boolean;
   isDirectTag?: boolean;
   mentionedAccount?: string;
+  score?: number;
+  suggestedStatus?: FindingStatus;
+  suggestionConfidence?: number;
+  suggestionReason?: string;
+}
+
+export type ClusteringScope = 'valid_only' | 'valid_and_raw';
+
+export interface RunLocalClusteringRequestDto {
+  similarityThreshold?: number;
+  scope?: ClusteringScope;
+}
+
+export interface BulkUpdateFindingsStatusDto {
+  findingIds: string[];
+  status: FindingStatus;
+}
+
+export interface AutoTriageFindingsDto {
+  mode: 'apply_suggestions' | 'archive_generic_noise';
+}
+
+export interface ClusterBulkTriageDto {
+  status: FindingStatus;
 }
 
 export interface LocalCluster {
@@ -531,9 +585,40 @@ export interface ListLlmModelsResponseDto {
 
 export type SocialPlatformKey = 'twitter' | 'instagram' | 'tiktok' | 'threads';
 
+export type SocialAccountStatus =
+  | 'active'
+  | 'needs_login'
+  | 'rate_limited'
+  | 'disabled';
+
+export interface SocialScraperAccountDto {
+  id: string;
+  platform: SocialPlatformKey;
+  label: string;
+  status: SocialAccountStatus;
+  active: boolean;
+  hasSession: boolean;
+  lastUsedAt?: string | null;
+  lastError?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CreateSocialAccountSlotDto {
+  platform: SocialPlatformKey;
+  label: string;
+}
+
+export interface UpdateSocialAccountSlotDto {
+  label?: string;
+  active?: boolean;
+}
+
 export interface SocialConnectRequestDto {
   platform: SocialPlatformKey;
   mode: 'credentials' | 'manual_cookie';
+  accountId?: string;
+  label?: string;
   username?: string;
   password?: string;
   verificationCode?: string;
@@ -544,11 +629,15 @@ export interface SocialConnectResponseDto {
   status: 'connected' | 'requires_verification' | 'error';
   platform: SocialPlatformKey;
   message: string;
+  account?: SocialScraperAccountDto;
+  accounts?: SocialScraperAccountDto[];
   settings?: WorkspaceSettings;
 }
 
 export interface SocialTestSessionResponseDto {
   ok: boolean;
   platform: SocialPlatformKey;
+  accountId?: string;
+  status?: SocialAccountStatus;
   message: string;
 }

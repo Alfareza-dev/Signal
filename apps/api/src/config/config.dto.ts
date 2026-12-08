@@ -148,12 +148,38 @@ export class ListLlmModelsDto {
   llmBaseUrl?: string;
 }
 
+export class CreateSocialAccountSlotDto {
+  @IsIn(['twitter', 'instagram', 'tiktok', 'threads'])
+  platform!: SocialPlatformKey;
+
+  @IsString()
+  label!: string;
+}
+
+export class UpdateSocialAccountSlotDto {
+  @IsOptional()
+  @IsString()
+  label?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  active?: boolean;
+}
+
 export class SocialConnectDto {
   @IsIn(['twitter', 'instagram', 'tiktok', 'threads'])
   platform!: SocialPlatformKey;
 
   @IsIn(['credentials', 'manual_cookie'])
   mode!: 'credentials' | 'manual_cookie';
+
+  @IsOptional()
+  @IsString()
+  accountId?: string;
+
+  @IsOptional()
+  @IsString()
+  label?: string;
 
   @IsOptional()
   @IsString()

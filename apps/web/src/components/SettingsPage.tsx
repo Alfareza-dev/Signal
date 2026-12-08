@@ -17,6 +17,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -35,6 +36,7 @@ import {
   LlmModelOptionDto,
   Project,
   SocialPlatformKey,
+  SocialScraperAccountDto,
   SocialTestSessionResponseDto,
   TestLlmResponseDto,
   WorkspaceSettings,
@@ -129,6 +131,21 @@ export function SettingsPage({
     setDraft(settings);
   }, [settings]);
 
+  useEffect(() => {
+    if (DATA_MODE !== 'api') return;
+    let active = true;
+    apiFetch<SocialScraperAccountDto[]>('/settings/social-accounts')
+      .then((rows) => {
+        if (active && Array.isArray(rows)) {
+          setSocialAccounts(rows);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>(initialSection || 'ai-engine');
 
@@ -139,10 +156,16 @@ export function SettingsPage({
   }, [initialSection]);
   const [showApiKey, setShowApiKey] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
-  const [connectModalPlatform, setConnectModalPlatform] =
-    useState<SocialPlatformKey | null>(null);
+  const [socialConnectTarget, setSocialConnectTarget] = useState<{
+    platform: SocialPlatformKey;
+    accountId?: string;
+    label?: string;
+  } | null>(null);
+  const [socialAccounts, setSocialAccounts] = useState<
+    SocialScraperAccountDto[]
+  >([]);
   const [socialActionLoading, setSocialActionLoading] = useState<
-    Record<string, 'testing' | 'disconnecting' | null>
+    Record<string, 'testing' | 'toggling' | 'disconnecting' | null>
   >({});
   const [socialCardStatus, setSocialCardStatus] = useState<
     Record<string, { ok: boolean; message: string } | null>
@@ -769,10 +792,13 @@ export function SettingsPage({
                       </div>
                       <input
                         type="range"
-                        min={0.5}
-                        max={0.95}
-                        step={0.05}
-                        value={draft.clusteringSimilarityThreshold}
+                        min={0.4}
+                        max={0.75}
+                        step={0.01}
+                        value={Math.min(
+                          0.75,
+                          Math.max(0.4, draft.clusteringSimilarityThreshold)
+                        )}
                         onChange={(e) =>
                           setDraft((p) => ({
                             ...p,
@@ -784,9 +810,9 @@ export function SettingsPage({
                         className="w-full accent-[#1A1AFF] cursor-pointer"
                       />
                       <div className="flex justify-between text-[11px] text-[#5B5A6E]">
-                        <span>0.50 (Topik lebih luas)</span>
-                        <span>Rekomendasi MiniLM: 0.70 – 0.80</span>
-                        <span>0.95 (Sangat spesifik)</span>
+                        <span>0.40 (Lebih menyatu)</span>
+                        <span>Rekomendasi MiniLM: 0.52 (0.40 – 0.75)</span>
+                        <span>0.75 (Sangat spesifik)</span>
                       </div>
                     </div>
                   </section>
@@ -1585,11 +1611,59 @@ export function SettingsPage({
                             },
                           ] as const
                         ).map((card) => {
-                          const hasSession = Boolean(
+                          const platformAccounts = socialAccounts.filter(
+                            (acc) => acc.platform === card.key
+                          );
+                          const activeAccountsCount = platformAccounts.filter(
+                            (acc) =>
+                              acc.active &&
+                              acc.status === 'active' &&
+                              acc.hasSession
+                          ).length;
+                          const hasLegacySession = Boolean(
                             draft.sessionCookies?.[card.key]?.trim()
                           );
+                          const hasAnyActive =
+                            platformAccounts.length > 0
+                              ? activeAccountsCount > 0
+                              : hasLegacySession;
                           const loadingState = socialActionLoading[card.key];
                           const feedbackState = socialCardStatus[card.key];
+
+                          const statusMeta = (
+                            acc: SocialScraperAccountDto
+                          ): {
+                            label: string;
+                            cls: string;
+                            dotCls: string;
+                          } => {
+                            if (!acc.active || acc.status === 'disabled') {
+                              return {
+                                label: 'Nonaktif',
+                                cls: 'bg-[#F4EFE2] border-[#CFC6B2] text-[#5B5A6E]',
+                                dotCls: 'bg-zinc-400',
+                              };
+                            }
+                            if (acc.status === 'active' && acc.hasSession) {
+                              return {
+                                label: 'Aktif',
+                                cls: 'bg-emerald-50 border-emerald-300 text-emerald-800',
+                                dotCls: 'bg-emerald-600',
+                              };
+                            }
+                            if (acc.status === 'rate_limited') {
+                              return {
+                                label: 'Dibatasi',
+                                cls: 'bg-amber-50 border-amber-300 text-amber-800',
+                                dotCls: 'bg-amber-500',
+                              };
+                            }
+                            return {
+                              label: 'Perlu Login',
+                              cls: 'bg-rose-50 border-rose-300 text-rose-800',
+                              dotCls: 'bg-rose-500',
+                            };
+                          };
 
                           return (
                             <div
@@ -1606,10 +1680,12 @@ export function SettingsPage({
                                   </p>
                                 </div>
 
-                                {hasSession ? (
+                                {hasAnyActive ? (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10.5px] font-bold shrink-0">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                                    Terhubung
+                                    {platformAccounts.length > 0
+                                      ? `${activeAccountsCount} Aktif`
+                                      : 'Terhubung'}
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#CFC6B2] text-[#5B5A6E] text-[10.5px] font-semibold shrink-0">
@@ -1636,118 +1712,407 @@ export function SettingsPage({
                                 </div>
                               )}
 
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E8E0CE]">
-                                {hasSession ? (
-                                  <>
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(loadingState)}
-                                      onClick={async () => {
-                                        setSocialActionLoading((prev) => ({
-                                          ...prev,
-                                          [card.key]: 'testing',
-                                        }));
-                                        setSocialCardStatus((prev) => ({
-                                          ...prev,
-                                          [card.key]: null,
-                                        }));
-                                        try {
-                                          if (DATA_MODE === 'local') {
-                                            setSocialCardStatus((prev) => ({
-                                              ...prev,
-                                              [card.key]: {
-                                                ok: true,
-                                                message:
-                                                  'Koneksi akun tersimpan secara lokal di browser.',
-                                              },
-                                            }));
-                                          } else {
-                                            const res =
-                                              await apiFetch<SocialTestSessionResponseDto>(
-                                                `/settings/social-test/${card.key}`,
-                                                { method: 'POST' }
-                                              );
-                                            setSocialCardStatus((prev) => ({
-                                              ...prev,
-                                              [card.key]: {
-                                                ok: res.ok,
-                                                message: res.message,
-                                              },
-                                            }));
-                                          }
-                                        } catch (err) {
-                                          setSocialCardStatus((prev) => ({
-                                            ...prev,
-                                            [card.key]: {
-                                              ok: false,
-                                              message:
-                                                err instanceof Error
-                                                  ? err.message
-                                                  : 'Gagal menguji sesi.',
-                                            },
-                                          }));
-                                        } finally {
-                                          setSocialActionLoading((prev) => ({
-                                            ...prev,
-                                            [card.key]: null,
-                                          }));
-                                        }
-                                      }}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11.5px] font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60"
-                                    >
-                                      {loadingState === 'testing' ? (
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                      ) : (
-                                        <Wifi className="w-3.5 h-3.5" />
-                                      )}
-                                      <span>Uji Sesi</span>
-                                    </button>
+                              {DATA_MODE === 'api' &&
+                              platformAccounts.length > 0 ? (
+                                <div className="space-y-2">
+                                  {platformAccounts.map((acc) => {
+                                    const badge = statusMeta(acc);
+                                    const rowLoading =
+                                      socialActionLoading[acc.id];
+                                    return (
+                                      <div
+                                        key={acc.id}
+                                        className="px-3 py-2.5 rounded-lg bg-[#F4EFE2]/75 border border-[#DFD7C5] space-y-2"
+                                      >
+                                        <div className="flex items-center justify-between gap-2">
+                                          <div className="min-w-0">
+                                            <div className="flex items-center gap-2">
+                                              <span className="text-[11.5px] font-bold text-[#121224] truncate">
+                                                {acc.label}
+                                              </span>
+                                              <span
+                                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${badge.cls}`}
+                                              >
+                                                <span
+                                                  className={`w-1.5 h-1.5 rounded-full ${badge.dotCls}`}
+                                                />
+                                                {badge.label}
+                                              </span>
+                                            </div>
+                                            {acc.lastError && (
+                                              <p className="text-[10.5px] text-rose-700 mt-0.5 line-clamp-1">
+                                                {acc.lastError}
+                                              </p>
+                                            )}
+                                          </div>
 
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(rowLoading)}
+                                            onClick={async () => {
+                                              setSocialActionLoading((p) => ({
+                                                ...p,
+                                                [acc.id]: 'toggling',
+                                              }));
+                                              try {
+                                                const nextActive = !acc.active;
+                                                const updated =
+                                                  await apiFetch<SocialScraperAccountDto>(
+                                                    `/settings/social-accounts/${acc.id}`,
+                                                    {
+                                                      method: 'PATCH',
+                                                      body: JSON.stringify({
+                                                        active: nextActive,
+                                                      }),
+                                                    }
+                                                  );
+                                                setSocialAccounts((prev) =>
+                                                  prev.map((row) =>
+                                                    row.id === acc.id
+                                                      ? updated
+                                                      : row
+                                                  )
+                                                );
+                                                const latest =
+                                                  await apiFetch<WorkspaceSettings>(
+                                                    '/settings'
+                                                  ).catch(() => null);
+                                                if (latest) {
+                                                  setDraft(latest);
+                                                  onSyncSavedSettings?.(latest);
+                                                }
+                                              } catch (err) {
+                                                setSocialCardStatus((prev) => ({
+                                                  ...prev,
+                                                  [card.key]: {
+                                                    ok: false,
+                                                    message:
+                                                      err instanceof Error
+                                                        ? err.message
+                                                        : 'Gagal memperbarui status akun.',
+                                                  },
+                                                }));
+                                              } finally {
+                                                setSocialActionLoading((p) => ({
+                                                  ...p,
+                                                  [acc.id]: null,
+                                                }));
+                                              }
+                                            }}
+                                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors disabled:opacity-50 shrink-0 ${
+                                              acc.active
+                                                ? 'bg-[#1D28F2]/10 border-[#1D28F2]/30 text-[#1D28F2]'
+                                                : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#5B5A6E]'
+                                            }`}
+                                          >
+                                            {acc.active
+                                              ? 'Diaktifkan'
+                                              : 'Dijeda'}
+                                          </button>
+                                        </div>
+
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            disabled={
+                                              Boolean(rowLoading) ||
+                                              !acc.hasSession
+                                            }
+                                            onClick={async () => {
+                                              setSocialActionLoading((p) => ({
+                                                ...p,
+                                                [acc.id]: 'testing',
+                                              }));
+                                              setSocialCardStatus((prev) => ({
+                                                ...prev,
+                                                [card.key]: null,
+                                              }));
+                                              try {
+                                                const res =
+                                                  await apiFetch<SocialTestSessionResponseDto>(
+                                                    `/settings/social-test/${card.key}?accountId=${encodeURIComponent(acc.id)}`,
+                                                    { method: 'POST' }
+                                                  );
+                                                setSocialCardStatus((prev) => ({
+                                                  ...prev,
+                                                  [card.key]: {
+                                                    ok: res.ok,
+                                                    message: `${acc.label}: ${res.message}`,
+                                                  },
+                                                }));
+                                                const freshAccounts =
+                                                  await apiFetch<
+                                                    SocialScraperAccountDto[]
+                                                  >(
+                                                    '/settings/social-accounts'
+                                                  ).catch(() => null);
+                                                if (freshAccounts) {
+                                                  setSocialAccounts(
+                                                    freshAccounts
+                                                  );
+                                                }
+                                              } catch (err) {
+                                                setSocialCardStatus((prev) => ({
+                                                  ...prev,
+                                                  [card.key]: {
+                                                    ok: false,
+                                                    message:
+                                                      err instanceof Error
+                                                        ? err.message
+                                                        : 'Gagal menguji sesi.',
+                                                  },
+                                                }));
+                                              } finally {
+                                                setSocialActionLoading((p) => ({
+                                                  ...p,
+                                                  [acc.id]: null,
+                                                }));
+                                              }
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer disabled:opacity-50"
+                                          >
+                                            {rowLoading === 'testing' ? (
+                                              <Loader2 className="w-3 h-3 animate-spin" />
+                                            ) : (
+                                              <Wifi className="w-3 h-3" />
+                                            )}
+                                            <span>Uji</span>
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(rowLoading)}
+                                            onClick={() => {
+                                              setSocialCardStatus((prev) => ({
+                                                ...prev,
+                                                [card.key]: null,
+                                              }));
+                                              setSocialConnectTarget({
+                                                platform: card.key,
+                                                accountId: acc.id,
+                                                label: acc.label,
+                                              });
+                                            }}
+                                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border text-[11px] font-semibold cursor-pointer disabled:opacity-50 ${
+                                              acc.status !== 'active'
+                                                ? 'bg-[#1D28F2] hover:bg-[#1620C9] border-[#1D28F2] text-white'
+                                                : 'bg-[#FCFBF7] hover:bg-[#EFE9DA] border-[#DFD7C5] text-[#121224]'
+                                            }`}
+                                          >
+                                            <Link2 className="w-3 h-3" />
+                                            <span>
+                                              {acc.hasSession
+                                                ? 'Login Ulang'
+                                                : 'Hubungkan'}
+                                            </span>
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(rowLoading)}
+                                            onClick={async () => {
+                                              setSocialActionLoading((p) => ({
+                                                ...p,
+                                                [acc.id]: 'disconnecting',
+                                              }));
+                                              setSocialCardStatus((prev) => ({
+                                                ...prev,
+                                                [card.key]: null,
+                                              }));
+                                              try {
+                                                await apiFetch(
+                                                  `/settings/social-accounts/${acc.id}`,
+                                                  { method: 'DELETE' }
+                                                );
+                                                setSocialAccounts((prev) =>
+                                                  prev.filter(
+                                                    (row) => row.id !== acc.id
+                                                  )
+                                                );
+                                                const latest =
+                                                  await apiFetch<WorkspaceSettings>(
+                                                    '/settings'
+                                                  ).catch(() => null);
+                                                if (latest) {
+                                                  setDraft(latest);
+                                                  onSyncSavedSettings?.(latest);
+                                                }
+                                              } catch (err) {
+                                                setSocialCardStatus((prev) => ({
+                                                  ...prev,
+                                                  [card.key]: {
+                                                    ok: false,
+                                                    message:
+                                                      err instanceof Error
+                                                        ? err.message
+                                                        : 'Gagal menghapus akun.',
+                                                  },
+                                                }));
+                                              } finally {
+                                                setSocialActionLoading((p) => ({
+                                                  ...p,
+                                                  [acc.id]: null,
+                                                }));
+                                              }
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[11px] font-semibold text-rose-700 cursor-pointer disabled:opacity-50 ml-auto"
+                                            aria-label={`Hapus akun ${acc.label}`}
+                                          >
+                                            {rowLoading === 'disconnecting' ? (
+                                              <Loader2 className="w-3 h-3 animate-spin" />
+                                            ) : (
+                                              <Trash2 className="w-3 h-3" />
+                                            )}
+                                            <span>Hapus</span>
+                                          </button>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+
+                                  <div className="pt-1 flex items-center justify-between gap-2">
                                     <button
                                       type="button"
-                                      disabled={Boolean(loadingState)}
                                       onClick={() => {
                                         setSocialCardStatus((prev) => ({
                                           ...prev,
                                           [card.key]: null,
                                         }));
-                                        setConnectModalPlatform(card.key);
+                                        setSocialConnectTarget({
+                                          platform: card.key,
+                                        });
                                       }}
-                                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
-                                        feedbackState && !feedbackState.ok
-                                          ? 'bg-[#1D28F2] hover:bg-[#1620C9] border-[#1D28F2] text-white'
-                                          : 'bg-[#FCFBF7] hover:bg-[#EFE9DA] border-[#DFD7C5] text-[#121224]'
-                                      }`}
+                                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EFE9DA] hover:bg-[#E5DEC9] border border-[#DFD7C5] text-[11.5px] font-semibold text-[#121224] transition-colors cursor-pointer"
                                     >
-                                      <Link2 className="w-3.5 h-3.5" />
-                                      <span>Hubungkan Ulang</span>
+                                      <Plus className="w-3.5 h-3.5 text-[#1D28F2]" />
+                                      <span>Tambah Akun Cadangan</span>
                                     </button>
+                                  </div>
+                                </div>
+                              ) : (
+                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E8E0CE]">
+                                  {hasLegacySession ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(loadingState)}
+                                        onClick={async () => {
+                                          setSocialActionLoading((prev) => ({
+                                            ...prev,
+                                            [card.key]: 'testing',
+                                          }));
+                                          setSocialCardStatus((prev) => ({
+                                            ...prev,
+                                            [card.key]: null,
+                                          }));
+                                          try {
+                                            if (DATA_MODE === 'local') {
+                                              setSocialCardStatus((prev) => ({
+                                                ...prev,
+                                                [card.key]: {
+                                                  ok: true,
+                                                  message:
+                                                    'Koneksi akun tersimpan secara lokal di browser.',
+                                                },
+                                              }));
+                                            } else {
+                                              const res =
+                                                await apiFetch<SocialTestSessionResponseDto>(
+                                                  `/settings/social-test/${card.key}`,
+                                                  { method: 'POST' }
+                                                );
+                                              setSocialCardStatus((prev) => ({
+                                                ...prev,
+                                                [card.key]: {
+                                                  ok: res.ok,
+                                                  message: res.message,
+                                                },
+                                              }));
+                                            }
+                                          } catch (err) {
+                                            setSocialCardStatus((prev) => ({
+                                              ...prev,
+                                              [card.key]: {
+                                                ok: false,
+                                                message:
+                                                  err instanceof Error
+                                                    ? err.message
+                                                    : 'Gagal menguji sesi.',
+                                              },
+                                            }));
+                                          } finally {
+                                            setSocialActionLoading((prev) => ({
+                                              ...prev,
+                                              [card.key]: null,
+                                            }));
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11.5px] font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60"
+                                      >
+                                        {loadingState === 'testing' ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                          <Wifi className="w-3.5 h-3.5" />
+                                        )}
+                                        <span>Uji Sesi</span>
+                                      </button>
 
-                                    <button
-                                      type="button"
-                                      disabled={Boolean(loadingState)}
-                                      onClick={async () => {
-                                        setSocialActionLoading((prev) => ({
-                                          ...prev,
-                                          [card.key]: 'disconnecting',
-                                        }));
-                                        setSocialCardStatus((prev) => ({
-                                          ...prev,
-                                          [card.key]: null,
-                                        }));
-                                        try {
-                                          if (DATA_MODE === 'api') {
-                                            const res = await apiFetch<{
-                                              settings?: WorkspaceSettings;
-                                            }>(
-                                              `/settings/social-disconnect/${card.key}`,
-                                              { method: 'POST' }
-                                            );
-                                            if (res.settings) {
-                                              setDraft(res.settings);
-                                              onSyncSavedSettings?.(
-                                                res.settings
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(loadingState)}
+                                        onClick={() => {
+                                          setSocialCardStatus((prev) => ({
+                                            ...prev,
+                                            [card.key]: null,
+                                          }));
+                                          setSocialConnectTarget({
+                                            platform: card.key,
+                                          });
+                                        }}
+                                        className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
+                                          feedbackState && !feedbackState.ok
+                                            ? 'bg-[#1D28F2] hover:bg-[#1620C9] border-[#1D28F2] text-white'
+                                            : 'bg-[#FCFBF7] hover:bg-[#EFE9DA] border-[#DFD7C5] text-[#121224]'
+                                        }`}
+                                      >
+                                        <Link2 className="w-3.5 h-3.5" />
+                                        <span>Hubungkan Ulang</span>
+                                      </button>
+
+                                      <button
+                                        type="button"
+                                        disabled={Boolean(loadingState)}
+                                        onClick={async () => {
+                                          setSocialActionLoading((prev) => ({
+                                            ...prev,
+                                            [card.key]: 'disconnecting',
+                                          }));
+                                          setSocialCardStatus((prev) => ({
+                                            ...prev,
+                                            [card.key]: null,
+                                          }));
+                                          try {
+                                            if (DATA_MODE === 'api') {
+                                              const res = await apiFetch<{
+                                                settings?: WorkspaceSettings;
+                                              }>(
+                                                `/settings/social-disconnect/${card.key}`,
+                                                { method: 'POST' }
                                               );
+                                              if (res.settings) {
+                                                setDraft(res.settings);
+                                                onSyncSavedSettings?.(
+                                                  res.settings
+                                                );
+                                              } else {
+                                                setDraft((p) => ({
+                                                  ...p,
+                                                  sessionCookies: {
+                                                    ...(p.sessionCookies || {}),
+                                                    [card.key]: '',
+                                                  },
+                                                }));
+                                              }
                                             } else {
                                               setDraft((p) => ({
                                                 ...p,
@@ -1757,49 +2122,43 @@ export function SettingsPage({
                                                 },
                                               }));
                                             }
-                                          } else {
-                                            setDraft((p) => ({
-                                              ...p,
-                                              sessionCookies: {
-                                                ...(p.sessionCookies || {}),
-                                                [card.key]: '',
-                                              },
+                                          } finally {
+                                            setSocialActionLoading((prev) => ({
+                                              ...prev,
+                                              [card.key]: null,
                                             }));
                                           }
-                                        } finally {
-                                          setSocialActionLoading((prev) => ({
-                                            ...prev,
-                                            [card.key]: null,
-                                          }));
-                                        }
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-300 text-[11.5px] font-bold text-rose-700 cursor-pointer disabled:opacity-60"
+                                      >
+                                        {loadingState === 'disconnecting' ? (
+                                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                          <Unplug className="w-3.5 h-3.5" />
+                                        )}
+                                        <span>Putuskan</span>
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        setSocialCardStatus((prev) => ({
+                                          ...prev,
+                                          [card.key]: null,
+                                        }));
+                                        setSocialConnectTarget({
+                                          platform: card.key,
+                                        });
                                       }}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-300 text-[11.5px] font-bold text-rose-700 cursor-pointer disabled:opacity-60"
+                                      className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer"
                                     >
-                                      {loadingState === 'disconnecting' ? (
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                      ) : (
-                                        <Unplug className="w-3.5 h-3.5" />
-                                      )}
-                                      <span>Putuskan</span>
+                                      <Link2 className="w-3.5 h-3.5" />
+                                      <span>Hubungkan Akun</span>
                                     </button>
-                                  </>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setSocialCardStatus((prev) => ({
-                                        ...prev,
-                                        [card.key]: null,
-                                      }));
-                                      setConnectModalPlatform(card.key);
-                                    }}
-                                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer"
-                                  >
-                                    <Link2 className="w-3.5 h-3.5" />
-                                    <span>Hubungkan Akun</span>
-                                  </button>
-                                )}
-                              </div>
+                                  )}
+                                </div>
+                              )}
                             </div>
                           );
                         })}
@@ -2251,10 +2610,23 @@ export function SettingsPage({
       </AnimatePresence>
 
       <ConnectSocialAccountModal
-        isOpen={connectModalPlatform !== null}
-        platform={connectModalPlatform}
-        onClose={() => setConnectModalPlatform(null)}
-        onConnected={(platformKey, cookieMarker, updatedSettings) => {
+        isOpen={socialConnectTarget !== null}
+        platform={socialConnectTarget?.platform ?? null}
+        targetAccount={
+          socialConnectTarget
+            ? {
+                id: socialConnectTarget.accountId,
+                label: socialConnectTarget.label,
+              }
+            : null
+        }
+        onClose={() => setSocialConnectTarget(null)}
+        onConnected={async (
+          platformKey,
+          cookieMarker,
+          updatedSettings,
+          updatedAccounts
+        ) => {
           if (updatedSettings) {
             setDraft(updatedSettings);
             onSyncSavedSettings?.(updatedSettings);
@@ -2266,6 +2638,14 @@ export function SettingsPage({
                 [platformKey]: cookieMarker,
               },
             }));
+          }
+          if (updatedAccounts) {
+            setSocialAccounts(updatedAccounts);
+          } else if (DATA_MODE === 'api') {
+            const freshAccounts = await apiFetch<SocialScraperAccountDto[]>(
+              '/settings/social-accounts'
+            ).catch(() => null);
+            if (freshAccounts) setSocialAccounts(freshAccounts);
           }
           setSocialCardStatus((prev) => ({
             ...prev,

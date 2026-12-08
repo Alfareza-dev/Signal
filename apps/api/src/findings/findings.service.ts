@@ -1,11 +1,22 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { createHmac } from 'node:crypto';
+import {
+  ConflictException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
 import { FindingStatusEnum, Prisma } from '@prisma/client';
 import {
   buildAuthorFrequencyMap,
+  buildFindingsCsv,
   calculateFindingScore,
+  classifyFindingHeuristic,
+  Finding,
   ThresholdConfig,
 } from '@signal/shared';
-import { toFindingStatusEnum } from '../common/mappers';
+import {
+  fromFindingStatusEnum,
+  toFindingStatusEnum,
+} from '../common/mappers';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFindingDto, UpdateFindingDto } from './findings.dto';
 
@@ -76,6 +87,19 @@ export class FindingsService {
       if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
     }
 
+    const normalizedUrl = (dto.referenceUrl || '').trim();
+    if (normalizedUrl && !normalizedUrl.startsWith('local://')) {
+      const duplicate = await this.prisma.finding.findFirst({
+        where: { versionId, referenceUrl: normalizedUrl },
+        select: { id: true, code: true },
+      });
+      if (duplicate) {
+        throw new ConflictException(
+          `Temuan dengan tautan sumber yang sama sudah ada (${duplicate.code}).`
+        );
+      }
+    }
+
     let created = null;
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
@@ -88,7 +112,7 @@ export class FindingsService {
             quote: dto.quote,
             author: authorName,
             source: dto.source || 'CSV / Manual',
-            referenceUrl: dto.referenceUrl || 'local://manual',
+            referenceUrl: normalizedUrl || 'local://manual',
             score: evalScore.totalScore,
             status,
             labels: (dto.labels || []) as Prisma.InputJsonValue,
@@ -99,24 +123,45 @@ export class FindingsService {
             hasMedia: Boolean(dto.hasMedia),
             isDirectTag: Boolean(dto.isDirectTag),
             mentionedAccount: dto.mentionedAccount,
+            ...(() => {
+              const h = classifyFindingHeuristic({
+                quote: dto.quote,
+                author: authorName,
+                source: dto.source || 'CSV / Manual',
+              });
+              return {
+                suggestedStatus: toFindingStatusEnum(h.suggestedStatus),
+                suggestionConfidence: h.confidence,
+                suggestionReason: h.reason,
+              };
+            })(),
           },
         });
         break;
       } catch (err) {
         if (
           err instanceof Prisma.PrismaClientKnownRequestError &&
-          err.code === 'P2002' &&
-          attempt < 4
+          err.code === 'P2002'
         ) {
-          const latest = await this.prisma.finding.findMany({
-            where: { versionId },
-            select: { code: true },
-          });
-          for (const f of latest) {
-            const m = f.code.match(/FND-(\d+)/);
-            if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
+          const targets = Array.isArray(err.meta?.target)
+            ? err.meta.target
+            : [];
+          if (targets.includes('referenceUrl')) {
+            throw new ConflictException(
+              'Temuan dengan tautan sumber tersebut sudah tersimpan di versi ini.'
+            );
           }
-          continue;
+          if (attempt < 4) {
+            const latest = await this.prisma.finding.findMany({
+              where: { versionId },
+              select: { code: true },
+            });
+            for (const f of latest) {
+              const m = f.code.match(/FND-(\d+)/);
+              if (m) maxNum = Math.max(maxNum, parseInt(m[1], 10));
+            }
+            continue;
+          }
         }
         throw err;
       }
@@ -206,5 +251,252 @@ export class FindingsService {
     }
 
     return { deleted: true, id: existing.id };
+  }
+
+  async bulkUpdateStatus(
+    versionId: string,
+    findingIds: string[],
+    statusLabel: string
+  ) {
+    const version = await this.prisma.researchVersion.findUnique({
+      where: { id: versionId },
+      select: { id: true },
+    });
+    if (!version) {
+      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
+    }
+
+    const nextStatus = toFindingStatusEnum(statusLabel);
+    const res = await this.prisma.finding.updateMany({
+      where: {
+        versionId,
+        OR: [{ code: { in: findingIds } }, { id: { in: findingIds } }],
+      },
+      data: { status: nextStatus },
+    });
+
+    await this.prisma.researchVersion
+      .update({
+        where: { id: versionId },
+        data: { isAiStale: true },
+      })
+      .catch(() => undefined);
+
+    return {
+      versionId,
+      status: statusLabel,
+      updatedCount: res.count,
+    };
+  }
+
+  async autoTriage(
+    versionId: string,
+    mode: 'apply_suggestions' | 'archive_generic_noise'
+  ) {
+    const version = await this.prisma.researchVersion.findUnique({
+      where: { id: versionId },
+      select: { id: true },
+    });
+    if (!version) {
+      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
+    }
+
+    const rawFindings = await this.prisma.finding.findMany({
+      where: { versionId, status: FindingStatusEnum.raw },
+      select: {
+        id: true,
+        code: true,
+        quote: true,
+        author: true,
+        source: true,
+        suggestedStatus: true,
+        suggestionConfidence: true,
+        suggestionReason: true,
+      },
+    });
+
+    let updatedCount = 0;
+
+    if (mode === 'archive_generic_noise') {
+      const targetIds: string[] = [];
+      for (const row of rawFindings) {
+        if (
+          row.suggestedStatus === FindingStatusEnum.noise &&
+          (row.suggestionConfidence ?? 0.9) >= 0.72
+        ) {
+          targetIds.push(row.id);
+          continue;
+        }
+        const h = classifyFindingHeuristic({
+          quote: row.quote,
+          author: row.author,
+          source: row.source,
+        });
+        if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
+          targetIds.push(row.id);
+        }
+      }
+      if (targetIds.length > 0) {
+        const res = await this.prisma.finding.updateMany({
+          where: { id: { in: targetIds } },
+          data: { status: FindingStatusEnum.noise },
+        });
+        updatedCount = res.count;
+      }
+    } else {
+      const buckets = new Map<FindingStatusEnum, string[]>();
+      for (const row of rawFindings) {
+        let targetStatus = row.suggestedStatus;
+        let confidence = row.suggestionConfidence ?? 0;
+        if (!targetStatus) {
+          const h = classifyFindingHeuristic({
+            quote: row.quote,
+            author: row.author,
+            source: row.source,
+          });
+          targetStatus = toFindingStatusEnum(h.suggestedStatus);
+          confidence = h.confidence;
+        }
+        if (targetStatus === FindingStatusEnum.raw || confidence < 0.72) {
+          continue;
+        }
+        const arr = buckets.get(targetStatus) || [];
+        arr.push(row.id);
+        buckets.set(targetStatus, arr);
+      }
+
+      for (const [targetStatus, ids] of buckets.entries()) {
+        if (ids.length === 0) continue;
+        const res = await this.prisma.finding.updateMany({
+          where: { id: { in: ids } },
+          data: { status: targetStatus },
+        });
+        updatedCount += res.count;
+      }
+    }
+
+    if (updatedCount > 0) {
+      await this.prisma.researchVersion
+        .update({
+          where: { id: versionId },
+          data: { isAiStale: true },
+        })
+        .catch(() => undefined);
+    }
+
+    return {
+      versionId,
+      mode,
+      updatedCount,
+    };
+  }
+
+  private hmacAliasAuthor(author: string): string {
+    const clean = (author || '').trim();
+    if (!clean) return '-';
+    const secret =
+      process.env.ENCRYPTION_KEY?.trim() ||
+      process.env.JWT_SECRET?.trim() ||
+      'signal-uxr-csv-hmac';
+    const digest = createHmac('sha256', secret)
+      .update(clean.toLowerCase())
+      .digest('hex')
+      .slice(0, 8);
+    return `akun_${digest}`;
+  }
+
+  async exportCsv(
+    versionId: string,
+    filters?: {
+      anonymize?: boolean;
+      keywordId?: string;
+      status?: string;
+      source?: string;
+      q?: string;
+      codes?: string[];
+    }
+  ) {
+    const version = await this.prisma.researchVersion.findUnique({
+      where: { id: versionId },
+      select: { id: true, label: true },
+    });
+    if (!version) {
+      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
+    }
+
+    const where: Prisma.FindingWhereInput = { versionId };
+    if (filters?.keywordId && filters.keywordId !== 'All') {
+      where.keywordId = filters.keywordId;
+    }
+    if (filters?.source && filters.source !== 'All') {
+      where.source = filters.source;
+    }
+    if (filters?.status && filters.status !== 'All') {
+      where.status = toFindingStatusEnum(filters.status);
+    }
+    if (filters?.codes && filters.codes.length > 0) {
+      where.code = { in: filters.codes };
+    }
+
+    const rows = await this.prisma.finding.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const q = (filters?.q || '').trim().toLowerCase();
+    const mapped: Finding[] = rows
+      .filter((row) => {
+        if (!q) return true;
+        const labels = Array.isArray(row.labels) ? (row.labels as string[]) : [];
+        return (
+          row.quote.toLowerCase().includes(q) ||
+          row.code.toLowerCase().includes(q) ||
+          row.author.toLowerCase().includes(q) ||
+          labels.some((l) => l.toLowerCase().includes(q))
+        );
+      })
+      .map((row) => ({
+        id: row.code,
+        dbId: row.id,
+        keywordId: row.keywordId || '',
+        keywordLabel: row.keywordLabel,
+        quote: row.quote,
+        author: row.author,
+        source: row.source as Finding['source'],
+        referenceUrl: row.referenceUrl,
+        createdAt: row.createdAt.toISOString().slice(0, 10),
+        status: fromFindingStatusEnum(row.status),
+        labels: Array.isArray(row.labels) ? (row.labels as string[]) : [],
+        quadrant: (row.empathyQuadrant as Finding['quadrant']) || undefined,
+        interactions: row.interactions,
+        likes: row.likes,
+        shares: row.shares,
+        comments: row.comments,
+        isVerified: row.isVerified,
+        hasMedia: row.hasMedia,
+        isDirectTag: row.isDirectTag,
+        mentionedAccount: row.mentionedAccount || undefined,
+        score: row.score,
+      }));
+
+    const anonymizeAuthors = Boolean(filters?.anonymize);
+    const csv = buildFindingsCsv(mapped, {
+      anonymizeAuthors,
+      aliasFn: (author) => this.hmacAliasAuthor(author),
+    });
+
+    const slug = (version.label || 'temuan')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    const today = new Date().toISOString().slice(0, 10);
+    const filename = `signal-temuan-${slug || 'export'}-${today}.csv`;
+
+    return {
+      filename,
+      csv,
+      rowCount: mapped.length,
+      anonymized: anonymizeAuthors,
+    };
   }
 }

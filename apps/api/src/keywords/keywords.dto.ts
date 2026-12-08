@@ -79,3 +79,20 @@ export class SyncKeywordDto {
   @IsBoolean()
   clearRaw?: boolean;
 }
+
+export class RetryKeywordSourceDto {
+  @IsString()
+  @IsIn([
+    'X / Twitter',
+    'Instagram',
+    'TikTok',
+    'Threads',
+    'Play Store',
+    'Jurnal (OpenAlex)',
+  ])
+  source!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  clearRaw?: boolean;
+}

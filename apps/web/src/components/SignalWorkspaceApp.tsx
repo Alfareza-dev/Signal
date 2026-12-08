@@ -24,8 +24,11 @@ import { Badge, DropdownMenu } from '@/components/ui';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  classifyFindingHeuristic,
   deduplicateFindings,
+  isGenericNoiseFinding,
   KeywordChannelSyncReport,
+  RunLocalClusteringRequestDto,
   UserProfileDto,
   UserRole,
 } from '@signal/shared';
@@ -1355,6 +1358,101 @@ export function SignalWorkspaceApp({
     await handleReScrapeKeyword(updatedKw, clearRaw);
   };
 
+  const handleRetryKeywordSource = async (
+    keywordId: string,
+    source: SourcePlatform
+  ) => {
+    if (!activeVersion) return;
+    const kw = (activeVersion.keywords || []).find((k) => k.id === keywordId);
+    if (!kw) return;
+
+    if (DATA_MODE !== 'api') {
+      showToast(
+        'Penarikan ulang sumber eksternal memerlukan koneksi server API Signal.',
+        undefined,
+        undefined,
+        'warning'
+      );
+      return;
+    }
+
+    cancelledKeywordIdsRef.current.delete(keywordId);
+    setSyncingKeywordIds((prev) => new Set(prev).add(keywordId));
+
+    try {
+      const prevIds = new Set(activeVersion.findings.map((f) => f.id));
+      const res = await apiFetch<{
+        queued?: boolean;
+        workerOffline?: boolean;
+        warning?: string;
+        lastSyncReport?: KeywordChannelSyncReport[];
+      }>(`/keywords/${keywordId}/retry-source`, {
+        method: 'POST',
+        body: JSON.stringify({ source }),
+      });
+
+      let reports: KeywordChannelSyncReport[] = res.lastSyncReport || [];
+      let fresh: Project[];
+      if (res.queued) {
+        const pollAttempts = Math.ceil(
+          Math.max(45, (kw.timeoutSeconds ?? 60) + 45) / 1.5
+        );
+        const polledKw = await pollKeywordUntilIdle(keywordId, pollAttempts);
+        if (polledKw?.lastSyncReport) reports = polledKw.lastSyncReport;
+        fresh = await apiFetch<Project[]>('/projects');
+        setProjects(fresh);
+      } else {
+        if (res.workerOffline && res.warning) {
+          notify({
+            type: 'warning',
+            title: 'Layanan Penarikan Data Tidak Aktif',
+            source: 'Penarikan Data',
+            message: res.warning,
+            actionLabel: 'Buka Pengaturan Sumber Data',
+            actionTarget: 'settings_channels',
+          });
+        }
+        fresh = await refreshProjectsFromApi();
+      }
+
+      const ver = fresh
+        .flatMap((p) => p.versions)
+        .find((v) => v.id === activeVersion.id);
+      const addedFindings = (ver?.findings || []).filter(
+        (f) => !prevIds.has(f.id)
+      );
+
+      const wasCancelled =
+        cancelledKeywordIdsRef.current.has(keywordId) ||
+        reports.some((r) => r.status === 'cancelled');
+
+      if (!wasCancelled) {
+        const targetReports = reports.filter((r) => r.source === source);
+        reportScrapeOutcome({
+          label: `${kw.query} (${source})`,
+          reports: targetReports.length > 0 ? targetReports : reports,
+          addedFindings,
+          allVersionFindings: ver?.findings || [],
+        });
+      }
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: `Coba Lagi ${source} Gagal`,
+        message: extractApiErrorMessage(
+          err,
+          `Gagal mencoba ulang penarikan data dari ${source}.`
+        ),
+      });
+    } finally {
+      setSyncingKeywordIds((prev) => {
+        const next = new Set(prev);
+        next.delete(keywordId);
+        return next;
+      });
+    }
+  };
+
   const handleDeleteKeyword = async (keywordId: string) => {
     updateActiveVersion((ver) => ({
       ...ver,
@@ -1745,21 +1843,29 @@ export function SignalWorkspaceApp({
   };
 
   // Real API Local Clustering (MiniLM-L12-v2 ONNX on @signal/worker)
-  const handleExecuteLocalClustering = async () => {
+  const handleExecuteLocalClustering = async (
+    options?: RunLocalClusteringRequestDto
+  ) => {
     if (!activeVersion) return;
     try {
       const res = await apiFetch<{ queued?: boolean }>(
         `/versions/${activeVersion.id}/clusters/run`,
-        { method: 'POST' }
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            similarityThreshold: options?.similarityThreshold,
+            scope: options?.scope,
+          }),
+        }
       );
       if (res.queued) {
-        for (let i = 0; i < 16; i++) {
+        for (let i = 0; i < 18; i++) {
           await sleep(1500);
           const fresh = await apiFetch<Project[]>('/projects');
           const ver = fresh
             .flatMap((p) => p.versions)
             .find((v) => v.id === activeVersion.id);
-          if (ver && ver.clusters.length > 0 && !ver.isAiStale) {
+          if (i >= 1 && ver && !ver.isAiStale) {
             setProjects(fresh);
             showToast(
               `Clustering semantik lokal selesai (${ver.clusters.length} klaster terbentuk)`
@@ -1785,6 +1891,172 @@ export function SignalWorkspaceApp({
         ),
       });
     }
+  };
+
+  const handleBulkUpdateFindingsStatus = async (
+    findingIds: string[],
+    status: FindingStatus
+  ) => {
+    if (!activeVersion || findingIds.length === 0) return;
+    const idSet = new Set(findingIds);
+    updateActiveVersion((ver) => ({
+      ...ver,
+      findings: ver.findings.map((f) =>
+        idSet.has(f.id) ? { ...f, status } : f
+      ),
+    }));
+
+    if (DATA_MODE === 'api') {
+      try {
+        await apiFetch(`/versions/${activeVersion.id}/findings/bulk-status`, {
+          method: 'POST',
+          body: JSON.stringify({ findingIds, status }),
+        });
+        await refreshProjectsFromApi();
+      } catch (err) {
+        await refreshProjectsFromApi().catch(() => undefined);
+        notify({
+          type: 'error',
+          title: 'Aksi Massal Gagal',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal memperbarui status beberapa temuan'
+          ),
+        });
+        return;
+      }
+    }
+    showToast(`${findingIds.length} temuan diubah menjadi ${status}`);
+  };
+
+  const handleAutoTriageFindings = async (
+    mode: 'apply_suggestions' | 'archive_generic_noise'
+  ) => {
+    if (!activeVersion) return;
+
+    if (DATA_MODE === 'api') {
+      try {
+        const res = await apiFetch<{ updatedCount: number }>(
+          `/versions/${activeVersion.id}/findings/auto-triage`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ mode }),
+          }
+        );
+        await refreshProjectsFromApi();
+        showToast(
+          mode === 'archive_generic_noise'
+            ? `${res.updatedCount} item noise generik dipindahkan ke Noise`
+            : `${res.updatedCount} saran kategori AI lokal dikonfirmasi`
+        );
+      } catch (err) {
+        notify({
+          type: 'error',
+          title: 'Auto-Triage Gagal',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal menerapkan saran AI lokal'
+          ),
+        });
+      }
+      return;
+    }
+
+    let localUpdated = 0;
+    updateActiveVersion((ver) => ({
+      ...ver,
+      findings: ver.findings.map((f) => {
+        if (f.status !== 'Raw / Perlu Triage') return f;
+        const s = f.suggestedStatus
+          ? {
+              suggestedStatus: f.suggestedStatus,
+              confidence: f.suggestionConfidence ?? 0.85,
+            }
+          : classifyFindingHeuristic({
+              quote: f.quote,
+              author: f.author,
+              source: f.source,
+            });
+        if (mode === 'archive_generic_noise') {
+          if (
+            (s.suggestedStatus === 'Noise / Archived' &&
+              s.confidence >= 0.85) ||
+            isGenericNoiseFinding(f)
+          ) {
+            localUpdated += 1;
+            return { ...f, status: 'Noise / Archived' };
+          }
+          return f;
+        }
+        if (
+          s.suggestedStatus !== 'Raw / Perlu Triage' &&
+          s.confidence >= 0.72
+        ) {
+          localUpdated += 1;
+          return { ...f, status: s.suggestedStatus };
+        }
+        return f;
+      }),
+    }));
+    showToast(
+      mode === 'archive_generic_noise'
+        ? `${localUpdated} item noise generik dipindahkan ke Noise`
+        : `${localUpdated} saran kategori lokal dikonfirmasi`
+    );
+  };
+
+  const handleTriageCluster = async (
+    clusterId: string,
+    status: FindingStatus
+  ) => {
+    if (!activeVersion) return;
+    const targetCluster = activeVersion.clusters.find(
+      (c) => c.id === clusterId
+    );
+    if (!targetCluster) return;
+    const memberIds = new Set(targetCluster.findingIds);
+
+    updateActiveVersion((ver) => ({
+      ...ver,
+      findings: ver.findings.map((f) =>
+        memberIds.has(f.id) ? { ...f, status } : f
+      ),
+      clusters:
+        status === 'Noise / Archived'
+          ? ver.clusters.filter((c) => c.id !== clusterId)
+          : status === 'Positif / Delighter'
+          ? ver.clusters.map((c) =>
+              c.id === clusterId ? { ...c, selected: false } : c
+            )
+          : ver.clusters,
+    }));
+
+    if (DATA_MODE === 'api') {
+      try {
+        const res = await apiFetch<{ updatedCount: number }>(
+          `/clusters/${clusterId}/triage`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ status }),
+          }
+        );
+        await refreshProjectsFromApi();
+        showToast(`${res.updatedCount} temuan klaster ditandai ${status}`);
+      } catch (err) {
+        await refreshProjectsFromApi().catch(() => undefined);
+        notify({
+          type: 'error',
+          title: 'Triage Klaster Gagal',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal menerapkan status massal pada klaster'
+          ),
+        });
+      }
+      return;
+    }
+
+    showToast(`${targetCluster.findingIds.length} temuan klaster ditandai ${status}`);
   };
 
   const handleExecuteSynthesis = async (selectedClusterIds: string[]) => {
@@ -2645,6 +2917,8 @@ export function SignalWorkspaceApp({
 
                     {activeTab === 'Hasil Temuan' && (
                       <FindingsTab
+                        versionId={activeVersion.id}
+                        versionLabel={activeVersion.label}
                         findings={activeVersion.findings}
                         keywords={activeVersion.keywords || []}
                         selectedKeywordId={selectedKeywordId}
@@ -2665,6 +2939,10 @@ export function SignalWorkspaceApp({
                         onStatusFilterChange={setFindingsStatusFilter}
                         onSearchQueryChange={setFindingsSearchQuery}
                         onUpdateFinding={handleUpdateFinding}
+                        onBulkUpdateFindingsStatus={
+                          handleBulkUpdateFindingsStatus
+                        }
+                        onAutoTriageFindings={handleAutoTriageFindings}
                         onAddManualFinding={(newFnd) => {
                           updateActiveVersion((ver) => ({
                             ...ver,
@@ -2786,6 +3064,7 @@ export function SignalWorkspaceApp({
                               }
                             : undefined
                         }
+                        onTriageCluster={handleTriageCluster}
                         onOpenSettings={() => setActiveAdminView('settings')}
                         onGoToFindings={() => {
                           setFindingsStatusFilter('Raw / Perlu Triage');
@@ -3021,6 +3300,7 @@ export function SignalWorkspaceApp({
               }}
               onSaveConfig={handleSaveKeywordConfig}
               onSaveAndRescrape={handleSaveAndRescrapeKeyword}
+              onRetrySource={handleRetryKeywordSource}
               onStopKeyword={handleStopKeyword}
               onOpenSettings={() => setActiveAdminView('settings')}
             />

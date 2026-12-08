@@ -63,6 +63,19 @@ export async function recoverStaleRunningKeywords<
     const nextReports = [...existingReports, recoveryReport];
 
     staleUpdates.push(
+      prisma.scrapeLog
+        .updateMany({
+          where: { keywordId: kw.id, status: 'running' },
+          data: {
+            status: 'cancelled',
+            message: 'Dihentikan otomatis karena melebihi batas waktu maksimum',
+            errorMessage: 'Melebihi batas waktu maksimum',
+            finishedAt: new Date(),
+          },
+        })
+        .catch(() => undefined)
+    );
+    staleUpdates.push(
       prisma.keyword
         .updateMany({
           where: { id: kw.id, syncStatus: 'running' },

@@ -1,12 +1,51 @@
 import { FindingStatusEnum, Prisma } from '@prisma/client';
+import {
+  classifyFindingHeuristic,
+  ClusteringScope,
+  extractAuthorRating,
+  isGenericNoiseFinding,
+} from '@signal/shared';
 import { prisma } from '../prisma';
+import { computeEmbeddings, dotProduct, l2Normalize } from './minilm';
+
+type ClusterLane = 'pain' | 'workaround' | 'positive';
+
+const LANE_PREFIX: Record<ClusterLane, string> = {
+  pain: 'Kendala',
+  workaround: 'Workaround & Saran',
+  positive: 'Apresiasi',
+};
+
+const STOPWORDS = new Set([
+  'yang', 'dan', 'di', 'ke', 'dari', 'ini', 'itu', 'untuk', 'pada', 'dengan',
+  'tidak', 'gak', 'nggak', 'ga', 'tdk', 'tak', 'aja', 'saja', 'bisa', 'ada',
+  'sudah', 'udah', 'saya', 'aku', 'kami', 'kita', 'nya', 'tapi', 'kalau', 'kalo',
+  'buat', 'atau', 'dalam', 'juga', 'lebih', 'sangat', 'banget', 'terus', 'lagi',
+  'terlalu', 'sekali', 'jadi', 'bikin', 'malah', 'sama', 'masih', 'belum',
+  'cuma', 'hanya', 'kok', 'sih', 'lah', 'dong', 'nih', 'tuh', 'yg', 'dg',
+  'utk', 'krn', 'dgn', 'td', 'skrg', 'ya', 'karena', 'agar', 'supaya', 'biar',
+  'saat', 'waktu', 'mau', 'akan', 'harus', 'perlu', 'sering', 'selalu', 'semua',
+  'apa', 'kenapa', 'mengapa', 'bagaimana', 'the', 'and', 'for', 'with', 'this',
+  'that', 'are', 'was', 'from', 'have', 'not', 'but', 'very', 'just', 'aplikasi',
+  'apk', 'apl', 'app', 'apps', 'pengguna', 'user', 'users', 'fitur', 'layanan',
+  'sistem', 'orang', 'pihak', 'kali',
+]);
+
+const KEEP_UPPERCASE = new Set(['qris', 'otp', 'ui', 'ux', 'atm', 'api', 'cs', 'pin', 'va', 'sms', 'ktp']);
+
+function clampClusteringThreshold(raw?: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return 0.52;
+  return Math.min(0.75, Math.max(0.4, Number(n.toFixed(2))));
+}
 
 function tokenize(text: string): string[] {
   return text
     .toLowerCase()
+    .replace(/https?:\/\/\S+/g, ' ')
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length > 2);
+    .filter((w) => w.length > 2 && w.length <= 16);
 }
 
 function buildTfVector(tokens: string[]): Map<string, number> {
@@ -34,82 +73,14 @@ function cosineSimilarity(
   return denom === 0 ? 0 : dot / denom;
 }
 
-type FeatureExtractorFn = (
-  text: string,
-  opts: { pooling: 'mean'; normalize: boolean }
-) => Promise<{ data: Float32Array | number[] }>;
-
-let cachedExtractorPromise: Promise<FeatureExtractorFn> | null = null;
-
-async function getMiniLmExtractor(): Promise<FeatureExtractorFn> {
-  if (!cachedExtractorPromise) {
-    cachedExtractorPromise = (async () => {
-      const dynamicImport = new Function('m', 'return import(m)') as (
-        m: string
-      ) => Promise<{
-        pipeline: (
-          task: string,
-          model: string,
-          opts?: Record<string, unknown>
-        ) => Promise<FeatureExtractorFn>;
-      }>;
-      const { pipeline } = await dynamicImport('@huggingface/transformers');
-      console.log(
-        '[clustering] Loading HuggingFace Xenova/paraphrase-multilingual-MiniLM-L12-v2 (ONNX q8)...'
-      );
-      const extractor = await pipeline(
-        'feature-extraction',
-        'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
-        { dtype: 'q8' }
-      );
-      console.log(
-        '[clustering] Model paraphrase-multilingual-MiniLM-L12-v2 ready.'
-      );
-      return extractor;
-    })().catch((err) => {
-      cachedExtractorPromise = null;
-      throw err;
-    });
-  }
-  return cachedExtractorPromise;
-}
-
-async function computeEmbeddings(
-  texts: string[],
-  modelPreference: string
-): Promise<{ vectors: number[][] | null; engine: string }> {
-  if (modelPreference !== 'minilm-l12-v2') {
-    return { vectors: null, engine: 'tfidf-cosine' };
-  }
-
-  try {
-    const extractor = await getMiniLmExtractor();
-    const vectors: number[][] = [];
-    for (const text of texts) {
-      const out = await extractor(text, { pooling: 'mean', normalize: true });
-      vectors.push(Array.from(out.data));
-    }
-    return { vectors, engine: 'paraphrase-multilingual-MiniLM-L12-v2' };
-  } catch (err) {
-    console.warn(
-      '[clustering] Gagal memuat model ONNX MiniLM, beralih ke tfidf-cosine:',
-      err instanceof Error ? err.message : ''
-    );
-    return { vectors: null, engine: 'tfidf-cosine-fallback' };
-  }
-}
-
-function dotProduct(a: number[], b: number[]): number {
-  let sum = 0;
-  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
-  return sum;
-}
-
 export interface LocalClusterInputFinding {
   code?: string;
   id?: string;
   quote: string;
+  author?: string;
+  source?: string;
   status?: string;
+  suggestedStatus?: string;
   labels?: string[];
   keywordLabel?: string;
 }
@@ -119,6 +90,319 @@ export interface GeneratedLocalCluster {
   description: string;
   findingIds: string[];
   frequency: number;
+  lane: ClusterLane;
+}
+
+function resolveFindingLane(
+  f: LocalClusterInputFinding
+): ClusterLane | null {
+  const s = (f.status || '').toLowerCase();
+  if (s === 'noise' || s === 'noise / archived') {
+    return null;
+  }
+  if (s === 'pain' || s === 'pain point') return 'pain';
+  if (s === 'workaround') return 'workaround';
+  if (s === 'positive' || s === 'positif / delighter') return 'positive';
+
+  // Raw finding (valid_and_raw scope): infer sentiment lane from suggestion or heuristics
+  const suggested = (f.suggestedStatus || '').toLowerCase();
+  if (suggested === 'noise / archived' || suggested === 'noise') {
+    return null;
+  }
+  if (suggested === 'workaround') return 'workaround';
+  if (suggested === 'positif / delighter' || suggested === 'positive') {
+    return 'positive';
+  }
+  if (suggested === 'pain point' || suggested === 'pain') {
+    return 'pain';
+  }
+
+  if (isGenericNoiseFinding(f)) {
+    return null;
+  }
+
+  const h = classifyFindingHeuristic({
+    quote: f.quote,
+    author: f.author,
+    source: f.source,
+  });
+  if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
+    return null;
+  }
+  if (h.lane === 'workaround') return 'workaround';
+  if (h.lane === 'positive') return 'positive';
+
+  const rating = extractAuthorRating(f.author);
+  if (rating !== null && rating >= 4 && h.lane !== 'pain') {
+    return 'positive';
+  }
+  return 'pain';
+}
+
+function formatThemeWord(word: string): string {
+  const lower = word.toLowerCase();
+  if (KEEP_UPPERCASE.has(lower)) return lower.toUpperCase();
+  return lower.charAt(0).toUpperCase() + lower.slice(1);
+}
+
+function pickRepresentativeMedoidIndex(
+  items: LocalClusterInputFinding[],
+  vectors: number[][] | null,
+  idxs: number[]
+): number {
+  if (idxs.length <= 1) return idxs[0] ?? 0;
+
+  if (vectors) {
+    const dim = vectors[idxs[0]].length;
+    const sum = new Array<number>(dim).fill(0);
+    for (const idx of idxs) {
+      const v = vectors[idx];
+      for (let d = 0; d < dim; d++) sum[d] += v[d];
+    }
+    const centroid = l2Normalize(sum);
+
+    let bestIdx = idxs[0];
+    let bestScore = -Infinity;
+    for (const idx of idxs) {
+      const sim = dotProduct(vectors[idx], centroid);
+      const qLen = items[idx].quote.trim().length;
+      const lenBonus = qLen >= 20 && qLen <= 160 ? 0.03 : 0;
+      if (sim + lenBonus > bestScore) {
+        bestScore = sim + lenBonus;
+        bestIdx = idx;
+      }
+    }
+    return bestIdx;
+  }
+
+  return [...idxs].sort((a, b) => {
+    const la = items[a].quote.length;
+    const lb = items[b].quote.length;
+    const target = 70;
+    return Math.abs(la - target) - Math.abs(lb - target);
+  })[0];
+}
+
+/**
+ * Generates clean, human-readable cluster names from centroid medoid phrases & cluster term frequencies.
+ * Filters stopwords, fused typos (>16 chars), and 1-time typo tokens.
+ */
+function buildCleanClusterTheme(
+  lane: ClusterLane,
+  items: LocalClusterInputFinding[],
+  vectors: number[][] | null,
+  idxs: number[],
+  globalTermFreq: Map<string, number>,
+  clusterIdx: number
+): string {
+  const prefix = LANE_PREFIX[lane];
+
+  const labelCounts = new Map<string, number>();
+  for (const idx of idxs) {
+    for (const lbl of items[idx].labels || []) {
+      const clean = lbl.trim();
+      if (clean) labelCounts.set(clean, (labelCounts.get(clean) || 0) + 1);
+    }
+  }
+  const topLabel = Array.from(labelCounts.entries()).sort(
+    (a, b) => b[1] - a[1]
+  )[0];
+  if (topLabel && (topLabel[1] >= 2 || idxs.length === 1)) {
+    return topLabel[0].startsWith(prefix)
+      ? topLabel[0]
+      : `${prefix}: ${topLabel[0]}`;
+  }
+
+  const clusterTermFreq = new Map<string, number>();
+  for (const idx of idxs) {
+    const uniqueInQuote = new Set(tokenize(items[idx].quote));
+    for (const tok of uniqueInQuote) {
+      if (tok.length < 3 || STOPWORDS.has(tok) || /^\d+$/.test(tok)) continue;
+      clusterTermFreq.set(tok, (clusterTermFreq.get(tok) || 0) + 1);
+    }
+  }
+
+  const minFreq = idxs.length >= 3 ? 2 : 1;
+  const medoidIdx = pickRepresentativeMedoidIndex(items, vectors, idxs);
+  const medoidRawWords = items[medoidIdx].quote
+    .replace(/https?:\/\/\S+/g, ' ')
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .split(/\s+/)
+    .map((w) => w.trim())
+    .filter((w) => w.length >= 2 && w.length <= 16);
+
+  // Find cleanest 3..5 word window inside the medoid quote scoring highest on shared clean terms
+  let bestWindow: string[] = [];
+  let bestWindowScore = -1;
+
+  for (let start = 0; start < medoidRawWords.length; start++) {
+    const firstLower = medoidRawWords[start].toLowerCase();
+    if (STOPWORDS.has(firstLower) || firstLower.length < 3) continue;
+
+    for (let len = 2; len <= 5 && start + len <= medoidRawWords.length; len++) {
+      const slice = medoidRawWords.slice(start, start + len);
+      const lastLower = slice[slice.length - 1].toLowerCase();
+      if (STOPWORDS.has(lastLower) || lastLower.length < 3) continue;
+
+      let score = 0;
+      let validWords = 0;
+      for (const rawW of slice) {
+        const lower = rawW.toLowerCase();
+        if (STOPWORDS.has(lower) || /^\d+$/.test(lower)) continue;
+        const gFreq = globalTermFreq.get(lower) || 0;
+        const cFreq = clusterTermFreq.get(lower) || 0;
+        if (idxs.length >= 2 && gFreq <= 1 && cFreq <= 1) continue;
+        validWords += 1;
+        score += cFreq * 2 + Math.min(gFreq, 4) * 0.4;
+      }
+
+      if (validWords >= 2 && score > bestWindowScore) {
+        bestWindowScore = score;
+        bestWindow = slice;
+      }
+    }
+  }
+
+  if (bestWindow.length >= 2) {
+    const cleanedWords = bestWindow
+      .filter((w, i) => {
+        const lower = w.toLowerCase();
+        if ((i === 0 || i === bestWindow.length - 1) && STOPWORDS.has(lower)) {
+          return false;
+        }
+        return w.length <= 16;
+      })
+      .slice(0, 5)
+      .map(formatThemeWord);
+    if (cleanedWords.length >= 2) {
+      return `${prefix}: ${cleanedWords.join(' ')}`;
+    }
+  }
+
+  // Fallback to highest-frequency clean cluster keywords (strictly deduplicated, max 4 words)
+  const cleanTopTerms = Array.from(clusterTermFreq.entries())
+    .filter(([tok, freq]) => {
+      if (tok.length < 3 || tok.length > 16 || STOPWORDS.has(tok)) return false;
+      if (idxs.length >= 2 && freq < minFreq && (globalTermFreq.get(tok) || 0) <= 1) {
+        return false;
+      }
+      return true;
+    })
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 4)
+    .map(([tok]) => formatThemeWord(tok));
+
+  if (cleanTopTerms.length > 0) {
+    return `${prefix}: ${cleanTopTerms.join(' ')}`;
+  }
+
+  const kw = items[medoidIdx].keywordLabel?.trim();
+  return kw ? `${prefix}: ${kw} (#${clusterIdx + 1})` : `${prefix} (#${clusterIdx + 1})`;
+}
+
+/**
+ * Average-linkage / centroid agglomerative clustering inside a single sentiment lane.
+ * Cosine similarity of mean normalized vectors equals average pairwise cosine similarity.
+ */
+function agglomerativeClusterLane(
+  laneItems: LocalClusterInputFinding[],
+  laneVectors: number[][] | null,
+  laneTfVectors: Map<string, number>[] | null,
+  threshold: number
+): number[][] {
+  if (laneItems.length === 0) return [];
+
+  if (laneVectors) {
+    const groups: number[][] = laneItems.map((_, idx) => [idx]);
+    const meanVectors: number[][] = laneVectors.map((v) => [...v]);
+
+    while (groups.length > 1) {
+      let bestI = -1;
+      let bestJ = -1;
+      let bestSim = -1;
+
+      for (let i = 0; i < groups.length; i++) {
+        for (let j = i + 1; j < groups.length; j++) {
+          let sim = dotProduct(meanVectors[i], meanVectors[j]);
+
+          const labelsI = laneItems[groups[i][0]]?.labels || [];
+          const labelsJ = laneItems[groups[j][0]]?.labels || [];
+          const sharedLabel = labelsI.some((l) => labelsJ.includes(l));
+          if (sharedLabel && sim >= threshold - 0.12) {
+            sim = Math.max(sim, threshold);
+          }
+
+          if (sim > bestSim) {
+            bestSim = sim;
+            bestI = i;
+            bestJ = j;
+          }
+        }
+      }
+
+      if (bestSim < threshold || bestI < 0 || bestJ < 0) {
+        break;
+      }
+
+      const countA = groups[bestI].length;
+      const countB = groups[bestJ].length;
+      const total = countA + countB;
+      const mergedMean = new Array<number>(meanVectors[bestI].length);
+      for (let d = 0; d < mergedMean.length; d++) {
+        mergedMean[d] =
+          (meanVectors[bestI][d] * countA + meanVectors[bestJ][d] * countB) /
+          total;
+      }
+
+      groups[bestI] = [...groups[bestI], ...groups[bestJ]];
+      meanVectors[bestI] = mergedMean;
+      groups.splice(bestJ, 1);
+      meanVectors.splice(bestJ, 1);
+    }
+
+    return groups.sort((a, b) => b.length - a.length);
+  }
+
+  // TF-IDF average-linkage fallback
+  const tfThreshold = Math.max(0.16, Math.min(0.42, threshold * 0.42));
+  const groups: number[][] = laneItems.map((_, idx) => [idx]);
+
+  while (groups.length > 1) {
+    let bestI = -1;
+    let bestJ = -1;
+    let bestSim = -1;
+
+    for (let i = 0; i < groups.length; i++) {
+      for (let j = i + 1; j < groups.length; j++) {
+        let pairSum = 0;
+        for (const a of groups[i]) {
+          for (const b of groups[j]) {
+            pairSum += cosineSimilarity(laneTfVectors![a], laneTfVectors![b]);
+          }
+        }
+        let avgSim = pairSum / (groups[i].length * groups[j].length);
+        const labelsI = laneItems[groups[i][0]]?.labels || [];
+        const labelsJ = laneItems[groups[j][0]]?.labels || [];
+        if (labelsI.some((l) => labelsJ.includes(l))) {
+          avgSim = Math.max(avgSim, tfThreshold);
+        }
+        if (avgSim > bestSim) {
+          bestSim = avgSim;
+          bestI = i;
+          bestJ = j;
+        }
+      }
+    }
+
+    if (bestSim < tfThreshold || bestI < 0 || bestJ < 0) {
+      break;
+    }
+
+    groups[bestI] = [...groups[bestI], ...groups[bestJ]];
+    groups.splice(bestJ, 1);
+  }
+
+  return groups.sort((a, b) => b.length - a.length);
 }
 
 export async function clusterFindingsLocally(
@@ -126,124 +410,128 @@ export async function clusterFindingsLocally(
   options?: {
     similarityThreshold?: number;
     modelPreference?: string;
+    scope?: ClusteringScope;
   }
 ): Promise<{ engine: string; clusters: GeneratedLocalCluster[] }> {
-  const validFindings = findings.filter((f) => {
-    if (!f.status) return true;
-    const s = f.status.toLowerCase();
-    return (
-      s === 'pain' ||
-      s === 'pain point' ||
-      s === 'workaround' ||
-      s === 'positive' ||
-      s === 'positif / delighter'
-    );
-  });
+  const scope: ClusteringScope = options?.scope || 'valid_only';
+  const eligible: { item: LocalClusterInputFinding; lane: ClusterLane }[] = [];
 
-  if (validFindings.length === 0) {
+  for (const f of findings) {
+    const statusLower = (f.status || '').toLowerCase();
+    const isValidStatus =
+      statusLower === 'pain' ||
+      statusLower === 'pain point' ||
+      statusLower === 'workaround' ||
+      statusLower === 'positive' ||
+      statusLower === 'positif / delighter';
+
+    if (scope === 'valid_only' && f.status && !isValidStatus) {
+      continue;
+    }
+
+    const lane = resolveFindingLane(f);
+    if (!lane) continue;
+    eligible.push({ item: f, lane });
+  }
+
+  if (eligible.length === 0) {
     return { engine: 'none', clusters: [] };
   }
 
+  const threshold = clampClusteringThreshold(options?.similarityThreshold ?? 0.52);
   const modelPref = options?.modelPreference || 'minilm-l12-v2';
-  const texts = validFindings.map((f) => {
-    const labels = Array.isArray(f.labels) ? f.labels.join(' ') : '';
-    return `${labels} ${f.quote}`.trim();
+
+  const texts = eligible.map(({ item }) => {
+    const labels = Array.isArray(item.labels) ? item.labels.join(' ') : '';
+    return `${labels} ${item.quote}`.trim();
   });
 
   const { vectors, engine } = await computeEmbeddings(texts, modelPref);
-  const tfVectors = vectors
-    ? null
-    : texts.map((t) => buildTfVector(tokenize(t)));
+  const tfVectors = vectors ? null : texts.map((t) => buildTfVector(tokenize(t)));
 
-  const rawThreshold = options?.similarityThreshold ?? (vectors ? 0.68 : 0.22);
-  const threshold = vectors ? rawThreshold : Math.min(rawThreshold, 0.28);
-
-  const assigned = new Set<number>();
-  const groups: number[][] = [];
-
-  for (let i = 0; i < validFindings.length; i++) {
-    if (assigned.has(i)) continue;
-    assigned.add(i);
-    const group = [i];
-
-    for (let j = i + 1; j < validFindings.length; j++) {
-      if (assigned.has(j)) continue;
-      const sim = vectors
-        ? dotProduct(vectors[i], vectors[j])
-        : cosineSimilarity(tfVectors![i], tfVectors![j]);
-
-      const labelsI = Array.isArray(validFindings[i].labels)
-        ? validFindings[i].labels!
-        : [];
-      const labelsJ = Array.isArray(validFindings[j].labels)
-        ? validFindings[j].labels!
-        : [];
-      const sharedLabel = labelsI.some((l) => labelsJ.includes(l));
-
-      if (sim >= threshold || sharedLabel) {
-        assigned.add(j);
-        group.push(j);
+  const globalTermFreq = new Map<string, number>();
+  for (const { item } of eligible) {
+    for (const tok of tokenize(item.quote)) {
+      if (!STOPWORDS.has(tok) && !/^\d+$/.test(tok)) {
+        globalTermFreq.set(tok, (globalTermFreq.get(tok) || 0) + 1);
       }
     }
-
-    groups.push(group);
   }
 
-  const STOPWORDS = new Set([
-    'yang', 'dan', 'di', 'ke', 'dari', 'ini', 'itu', 'untuk', 'pada', 'dengan',
-    'tidak', 'gak', 'nggak', 'aja', 'saja', 'bisa', 'ada', 'sudah', 'udah',
-    'saya', 'aku', 'kami', 'kita', 'nya', 'tapi', 'kalau', 'kalo', 'buat',
-    'atau', 'dalam', 'juga', 'lebih', 'sangat', 'banget', 'terus', 'lagi',
-    'the', 'and', 'for', 'with', 'this', 'that', 'are', 'was', 'from', 'have',
-    'aplikasi', 'app', 'apps',
-  ]);
+  const allClusters: GeneratedLocalCluster[] = [];
 
-  const clusters: GeneratedLocalCluster[] = groups.map((idxs, clusterIdx) => {
-    const rep = validFindings[idxs[0]];
-    const repId = rep.code || rep.id || 'FND-100';
-    const repLabels = Array.isArray(rep.labels) ? rep.labels : [];
-    const isPositive =
-      rep.status?.toLowerCase() === 'positive' ||
-      rep.status === 'Positif / Delighter';
-
-    const termCounts = new Map<string, number>();
-    for (const idx of idxs) {
-      for (const tok of tokenize(validFindings[idx].quote)) {
-        if (tok.length >= 4 && !STOPWORDS.has(tok) && !/^\d+$/.test(tok)) {
-          termCounts.set(tok, (termCounts.get(tok) || 0) + 1);
-        }
-      }
+  for (const lane of ['pain', 'workaround', 'positive'] as ClusterLane[]) {
+    const globalIdxs: number[] = [];
+    for (let i = 0; i < eligible.length; i++) {
+      if (eligible[i].lane === lane) globalIdxs.push(i);
     }
-    const topTerms = Array.from(termCounts.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 3)
-      .map(([w]) => w.charAt(0).toUpperCase() + w.slice(1));
+    if (globalIdxs.length === 0) continue;
 
-    const autoTopic =
-      topTerms.length > 0
-        ? `${isPositive ? 'Apresiasi' : 'Pola Masalah'}: ${topTerms.join(', ')}`
-        : rep.keywordLabel
-        ? `${rep.keywordLabel} (#${clusterIdx + 1})`
-        : `Tema ${repId}`;
+    const laneItems = globalIdxs.map((gi) => eligible[gi].item);
+    const laneVecs = vectors ? globalIdxs.map((gi) => vectors[gi]) : null;
+    const laneTfVecs = tfVectors ? globalIdxs.map((gi) => tfVectors[gi]) : null;
 
-    const theme = repLabels[0] || autoTopic;
-
-    const findingIds = idxs.map(
-      (idx) => validFindings[idx].code || validFindings[idx].id || `FND-${idx}`
+    const groups = agglomerativeClusterLane(
+      laneItems,
+      laneVecs,
+      laneTfVecs,
+      threshold
     );
 
-    return {
-      theme,
-      description: `${findingIds.length} temuan dikelompokkan secara semantik (${engine})`,
-      findingIds,
-      frequency: findingIds.length,
-    };
-  });
+    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+      const localIdxs = groups[gIdx];
+      const theme = buildCleanClusterTheme(
+        lane,
+        laneItems,
+        laneVecs,
+        localIdxs,
+        globalTermFreq,
+        gIdx
+      );
 
-  return { engine, clusters };
+      const findingIds = localIdxs.map(
+        (li) => laneItems[li].code || laneItems[li].id || `FND-${li}`
+      );
+      const rawCount = localIdxs.filter((li) => {
+        const st = (laneItems[li].status || '').toLowerCase();
+        return !st || st === 'raw' || st === 'raw / perlu triage';
+      }).length;
+      const validCount = findingIds.length - rawCount;
+
+      allClusters.push({
+        theme,
+        description:
+          rawCount > 0
+            ? `${findingIds.length} temuan (${validCount} valid, ${rawCount} raw) dikelompokkan lokal (${engine})`
+            : `${findingIds.length} temuan valid dikelompokkan secara semantik (${engine})`,
+        findingIds,
+        frequency: findingIds.length,
+        lane,
+      });
+    }
+  }
+
+  // Sort by cluster size descending, keeping Kendala/Workaround prominent above same-sized praise
+  const laneWeight: Record<ClusterLane, number> = {
+    pain: 3,
+    workaround: 2,
+    positive: 1,
+  };
+  allClusters.sort(
+    (a, b) =>
+      b.frequency - a.frequency || laneWeight[b.lane] - laneWeight[a.lane]
+  );
+
+  return { engine, clusters: allClusters };
 }
 
-export async function runLocalSemanticClustering(versionId: string): Promise<{
+export async function runLocalSemanticClustering(
+  versionId: string,
+  options?: {
+    similarityThreshold?: number;
+    scope?: ClusteringScope;
+  }
+): Promise<{
   engine: string;
   clusterCount: number;
 }> {
@@ -259,18 +547,27 @@ export async function runLocalSemanticClustering(versionId: string): Promise<{
     throw new Error(`ResearchVersion ${versionId} not found`);
   }
 
-  const validFindings = version.findings.filter(
-    (f) =>
+  const scope: ClusteringScope = options?.scope || 'valid_only';
+  const threshold = clampClusteringThreshold(
+    options?.similarityThreshold ?? settings?.clusteringSimilarityThreshold ?? 0.52
+  );
+
+  const candidateFindings = version.findings.filter((f) => {
+    if (scope === 'valid_and_raw') {
+      return f.status !== FindingStatusEnum.noise;
+    }
+    return (
       f.status === FindingStatusEnum.pain ||
       f.status === FindingStatusEnum.workaround ||
       f.status === FindingStatusEnum.positive
-  );
+    );
+  });
 
   await prisma.cluster.deleteMany({
     where: { versionId, isManual: false },
   });
 
-  if (validFindings.length === 0) {
+  if (candidateFindings.length === 0) {
     await prisma.researchVersion.update({
       where: { id: versionId },
       data: { isAiStale: false },
@@ -278,21 +575,34 @@ export async function runLocalSemanticClustering(versionId: string): Promise<{
     return { engine: 'none', clusterCount: 0 };
   }
 
+  const statusMap: Record<FindingStatusEnum, string> = {
+    [FindingStatusEnum.raw]: 'Raw / Perlu Triage',
+    [FindingStatusEnum.pain]: 'Pain Point',
+    [FindingStatusEnum.workaround]: 'Workaround',
+    [FindingStatusEnum.positive]: 'Positif / Delighter',
+    [FindingStatusEnum.noise]: 'Noise / Archived',
+  };
+
   const { engine, clusters } = await clusterFindingsLocally(
-    validFindings.map((f) => ({
+    candidateFindings.map((f) => ({
       code: f.code,
       quote: f.quote,
-      status: f.status,
+      author: f.author,
+      source: f.source,
+      status: statusMap[f.status],
+      suggestedStatus: f.suggestedStatus ? statusMap[f.suggestedStatus] : undefined,
       labels: Array.isArray(f.labels) ? (f.labels as string[]) : [],
       keywordLabel: f.keywordLabel,
     })),
     {
-      similarityThreshold: settings?.clusteringSimilarityThreshold ?? 0.68,
+      similarityThreshold: threshold,
       modelPreference: settings?.localClusteringModel || 'minilm-l12-v2',
+      scope,
     }
   );
 
-  for (const cluster of clusters) {
+  for (let i = 0; i < clusters.length; i++) {
+    const cluster = clusters[i];
     await prisma.cluster.create({
       data: {
         versionId,
@@ -300,7 +610,7 @@ export async function runLocalSemanticClustering(versionId: string): Promise<{
         description: cluster.description,
         findingIds: cluster.findingIds as Prisma.InputJsonValue,
         frequency: cluster.frequency,
-        selected: true,
+        selected: cluster.lane !== 'positive' && i < 5,
         isManual: false,
       },
     });

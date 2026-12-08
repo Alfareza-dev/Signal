@@ -1,4 +1,5 @@
 import gplay from 'google-play-scraper';
+import { runPlaywrightSocialFallback } from './playwright-fallback';
 import {
   AdapterScrapeResult,
   extractSubQueries,
@@ -10,6 +11,23 @@ import {
   ScrapeAdapterContext,
   SourceAdapter,
 } from './types';
+
+function mergeFallbackItems(
+  primary: RawScrapedItem[],
+  fallback: RawScrapedItem[],
+  limit: number
+): RawScrapedItem[] {
+  const merged: RawScrapedItem[] = [];
+  const seen = new Set<string>();
+  for (const item of [...primary, ...fallback]) {
+    if (merged.length >= limit) break;
+    const key = item.referenceUrl || `${item.author}:${item.quote.slice(0, 80)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
+}
 
 export class XAdapter implements SourceAdapter {
   readonly key = 'x' as const;
@@ -40,6 +58,7 @@ export class XAdapter implements SourceAdapter {
     const limit = Math.max(1, ctx.limit);
     const collected: RawScrapedItem[] = [];
     const seenUrls = new Set<string>();
+    let needsPlaywrightFallback = false;
 
     for (const term of searchTerms) {
       if (ctx.signal?.aborted || collected.length >= limit) break;
@@ -51,7 +70,8 @@ export class XAdapter implements SourceAdapter {
           ctx.proxyEndpoint,
           Math.min(10000, ctx.timeoutMs ?? 10000),
           undefined,
-          ctx.signal
+          ctx.signal,
+          ctx.capturedSetCookies
         );
         const rawText = await res.text().catch(() => '');
         const sessionIssue = inspectSocialResponse(res, this.platform, rawText);
@@ -59,14 +79,8 @@ export class XAdapter implements SourceAdapter {
           return { items: [], ...sessionIssue };
         }
         if (!res.ok) {
-          return {
-            items: collected,
-            status: collected.length > 0 ? 'success' : 'error',
-            message:
-              collected.length > 0
-                ? `${collected.length} postingan X ditemukan`
-                : `Gagal mengambil data X / Twitter (HTTP ${res.status})`,
-          };
+          needsPlaywrightFallback = true;
+          break;
         }
 
         let data: {
@@ -85,12 +99,8 @@ export class XAdapter implements SourceAdapter {
         try {
           data = JSON.parse(rawText);
         } catch {
-          return {
-            items: [],
-            status: 'session_expired',
-            message:
-              'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
-          };
+          needsPlaywrightFallback = true;
+          break;
         }
 
         const tweetsObj = data?.globalObjects?.tweets;
@@ -125,14 +135,34 @@ export class XAdapter implements SourceAdapter {
         }
         const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:x] Direct cookie request gagal:`, msg);
-        if (collected.length === 0) {
-          return {
-            items: [],
-            status: 'error',
-            message: `Gagal menghubungi X / Twitter (${msg})`,
-          };
-        }
+        needsPlaywrightFallback = true;
+        break;
       }
+    }
+
+    if (
+      !ctx.signal?.aborted &&
+      (needsPlaywrightFallback || collected.length === 0)
+    ) {
+      const remaining = Math.max(1, limit - collected.length);
+      const fb = await runPlaywrightSocialFallback(
+        'twitter',
+        cookie,
+        searchTerms,
+        { ...ctx, limit: remaining }
+      );
+      if (fb.items.length === 0 && collected.length === 0) {
+        return fb;
+      }
+      const combined = mergeFallbackItems(collected, fb.items, limit);
+      return {
+        items: combined,
+        status: 'success',
+        message:
+          combined.length > 0
+            ? `${combined.length} postingan X ditemukan`
+            : fb.message,
+      };
     }
 
     return {
@@ -202,7 +232,8 @@ export class InstagramAdapter implements SourceAdapter {
           ctx.proxyEndpoint,
           Math.min(10000, ctx.timeoutMs ?? 10000),
           igHeaders,
-          ctx.signal
+          ctx.signal,
+          ctx.capturedSetCookies
         );
         const rawText = await profileRes.text().catch(() => '');
         const issue = inspectSocialResponse(profileRes, this.platform, rawText);
@@ -314,7 +345,8 @@ export class InstagramAdapter implements SourceAdapter {
           ctx.proxyEndpoint,
           Math.min(10000, ctx.timeoutMs ?? 10000),
           igHeaders,
-          ctx.signal
+          ctx.signal,
+          ctx.capturedSetCookies
         );
         const rawText = await res.text().catch(() => '');
         const issue = inspectSocialResponse(res, this.platform, rawText);
@@ -368,6 +400,18 @@ export class InstagramAdapter implements SourceAdapter {
 
     if (detectedSessionIssue && collected.length === 0) {
       return { items: [], ...detectedSessionIssue };
+    }
+
+    if (!ctx.signal?.aborted && collected.length === 0) {
+      const fb = await runPlaywrightSocialFallback(
+        'instagram',
+        cookie,
+        searchTerms,
+        { ...ctx, limit }
+      );
+      if (fb.items.length > 0 || fb.status !== 'success') {
+        return fb;
+      }
     }
 
     if (collected.length === 0 && lastError) {
@@ -494,8 +538,7 @@ export class PlayStoreAdapter implements SourceAdapter {
             source: this.platform,
             referenceUrl:
               r.url ||
-              targetApp.url ||
-              `https://play.google.com/store/apps/details?id=${encodeURIComponent(targetApp.appId)}`,
+              `https://play.google.com/store/apps/details?id=${encodeURIComponent(targetApp.appId)}#review=${encodeURIComponent(r.id || `${r.userName || 'user'}-${collected.length + 1}`)}`,
             likes: thumbs,
             shares: 0,
             comments: r.replyText ? 1 : 0,

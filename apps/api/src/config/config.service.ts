@@ -1,30 +1,42 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  OnModuleInit,
 } from '@nestjs/common';
-import { Prisma, WorkspaceSetting } from '@prisma/client';
+import { Prisma, SocialScraperAccount, WorkspaceSetting } from '@prisma/client';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   ListLlmModelsResponseDto,
+  SocialAccountStatus,
   SocialConnectResponseDto,
   SocialPlatformKey,
+  SocialScraperAccountDto,
   SocialTestSessionResponseDto,
   TestLlmResponseDto,
   ThresholdConfig,
   WorkspaceSettings,
 } from '@signal/shared';
 import { LlmClientService } from '../ai/llm-client.service';
+import {
+  decryptSecret,
+  encryptSecret,
+  isEncryptedSecret,
+} from '../common/secret-crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
   CreateAccountDto,
+  CreateSocialAccountSlotDto,
   ListLlmModelsDto,
   SocialConnectDto,
   TestLlmDto,
   UpdateAccountDto,
   UpdateSettingsDto,
+  UpdateSocialAccountSlotDto,
   UpdateThresholdDto,
 } from './config.dto';
 
@@ -83,12 +95,231 @@ function normalizeManualCookie(
 }
 
 @Injectable()
-export class ConfigService {
+export class ConfigService implements OnModuleInit {
+  private readonly logger = new Logger(ConfigService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmClient: LlmClientService,
     private readonly workerBridge: WorkerBridgeService
   ) {}
+
+  async onModuleInit() {
+    await this.migrateLegacySecretsAndAccounts().catch((err) => {
+      this.logger.warn(
+        `Gagal menjalankan migrasi enkripsi kredensial awal: ${
+          err instanceof Error ? err.message : ''
+        }`
+      );
+    });
+  }
+
+  private toSocialAccountDto(row: SocialScraperAccount): SocialScraperAccountDto {
+    const validStatus: SocialAccountStatus =
+      row.status === 'active' ||
+      row.status === 'needs_login' ||
+      row.status === 'rate_limited' ||
+      row.status === 'disabled'
+        ? row.status
+        : 'needs_login';
+    return {
+      id: row.id,
+      platform: row.platform as SocialPlatformKey,
+      label: row.label,
+      status: validStatus,
+      active: Boolean(row.active),
+      hasSession: Boolean(row.sessionEnc && row.sessionEnc.trim().length > 0),
+      lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
+      lastError: row.lastError ?? null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  }
+
+  private async syncSessionCookiesCache(): Promise<WorkspaceSetting> {
+    await this.getOrCreateRawSettings();
+    const accounts = await this.prisma.socialScraperAccount.findMany({
+      where: { active: true, status: 'active', NOT: { sessionEnc: '' } },
+      orderBy: [{ lastUsedAt: 'asc' }, { createdAt: 'asc' }],
+    });
+
+    const syncedCookies: Record<string, string> = {};
+    for (const platform of VALID_SOCIAL_PLATFORMS) {
+      const match = accounts.find((a) => a.platform === platform);
+      syncedCookies[platform] = match ? encryptSecret(match.sessionEnc) : '';
+    }
+
+    return this.prisma.workspaceSetting.update({
+      where: { id: 'default' },
+      data: { sessionCookies: syncedCookies as Prisma.InputJsonValue },
+    });
+  }
+
+  private async migrateLegacySecretsAndAccounts() {
+    const row = await this.prisma.workspaceSetting.findUnique({
+      where: { id: 'default' },
+    });
+    if (!row) return;
+
+    const updates: Prisma.WorkspaceSettingUpdateInput = {};
+    if (row.apiKey && row.apiKey.trim() && !isEncryptedSecret(row.apiKey)) {
+      updates.apiKey = encryptSecret(row.apiKey);
+    }
+
+    const rawCookies =
+      row.sessionCookies && typeof row.sessionCookies === 'object'
+        ? (row.sessionCookies as Record<string, string | undefined>)
+        : {};
+    const encryptedCookies: Record<string, string> = {};
+    let cookiesNeedEncrypt = false;
+
+    for (const [platform, rawVal] of Object.entries(rawCookies)) {
+      const trimmed = typeof rawVal === 'string' ? rawVal.trim() : '';
+      if (!trimmed) {
+        encryptedCookies[platform] = '';
+        continue;
+      }
+      if (!isEncryptedSecret(trimmed)) {
+        cookiesNeedEncrypt = true;
+        encryptedCookies[platform] = encryptSecret(trimmed);
+      } else {
+        encryptedCookies[platform] = trimmed;
+      }
+
+      if (VALID_SOCIAL_PLATFORMS.has(platform as SocialPlatformKey)) {
+        const existingCount = await this.prisma.socialScraperAccount.count({
+          where: { platform },
+        });
+        if (existingCount === 0) {
+          await this.prisma.socialScraperAccount.create({
+            data: {
+              platform,
+              label: 'Akun Utama',
+              sessionEnc: encryptedCookies[platform],
+              status: 'active',
+              active: true,
+            },
+          });
+        }
+      }
+    }
+
+    if (cookiesNeedEncrypt) {
+      updates.sessionCookies = encryptedCookies as Prisma.InputJsonValue;
+    }
+
+    if (Object.keys(updates).length > 0) {
+      await this.prisma.workspaceSetting.update({
+        where: { id: 'default' },
+        data: updates,
+      });
+    }
+  }
+
+  async listSocialAccounts(platform?: string): Promise<SocialScraperAccountDto[]> {
+    if (platform && !VALID_SOCIAL_PLATFORMS.has(platform as SocialPlatformKey)) {
+      throw new BadRequestException(`Platform "${platform}" tidak valid.`);
+    }
+    const rows = await this.prisma.socialScraperAccount.findMany({
+      where: platform ? { platform } : undefined,
+      orderBy: [{ platform: 'asc' }, { createdAt: 'asc' }],
+    });
+    return rows.map((r) => this.toSocialAccountDto(r));
+  }
+
+  async createSocialAccountSlot(
+    dto: CreateSocialAccountSlotDto
+  ): Promise<SocialScraperAccountDto> {
+    const cleanLabel = dto.label.trim().replace(/\s+/g, ' ');
+    if (!cleanLabel) {
+      throw new BadRequestException('Label akun wajib diisi.');
+    }
+    try {
+      const created = await this.prisma.socialScraperAccount.create({
+        data: {
+          platform: dto.platform,
+          label: cleanLabel,
+          sessionEnc: '',
+          status: 'needs_login',
+          active: true,
+        },
+      });
+      return this.toSocialAccountDto(created);
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        throw new ConflictException(
+          `Akun "${cleanLabel}" pada ${PLATFORM_NAMES[dto.platform]} sudah terdaftar.`
+        );
+      }
+      throw err;
+    }
+  }
+
+  async updateSocialAccountSlot(
+    id: string,
+    dto: UpdateSocialAccountSlotDto
+  ): Promise<SocialScraperAccountDto> {
+    const existing = await this.prisma.socialScraperAccount.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Akun scraper ${id} tidak ditemukan.`);
+    }
+
+    const nextActive =
+      dto.active !== undefined ? Boolean(dto.active) : existing.active;
+    const hasCookie = Boolean(existing.sessionEnc && existing.sessionEnc.trim());
+    let nextStatus = existing.status;
+    if (dto.active !== undefined) {
+      nextStatus = !nextActive
+        ? 'disabled'
+        : hasCookie
+        ? 'active'
+        : 'needs_login';
+    }
+
+    try {
+      const updated = await this.prisma.socialScraperAccount.update({
+        where: { id },
+        data: {
+          label: dto.label?.trim() || existing.label,
+          active: nextActive,
+          status: nextStatus,
+          ...(nextActive && hasCookie ? { lastError: null } : {}),
+        },
+      });
+      await this.syncSessionCookiesCache();
+      return this.toSocialAccountDto(updated);
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        throw new ConflictException(
+          'Label akun tersebut sudah dipakai pada platform ini.'
+        );
+      }
+      throw err;
+    }
+  }
+
+  async deleteSocialAccountSlot(id: string) {
+    const existing = await this.prisma.socialScraperAccount.findUnique({
+      where: { id },
+    });
+    if (!existing) {
+      throw new NotFoundException(`Akun scraper ${id} tidak ditemukan.`);
+    }
+    await this.prisma.socialScraperAccount.delete({ where: { id } });
+    const [settings, accounts, monthlyTokensUsed] = await Promise.all([
+      this.syncSessionCookiesCache(),
+      this.listSocialAccounts(),
+      this.getCurrentMonthTokensUsed(),
+    ]);
+    return {
+      deleted: true,
+      id,
+      accounts,
+      settings: this.maskSettings(settings, monthlyTokensUsed),
+    };
+  }
 
   private async getCurrentMonthTokensUsed(): Promise<number> {
     const now = new Date();
@@ -194,7 +425,9 @@ export class ConfigService {
         if (incomingVal === undefined || isMaskedValue(incomingVal)) {
           continue;
         }
-        mergedCookies[platform] = String(incomingVal);
+        mergedCookies[platform] = incomingVal
+          ? encryptSecret(String(incomingVal))
+          : '';
       }
     }
 
@@ -209,7 +442,7 @@ export class ConfigService {
     const data: Prisma.WorkspaceSettingUpdateInput = {
       ...restDto,
       ...(incomingApiKey !== undefined && !isMaskedValue(incomingApiKey)
-        ? { apiKey: incomingApiKey }
+        ? { apiKey: incomingApiKey ? encryptSecret(incomingApiKey) : '' }
         : {}),
       ...(mergedCookies !== undefined
         ? { sessionCookies: mergedCookies as Prisma.InputJsonValue }
@@ -229,15 +462,96 @@ export class ConfigService {
     return this.maskSettings(updated, monthlyTokensUsed);
   }
 
+  private async persistConnectedSocialSession(
+    platform: SocialPlatformKey,
+    plainCookie: string,
+    options?: { accountId?: string; label?: string }
+  ) {
+    const encrypted = encryptSecret(plainCookie);
+    const requestedLabel = options?.label?.trim();
+
+    let savedAccount: SocialScraperAccount;
+    if (options?.accountId) {
+      const target = await this.prisma.socialScraperAccount.findUnique({
+        where: { id: options.accountId },
+      });
+      if (!target || target.platform !== platform) {
+        throw new NotFoundException('Akun scraper target tidak ditemukan.');
+      }
+      savedAccount = await this.prisma.socialScraperAccount.update({
+        where: { id: target.id },
+        data: {
+          ...(requestedLabel ? { label: requestedLabel } : {}),
+          sessionEnc: encrypted,
+          status: 'active',
+          active: true,
+          lastError: null,
+        },
+      });
+    } else if (requestedLabel) {
+      savedAccount = await this.prisma.socialScraperAccount.upsert({
+        where: {
+          platform_label: { platform, label: requestedLabel },
+        },
+        update: {
+          sessionEnc: encrypted,
+          status: 'active',
+          active: true,
+          lastError: null,
+        },
+        create: {
+          platform,
+          label: requestedLabel,
+          sessionEnc: encrypted,
+          status: 'active',
+          active: true,
+        },
+      });
+    } else {
+      const firstExisting = await this.prisma.socialScraperAccount.findFirst({
+        where: { platform },
+        orderBy: { createdAt: 'asc' },
+      });
+      if (firstExisting) {
+        savedAccount = await this.prisma.socialScraperAccount.update({
+          where: { id: firstExisting.id },
+          data: {
+            sessionEnc: encrypted,
+            status: 'active',
+            active: true,
+            lastError: null,
+          },
+        });
+      } else {
+        savedAccount = await this.prisma.socialScraperAccount.create({
+          data: {
+            platform,
+            label: 'Akun Utama',
+            sessionEnc: encrypted,
+            status: 'active',
+            active: true,
+          },
+        });
+      }
+    }
+
+    const [updatedSettings, allAccounts, monthlyTokensUsed] = await Promise.all([
+      this.syncSessionCookiesCache(),
+      this.listSocialAccounts(),
+      this.getCurrentMonthTokensUsed(),
+    ]);
+
+    return {
+      account: this.toSocialAccountDto(savedAccount),
+      accounts: allAccounts,
+      settings: this.maskSettings(updatedSettings, monthlyTokensUsed),
+    };
+  }
+
   async connectSocialAccount(
     dto: SocialConnectDto
   ): Promise<SocialConnectResponseDto> {
     const label = PLATFORM_NAMES[dto.platform];
-    const existing = await this.getOrCreateRawSettings();
-    const existingCookies =
-      existing.sessionCookies && typeof existing.sessionCookies === 'object'
-        ? { ...(existing.sessionCookies as Record<string, string>) }
-        : {};
 
     if (dto.mode === 'manual_cookie') {
       const normalized = normalizeManualCookie(
@@ -254,19 +568,22 @@ export class ConfigService {
         };
       }
 
-      existingCookies[dto.platform] = normalized;
-      const updated = await this.prisma.workspaceSetting.update({
-        where: { id: 'default' },
-        data: {
-          sessionCookies: existingCookies as Prisma.InputJsonValue,
-        },
-      });
+      const persisted = await this.persistConnectedSocialSession(
+        dto.platform,
+        normalized,
+        {
+          accountId: dto.accountId,
+          label: dto.label,
+        }
+      );
 
       return {
         status: 'connected',
         platform: dto.platform,
-        message: `Akun ${label} berhasil terhubung untuk penarikan data.`,
-        settings: this.maskSettings(updated),
+        message: `Akun ${persisted.account.label} (${label}) terhubung dan terenkripsi.`,
+        account: persisted.account,
+        accounts: persisted.accounts,
+        settings: persisted.settings,
       };
     }
 
@@ -298,19 +615,24 @@ export class ConfigService {
       }
 
       if (workerRes.status === 'connected' && workerRes.cookieString) {
-        existingCookies[dto.platform] = workerRes.cookieString;
-        const updated = await this.prisma.workspaceSetting.update({
-          where: { id: 'default' },
-          data: {
-            sessionCookies: existingCookies as Prisma.InputJsonValue,
-          },
-        });
+        const defaultLabel =
+          dto.label?.trim() || `@${username.replace(/^@/, '')}`;
+        const persisted = await this.persistConnectedSocialSession(
+          dto.platform,
+          workerRes.cookieString,
+          {
+            accountId: dto.accountId,
+            label: defaultLabel,
+          }
+        );
 
         return {
           status: 'connected',
           platform: dto.platform,
           message: workerRes.message,
-          settings: this.maskSettings(updated),
+          account: persisted.account,
+          accounts: persisted.accounts,
+          settings: persisted.settings,
         };
       }
 
@@ -328,37 +650,45 @@ export class ConfigService {
     }
   }
 
-  async disconnectSocialAccount(platformParam: string) {
+  async disconnectSocialAccount(platformParam: string, accountId?: string) {
     const platform = platformParam as SocialPlatformKey;
     if (!VALID_SOCIAL_PLATFORMS.has(platform)) {
       throw new BadRequestException(`Platform "${platformParam}" tidak valid.`);
     }
 
-    const existing = await this.getOrCreateRawSettings();
-    const existingCookies =
-      existing.sessionCookies && typeof existing.sessionCookies === 'object'
-        ? { ...(existing.sessionCookies as Record<string, string>) }
-        : {};
+    if (accountId) {
+      await this.prisma.socialScraperAccount
+        .updateMany({
+          where: { id: accountId, platform },
+          data: { sessionEnc: '', status: 'needs_login', lastError: null },
+        })
+        .catch(() => undefined);
+    } else {
+      await this.prisma.socialScraperAccount.updateMany({
+        where: { platform },
+        data: { sessionEnc: '', status: 'needs_login', lastError: null },
+      });
+    }
 
-    existingCookies[platform] = '';
-
-    const updated = await this.prisma.workspaceSetting.update({
-      where: { id: 'default' },
-      data: {
-        sessionCookies: existingCookies as Prisma.InputJsonValue,
-      },
-    });
+    const [updated, accounts, monthlyTokensUsed] = await Promise.all([
+      this.syncSessionCookiesCache(),
+      this.listSocialAccounts(),
+      this.getCurrentMonthTokensUsed(),
+    ]);
 
     return {
       disconnected: true,
       platform,
+      accountId,
       message: `Sesi ${PLATFORM_NAMES[platform]} telah diputuskan.`,
-      settings: this.maskSettings(updated),
+      accounts,
+      settings: this.maskSettings(updated, monthlyTokensUsed),
     };
   }
 
   async testSocialSession(
-    platformParam: string
+    platformParam: string,
+    accountId?: string
   ): Promise<SocialTestSessionResponseDto> {
     const platform = platformParam as SocialPlatformKey;
     if (!VALID_SOCIAL_PLATFORMS.has(platform)) {
@@ -366,17 +696,36 @@ export class ConfigService {
     }
 
     const label = PLATFORM_NAMES[platform];
-    const existing = await this.getOrCreateRawSettings();
-    const existingCookies =
-      existing.sessionCookies && typeof existing.sessionCookies === 'object'
-        ? (existing.sessionCookies as Record<string, string>)
-        : {};
+    const targetAccount = accountId
+      ? await this.prisma.socialScraperAccount.findUnique({
+          where: { id: accountId },
+        })
+      : await this.prisma.socialScraperAccount.findFirst({
+          where: { platform, NOT: { sessionEnc: '' } },
+          orderBy: [{ active: 'desc' }, { createdAt: 'asc' }],
+        });
 
-    const rawCookie = (existingCookies[platform] || '').trim();
+    let rawCookie = targetAccount?.sessionEnc
+      ? decryptSecret(targetAccount.sessionEnc)
+      : '';
+
+    if (!rawCookie) {
+      const existing = await this.getOrCreateRawSettings();
+      const existingCookies =
+        existing.sessionCookies && typeof existing.sessionCookies === 'object'
+          ? (existing.sessionCookies as Record<string, string>)
+          : {};
+      rawCookie = existingCookies[platform]
+        ? decryptSecret(existingCookies[platform])
+        : '';
+    }
+
     if (!rawCookie) {
       return {
         ok: false,
         platform,
+        accountId: targetAccount?.id,
+        status: 'needs_login',
         message: `Akun ${label} belum terhubung. Hubungkan akun di Sumber Data terlebih dahulu.`,
       };
     }
@@ -386,6 +735,20 @@ export class ConfigService {
       instagram: 'https://www.instagram.com/accounts/edit/',
       tiktok: 'https://www.tiktok.com/setting',
       threads: 'https://www.threads.net/settings',
+    };
+
+    const markAccountStatus = async (
+      status: SocialAccountStatus,
+      lastError: string | null
+    ) => {
+      if (!targetAccount) return;
+      await this.prisma.socialScraperAccount
+        .update({
+          where: { id: targetAccount.id },
+          data: { status, lastError },
+        })
+        .catch(() => undefined);
+      await this.syncSessionCookiesCache();
     };
 
     try {
@@ -415,10 +778,14 @@ export class ConfigService {
           location.includes('/challenge') ||
           location.includes('/checkpoint'))
       ) {
+        const msg = `Sesi login ${label} berakhir. Hubungkan ulang akun di Sumber Data.`;
+        await markAccountStatus('needs_login', msg);
         return {
           ok: false,
           platform,
-          message: `Sesi login ${label} berakhir. Hubungkan ulang akun di Sumber Data.`,
+          accountId: targetAccount?.id,
+          status: 'needs_login',
+          message: msg,
         };
       }
 
@@ -432,29 +799,44 @@ export class ConfigService {
           bodyPreview.includes('challenge_required') ||
           bodyPreview.includes('verify you are human')
         ) {
+          const msg = `Sesi login ${label} terkena verifikasi atau dicabut. Login ulang akun di Sumber Data.`;
+          await markAccountStatus('needs_login', msg);
           return {
             ok: false,
             platform,
-            message: `Sesi login ${label} terkena verifikasi atau dicabut. Login ulang akun di Sumber Data.`,
+            accountId: targetAccount?.id,
+            status: 'needs_login',
+            message: msg,
           };
         }
 
+        await markAccountStatus(
+          targetAccount?.active === false ? 'disabled' : 'active',
+          null
+        );
         return {
           ok: true,
           platform,
-          message: `Koneksi akun ${label} aktif untuk penarikan data.`,
+          accountId: targetAccount?.id,
+          status: 'active',
+          message: `Koneksi akun ${targetAccount?.label || label} aktif untuk penarikan data.`,
         };
       }
 
+      const msg = `Sesi login ${label} berakhir atau ditolak platform. Hubungkan ulang akun di Sumber Data.`;
+      await markAccountStatus('needs_login', msg);
       return {
         ok: false,
         platform,
-        message: `Sesi login ${label} berakhir atau ditolak platform. Hubungkan ulang akun di Sumber Data.`,
+        accountId: targetAccount?.id,
+        status: 'needs_login',
+        message: msg,
       };
     } catch {
       return {
         ok: false,
         platform,
+        accountId: targetAccount?.id,
         message: `Gagal memverifikasi koneksi ${label}. Periksa koneksi internet lalu coba lagi.`,
       };
     }
@@ -668,7 +1050,7 @@ export class ConfigService {
     const resolvedApiKey =
       dto.apiKey !== undefined && !isMaskedValue(dto.apiKey)
         ? dto.apiKey
-        : saved?.apiKey || '';
+        : decryptSecret(saved?.apiKey);
 
     return this.llmClient.testConnection({
       llmProvider: dto.llmProvider || saved?.llmProvider || 'claude',
@@ -701,7 +1083,7 @@ export class ConfigService {
     const resolvedApiKey =
       dto.apiKey !== undefined && !isMaskedValue(dto.apiKey)
         ? dto.apiKey
-        : saved?.apiKey || '';
+        : decryptSecret(saved?.apiKey);
 
     return this.llmClient.listModels({
       llmProvider: dto.llmProvider || saved?.llmProvider || 'claude',

@@ -9,8 +9,10 @@ import {
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
+  ClusterBulkTriageDto,
   CreateManualClusterDto,
   ExtractSynthesisDto,
+  RunLocalClusteringDto,
   UpdateClusterDto,
 } from './synthesis.dto';
 import { SynthesisService } from './synthesis.service';
@@ -21,8 +23,11 @@ export class SynthesisController {
   constructor(private readonly synthesisService: SynthesisService) {}
 
   @Post('versions/:versionId/clusters/run')
-  runLocalClustering(@Param('versionId') versionId: string) {
-    return this.synthesisService.runLocalClustering(versionId);
+  runLocalClustering(
+    @Param('versionId') versionId: string,
+    @Body() dto?: RunLocalClusteringDto
+  ) {
+    return this.synthesisService.runLocalClustering(versionId, dto);
   }
 
   @Post('versions/:versionId/clusters')
@@ -41,6 +46,11 @@ export class SynthesisController {
   @Delete('clusters/:id')
   deleteCluster(@Param('id') id: string) {
     return this.synthesisService.deleteCluster(id);
+  }
+
+  @Post('clusters/:id/triage')
+  triageCluster(@Param('id') id: string, @Body() dto: ClusterBulkTriageDto) {
+    return this.synthesisService.triageCluster(id, dto.status);
   }
 
   @Post('versions/:versionId/synthesis/extract')

@@ -6,16 +6,19 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
   CreateAccountDto,
+  CreateSocialAccountSlotDto,
   ListLlmModelsDto,
   SocialConnectDto,
   TestLlmDto,
   UpdateAccountDto,
   UpdateSettingsDto,
+  UpdateSocialAccountSlotDto,
   UpdateThresholdDto,
 } from './config.dto';
 import { ConfigService } from './config.service';
@@ -50,19 +53,48 @@ export class ConfigController {
     return this.configService.listLlmModels(dto);
   }
 
+  @Get('settings/social-accounts')
+  listSocialAccounts(@Query('platform') platform?: string) {
+    return this.configService.listSocialAccounts(platform);
+  }
+
+  @Post('settings/social-accounts')
+  createSocialAccountSlot(@Body() dto: CreateSocialAccountSlotDto) {
+    return this.configService.createSocialAccountSlot(dto);
+  }
+
+  @Patch('settings/social-accounts/:id')
+  updateSocialAccountSlot(
+    @Param('id') id: string,
+    @Body() dto: UpdateSocialAccountSlotDto
+  ) {
+    return this.configService.updateSocialAccountSlot(id, dto);
+  }
+
+  @Delete('settings/social-accounts/:id')
+  deleteSocialAccountSlot(@Param('id') id: string) {
+    return this.configService.deleteSocialAccountSlot(id);
+  }
+
   @Post('settings/social-connect')
   connectSocialAccount(@Body() dto: SocialConnectDto) {
     return this.configService.connectSocialAccount(dto);
   }
 
   @Post('settings/social-disconnect/:platform')
-  disconnectSocialAccount(@Param('platform') platform: string) {
-    return this.configService.disconnectSocialAccount(platform);
+  disconnectSocialAccount(
+    @Param('platform') platform: string,
+    @Query('accountId') accountId?: string
+  ) {
+    return this.configService.disconnectSocialAccount(platform, accountId);
   }
 
   @Post('settings/social-test/:platform')
-  testSocialSession(@Param('platform') platform: string) {
-    return this.configService.testSocialSession(platform);
+  testSocialSession(
+    @Param('platform') platform: string,
+    @Query('accountId') accountId?: string
+  ) {
+    return this.configService.testSocialSession(platform, accountId);
   }
 
   @Get('thresholds')

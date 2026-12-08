@@ -6,14 +6,23 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { FindingStatusEnum, Prisma } from '@prisma/client';
+import {
+  classifyFindingHeuristic,
+  ClusteringScope,
+} from '@signal/shared';
 import { createHash } from 'crypto';
 import { LlmClientService, LlmRuntimeConfig } from '../ai/llm-client.service';
-import { toMoscowCategoryEnum } from '../common/mappers';
+import {
+  toFindingStatusEnum,
+  toMoscowCategoryEnum,
+} from '../common/mappers';
+import { decryptSecret } from '../common/secret-crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
   CreateManualClusterDto,
   ExtractSynthesisDto,
+  RunLocalClusteringDto,
   UpdateClusterDto,
 } from './synthesis.dto';
 
@@ -64,7 +73,10 @@ export class SynthesisService {
     private readonly llmClient: LlmClientService
   ) {}
 
-  async runLocalClustering(versionId: string) {
+  async runLocalClustering(
+    versionId: string,
+    dto?: RunLocalClusteringDto
+  ) {
     const version = await this.prisma.researchVersion.findUnique({
       where: { id: versionId },
       include: { findings: true },
@@ -73,12 +85,30 @@ export class SynthesisService {
       throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
     }
 
+    const threshold =
+      dto?.similarityThreshold !== undefined
+        ? Math.min(0.75, Math.max(0.4, Number(dto.similarityThreshold)))
+        : undefined;
+    const scope: ClusteringScope = dto?.scope || 'valid_only';
+
+    if (threshold !== undefined) {
+      await this.prisma.workspaceSetting
+        .updateMany({
+          where: { id: 'default' },
+          data: { clusteringSimilarityThreshold: threshold },
+        })
+        .catch(() => undefined);
+    }
+
     await this.prisma.researchVersion.update({
       where: { id: versionId },
       data: { isAiStale: true },
     });
 
-    const queued = await this.workerBridge.enqueueLocalClustering(versionId);
+    const queued = await this.workerBridge.enqueueLocalClustering(versionId, {
+      similarityThreshold: threshold,
+      scope,
+    });
     if (queued) {
       return {
         versionId,
@@ -87,24 +117,58 @@ export class SynthesisService {
       };
     }
 
-    const validFindings = version.findings.filter(
-      (f) =>
+    // Worker-offline fallback: respect 3-lane sentiment separation + scope cleanly
+    const eligibleFindings = version.findings.filter((f) => {
+      if (scope === 'valid_and_raw') {
+        return f.status !== FindingStatusEnum.noise;
+      }
+      return (
         f.status === FindingStatusEnum.pain ||
         f.status === FindingStatusEnum.workaround ||
         f.status === FindingStatusEnum.positive
-    );
+      );
+    });
 
-    const groups = new Map<string, string[]>();
-    for (const f of validFindings) {
+    const groups = new Map<string, { lane: 'pain' | 'workaround' | 'positive'; ids: string[] }>();
+    for (const f of eligibleFindings) {
+      const h = classifyFindingHeuristic({
+        quote: f.quote,
+        author: f.author,
+        source: f.source,
+      });
+      if (
+        scope === 'valid_and_raw' &&
+        f.status === FindingStatusEnum.raw &&
+        h.suggestedStatus === 'Noise / Archived' &&
+        h.confidence >= 0.85
+      ) {
+        continue;
+      }
+      const lane: 'pain' | 'workaround' | 'positive' =
+        f.status === FindingStatusEnum.positive
+          ? 'positive'
+          : f.status === FindingStatusEnum.workaround
+          ? 'workaround'
+          : f.status === FindingStatusEnum.pain
+          ? 'pain'
+          : h.lane === 'positive'
+          ? 'positive'
+          : h.lane === 'workaround'
+          ? 'workaround'
+          : 'pain';
+
+      const prefix =
+        lane === 'positive'
+          ? 'Apresiasi'
+          : lane === 'workaround'
+          ? 'Workaround & Saran'
+          : 'Kendala';
       const labels = Array.isArray(f.labels) ? (f.labels as string[]) : [];
-      const theme =
-        labels[0] ||
-        (f.status === FindingStatusEnum.positive
-          ? 'Apresiasi Pengguna'
-          : f.keywordLabel || 'Temuan Valid');
-      const list = groups.get(theme) || [];
-      list.push(f.code);
-      groups.set(theme, list);
+      const topic = labels[0] || f.keywordLabel || 'Topik Umum';
+      const theme = topic.startsWith(prefix) ? topic : `${prefix}: ${topic}`;
+      const existing = groups.get(`${lane}:${theme}`) || { lane, ids: [] };
+      existing.ids.push(f.code);
+      groups.set(`${lane}:${theme}`, existing);
     }
 
     await this.prisma.cluster.deleteMany({
@@ -112,15 +176,16 @@ export class SynthesisService {
     });
 
     const created = [];
-    for (const [theme, findingIds] of groups.entries()) {
+    for (const [key, entry] of groups.entries()) {
+      const theme = key.slice(key.indexOf(':') + 1);
       const row = await this.prisma.cluster.create({
         data: {
           versionId,
           theme,
-          description: `${findingIds.length} temuan pendukung pada tema ${theme}`,
-          findingIds: findingIds as Prisma.InputJsonValue,
-          frequency: findingIds.length,
-          selected: true,
+          description: `${entry.ids.length} temuan pada kelompok ${theme}`,
+          findingIds: entry.ids as Prisma.InputJsonValue,
+          frequency: entry.ids.length,
+          selected: entry.lane !== 'positive',
           isManual: false,
         },
       });
@@ -136,6 +201,55 @@ export class SynthesisService {
       mode: 'local-0-token',
       tokensUsed: 0,
       clusters: created,
+    };
+  }
+
+  async triageCluster(clusterId: string, statusLabel: string) {
+    const cluster = await this.prisma.cluster.findUnique({
+      where: { id: clusterId },
+    });
+    if (!cluster) {
+      throw new NotFoundException(`Cluster ${clusterId} tidak ditemukan.`);
+    }
+    const targetCodes = Array.isArray(cluster.findingIds)
+      ? (cluster.findingIds as string[])
+      : [];
+    const targetStatus = toFindingStatusEnum(statusLabel);
+
+    let updatedCount = 0;
+    if (targetCodes.length > 0) {
+      const res = await this.prisma.finding.updateMany({
+        where: {
+          versionId: cluster.versionId,
+          OR: [{ code: { in: targetCodes } }, { id: { in: targetCodes } }],
+        },
+        data: { status: targetStatus },
+      });
+      updatedCount = res.count;
+    }
+
+    if (targetStatus === FindingStatusEnum.noise) {
+      await this.prisma.cluster
+        .delete({ where: { id: clusterId } })
+        .catch(() => undefined);
+    } else if (targetStatus === FindingStatusEnum.positive) {
+      await this.prisma.cluster
+        .update({ where: { id: clusterId }, data: { selected: false } })
+        .catch(() => undefined);
+    }
+
+    await this.prisma.researchVersion
+      .update({
+        where: { id: cluster.versionId },
+        data: { isAiStale: true },
+      })
+      .catch(() => undefined);
+
+    return {
+      clusterId,
+      versionId: cluster.versionId,
+      status: statusLabel,
+      updatedCount,
     };
   }
 
@@ -248,7 +362,7 @@ export class SynthesisService {
 
     const runtimeConfig: LlmRuntimeConfig = {
       llmProvider: provider,
-      apiKey: settings?.apiKey || '',
+      apiKey: decryptSecret(settings?.apiKey),
       llmBaseUrl: settings?.llmBaseUrl || '',
       llmModelName: modelName,
       ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',

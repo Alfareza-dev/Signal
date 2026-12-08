@@ -23,6 +23,7 @@ export interface ScrapeAdapterContext {
   signal?: AbortSignal;
   timeoutMs?: number;
   partialItems?: RawScrapedItem[];
+  capturedSetCookies?: string[];
 }
 
 export class AdapterTimeoutError extends Error {
@@ -190,7 +191,8 @@ export async function fetchWithSessionCookie(
   proxyEndpoint?: string,
   timeoutMs = 10000,
   extraHeaders?: Record<string, string>,
-  parentSignal?: AbortSignal
+  parentSignal?: AbortSignal,
+  capturedSetCookies?: string[]
 ): Promise<Response> {
   if (parentSignal?.aborted) {
     throw new AdapterTimeoutError();
@@ -209,7 +211,14 @@ export async function fetchWithSessionCookie(
     if (proxyEndpoint) {
       headers['X-Forwarded-Host-Proxy'] = proxyEndpoint;
     }
-    return await fetch(url, { headers, signal: controller.signal });
+    const res = await fetch(url, { headers, signal: controller.signal });
+    if (capturedSetCookies && typeof res.headers?.getSetCookie === 'function') {
+      const incoming = res.headers.getSetCookie();
+      if (incoming.length > 0) {
+        capturedSetCookies.push(...incoming);
+      }
+    }
+    return res;
   } finally {
     clearTimeout(timer);
     parentSignal?.removeEventListener('abort', onParentAbort);

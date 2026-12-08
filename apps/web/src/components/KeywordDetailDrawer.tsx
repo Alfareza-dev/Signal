@@ -16,10 +16,13 @@ import {
   FarmingSchedule,
   getChannelReadiness,
   KeywordEntry,
+  ScrapeLogEntryDto,
+  ScrapeLogStatus,
   SourcePlatform,
   validateKeywordQuery,
   WorkspaceSettings,
 } from '@signal/shared';
+import { apiFetch, DATA_MODE } from '@/lib/apiClient';
 import { ChannelSelectorGuard } from './ChannelSelectorGuard';
 import { SourceIcon } from './SourceBadge';
 
@@ -61,6 +64,7 @@ interface KeywordDetailDrawerProps {
     payload: KeywordConfigUpdatePayload,
     clearRaw: boolean
   ) => Promise<void>;
+  onRetrySource?: (keywordId: string, source: SourcePlatform) => Promise<void>;
   onStopKeyword?: (keywordId: string) => Promise<void> | void;
   onOpenSettings: () => void;
 }
@@ -75,7 +79,13 @@ function toScheduleMode(schedule?: FarmingSchedule): ScheduleMode {
   return 'daily';
 }
 
-function getReportBadge(status: ChannelSyncStatus) {
+function getReportBadge(status: ChannelSyncStatus | ScrapeLogStatus) {
+  if (status === 'running') {
+    return {
+      label: 'Berjalan',
+      cls: 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]',
+    };
+  }
   if (status === 'success') {
     return {
       label: 'Berhasil',
@@ -127,6 +137,7 @@ export function KeywordDetailDrawer({
   onViewFindings,
   onSaveConfig,
   onSaveAndRescrape,
+  onRetrySource,
   onStopKeyword,
   onOpenSettings,
 }: KeywordDetailDrawerProps) {
@@ -143,6 +154,12 @@ export function KeywordDetailDrawer({
   const [clearRaw, setClearRaw] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [scrapeLogs, setScrapeLogs] = useState<ScrapeLogEntryDto[]>([]);
+  const [isLoadingLogs, setIsLoadingLogs] = useState(false);
+  const [retryingSource, setRetryingSource] = useState<SourcePlatform | null>(
+    null
+  );
+  const [showAllLogs, setShowAllLogs] = useState(false);
 
   const queryValidation = useMemo(() => validateKeywordQuery(query), [query]);
 
@@ -170,7 +187,32 @@ export function KeywordDetailDrawer({
     setClearRaw(false);
     setErrorMsg(null);
     setIsSaving(false);
+    setRetryingSource(null);
   }, [keyword, settings.schedulerDefaultTime]);
+
+  useEffect(() => {
+    if (!keyword || DATA_MODE !== 'api') {
+      setScrapeLogs([]);
+      return;
+    }
+    let active = true;
+    setIsLoadingLogs(true);
+    apiFetch<ScrapeLogEntryDto[]>(`/keywords/${keyword.id}/logs`)
+      .then((rows) => {
+        if (active && Array.isArray(rows)) {
+          setScrapeLogs(rows);
+        }
+      })
+      .catch(() => {
+        if (active) setScrapeLogs([]);
+      })
+      .finally(() => {
+        if (active) setIsLoadingLogs(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [keyword?.id, keyword?.syncStatus, keyword?.lastSyncedAt]);
 
   useEffect(() => {
     if (!keyword) return;
@@ -605,6 +647,14 @@ export function KeywordDetailDrawer({
                   const isSystemEntry =
                     (rep.source as string) === 'system' ||
                     rep.channel === 'system';
+                  const isFailedLike =
+                    rep.status === 'error' ||
+                    rep.status === 'timeout' ||
+                    rep.status === 'session_expired' ||
+                    rep.status === 'rate_limited' ||
+                    rep.status === 'skipped_unauthenticated' ||
+                    rep.status === 'cancelled';
+                  const isRetryingThis = retryingSource === rep.source;
                   return (
                     <div
                       key={`${rep.source}-${idx}`}
@@ -628,14 +678,121 @@ export function KeywordDetailDrawer({
                           </p>
                         </div>
                       </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${badge.cls}`}
-                      >
-                        {badge.label}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span
+                          className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${badge.cls}`}
+                        >
+                          {badge.label}
+                        </span>
+                        {!isSystemEntry && onRetrySource && (
+                          <button
+                            type="button"
+                            disabled={running || retryingSource !== null}
+                            onClick={async () => {
+                              const targetSource = rep.source as SourcePlatform;
+                              setRetryingSource(targetSource);
+                              try {
+                                await onRetrySource(keyword.id, targetSource);
+                              } finally {
+                                setRetryingSource(null);
+                              }
+                            }}
+                            title={`Tarik ulang ${rep.source} saja`}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10.5px] font-semibold cursor-pointer transition-colors disabled:opacity-50 ${
+                              isFailedLike
+                                ? 'bg-[#1D28F2]/10 border-[#1D28F2]/30 text-[#1D28F2] hover:bg-[#1D28F2]/20'
+                                : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EFE9DA]'
+                            }`}
+                          >
+                            <RefreshCw
+                              className={`w-2.5 h-2.5 ${
+                                isRetryingThis ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span>Coba Lagi</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {DATA_MODE === 'api' && (scrapeLogs.length > 0 || isLoadingLogs) && (
+              <div className="pt-2 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E] font-mono">
+                    Log Eksekusi Per Sumber
+                  </p>
+                  {scrapeLogs.length > 5 && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllLogs((v) => !v)}
+                      className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                    >
+                      {showAllLogs
+                        ? 'Ringkas'
+                        : `Lihat semua (${scrapeLogs.length})`}
+                    </button>
+                  )}
+                </div>
+                {isLoadingLogs && scrapeLogs.length === 0 ? (
+                  <p className="text-[11px] text-[#5B5A6E]">
+                    Memuat log eksekusi...
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#DFD7C5] rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] overflow-hidden">
+                    {(showAllLogs ? scrapeLogs : scrapeLogs.slice(0, 5)).map(
+                      (log) => {
+                        const badge = getReportBadge(log.status);
+                        const timeLabel = new Date(
+                          log.startedAt
+                        ).toLocaleString('id-ID', {
+                          day: '2-digit',
+                          month: 'short',
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        });
+                        return (
+                          <div
+                            key={log.id}
+                            className="px-3 py-2 flex items-start justify-between gap-2 text-[11px]"
+                          >
+                            <div className="min-w-0 space-y-0.5">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-bold text-[#121224]">
+                                  {log.platform}
+                                </span>
+                                {log.accountLabel && (
+                                  <span className="px-1.5 py-0.2 rounded bg-[#F4EFE2] border border-[#DFD7C5] text-[10px] font-medium text-[#4A4754]">
+                                    {log.accountLabel}
+                                  </span>
+                                )}
+                                <span className="font-mono text-[10px] text-[#5B5A6E]">
+                                  {timeLabel}
+                                </span>
+                              </div>
+                              <p className="text-[#5B5A6E] leading-snug line-clamp-2">
+                                {log.message}
+                              </p>
+                            </div>
+                            <div className="flex flex-col items-end gap-1 shrink-0">
+                              <span
+                                className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${badge.cls}`}
+                              >
+                                {badge.label}
+                              </span>
+                              <span className="font-mono text-[10px] text-[#5B5A6E]">
+                                +{log.addedCount} / {log.collectedCount}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
+                    )}
+                  </div>
+                )}
               </div>
             )}
 

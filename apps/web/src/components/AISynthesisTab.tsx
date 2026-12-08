@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -16,10 +16,13 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  ClusteringScope,
   ExtractedCandidatePoint,
   Finding,
+  FindingStatus,
   LocalCluster,
   ProblemBrief,
+  RunLocalClusteringRequestDto,
   WorkspaceSettings,
 } from '@/types/problemhub';
 import { buildLocalClusters } from '@/lib/workspaceDefaults';
@@ -39,7 +42,9 @@ interface AISynthesisTabProps {
     brief: ProblemBrief | null,
     points: ExtractedCandidatePoint[]
   ) => void;
-  onExecuteLocalClustering?: () => Promise<void>;
+  onExecuteLocalClustering?: (
+    options?: RunLocalClusteringRequestDto
+  ) => Promise<void>;
   onExecuteSynthesis?: (selectedClusterIds: string[]) => Promise<void>;
   onCreateManualClusterApi?: (payload: {
     theme: string;
@@ -48,6 +53,7 @@ interface AISynthesisTabProps {
   }) => Promise<void>;
   onToggleClusterSelectedApi?: (id: string, selected: boolean) => Promise<void>;
   onDeleteClusterApi?: (id: string) => Promise<void>;
+  onTriageCluster?: (clusterId: string, status: FindingStatus) => Promise<void>;
   onOpenSettings: () => void;
   onGoToFindings?: () => void;
   onGoToHumanTalk: () => void;
@@ -100,6 +106,7 @@ export function AISynthesisTab({
   onCreateManualClusterApi,
   onToggleClusterSelectedApi,
   onDeleteClusterApi,
+  onTriageCluster,
   onOpenSettings,
   onGoToFindings,
   onGoToHumanTalk,
@@ -129,17 +136,49 @@ export function AISynthesisTab({
     useState<NonNullable<LocalCluster['color']>>('lavender');
   const [manualFindingIds, setManualFindingIds] = useState<string[]>([]);
 
-  const totalRaw = findings.length;
   const cleanFindings = findings.filter(
     (f) =>
       f.status === 'Pain Point' ||
       f.status === 'Workaround' ||
       f.status === 'Positif / Delighter'
   );
+  const nonNoiseFindings = findings.filter(
+    (f) => f.status !== 'Noise / Archived'
+  );
   const cleanCount = cleanFindings.length;
-  const excludedCount = totalRaw - cleanCount;
-  const tokenSavingPct =
-    totalRaw > 0 ? Math.max(0, Math.round((excludedCount / totalRaw) * 100)) : 0;
+  const nonNoiseCount = nonNoiseFindings.length;
+  const totalRaw = findings.length;
+  const [clusteringThreshold, setClusteringThreshold] = useState<number>(() =>
+    Math.min(
+      0.75,
+      Math.max(0.4, settings.clusteringSimilarityThreshold ?? 0.52)
+    )
+  );
+  const [clusteringScope, setClusteringScope] = useState<ClusteringScope>(() =>
+    cleanCount === 0 && nonNoiseCount > 0 ? 'valid_and_raw' : 'valid_only'
+  );
+  const [triagingClusterId, setTriagingClusterId] = useState<string | null>(
+    null
+  );
+
+  useEffect(() => {
+    setClusteringThreshold(
+      Math.min(
+        0.75,
+        Math.max(0.4, settings.clusteringSimilarityThreshold ?? 0.52)
+      )
+    );
+  }, [settings.clusteringSimilarityThreshold]);
+
+  useEffect(() => {
+    if (cleanCount === 0 && nonNoiseCount > 0) {
+      setClusteringScope('valid_and_raw');
+    }
+  }, [cleanCount, nonNoiseCount]);
+
+  const scopeEligibleFindings =
+    clusteringScope === 'valid_and_raw' ? nonNoiseFindings : cleanFindings;
+  const eligibleCount = scopeEligibleFindings.length;
 
   const isClusterStale =
     clusters.length > 0 &&
@@ -148,7 +187,7 @@ export function AISynthesisTab({
       .flatMap((c) => c.findingIds)
       .sort()
       .join(',') !==
-      cleanFindings
+      scopeEligibleFindings
         .map((f) => f.id)
         .sort()
         .join(',');
@@ -163,7 +202,10 @@ export function AISynthesisTab({
 
     if (onExecuteLocalClustering) {
       try {
-        await onExecuteLocalClustering();
+        await onExecuteLocalClustering({
+          similarityThreshold: clusteringThreshold,
+          scope: clusteringScope,
+        });
       } finally {
         clearTimeout(t2);
         clearTimeout(t3);
@@ -174,12 +216,12 @@ export function AISynthesisTab({
     }
 
     setTimeout(() => {
-      const generated = buildLocalClusters(findings);
+      const generated = buildLocalClusters(findings, { scope: clusteringScope });
       const manualOnes = clusters.filter((c) => c.isManual);
       onUpdateClusters([...manualOnes, ...generated]);
       setIsClustering(false);
       setProgressStep(0);
-    }, 1200);
+    }, 800);
   };
 
   const handleCreateManualCluster = async (e: React.FormEvent) => {
@@ -278,7 +320,7 @@ export function AISynthesisTab({
                 <DotMatrixPenguin mode="morphing" size={24} />
                 <span className="text-xs font-semibold text-[#121224]">
                   {progressStep === 1 &&
-                    `Membaca ${cleanCount} temuan valid & kuadran Empathy Map...`}
+                    `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & kuadran Empathy Map...`}
                   {progressStep === 2 &&
                     'Mendeteksi pola masalah & keterlacakan bukti (FND)...'}
                   {progressStep === 3 &&
@@ -337,11 +379,11 @@ export function AISynthesisTab({
               )
             </h3>
             <p className="text-xs text-[#5B5A6E]">
-              Kelompokkan {cleanCount} temuan valid berdasarkan ambang kemiripan{' '}
+              Kelompokkan {eligibleCount} temuan ({clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Hanya Valid'}) dengan ambang{' '}
               <span className="font-mono font-semibold text-[#121224]">
-                {settings.clusteringSimilarityThreshold.toFixed(2)}
+                {clusteringThreshold.toFixed(2)}
               </span>{' '}
-              dan kesamaan tag.
+              serta pemisahan jalur kendala, workaround, dan apresiasi.
             </p>
           </div>
 
@@ -352,16 +394,16 @@ export function AISynthesisTab({
               className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>+ Tambah Cluster Manual</span>
+              <span>Tambah Cluster Manual</span>
             </button>
             <button
               type="button"
               onClick={handleRunLocalClustering}
-              disabled={isClustering || cleanCount === 0}
+              disabled={isClustering || eligibleCount === 0}
               title={
-                cleanCount === 0
-                  ? 'Belum ada temuan berstatus Pain Point / Workaround. Pilah temuan Raw di tab Hasil Temuan terlebih dahulu.'
-                  : `Kelompokkan ${cleanCount} temuan valid dengan MiniLM-L12-v2 lokal`
+                eligibleCount === 0
+                  ? 'Belum ada temuan aktif pada cakupan yang dipilih.'
+                  : `Kelompokkan ${eligibleCount} temuan dengan MiniLM-L12-v2 lokal`
               }
               className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] hover:bg-[#F4EFE2] text-xs font-bold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
@@ -375,8 +417,60 @@ export function AISynthesisTab({
           </div>
         </div>
 
+        {/* Clustering Calibration Bar: Scope Toggle + Sensitivity Slider */}
+        <div className="px-5 py-3 border-b border-[#DFD7C5] bg-[#F4EFE2]/70 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-[11px] font-semibold text-[#5B5A6E]">
+              Cakupan Data:
+            </span>
+            <div className="inline-flex rounded-lg bg-[#EFE9DA] border border-[#DFD7C5] p-0.5">
+              <button
+                type="button"
+                onClick={() => setClusteringScope('valid_and_raw')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                  clusteringScope === 'valid_and_raw'
+                    ? 'bg-[#1D28F2] text-white'
+                    : 'text-[#4A4754] hover:text-[#121224]'
+                }`}
+              >
+                Semua Temuan · Valid + Raw ({nonNoiseCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setClusteringScope('valid_only')}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                  clusteringScope === 'valid_only'
+                    ? 'bg-[#1D28F2] text-white'
+                    : 'text-[#4A4754] hover:text-[#121224]'
+                }`}
+              >
+                Hanya Valid ({cleanCount})
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 min-w-[260px] flex-1 max-w-sm">
+            <label className="text-[11px] font-semibold text-[#5B5A6E] shrink-0">
+              Sensitivitas Kemiripan:
+            </label>
+            <input
+              type="range"
+              min={0.4}
+              max={0.75}
+              step={0.01}
+              value={clusteringThreshold}
+              onChange={(e) => setClusteringThreshold(parseFloat(e.target.value))}
+              aria-label="Sensitivitas Kemiripan Clustering"
+              className="flex-1 accent-[#1D28F2] cursor-pointer"
+            />
+            <span className="font-mono text-[11px] font-bold text-[#1D28F2] bg-[#FCFBF7] border border-[#DFD7C5] px-2 py-0.5 rounded tabular-nums">
+              {clusteringThreshold.toFixed(2)}
+            </span>
+          </div>
+        </div>
+
         <div className="p-5 space-y-4">
-          {cleanCount === 0 && !isClustering && (
+          {eligibleCount === 0 && !isClustering && (
             <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
               <div className="flex items-start gap-2.5">
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -499,7 +593,7 @@ export function AISynthesisTab({
 
           {clusters.length === 0 ? (
             <p className="py-6 text-center text-xs text-[#5B5A6E]">
-              Klik “Jalankan Clustering Lokal” untuk mengelompokkan {cleanCount} temuan Pain Point & Workaround.
+              Klik “Jalankan Clustering Lokal” untuk mengelompokkan {eligibleCount} temuan ({clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Hanya Valid'}).
             </p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -507,6 +601,12 @@ export function AISynthesisTab({
                 const clusterFindings = findings.filter((f) =>
                   cluster.findingIds.includes(f.id)
                 );
+                const rawInCluster = clusterFindings.filter(
+                  (f) => f.status === 'Raw / Perlu Triage'
+                ).length;
+                const isPositiveCluster = /^Apresiasi:/i.test(cluster.theme);
+                const isWorkaroundCluster = /^Workaround/i.test(cluster.theme);
+                const isTriagingThis = triagingClusterId === cluster.id;
                 const colorSpec = CLUSTER_COLORS.find(
                   (c) => c.id === cluster.color
                 );
@@ -527,61 +627,147 @@ export function AISynthesisTab({
                         nextSelected
                       );
                     }}
-                    className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                    className={`p-4 rounded-xl border cursor-pointer transition-all flex flex-col justify-between gap-2.5 ${
                       cluster.selected
                         ? colorSpec?.card ||
                           'border-[#E9B949] bg-[#F4EFE2]'
                         : 'border-[#DFD7C5] bg-[#FCFBF7] hover:border-[#C7BDA8]'
                     }`}
                   >
-                    <div className="flex items-start justify-between gap-2 mb-1.5">
-                      <div className="flex items-center gap-2">
-                        {cluster.selected ? (
-                          <CheckSquare className="w-4 h-4 text-[#121224] shrink-0" />
-                        ) : (
-                          <Square className="w-4 h-4 text-[#5B5A6E] shrink-0" />
-                        )}
-                        <h4 className="text-[13px] font-bold text-[#121224]">
-                          {cluster.theme}
-                        </h4>
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FCFBF7] border border-[#DFD7C5] tabular-nums">
-                          {cluster.frequency} kutipan
-                        </span>
-                        {cluster.isManual && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUpdateClusters(
-                                clusters.filter((c) => c.id !== cluster.id)
-                              );
-                              void onDeleteClusterApi?.(cluster.id);
-                            }}
-                            className="p-1 text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                    <p className="text-xs text-[#5B5A6E] pl-6 mb-2.5">
-                      {cluster.description}
-                    </p>
-                    <div className="pl-6 space-y-1.5">
-                      {clusterFindings.slice(0, 2).map((cf) => (
-                        <div
-                          key={cf.id}
-                          className="text-[11.5px] text-[#5B5A6E] bg-[#FCFBF7]/90 border border-[#DFD7C5] rounded-xl px-2.5 py-1.5 line-clamp-2"
-                        >
-                          <span className="font-mono text-[#5B5A6E] mr-1.5">
-                            {cf.id}
-                          </span>
-                          {cf.quote}
+                    <div>
+                      <div className="flex items-start justify-between gap-2 mb-1.5">
+                        <div className="flex items-start gap-2 min-w-0">
+                          {cluster.selected ? (
+                            <CheckSquare className="w-4 h-4 text-[#121224] shrink-0 mt-0.5" />
+                          ) : (
+                            <Square className="w-4 h-4 text-[#5B5A6E] shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0 space-y-1">
+                            <h4 className="text-[13px] font-bold text-[#121224]">
+                              {cluster.theme}
+                            </h4>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2 py-0.2 rounded-full border text-[10px] font-semibold ${
+                                  isPositiveCluster
+                                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                                    : isWorkaroundCluster
+                                    ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                    : 'bg-rose-50 text-rose-800 border-rose-200'
+                                }`}
+                              >
+                                {isPositiveCluster
+                                  ? 'Apresiasi'
+                                  : isWorkaroundCluster
+                                  ? 'Workaround'
+                                  : 'Kendala'}
+                              </span>
+                              {rawInCluster > 0 && (
+                                <span className="px-2 py-0.2 rounded-full border border-[#DFD7C5] bg-[#FCFBF7] text-[10px] font-mono text-[#5B5A6E]">
+                                  {rawInCluster} raw
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </div>
-                      ))}
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FCFBF7] border border-[#DFD7C5] tabular-nums">
+                            {cluster.frequency} kutipan
+                          </span>
+                          {cluster.isManual && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onUpdateClusters(
+                                  clusters.filter((c) => c.id !== cluster.id)
+                                );
+                                void onDeleteClusterApi?.(cluster.id);
+                              }}
+                              className="p-1 text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      <p className="text-xs text-[#5B5A6E] pl-6 mb-2.5">
+                        {cluster.description}
+                      </p>
+                      <div className="pl-6 space-y-1.5">
+                        {clusterFindings.slice(0, 2).map((cf) => (
+                          <div
+                            key={cf.id}
+                            className="text-[11.5px] text-[#5B5A6E] bg-[#FCFBF7]/90 border border-[#DFD7C5] rounded-xl px-2.5 py-1.5 line-clamp-2"
+                          >
+                            <span className="font-mono text-[#5B5A6E] mr-1.5">
+                              {cf.id}
+                            </span>
+                            {cf.quote}
+                          </div>
+                        ))}
+                      </div>
                     </div>
+
+                    {/* Cluster-First Quick Triage Actions */}
+                    {onTriageCluster && clusterFindings.length > 0 && (
+                      <div
+                        className="pl-6 pt-2.5 border-t border-[#DFD7C5]/80 flex flex-wrap items-center gap-1.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          disabled={isTriagingThis}
+                          onClick={async () => {
+                            setTriagingClusterId(cluster.id);
+                            try {
+                              await onTriageCluster(cluster.id, 'Pain Point');
+                            } finally {
+                              setTriagingClusterId(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10.5px] font-semibold text-rose-800 cursor-pointer disabled:opacity-50"
+                        >
+                          Konfirmasi Semua sebagai Pain Point
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isTriagingThis}
+                          onClick={async () => {
+                            setTriagingClusterId(cluster.id);
+                            try {
+                              await onTriageCluster(
+                                cluster.id,
+                                'Positif / Delighter'
+                              );
+                            } finally {
+                              setTriagingClusterId(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10.5px] font-semibold text-emerald-800 cursor-pointer disabled:opacity-50"
+                        >
+                          Tandai Apresiasi
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isTriagingThis}
+                          onClick={async () => {
+                            setTriagingClusterId(cluster.id);
+                            try {
+                              await onTriageCluster(
+                                cluster.id,
+                                'Noise / Archived'
+                              );
+                            } finally {
+                              setTriagingClusterId(null);
+                            }
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[10.5px] font-semibold text-[#5B5A6E] hover:text-[#121224] cursor-pointer disabled:opacity-50"
+                        >
+                          Buang Klaster ke Noise
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -1,5 +1,9 @@
 import {
+  classifyFindingHeuristic,
+  ClusteringScope,
+  extractAuthorRating,
   Finding,
+  isGenericNoiseFinding,
   LocalCluster,
   MoscowItem,
   ResearchVersion,
@@ -68,7 +72,7 @@ export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
 export const DEFAULT_SETTINGS: WorkspaceSettings = {
   strictZeroAI: false,
   localClusteringModel: 'minilm-l12-v2',
-  clusteringSimilarityThreshold: 0.72,
+  clusteringSimilarityThreshold: 0.52,
   clusteringConcurrency: 1,
   llmProvider: 'claude',
   apiKey: '',
@@ -149,33 +153,77 @@ export function parseCsvFindings(
     .filter((item): item is Finding => item !== null);
 }
 
-export function buildLocalClusters(findings: Finding[]): LocalCluster[] {
-  const cleanFindings = findings.filter(
-    (f) =>
+export function buildLocalClusters(
+  findings: Finding[],
+  options?: { scope?: ClusteringScope }
+): LocalCluster[] {
+  const scope = options?.scope || 'valid_only';
+  const eligible = findings.filter((f) => {
+    if (scope === 'valid_and_raw') {
+      if (f.status === 'Noise / Archived') return false;
+      if (f.status === 'Raw / Perlu Triage' && isGenericNoiseFinding(f)) {
+        return false;
+      }
+      return true;
+    }
+    return (
       f.status === 'Pain Point' ||
       f.status === 'Workaround' ||
       f.status === 'Positif / Delighter'
-  );
+    );
+  });
 
-  const map = new Map<string, Finding[]>();
-  for (const f of cleanFindings) {
-    const primaryTheme =
-      f.labels[0] ||
-      (f.status === 'Positif / Delighter'
-        ? 'Apresiasi Pengguna'
-        : f.keywordLabel || 'Tema Umum');
-    const existing = map.get(primaryTheme) || [];
-    existing.push(f);
-    map.set(primaryTheme, existing);
+  const map = new Map<
+    string,
+    { lane: 'pain' | 'workaround' | 'positive'; items: Finding[] }
+  >();
+
+  for (const f of eligible) {
+    const h = classifyFindingHeuristic({
+      quote: f.quote,
+      author: f.author,
+      source: f.source,
+    });
+    const rating = extractAuthorRating(f.author);
+    const lane: 'pain' | 'workaround' | 'positive' =
+      f.status === 'Positif / Delighter'
+        ? 'positive'
+        : f.status === 'Workaround'
+        ? 'workaround'
+        : f.status === 'Pain Point'
+        ? 'pain'
+        : f.suggestedStatus === 'Positif / Delighter' || h.lane === 'positive' || (rating !== null && rating >= 4 && h.lane !== 'pain')
+        ? 'positive'
+        : f.suggestedStatus === 'Workaround' || h.lane === 'workaround'
+        ? 'workaround'
+        : 'pain';
+
+    const prefix =
+      lane === 'positive'
+        ? 'Apresiasi'
+        : lane === 'workaround'
+        ? 'Workaround & Saran'
+        : 'Kendala';
+    const rawTopic = f.labels[0] || f.keywordLabel || 'Topik Umum';
+    const theme = rawTopic.startsWith(prefix)
+      ? rawTopic
+      : `${prefix}: ${rawTopic}`;
+    const existing = map.get(`${lane}:${theme}`) || { lane, items: [] };
+    existing.items.push(f);
+    map.set(`${lane}:${theme}`, existing);
   }
 
   const clusters: LocalCluster[] = [];
   let idx = 1;
-  for (const [theme, items] of map.entries()) {
-    const painCount = items.filter((i) => i.status === 'Pain Point').length;
-    const workaroundCount = items.filter((i) => i.status === 'Workaround').length;
+  for (const [key, entry] of map.entries()) {
+    const theme = key.slice(key.indexOf(':') + 1);
+    const painCount = entry.items.filter((i) => i.status === 'Pain Point').length;
+    const workaroundCount = entry.items.filter((i) => i.status === 'Workaround').length;
+    const rawCount = entry.items.filter((i) => i.status === 'Raw / Perlu Triage').length;
     const description =
-      items.length === 1
+      rawCount > 0
+        ? `${entry.items.length} temuan (${entry.items.length - rawCount} valid, ${rawCount} raw) pada ${theme}.`
+        : entry.items.length === 1
         ? 'Satu temuan terkelompok pada tema ini.'
         : `${painCount} Pain Point dan ${workaroundCount} Workaround dikelompokkan secara lokal.`;
 
@@ -183,9 +231,9 @@ export function buildLocalClusters(findings: Finding[]): LocalCluster[] {
       id: `CLU-${idx++}`,
       theme,
       description,
-      findingIds: items.map((i) => i.id),
-      frequency: items.length,
-      selected: idx <= 3,
+      findingIds: entry.items.map((i) => i.id),
+      frequency: entry.items.length,
+      selected: entry.lane !== 'positive' && idx <= 5,
     });
   }
 
