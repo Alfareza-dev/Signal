@@ -1,10 +1,14 @@
+import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsObject,
   IsOptional,
   IsString,
+  Max,
+  Min,
 } from 'class-validator';
 
 export class CreateKeywordDto {
@@ -22,6 +26,20 @@ export class CreateKeywordDto {
   @IsOptional()
   @IsObject()
   schedule?: Record<string, unknown>;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  targetPerChannel?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(15)
+  @Max(300)
+  timeoutSeconds?: number;
 }
 
 export class UpdateKeywordDto {
@@ -40,6 +58,20 @@ export class UpdateKeywordDto {
   @IsOptional()
   @IsObject()
   schedule?: Record<string, unknown>;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(1)
+  @Max(500)
+  targetPerChannel?: number;
+
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(15)
+  @Max(300)
+  timeoutSeconds?: number;
 }
 
 export class SyncKeywordDto {

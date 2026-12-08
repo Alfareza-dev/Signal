@@ -337,11 +337,11 @@ export function AISynthesisTab({
               )
             </h3>
             <p className="text-xs text-[#5B5A6E]">
-              Mengelompokkan {cleanCount} temuan valid (Pain Point, Workaround, Positif) secara lokal pada ambang kemiripan{' '}
+              Kelompokkan {cleanCount} temuan valid berdasarkan ambang kemiripan{' '}
               <span className="font-mono font-semibold text-[#121224]">
                 {settings.clusteringSimilarityThreshold.toFixed(2)}
               </span>{' '}
-              &amp; kesamaan tag label.
+              dan kesamaan tag.
             </p>
           </div>
 
@@ -609,7 +609,7 @@ export function AISynthesisTab({
                 2. Ekstraksi & Sintesis AI Langsung ke Bahan MoSCoW
               </h3>
               <p className="text-xs text-[#5B5A6E]">
-                Hasilkan ringkasan inti, Impact Matrix, dan kandidat poin prioritas untuk direview di Human Talk.
+                Buat ringkasan masalah, Impact Matrix, dan kandidat poin prioritas untuk ditinjau di Human Talk.
               </p>
             </div>
           </div>

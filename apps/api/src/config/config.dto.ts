@@ -134,6 +134,20 @@ export class TestLlmDto {
   strictStructuredJson?: boolean;
 }
 
+export class ListLlmModelsDto {
+  @IsOptional()
+  @IsString()
+  llmProvider?: string;
+
+  @IsOptional()
+  @IsString()
+  apiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  llmBaseUrl?: string;
+}
+
 export class SocialConnectDto {
   @IsIn(['twitter', 'instagram', 'tiktok', 'threads'])
   platform!: SocialPlatformKey;

@@ -29,6 +29,11 @@ export class KeywordsController {
     return this.keywordsService.create(versionId, dto);
   }
 
+  @Get('projects/:projectId/keywords')
+  findByProject(@Param('projectId') projectId: string) {
+    return this.keywordsService.findByProject(projectId);
+  }
+
   @Get('keywords/:id')
   findOne(@Param('id') id: string) {
     return this.keywordsService.findOne(id);

@@ -60,6 +60,7 @@ export interface FarmingSchedule {
 
 export type ChannelSyncStatus =
   | 'success'
+  | 'timeout'
   | 'skipped_unauthenticated'
   | 'session_expired'
   | 'rate_limited'
@@ -94,8 +95,11 @@ export interface KeywordEntry {
   query: string;
   operator?: 'AND' | 'OR';
   sources: string[];
+  targetPerChannel?: number;
+  timeoutSeconds?: number;
   createdAt: string;
   lastSyncedAt?: string | null;
+  syncStartedAt?: string | null;
   syncStatus?: KeywordSyncStatus;
   lastSyncReport?: KeywordChannelSyncReport[];
   schedule?: FarmingSchedule;
@@ -504,6 +508,25 @@ export interface TestLlmResponseDto {
   model: string;
   latencyMs: number;
   message: string;
+}
+
+export interface LlmModelOptionDto {
+  id: string;
+  label?: string;
+  ownedBy?: string;
+}
+
+export interface ListLlmModelsRequestDto {
+  llmProvider?: WorkspaceSettings['llmProvider'];
+  apiKey?: string;
+  llmBaseUrl?: string;
+}
+
+export interface ListLlmModelsResponseDto {
+  ok: boolean;
+  provider: string;
+  models: LlmModelOptionDto[];
+  message?: string;
 }
 
 export type SocialPlatformKey = 'twitter' | 'instagram' | 'tiktok' | 'threads';

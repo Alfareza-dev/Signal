@@ -116,7 +116,6 @@ export function ChannelSelectorGuard({
           <div className="flex items-start gap-2">
             <AlertTriangle className="w-4 h-4 text-[#B47814] mt-0.5 shrink-0" />
             <p className="leading-relaxed">
-              Kanal{' '}
               <span className="font-semibold">
                 {selectedUnready.map((u) => u.source).join(', ')}
               </span>{' '}
@@ -131,7 +130,7 @@ export function ChannelSelectorGuard({
               onClick={() => onChange(readySources)}
               className="px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
             >
-              Pilih Kanal yang Siap Saja ({readySources.length})
+              Pilih Sumber Tersedia ({readySources.length})
             </button>
             {onOpenSettings && (
               <button
@@ -140,7 +139,7 @@ export function ChannelSelectorGuard({
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#E6C685] text-[11px] font-semibold text-[#5C3B09] cursor-pointer transition-colors"
               >
                 <Sliders className="w-3 h-3" />
-                <span>Buka Pengaturan Kanal →</span>
+                <span>Buka Pengaturan Sumber Data</span>
               </button>
             )}
           </div>

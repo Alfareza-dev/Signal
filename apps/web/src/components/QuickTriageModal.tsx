@@ -350,7 +350,7 @@ export function QuickTriageModal({
                 Semua temuan Raw sudah selesai di-triage
               </h3>
               <p className="text-xs text-[#5B5A6E] max-w-sm mx-auto">
-                Data siap dipetakan ke Empathy Map atau langsung dikelompokkan di AI Synthesis.
+                Lanjutkan pemetaan ke Empathy Map atau pengelompokan di AI Synthesis.
               </p>
             </div>
             <button

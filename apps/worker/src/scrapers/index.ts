@@ -21,6 +21,8 @@ import {
 import { ThreadsAdapter } from './threads.adapter';
 import { TikTokAdapter } from './tiktok.adapter';
 import {
+  AdapterTimeoutError,
+  isAbortOrTimeoutError,
   pickUserAgent,
   RawScrapedItem,
   SessionCookiesConfig,
@@ -60,6 +62,8 @@ export interface ScrapePipelineOptions {
   sources?: SourcePlatform[];
   enabledSources?: Record<string, boolean>;
   maxItemsPerScrape?: number;
+  targetPerChannel?: number;
+  timeoutSeconds?: number;
   requestDelayMs?: number;
   rotateUserAgent?: boolean;
   language?: 'id' | 'en';
@@ -95,7 +99,19 @@ function isSourceEnabledInSettings(
 export async function runScrapePipeline(
   options: ScrapePipelineOptions
 ): Promise<ScrapePipelineResult> {
-  const maxItems = options.maxItemsPerScrape ?? 50;
+  const perChannelTarget = Math.min(
+    500,
+    Math.max(1, options.targetPerChannel ?? 25)
+  );
+  const timeoutSeconds = Math.min(
+    300,
+    Math.max(15, options.timeoutSeconds ?? 60)
+  );
+  const timeoutMs = timeoutSeconds * 1000;
+  const maxItems = Math.max(
+    options.maxItemsPerScrape ?? 50,
+    perChannelTarget * Math.max(1, (options.sources || []).length || 1)
+  );
   const delayMs = options.requestDelayMs ?? 0;
   const rotateUa = options.rotateUserAgent ?? true;
   const language: 'id' | 'en' = options.language === 'en' ? 'en' : 'id';
@@ -128,7 +144,7 @@ export async function runScrapePipeline(
         status: 'skipped_unauthenticated',
         collectedCount: 0,
         addedCount: 0,
-        message: 'Dilewati — kanal dinonaktifkan di Koneksi Kanal.',
+        message: 'Sumber data dinonaktifkan di Pengaturan.',
         syncedAt: nowIso,
       });
       return false;
@@ -166,41 +182,76 @@ export async function runScrapePipeline(
     if (i > 0 && delayMs > 0) {
       await delay(Math.min(delayMs, 1500));
     }
-    // Bagi kuota lebih besar ke kanal yang benar-benar bisa menarik data tanpa token
-    const perAdapterLimit =
-      adapter.key === 'playstore' || adapter.key === 'openalex'
-        ? Math.max(5, Math.ceil(maxItems * 0.5))
-        : Math.max(
-            3,
-            Math.ceil(maxItems / Math.max(1, activeAdapters.length))
-          );
-
+    const controller = new AbortController();
+    const partialItems: RawScrapedItem[] = [];
     const ctx = {
       query: options.query,
-      limit: perAdapterLimit,
+      limit: perChannelTarget,
       userAgent: pickUserAgent(rotateUa, i),
       language,
       proxyEndpoint: options.proxyEndpoint,
       sessionCookies: options.sessionCookies,
       monitoredAppIds,
       monitoredInstagramHandles,
+      signal: controller.signal,
+      timeoutMs,
+      partialItems,
     };
 
-    const res = adapter.scrapeWithReport
-      ? await adapter.scrapeWithReport(ctx)
-      : {
-          items: await adapter.scrape(ctx),
-          status: 'success' as const,
-          message: 'Selesai',
-        };
+    let res: {
+      items: RawScrapedItem[];
+      status: KeywordChannelSyncReport['status'];
+      message: string;
+    };
+    let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
 
+    try {
+      const adapterPromise = adapter.scrapeWithReport
+        ? adapter.scrapeWithReport(ctx)
+        : adapter.scrape(ctx).then((items) => ({
+            items,
+            status: 'success' as const,
+            message: 'Selesai',
+          }));
+
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        timeoutHandle = setTimeout(() => {
+          controller.abort();
+          reject(new AdapterTimeoutError());
+        }, timeoutMs);
+      });
+
+      res = await Promise.race([adapterPromise, timeoutPromise]);
+    } catch (err) {
+      controller.abort();
+      if (err instanceof AdapterTimeoutError || isAbortOrTimeoutError(err) || controller.signal.aborted) {
+        const dedupedPartial = partialItems.slice(0, perChannelTarget);
+        res = {
+          items: dedupedPartial,
+          status: 'timeout',
+          message: `Batas waktu ${timeoutSeconds} detik tercapai (${dedupedPartial.length} kutipan tersimpan)`,
+        };
+      } else {
+        const errMsg =
+          err instanceof Error ? err.message : 'kesalahan tidak terduga';
+        res = {
+          items: partialItems.slice(0, perChannelTarget),
+          status: 'error',
+          message: `Gagal menarik data (${errMsg})`,
+        };
+      }
+    } finally {
+      if (timeoutHandle) clearTimeout(timeoutHandle);
+    }
+
+    const cappedItems = res.items.slice(0, perChannelTarget);
     const relevantItems =
       coreTerms.length > 0
-        ? res.items.filter((item) =>
+        ? cappedItems.filter((item) =>
             matchesCoreQueryTerms(item.quote, coreTerms)
           )
-        : res.items;
-    const filteredOutCount = res.items.length - relevantItems.length;
+        : cappedItems;
+    const filteredOutCount = cappedItems.length - relevantItems.length;
     if (filteredOutCount > 0) {
       filteredOutBySource.set(
         adapter.platform,
@@ -214,7 +265,10 @@ export async function runScrapePipeline(
       status: res.status,
       collectedCount: relevantItems.length,
       addedCount: 0,
-      message: res.message,
+      message:
+        res.status === 'timeout'
+          ? `Batas waktu ${timeoutSeconds} detik tercapai (${relevantItems.length} kutipan tersimpan)`
+          : res.message,
       syncedAt: new Date().toISOString(),
     });
   }
@@ -302,6 +356,14 @@ export async function runScrapePipeline(
         ? ` ${filteredOutCount} kutipan di luar konteks kata kunci disaring otomatis.`
         : '';
 
+    if (rep.status === 'timeout') {
+      return {
+        ...rep,
+        addedCount,
+        message: `Batas waktu ${timeoutSeconds} detik tercapai (${addedCount} kutipan tersimpan)`,
+      };
+    }
+
     if (rep.status === 'success') {
       if (rep.collectedCount > 0) {
         return {
@@ -372,7 +434,7 @@ export async function executeKeywordScrape(
 
   await prisma.keyword.update({
     where: { id: kw.id },
-    data: { syncStatus: 'running' },
+    data: { syncStatus: 'running', syncStartedAt: new Date() },
   });
 
   try {
@@ -417,6 +479,8 @@ export async function executeKeywordScrape(
       enabledSources:
         (settings?.enabledSources as Record<string, boolean>) || undefined,
       maxItemsPerScrape: settings?.maxItemsPerScrape ?? 50,
+      targetPerChannel: kw.targetPerChannel ?? 25,
+      timeoutSeconds: kw.timeoutSeconds ?? 60,
       requestDelayMs: settings?.requestDelayMs ?? 800,
       rotateUserAgent: settings?.rotateUserAgent ?? true,
       language: settings?.synthesisLanguage === 'en' ? 'en' : 'id',
@@ -437,7 +501,7 @@ export async function executeKeywordScrape(
       await prisma.keyword
         .updateMany({
           where: { id: kw.id, syncStatus: 'running' },
-          data: { syncStatus: 'idle' },
+          data: { syncStatus: 'idle', syncStartedAt: null },
         })
         .catch(() => undefined);
       return {
@@ -508,6 +572,7 @@ export async function executeKeywordScrape(
       data: {
         totalScraped: totalCountForKeyword,
         syncStatus: nextSyncStatus,
+        syncStartedAt: null,
         lastSyncReport:
           pipelineRes.channelReports as unknown as Prisma.InputJsonValue,
         lastSyncedAt: new Date(),
@@ -527,6 +592,7 @@ export async function executeKeywordScrape(
         where: { id: kw.id },
         data: {
           syncStatus: 'error',
+          syncStartedAt: null,
           lastSyncReport: [
             {
               source: 'Play Store',

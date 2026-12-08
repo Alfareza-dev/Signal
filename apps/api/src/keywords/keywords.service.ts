@@ -18,6 +18,11 @@ import {
   validateKeywordQuery,
 } from '@signal/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  clampTargetPerChannel,
+  clampTimeoutSeconds,
+  recoverStaleRunningKeywords,
+} from '../common/keyword-recovery';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import { CreateKeywordDto, UpdateKeywordDto } from './keywords.dto';
 
@@ -35,8 +40,11 @@ export class KeywordsService {
     operator: string | null;
     sources: Prisma.JsonValue;
     schedule: Prisma.JsonValue | null;
+    targetPerChannel: number;
+    timeoutSeconds: number;
     totalScraped: number;
     syncStatus: string;
+    syncStartedAt: Date | null;
     lastSyncReport: Prisma.JsonValue;
     lastSyncedAt: Date | null;
     createdAt: Date;
@@ -48,8 +56,11 @@ export class KeywordsService {
       operator: (k.operator as 'AND' | 'OR') || 'OR',
       sources: Array.isArray(k.sources) ? (k.sources as string[]) : [],
       schedule: (k.schedule as Record<string, unknown> | null) || undefined,
+      targetPerChannel: clampTargetPerChannel(k.targetPerChannel),
+      timeoutSeconds: clampTimeoutSeconds(k.timeoutSeconds),
       totalScraped: k.totalScraped ?? 0,
       syncStatus: k.syncStatus || 'idle',
+      syncStartedAt: k.syncStartedAt ? k.syncStartedAt.toISOString() : null,
       lastSyncReport: Array.isArray(k.lastSyncReport)
         ? (k.lastSyncReport as unknown as KeywordChannelSyncReport[])
         : [],
@@ -58,12 +69,34 @@ export class KeywordsService {
     };
   }
 
+  async findByProject(projectId: string) {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      include: {
+        versions: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            keywords: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
+    });
+    if (!project) {
+      throw new NotFoundException(`Project ${projectId} tidak ditemukan.`);
+    }
+
+    const allKeywords = project.versions.flatMap((v) => v.keywords);
+    const recovered = await recoverStaleRunningKeywords(this.prisma, allKeywords);
+    return recovered.map((k) => this.serializeKeyword(k));
+  }
+
   async findOne(id: string) {
     const kw = await this.prisma.keyword.findUnique({ where: { id } });
     if (!kw) {
       throw new NotFoundException(`Keyword ${id} tidak ditemukan.`);
     }
-    return this.serializeKeyword(kw);
+    const [recovered] = await recoverStaleRunningKeywords(this.prisma, [kw]);
+    return this.serializeKeyword(recovered);
   }
 
   async create(versionId: string, dto: CreateKeywordDto) {
@@ -98,6 +131,8 @@ export class KeywordsService {
         schedule: dto.schedule
           ? (dto.schedule as Prisma.InputJsonValue)
           : undefined,
+        targetPerChannel: clampTargetPerChannel(dto.targetPerChannel),
+        timeoutSeconds: clampTimeoutSeconds(dto.timeoutSeconds),
       },
     });
     return this.serializeKeyword(created);
@@ -131,6 +166,14 @@ export class KeywordsService {
           dto.schedule === undefined
             ? undefined
             : (dto.schedule as Prisma.InputJsonValue),
+        targetPerChannel:
+          dto.targetPerChannel !== undefined
+            ? clampTargetPerChannel(dto.targetPerChannel)
+            : undefined,
+        timeoutSeconds:
+          dto.timeoutSeconds !== undefined
+            ? clampTimeoutSeconds(dto.timeoutSeconds)
+            : undefined,
       },
     });
     return this.serializeKeyword(updated);
@@ -244,7 +287,7 @@ export class KeywordsService {
     if (enqueueRes.queued) {
       await this.prisma.keyword.update({
         where: { id: kw.id },
-        data: { syncStatus: 'running' },
+        data: { syncStatus: 'running', syncStartedAt: new Date() },
       });
       return {
         keywordId: kw.id,
@@ -301,7 +344,7 @@ export class KeywordsService {
           status: 'skipped_unauthenticated',
           collectedCount: 0,
           addedCount: 0,
-          message: 'Dilewati — Kanal dinonaktifkan di Pengaturan Workspace',
+          message: 'Dilewati karena sumber data dinonaktifkan di Pengaturan',
           syncedAt: nowIso,
         });
       } else {
@@ -411,7 +454,7 @@ export class KeywordsService {
           collectedCount: 0,
           addedCount: 0,
           message:
-            'Layanan penarikan data sedang tidak aktif — jalankan worker latar untuk memindai ulasan Play Store.',
+            'Layanan penarikan data tidak aktif. Jalankan worker latar untuk memindai ulasan Play Store.',
           syncedAt: nowIso,
         });
         continue;
@@ -431,8 +474,8 @@ export class KeywordsService {
         collectedCount: 0,
         addedCount: 0,
         message: hasCookie
-          ? 'Layanan penarikan data sedang tidak aktif — jalankan worker latar untuk memindai kanal ini.'
-          : 'Dilewati — akun belum terhubung di Koneksi Kanal.',
+          ? 'Layanan penarikan data tidak aktif. Jalankan worker latar untuk memindai platform ini.'
+          : 'Akun belum terhubung di Pengaturan > Sumber Data.',
         syncedAt: nowIso,
       });
     }
@@ -535,6 +578,7 @@ export class KeywordsService {
       data: {
         totalScraped: totalCountForKeyword,
         syncStatus: nextSyncStatus,
+        syncStartedAt: null,
         lastSyncReport: finalReports as unknown as Prisma.InputJsonValue,
         lastSyncedAt: new Date(),
       },
@@ -582,6 +626,7 @@ export class KeywordsService {
       where: { id: keywordId },
       data: {
         syncStatus: 'idle',
+        syncStartedAt: null,
         lastSyncReport: nextReports as unknown as Prisma.InputJsonValue,
       },
     });
@@ -632,6 +677,7 @@ export class KeywordsService {
             where: { id: kw.id },
             data: {
               syncStatus: 'idle',
+              syncStartedAt: null,
               lastSyncReport: [
                 ...existingReports,
                 cancelReport,
@@ -664,7 +710,7 @@ export class KeywordsService {
     if (enqueueRes.queued) {
       await this.prisma.keyword.updateMany({
         where: { versionId },
-        data: { syncStatus: 'running' },
+        data: { syncStatus: 'running', syncStartedAt: new Date() },
       });
       return {
         versionId,

@@ -17,6 +17,7 @@ import {
   KeyRound,
   Link2,
   Loader2,
+  RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
@@ -30,6 +31,8 @@ import {
 import { DEFAULT_SETTINGS } from '@/lib/workspaceDefaults';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
 import {
+  ListLlmModelsResponseDto,
+  LlmModelOptionDto,
   Project,
   SocialPlatformKey,
   SocialTestSessionResponseDto,
@@ -80,7 +83,7 @@ const SECTIONS: {
   },
   {
     id: 'scraping-worker',
-    label: 'Koneksi Kanal',
+    label: 'Sumber Data',
     desc: 'Platform publik, akun sosial & jadwal',
     icon: Globe,
   },
@@ -149,6 +152,14 @@ export function SettingsPage({
     latencyMs?: number;
     message?: string;
   }>({ status: 'idle' });
+  const [availableModels, setAvailableModels] = useState<LlmModelOptionDto[]>(
+    []
+  );
+  const [modelsStatus, setModelsStatus] = useState<{
+    state: 'idle' | 'loading' | 'ok' | 'error';
+    message?: string;
+  }>({ state: 'idle' });
+  const [manualModelMode, setManualModelMode] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -257,6 +268,70 @@ export function SettingsPage({
               : 'Gagal menghubungi endpoint /api/v1/settings/test-llm.',
         });
       }
+    }
+  };
+
+  const handleFetchModels = async () => {
+    if (
+      draft.llmProvider === 'custom-openai' &&
+      (!draft.llmBaseUrl || !draft.llmBaseUrl.trim())
+    ) {
+      setModelsStatus({
+        state: 'error',
+        message: 'Isi Endpoint Base URL terlebih dahulu untuk mengambil daftar model.',
+      });
+      return;
+    }
+
+    if (
+      draft.llmProvider === 'claude' &&
+      (!draft.apiKey || !draft.apiKey.trim())
+    ) {
+      setModelsStatus({
+        state: 'error',
+        message: 'Isi API Key Claude terlebih dahulu untuk mengambil daftar model.',
+      });
+      return;
+    }
+
+    setModelsStatus({ state: 'loading' });
+    try {
+      const res = await apiFetch<ListLlmModelsResponseDto>(
+        '/settings/llm-models',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            llmProvider: draft.llmProvider,
+            apiKey: draft.apiKey,
+            llmBaseUrl: draft.llmBaseUrl || '',
+          }),
+        }
+      );
+
+      if (res.ok && res.models.length > 0) {
+        setAvailableModels(res.models);
+        setManualModelMode(false);
+        setModelsStatus({
+          state: 'ok',
+          message: res.message || `${res.models.length} model tersedia.`,
+        });
+      } else {
+        setAvailableModels([]);
+        setModelsStatus({
+          state: 'error',
+          message: res.message || 'Tidak ada model ditemukan dari endpoint.',
+        });
+      }
+    } catch (err) {
+      setModelsStatus({
+        state: 'error',
+        message:
+          DATA_MODE === 'local'
+            ? 'Mode luring aktif. Jalankan server API Signal untuk mengambil daftar model langsung dari provider.'
+            : err instanceof Error
+            ? err.message
+            : 'Gagal mengambil daftar model dari server.',
+      });
     }
   };
 
@@ -408,6 +483,8 @@ export function SettingsPage({
 
   const handleEndpointChange = (value: string) => {
     setPingResult({ status: 'idle' });
+    setAvailableModels([]);
+    setModelsStatus({ state: 'idle' });
     setDraft((p) => ({ ...p, llmBaseUrl: value }));
   };
 
@@ -441,7 +518,7 @@ export function SettingsPage({
               Pengaturan Workspace
             </h1>
             <p className="text-xs text-[#5B5A6E]">
-              Atur model lokal &amp; koneksi AI Engine, batas pemakaian token, koneksi kanal data, serta preferensi laporan UXR.
+              Atur AI Engine, kuota token, sumber data, dan preferensi laporan UXR.
             </p>
           </div>
 
@@ -591,7 +668,7 @@ export function SettingsPage({
                           Tetap Berjalan 100% Lokal:
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
-                          Scraping multi-kanal, Scoring Threshold, Empathy Map, Clustering Lokal MiniLM-L12-v2, Human Talk, &amp; MoSCoW.
+                          Penarikan sumber data, Scoring Threshold, Empathy Map, Clustering Lokal MiniLM-L12-v2, Human Talk, &amp; MoSCoW.
                         </p>
                       </div>
                       <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
@@ -739,6 +816,9 @@ export function SettingsPage({
                           value={draft.llmProvider}
                           onChange={(e) => {
                             setPingResult({ status: 'idle' });
+                            setAvailableModels([]);
+                            setModelsStatus({ state: 'idle' });
+                            setManualModelMode(false);
                             setDraft((p) => ({
                               ...p,
                               llmProvider: e.target
@@ -760,27 +840,113 @@ export function SettingsPage({
                       </div>
 
                       <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Model ID{' '}
-                          <span className="font-normal text-[#5B5A6E]">
-                            {draft.llmProvider === 'custom-openai'
-                              ? '(Sesuai provider tujuan)'
-                              : '(Opsional override)'}
-                          </span>
-                        </label>
-                        <input
-                          type="text"
-                          value={draft.llmModelName || ''}
-                          onChange={(e) => {
-                            setPingResult({ status: 'idle' });
-                            setDraft((p) => ({
-                              ...p,
-                              llmModelName: e.target.value,
-                            }));
-                          }}
-                          placeholder={`Default: ${DEFAULT_MODEL_HINTS[draft.llmProvider]}`}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <label className="block text-xs font-semibold text-[#121224]">
+                            Model ID{' '}
+                            <span className="font-normal text-[#5B5A6E]">
+                              {draft.llmProvider === 'custom-openai'
+                                ? '(Sesuai provider tujuan)'
+                                : '(Opsional override)'}
+                            </span>
+                          </label>
+                          {availableModels.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setManualModelMode((v) => !v)}
+                              className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer shrink-0"
+                            >
+                              {manualModelMode
+                                ? 'Pilih dari daftar'
+                                : 'Ketik manual'}
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex gap-2">
+                          {availableModels.length > 0 && !manualModelMode ? (
+                            <select
+                              value={draft.llmModelName || ''}
+                              onChange={(e) => {
+                                setPingResult({ status: 'idle' });
+                                setDraft((p) => ({
+                                  ...p,
+                                  llmModelName: e.target.value,
+                                }));
+                              }}
+                              aria-label="Pilih Model ID"
+                              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                            >
+                              <option value="">
+                                -- Pilih Model ({availableModels.length} tersedia) --
+                              </option>
+                              {draft.llmModelName &&
+                                !availableModels.some(
+                                  (m) => m.id === draft.llmModelName
+                                ) && (
+                                  <option value={draft.llmModelName}>
+                                    {draft.llmModelName} (tersimpan saat ini)
+                                  </option>
+                                )}
+                              {availableModels.map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.id}
+                                  {m.ownedBy
+                                    ? ` · ${m.ownedBy}`
+                                    : m.label
+                                    ? ` — ${m.label}`
+                                    : ''}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <input
+                              type="text"
+                              value={draft.llmModelName || ''}
+                              onChange={(e) => {
+                                setPingResult({ status: 'idle' });
+                                setDraft((p) => ({
+                                  ...p,
+                                  llmModelName: e.target.value,
+                                }));
+                              }}
+                              placeholder={`Default: ${DEFAULT_MODEL_HINTS[draft.llmProvider]}`}
+                              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                            />
+                          )}
+                          <button
+                            type="button"
+                            onClick={handleFetchModels}
+                            disabled={modelsStatus.state === 'loading'}
+                            title="Ambil daftar Model ID yang tersedia dari endpoint provider"
+                            className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+                          >
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 text-[#5B5A6E] ${
+                                modelsStatus.state === 'loading'
+                                  ? 'animate-spin text-[#1D28F2]'
+                                  : ''
+                              }`}
+                            />
+                            <span>
+                              {modelsStatus.state === 'loading'
+                                ? 'Memuat...'
+                                : availableModels.length > 0
+                                ? 'Muat Ulang'
+                                : 'Ambil Daftar'}
+                            </span>
+                          </button>
+                        </div>
+                        {modelsStatus.state !== 'idle' &&
+                          modelsStatus.message && (
+                            <p
+                              className={`text-[11px] font-medium mt-1 ${
+                                modelsStatus.state === 'error'
+                                  ? 'text-rose-700'
+                                  : 'text-emerald-700'
+                              }`}
+                            >
+                              {modelsStatus.message}
+                            </p>
+                          )}
                       </div>
                     </div>
 
@@ -1276,19 +1442,14 @@ export function SettingsPage({
               {activeSection === 'scraping-worker' && (
                 <>
                   <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
-                    <div className="border-b border-[#DFD7C5] pb-3.5 flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
-                          <Globe className="w-4 h-4 text-[#1A1AFF]" />
-                          <span>Status Kesiapan Kanal</span>
-                        </h2>
-                        <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Google Play Store &amp; Jurnal OpenAlex siap diakses publik secara langsung. Kanal media sosial akan aktif setelah Anda menghubungkan akun.
-                        </p>
-                      </div>
-                      <span className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-800 shrink-0">
-                        Multi-Kanal
-                      </span>
+                    <div className="border-b border-[#DFD7C5] pb-3.5">
+                      <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
+                        <Globe className="w-4 h-4 text-[#1A1AFF]" />
+                        <span>Sumber Data &amp; Platform</span>
+                      </h2>
+                      <p className="text-xs text-[#5B5A6E] mt-0.5">
+                        Play Store dan OpenAlex dapat diakses langsung. Hubungkan akun media sosial untuk mengambil keluhan dan diskusi publik.
+                      </p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1297,45 +1458,45 @@ export function SettingsPage({
                           {
                             key: 'playStore',
                             label: 'Google Play Store',
-                            route: 'Akses Publik · Siap',
+                            route: 'Publik',
                             ready: true,
                           },
                           {
                             key: 'openAlex',
                             label: 'Jurnal Ilmiah OpenAlex',
-                            route: 'Akses Publik · Siap',
+                            route: 'Publik',
                             ready: true,
                           },
                           {
                             key: 'twitter',
                             label: 'X / Twitter',
                             route: draft.sessionCookies?.twitter
-                              ? 'Akun Terhubung · Siap'
-                              : 'Perlu Login Akun',
+                              ? 'Terhubung'
+                              : 'Perlu Login',
                             ready: Boolean(draft.sessionCookies?.twitter),
                           },
                           {
                             key: 'instagram',
                             label: 'Instagram',
                             route: draft.sessionCookies?.instagram
-                              ? 'Akun Terhubung · Siap'
-                              : 'Perlu Login Akun',
+                              ? 'Terhubung'
+                              : 'Perlu Login',
                             ready: Boolean(draft.sessionCookies?.instagram),
                           },
                           {
                             key: 'tiktok',
                             label: 'TikTok',
                             route: draft.sessionCookies?.tiktok
-                              ? 'Akun Terhubung · Siap'
-                              : 'Perlu Login Akun',
+                              ? 'Terhubung'
+                              : 'Perlu Login',
                             ready: Boolean(draft.sessionCookies?.tiktok),
                           },
                           {
                             key: 'threads',
                             label: 'Threads',
                             route: draft.sessionCookies?.threads
-                              ? 'Akun Terhubung · Siap'
-                              : 'Perlu Login Akun',
+                              ? 'Terhubung'
+                              : 'Perlu Login',
                             ready: Boolean(draft.sessionCookies?.threads),
                           },
                         ] as const
@@ -1395,7 +1556,7 @@ export function SettingsPage({
                         Koneksi Akun Media Sosial (Opsional)
                       </h3>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Masuk dengan akun media sosial Anda agar Signal dapat membaca keluhan dan diskusi secara langsung. Jika belum dihubungkan, kanal sosial dilewati dan penarikan tetap berjalan pada Play Store &amp; OpenAlex.
+                        Masuk dengan akun media sosial untuk menarik keluhan dan diskusi secara langsung. Platform yang belum dihubungkan dilewati saat penarikan.
                       </p>
                     </div>
 
@@ -1448,12 +1609,12 @@ export function SettingsPage({
                                 {hasSession ? (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10.5px] font-bold shrink-0">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                                    Akun Terhubung
+                                    Terhubung
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#CFC6B2] text-[#5B5A6E] text-[10.5px] font-semibold shrink-0">
                                     <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
-                                    Perlu Login Akun
+                                    Perlu Login
                                   </span>
                                 )}
                               </div>
@@ -1540,6 +1701,26 @@ export function SettingsPage({
                                         <Wifi className="w-3.5 h-3.5" />
                                       )}
                                       <span>Uji Sesi</span>
+                                    </button>
+
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(loadingState)}
+                                      onClick={() => {
+                                        setSocialCardStatus((prev) => ({
+                                          ...prev,
+                                          [card.key]: null,
+                                        }));
+                                        setConnectModalPlatform(card.key);
+                                      }}
+                                      className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-[11.5px] font-semibold cursor-pointer transition-colors disabled:opacity-60 ${
+                                        feedbackState && !feedbackState.ok
+                                          ? 'bg-[#1D28F2] hover:bg-[#1620C9] border-[#1D28F2] text-white'
+                                          : 'bg-[#FCFBF7] hover:bg-[#EFE9DA] border-[#DFD7C5] text-[#121224]'
+                                      }`}
+                                    >
+                                      <Link2 className="w-3.5 h-3.5" />
+                                      <span>Hubungkan Ulang</span>
                                     </button>
 
                                     <button
@@ -2090,7 +2271,7 @@ export function SettingsPage({
             ...prev,
             [platformKey]: {
               ok: true,
-              message: 'Akun berhasil terhubung & sesi siap dipakai worker.',
+              message: 'Akun terhubung dan aktif untuk penarikan data.',
             },
           }));
         }}

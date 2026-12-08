@@ -254,7 +254,7 @@ export function EmpathyMapTab({
             Empathy Map
           </h2>
           <p className="text-xs text-[#5B5A6E] mt-0.5">
-            Petakan suara pengguna langsung ke 4 kuadran empati atau tambahkan catatan manual sebelum tahap AI Synthesis.
+            Kelompokkan suara pengguna ke 4 kuadran atau tambah catatan manual sebelum AI Synthesis.
           </p>
         </div>
 
@@ -402,7 +402,7 @@ export function EmpathyMapTab({
                   <div className="py-7 px-4 flex flex-col items-center text-center gap-2">
                     <DotMatrixPenguin mode="outline" size={40} />
                     <p className="text-xs text-[#5B5A6E] max-w-[240px]">
-                      Belum ada suara pengguna di kuadran ini. Klik Tambah untuk memasukkan kutipan atau catatan.
+                      Belum ada kutipan di kuadran ini. Klik Tambah untuk mengisi.
                     </p>
                   </div>
                 )}

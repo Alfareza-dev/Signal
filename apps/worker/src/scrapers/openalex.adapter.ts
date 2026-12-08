@@ -1,6 +1,7 @@
 import { parseOpenAlexSearchQueries } from '@signal/shared';
 import {
   AdapterScrapeResult,
+  isAbortOrTimeoutError,
   ScrapeAdapterContext,
   ScrapedCandidate,
   SourceAdapter,
@@ -46,7 +47,7 @@ export class OpenAlexAdapter implements SourceAdapter {
     const subQueries = parseOpenAlexSearchQueries(ctx.query, 3);
     const terms = subQueries.length > 0 ? subQueries : [ctx.query];
     const perPage = Math.min(
-      15,
+      50,
       Math.max(1, Math.ceil(ctx.limit / Math.max(1, terms.length)))
     );
 
@@ -55,14 +56,18 @@ export class OpenAlexAdapter implements SourceAdapter {
     let lastError = '';
 
     for (const term of terms) {
-      if (collected.length >= ctx.limit) break;
+      if (ctx.signal?.aborted || collected.length >= ctx.limit) break;
       const url = `https://api.openalex.org/works?search=${encodeURIComponent(
         term
       )}&per-page=${perPage}`;
 
       for (let attempt = 0; attempt < 2; attempt++) {
+        if (ctx.signal?.aborted) break;
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 12000);
+        const onParentAbort = () => controller.abort();
+        ctx.signal?.addEventListener('abort', onParentAbort, { once: true });
+        const reqTimeout = Math.min(12000, ctx.timeoutMs ?? 12000);
+        const timer = setTimeout(() => controller.abort(), reqTimeout);
         try {
           const res = await fetch(url, {
             headers: {
@@ -72,6 +77,7 @@ export class OpenAlexAdapter implements SourceAdapter {
             signal: controller.signal,
           });
           clearTimeout(timer);
+          ctx.signal?.removeEventListener('abort', onParentAbort);
 
           if (!res.ok) {
             throw new Error(`OpenAlex HTTP ${res.status}`);
@@ -82,7 +88,7 @@ export class OpenAlexAdapter implements SourceAdapter {
             Boolean(w.title?.trim())
           );
           for (const w of works) {
-            if (collected.length >= ctx.limit) break;
+            if (ctx.signal?.aborted || collected.length >= ctx.limit) break;
             const refUrl = w.id || url;
             if (seenUrls.has(refUrl)) continue;
             seenUrls.add(refUrl);
@@ -97,7 +103,7 @@ export class OpenAlexAdapter implements SourceAdapter {
             const quote = abstractSnippet
               ? `${w.title} (${year}): ${abstractSnippet}`
               : `Studi (${year}): "${w.title}"`;
-            collected.push({
+            const item: ScrapedCandidate = {
               quote,
               author: `${authorName} (${year})`,
               source: this.platform,
@@ -106,11 +112,17 @@ export class OpenAlexAdapter implements SourceAdapter {
               likes: cites,
               shares: 0,
               comments: 0,
-            });
+            };
+            collected.push(item);
+            ctx.partialItems?.push(item);
           }
           break;
         } catch (err) {
           clearTimeout(timer);
+          ctx.signal?.removeEventListener('abort', onParentAbort);
+          if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+            throw err;
+          }
           if (attempt === 0) {
             await new Promise((r) => setTimeout(r, 400));
           } else {

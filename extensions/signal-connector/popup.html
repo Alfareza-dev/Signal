@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Signal Connector</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="header">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">S</div>
+          <h1>Signal Connector</h1>
+        </div>
+        <span id="serverBadge" class="badge badge-warn">Cek Signal...</span>
+      </header>
+
+      <main class="content">
+        <section class="card server-card" aria-label="Koneksi Workspace Signal">
+          <div class="server-row">
+            <div class="server-info">
+              <p class="server-title">Workspace Signal</p>
+              <p id="serverSummary" class="server-sub">
+                Mencari tab Signal di Chrome...
+              </p>
+            </div>
+            <button id="detectBtn" type="button" class="btn btn-secondary btn-xs">
+              Deteksi Tab
+            </button>
+          </div>
+
+          <details id="serverConfigDetails" class="server-details">
+            <summary>Atur URL API &amp; token manual</summary>
+            <div class="details-body">
+              <label class="field">
+                <span>URL API Signal</span>
+                <input
+                  id="apiBaseInput"
+                  type="text"
+                  placeholder="http://localhost:4000/api/v1"
+                />
+              </label>
+              <label class="field">
+                <span>Token JWT Signal</span>
+                <input
+                  id="jwtInput"
+                  type="password"
+                  placeholder="Terisi otomatis dari tab Signal"
+                />
+              </label>
+              <div class="details-actions">
+                <button id="saveServerBtn" type="button" class="btn btn-primary btn-xs">
+                  Simpan
+                </button>
+              </div>
+            </div>
+          </details>
+        </section>
+
+        <div id="globalNotice" class="notice hidden" role="status"></div>
+
+        <section class="platforms" aria-label="Akun Media Sosial di Chrome">
+          <div class="section-head">
+            <h2>Akun Chrome</h2>
+          </div>
+          <div id="platformList" class="card platform-list"></div>
+        </section>
+      </main>
+
+      <footer class="footer">
+        <button id="syncAllBtn" type="button" class="btn btn-primary btn-full" disabled>
+          Login Akun Sosial Dulu
+        </button>
+        <p class="privacy-note">
+          Hanya token sesi browser yang dikirim ke Signal. Password tidak dibaca atau disimpan.
+        </p>
+      </footer>
+    </div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

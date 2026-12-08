@@ -5,12 +5,15 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   CheckCircle2,
+  Download,
+  ExternalLink,
   Eye,
   EyeOff,
   KeyRound,
   Link2,
   Loader2,
   Lock,
+  RefreshCw,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -37,6 +40,7 @@ const PLATFORM_META: Record<
   {
     name: string;
     domain: string;
+    loginUrl: string;
     usernameHint: string;
     cookieKey: string;
     cookiePlaceholder: string;
@@ -45,6 +49,7 @@ const PLATFORM_META: Record<
   twitter: {
     name: 'X / Twitter',
     domain: 'x.com',
+    loginUrl: 'https://x.com/i/flow/login',
     usernameHint: '@username atau alamat email akun X',
     cookieKey: 'auth_token',
     cookiePlaceholder: 'auth_token=0a1b2c3d...; ct0=9f8e7d...',
@@ -52,6 +57,7 @@ const PLATFORM_META: Record<
   instagram: {
     name: 'Instagram',
     domain: 'instagram.com',
+    loginUrl: 'https://www.instagram.com/accounts/login/',
     usernameHint: 'Username, nomor HP, atau email Instagram',
     cookieKey: 'sessionid',
     cookiePlaceholder: 'sessionid=123456789%3Aabcdef...',
@@ -59,6 +65,7 @@ const PLATFORM_META: Record<
   tiktok: {
     name: 'TikTok',
     domain: 'tiktok.com',
+    loginUrl: 'https://www.tiktok.com/login',
     usernameHint: 'Email atau username TikTok',
     cookieKey: 'sessionid',
     cookiePlaceholder: 'sessionid=89012345abcdef...; sid_tt=...',
@@ -66,6 +73,7 @@ const PLATFORM_META: Record<
   threads: {
     name: 'Threads',
     domain: 'threads.net',
+    loginUrl: 'https://www.threads.net/login',
     usernameHint: 'Username atau email akun Instagram/Threads',
     cookieKey: 'sessionid',
     cookiePlaceholder: 'sessionid=123456789%3Aabcdef...',
@@ -78,7 +86,9 @@ export function ConnectSocialAccountModal({
   onClose,
   onConnected,
 }: ConnectSocialAccountModalProps) {
-  const [activeTab, setActiveTab] = useState<'auto' | 'manual'>('auto');
+  const [activeTab, setActiveTab] = useState<'extension' | 'auto' | 'manual'>(
+    'extension'
+  );
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -86,6 +96,7 @@ export function ConnectSocialAccountModal({
   const [requiresVerification, setRequiresVerification] = useState(false);
   const [manualCookie, setManualCookie] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCheckingSync, setIsCheckingSync] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'error' | 'info' | 'success';
     message: string;
@@ -93,7 +104,7 @@ export function ConnectSocialAccountModal({
 
   useEffect(() => {
     if (isOpen) {
-      setActiveTab('auto');
+      setActiveTab('extension');
       setUsername('');
       setPassword('');
       setShowPassword(false);
@@ -101,9 +112,19 @@ export function ConnectSocialAccountModal({
       setRequiresVerification(false);
       setManualCookie('');
       setIsSubmitting(false);
+      setIsCheckingSync(false);
       setFeedback(null);
     }
   }, [isOpen, platform]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isOpen, isSubmitting, onClose]);
 
   if (!isOpen || !platform) return null;
 
@@ -247,14 +268,42 @@ export function ConnectSocialAccountModal({
     }
   };
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) onClose();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isSubmitting, onClose]);
+  const handleCheckExtensionSync = async () => {
+    if (DATA_MODE === 'local') {
+      setFeedback({
+        type: 'error',
+        message:
+          'Mode luring aktif. Jalankan server API Signal untuk menyinkronkan sesi dari Ekstensi Chrome.',
+      });
+      return;
+    }
+
+    setIsCheckingSync(true);
+    setFeedback(null);
+    try {
+      const latest = await apiFetch<WorkspaceSettings>('/settings');
+      const hasToken = Boolean(latest.sessionCookies?.[platform]?.trim());
+      if (hasToken) {
+        onConnected(platform, '••••••••', latest);
+        onClose();
+        return;
+      }
+      setFeedback({
+        type: 'info',
+        message: `Sesi ${meta.name} belum masuk ke server. Login di ${meta.domain}, buka ikon Signal Connector di toolbar Chrome, lalu klik "Hubungkan".`,
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'error',
+        message:
+          err instanceof Error
+            ? err.message
+            : 'Gagal memeriksa status sesi ke server Signal.',
+      });
+    } finally {
+      setIsCheckingSync(false);
+    }
+  };
 
   return (
     <AnimatePresence>
@@ -291,40 +340,56 @@ export function ConnectSocialAccountModal({
             </button>
           </div>
 
-          {/* 2 Clean Tabs */}
+          {/* 3 Clean Tabs */}
           <div className="px-6 pt-4">
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
+            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isCheckingSync}
+                onClick={() => {
+                  setActiveTab('extension');
+                  setFeedback(null);
+                }}
+                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  activeTab === 'extension'
+                    ? 'bg-[#1D28F2] text-white shadow-xs'
+                    : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
+                }`}
+              >
+                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                <span>Ekstensi (1-Klik)</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting || isCheckingSync}
                 onClick={() => {
                   setActiveTab('auto');
                   setFeedback(null);
                 }}
-                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   activeTab === 'auto'
                     ? 'bg-[#1D28F2] text-white shadow-xs'
                     : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
                 }`}
               >
-                <Lock className="w-3.5 h-3.5" />
-                <span>Login Akun (Otomatis)</span>
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Login Password</span>
               </button>
               <button
                 type="button"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isCheckingSync}
                 onClick={() => {
                   setActiveTab('manual');
                   setFeedback(null);
                 }}
-                className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   activeTab === 'manual'
                     ? 'bg-[#1D28F2] text-white shadow-xs'
                     : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
                 }`}
               >
-                <KeyRound className="w-3.5 h-3.5" />
-                <span>Koneksi Manual (Lanjutan)</span>
+                <KeyRound className="w-3.5 h-3.5 shrink-0" />
+                <span>Token Manual</span>
               </button>
             </div>
           </div>
@@ -356,7 +421,97 @@ export function ConnectSocialAccountModal({
               </div>
             )}
 
-            {activeTab === 'auto' ? (
+            {activeTab === 'extension' ? (
+              <div className="space-y-4">
+                <div className="p-3.5 rounded-xl bg-[#EEF0FF] border border-[#CFD6FF] text-xs text-[#121224] leading-relaxed">
+                  <p className="font-bold text-[#1D28F2]">
+                    Direkomendasikan untuk TikTok &amp; Instagram (Bebas Kendala CAPTCHA)
+                  </p>
+                  <p className="text-[11.5px] text-[#4A4754] mt-1">
+                    Anda login langsung di laman resmi <strong>{meta.domain}</strong> lewat Chrome (mendukung QR Code HP, Google SSO, dan puzzle CAPTCHA), lalu ekstensi menyinkronkan sesinya ke Signal tanpa menyimpan password.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-3 text-xs">
+                  <div className="space-y-2 text-[11.5px] text-[#4A4754] leading-relaxed">
+                    <div className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] font-mono text-[10.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        1
+                      </span>
+                      <div className="space-y-1.5 flex-1">
+                        <p>
+                          Pasang ekstensi <strong>Signal Connector</strong> di Chrome (cukup sekali): buka{' '}
+                          <code className="font-mono text-[#121224]">chrome://extensions</code> → aktifkan{' '}
+                          <strong>Developer mode</strong> → klik <strong>Load unpacked</strong> dan pilih folder{' '}
+                          <code className="font-mono text-[#121224]">extensions/signal-connector</code>.
+                        </p>
+                        <a
+                          href="/signal-connector.zip"
+                          download="signal-connector.zip"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] transition-colors"
+                        >
+                          <Download className="w-3.5 h-3.5 text-[#1D28F2]" />
+                          <span>Unduh Paket Ekstensi (.zip)</span>
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] font-mono text-[10.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        2
+                      </span>
+                      <div className="space-y-1.5 flex-1">
+                        <p>
+                          Login seperti biasa di laman resmi <strong>{meta.name}</strong>:
+                        </p>
+                        <a
+                          href={meta.loginUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#1D28F2] transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" />
+                          <span>Buka Laman Resmi {meta.name}</span>
+                        </a>
+                      </div>
+                    </div>
+
+                    <div className="flex items-start gap-2.5">
+                      <span className="w-5 h-5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] font-mono text-[10.5px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                        3
+                      </span>
+                      <p>
+                        Klik ikon <strong>Signal Connector</strong> di pojok kanan atas Chrome → klik <strong>Hubungkan</strong> pada <strong>{meta.name}</strong>, lalu tekan tombol cek di bawah.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={onClose}
+                    disabled={isCheckingSync}
+                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+                  >
+                    Tutup
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCheckExtensionSync}
+                    disabled={isCheckingSync}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${isCheckingSync ? 'animate-spin' : ''}`}
+                    />
+                    <span>
+                      {isCheckingSync ? 'Memeriksa...' : 'Cek Status Koneksi'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            ) : activeTab === 'auto' ? (
               <form onSubmit={handleAutoConnect} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-[#121224] mb-1.5">

@@ -58,9 +58,24 @@ async function bootstrap() {
     }
   );
 
+  const allowedOrigins = (process.env.CORS_ORIGIN || 'http://localhost:3000')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.setGlobalPrefix('api/v1');
   app.enableCors({
-    origin: process.env.CORS_ORIGIN || 'http://localhost:3000',
+    origin: (origin, callback) => {
+      if (
+        !origin ||
+        allowedOrigins.includes(origin) ||
+        origin.startsWith('chrome-extension://')
+      ) {
+        callback(null, true);
+        return;
+      }
+      callback(new Error(`Origin ${origin} tidak diizinkan oleh CORS`), false);
+    },
     credentials: true,
   });
   app.useGlobalPipes(

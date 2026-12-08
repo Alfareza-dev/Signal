@@ -1,5 +1,9 @@
 import { Injectable, Logger } from '@nestjs/common';
-import { TestLlmResponseDto } from '@signal/shared';
+import {
+  ListLlmModelsResponseDto,
+  LlmModelOptionDto,
+  TestLlmResponseDto,
+} from '@signal/shared';
 
 export interface LlmRuntimeConfig {
   llmProvider: string;
@@ -98,7 +102,7 @@ export class LlmClientService {
     systemPrompt: string,
     userPrompt: string,
     config: LlmRuntimeConfig,
-    timeoutMs = 25000
+    timeoutMs = 60000
   ): Promise<LlmCompletionResult> {
     const provider = config.llmProvider || 'claude';
     const model = this.resolveModelName(provider, config.llmModelName);
@@ -237,6 +241,16 @@ export class LlmClientService {
         );
 
       return { text, tokensUsed, provider, model };
+    } catch (err) {
+      if (
+        controller.signal.aborted ||
+        (err instanceof Error && err.name === 'AbortError')
+      ) {
+        throw new Error(
+          `Batas waktu koneksi AI Engine (${Math.round(timeoutMs / 1000)} detik) habis sebelum respons selesai. Periksa apakah endpoint/model aktif atau sedang memuat.`
+        );
+      }
+      throw err;
     } finally {
       clearTimeout(timer);
     }
@@ -291,9 +305,9 @@ export class LlmClientService {
         {
           ...config,
           maxOutputTokens: 32,
-          strictStructuredJson: true,
+          strictStructuredJson: config.strictStructuredJson,
         },
-        12000
+        30000
       );
 
       const latencyMs = Date.now() - started;
@@ -316,6 +330,148 @@ export class LlmClientService {
         latencyMs,
         message: errMsg,
       };
+    }
+  }
+
+  async listModels(
+    config: Pick<LlmRuntimeConfig, 'llmProvider' | 'apiKey' | 'llmBaseUrl'>
+  ): Promise<ListLlmModelsResponseDto> {
+    const provider = config.llmProvider || 'claude';
+    const apiKey = config.apiKey?.trim() || '';
+
+    if (provider === 'claude' && !apiKey) {
+      return {
+        ok: false,
+        provider,
+        models: [],
+        message: 'Isi API Key Claude terlebih dahulu untuk mengambil daftar model.',
+      };
+    }
+
+    if (provider === 'custom-openai' && !config.llmBaseUrl?.trim()) {
+      return {
+        ok: false,
+        provider,
+        models: [],
+        message: 'Isi Endpoint Base URL terlebih dahulu untuk mengambil daftar model.',
+      };
+    }
+
+    const rawBase =
+      provider === 'claude'
+        ? config.llmBaseUrl?.trim() || 'https://api.anthropic.com/v1'
+        : provider === 'openrouter'
+        ? config.llmBaseUrl?.trim() || 'https://openrouter.ai/api/v1'
+        : config.llmBaseUrl?.trim() || '';
+
+    let cleanBase: string;
+    try {
+      cleanBase = assertSafeEndpointUrl(rawBase)
+        .replace(/\/chat\/completions$/i, '')
+        .replace(/\/messages$/i, '')
+        .replace(/\/models$/i, '');
+    } catch (err) {
+      return {
+        ok: false,
+        provider,
+        models: [],
+        message: err instanceof Error ? err.message : 'Format Endpoint Base URL tidak valid.',
+      };
+    }
+
+    const endpoint = `${cleanBase}/models`;
+    const headers: Record<string, string> = {
+      Accept: 'application/json',
+    };
+    if (provider === 'claude') {
+      headers['x-api-key'] = apiKey;
+      headers['anthropic-version'] = '2023-06-01';
+    } else if (apiKey) {
+      headers['Authorization'] = `Bearer ${apiKey}`;
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const res = await fetch(endpoint, {
+        method: 'GET',
+        headers,
+        signal: controller.signal,
+      });
+
+      const body = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+        data?: Array<{ id?: string; name?: string; display_name?: string; owned_by?: string }>;
+        models?: Array<{ id?: string; name?: string }>;
+      };
+
+      if (!res.ok) {
+        return {
+          ok: false,
+          provider,
+          models: [],
+          message:
+            body.error?.message ||
+            `Endpoint /models mengembalikan HTTP ${res.status}.`,
+        };
+      }
+
+      const rawList: Array<{
+        id?: string;
+        name?: string;
+        display_name?: string;
+        owned_by?: string;
+      }> = Array.isArray(body.data)
+        ? body.data
+        : Array.isArray(body.models)
+        ? body.models
+        : [];
+      const seen = new Set<string>();
+      const models: LlmModelOptionDto[] = [];
+      for (const item of rawList) {
+        const id = (item.id || item.name || '').trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        const label =
+          item.display_name?.trim() || item.name?.trim() || undefined;
+        models.push({
+          id,
+          label: label && label !== id ? label : undefined,
+          ownedBy: item.owned_by?.trim() || undefined,
+        });
+      }
+
+      if (models.length === 0) {
+        return {
+          ok: false,
+          provider,
+          models: [],
+          message: 'Endpoint merespons sukses, tetapi daftar model kosong.',
+        };
+      }
+
+      return {
+        ok: true,
+        provider,
+        models,
+        message: `${models.length} model tersedia berhasil dimuat.`,
+      };
+    } catch (err) {
+      const msg =
+        controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')
+          ? 'Batas waktu pengambilan daftar model (12 detik) habis.'
+          : err instanceof Error
+          ? err.message
+          : 'Gagal mengambil daftar model dari endpoint.';
+      this.logger.warn(`LLM listModels failed (${provider}): ${msg}`);
+      return {
+        ok: false,
+        provider,
+        models: [],
+        message: msg,
+      };
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

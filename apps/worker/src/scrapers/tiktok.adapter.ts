@@ -3,10 +3,51 @@ import {
   extractSubQueries,
   fetchWithSessionCookie,
   inspectSocialResponse,
+  isAbortOrTimeoutError,
   RawScrapedItem,
   ScrapeAdapterContext,
   SourceAdapter,
 } from './types';
+
+async function isTikTokSessionStillValid(
+  cookie: string,
+  userAgent: string
+): Promise<boolean | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const res = await fetch('https://www.tiktok.com/setting', {
+      method: 'GET',
+      redirect: 'manual',
+      signal: controller.signal,
+      headers: {
+        Cookie: cookie,
+        'User-Agent': userAgent,
+        Accept: 'text/html,application/xhtml+xml',
+      },
+    });
+    const loc = (res.headers.get('location') || '').toLowerCase();
+    if (
+      res.status === 401 ||
+      res.status === 403 ||
+      ((res.status === 301 ||
+        res.status === 302 ||
+        res.status === 307 ||
+        res.status === 308) &&
+        (loc.includes('/login') || loc.includes('/challenge')))
+    ) {
+      return false;
+    }
+    if (res.status >= 200 && res.status < 400) {
+      return true;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 export class TikTokAdapter implements SourceAdapter {
   readonly key = 'tiktok' as const;
@@ -28,7 +69,7 @@ export class TikTokAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
+        message: 'Akun belum terhubung di Sumber Data.',
       };
     }
 
@@ -39,7 +80,7 @@ export class TikTokAdapter implements SourceAdapter {
     const seenUrls = new Set<string>();
 
     for (const term of searchTerms) {
-      if (collected.length >= limit) break;
+      if (ctx.signal?.aborted || collected.length >= limit) break;
       try {
         const searchUrl = `https://www.tiktok.com/api/search/general/full/?keyword=${encodeURIComponent(
           term
@@ -48,7 +89,10 @@ export class TikTokAdapter implements SourceAdapter {
           searchUrl,
           cookie,
           ctx.userAgent,
-          ctx.proxyEndpoint
+          ctx.proxyEndpoint,
+          Math.min(10000, ctx.timeoutMs ?? 10000),
+          undefined,
+          ctx.signal
         );
         const rawText = await res.text().catch(() => '');
         const sessionIssue = inspectSocialResponse(res, this.platform, rawText);
@@ -84,16 +128,30 @@ export class TikTokAdapter implements SourceAdapter {
         try {
           json = JSON.parse(rawText);
         } catch {
+          const sessionStillValid = await isTikTokSessionStillValid(
+            cookie,
+            ctx.userAgent
+          );
+          if (sessionStillValid === false) {
+            return {
+              items: [],
+              status: 'session_expired',
+              message:
+                'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+            };
+          }
           return {
-            items: [],
-            status: 'session_expired',
+            items: collected,
+            status: collected.length > 0 ? 'success' : 'error',
             message:
-              'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
+              collected.length > 0
+                ? `${collected.length} video/kiriman ditemukan`
+                : 'TikTok membatasi respons pencarian otomatis (sesi akun Anda masih aktif). Coba lagi beberapa saat atau gunakan Play Store / OpenAlex / impor CSV.',
           };
         }
 
         for (const entry of json?.data || []) {
-          if (collected.length >= limit) break;
+          if (ctx.signal?.aborted || collected.length >= limit) break;
           const item = entry.item;
           if (!item?.desc) continue;
           const handle = item.author?.uniqueId || 'tiktok_user';
@@ -106,7 +164,7 @@ export class TikTokAdapter implements SourceAdapter {
           const likes = item.stats?.diggCount ?? 0;
           const shares = item.stats?.shareCount ?? 0;
           const comments = item.stats?.commentCount ?? 0;
-          collected.push({
+          const scrapedItem: RawScrapedItem = {
             quote: item.desc,
             author: `@${handle}`,
             source: this.platform,
@@ -116,9 +174,14 @@ export class TikTokAdapter implements SourceAdapter {
             comments,
             interactions: likes + shares + comments,
             hasMedia: true,
-          });
+          };
+          collected.push(scrapedItem);
+          ctx.partialItems?.push(scrapedItem);
         }
       } catch (err) {
+        if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+          throw err;
+        }
         const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:tiktok] Direct cookie request gagal:`, msg);
         if (collected.length === 0) {

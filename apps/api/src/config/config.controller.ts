@@ -11,6 +11,7 @@ import {
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
   CreateAccountDto,
+  ListLlmModelsDto,
   SocialConnectDto,
   TestLlmDto,
   UpdateAccountDto,
@@ -42,6 +43,11 @@ export class ConfigController {
   @Post('settings/test-llm')
   testLlmConnection(@Body() dto: TestLlmDto) {
     return this.configService.testLlmConnection(dto);
+  }
+
+  @Post('settings/llm-models')
+  listLlmModels(@Body() dto: ListLlmModelsDto) {
+    return this.configService.listLlmModels(dto);
   }
 
   @Post('settings/social-connect')

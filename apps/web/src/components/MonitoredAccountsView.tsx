@@ -197,10 +197,10 @@ export function MonitoredAccountsView({
               <span>Target Pantauan &amp; Deteksi Mention</span>
             </div>
             <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
-              Akun &amp; Kanal Pantauan
+              Akun Pantauan
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Daftarkan akun media sosial atau Package ID Google Play Store. Worker akan menandai mention secara otomatis, menghitung ulang skor, dan memudahkan filter di Hasil Temuan.
+              Daftarkan akun media sosial atau Package ID Play Store untuk menandai mention dan memfilter temuan terkait.
             </p>
           </div>
           {onInspectAccountFindings && activeProjectName && (
@@ -259,11 +259,11 @@ export function MonitoredAccountsView({
             </div>
             <div className="space-y-0.5 text-xs">
               <p className="font-bold text-[#121224]">
-                3. Kanal Sosial Butuh Sesi Login
+                3. Sesi Akun Media Sosial
               </p>
               <p className="text-[#5B5A6E] leading-relaxed">
-                Instagram, X, TikTok, dan Threads memerlukan login akun. Hubungkan akun melalui{' '}
-                <strong>Koneksi Kanal</strong> di menu <strong>Pengaturan</strong> agar sistem dapat menarik kiriman langsung dari platform tersebut.
+                Instagram, X, TikTok, dan Threads memerlukan login akun. Hubungkan melalui{' '}
+                <strong>Sumber Data</strong> di menu <strong>Pengaturan</strong> agar postingan dapat ditarik langsung.
               </p>
             </div>
           </div>

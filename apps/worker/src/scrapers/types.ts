@@ -20,6 +20,48 @@ export interface ScrapeAdapterContext {
   sessionCookies?: SessionCookiesConfig;
   monitoredAppIds?: string[];
   monitoredInstagramHandles?: string[];
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  partialItems?: RawScrapedItem[];
+}
+
+export class AdapterTimeoutError extends Error {
+  constructor(message = 'Batas waktu penarikan data tercapai') {
+    super(message);
+    this.name = 'TimeoutError';
+  }
+}
+
+export function isAbortOrTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const name = (err as { name?: string }).name;
+  return name === 'AbortError' || name === 'TimeoutError';
+}
+
+export function raceWithSignal<T>(
+  promise: Promise<T>,
+  signal?: AbortSignal
+): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    return Promise.reject(new AdapterTimeoutError());
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new AdapterTimeoutError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
 }
 
 export interface RawScrapedItem {
@@ -80,21 +122,21 @@ export function extractSubQueries(query: string, maxTerms = 3): string[] {
 
 export function inspectSocialResponse(
   res: Response,
-  platformLabel: string,
+  _platformLabel: string,
   bodyText = ''
 ): { status: ChannelSyncStatus; message: string } | null {
   if (res.status === 401 || res.status === 403) {
     return {
       status: 'session_expired',
       message:
-        'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
+        'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
     };
   }
   if (res.status === 429) {
     return {
       status: 'rate_limited',
       message:
-        'Permintaan dibatasi sementara oleh platform — coba beberapa saat lagi.',
+        'Permintaan dibatasi sementara oleh platform. Coba lagi beberapa saat lagi.',
     };
   }
 
@@ -109,7 +151,7 @@ export function inspectSocialResponse(
     return {
       status: 'session_expired',
       message:
-        'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
+        'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
     };
   }
 
@@ -126,7 +168,7 @@ export function inspectSocialResponse(
     return {
       status: 'session_expired',
       message:
-        'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
+        'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
     };
   }
 
@@ -134,7 +176,7 @@ export function inspectSocialResponse(
     return {
       status: 'rate_limited',
       message:
-        'Permintaan dibatasi sementara oleh platform — coba beberapa saat lagi.',
+        'Permintaan dibatasi sementara oleh platform. Coba lagi beberapa saat lagi.',
     };
   }
 
@@ -147,9 +189,15 @@ export async function fetchWithSessionCookie(
   userAgent: string,
   proxyEndpoint?: string,
   timeoutMs = 10000,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  parentSignal?: AbortSignal
 ): Promise<Response> {
+  if (parentSignal?.aborted) {
+    throw new AdapterTimeoutError();
+  }
   const controller = new AbortController();
+  const onParentAbort = () => controller.abort();
+  parentSignal?.addEventListener('abort', onParentAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const headers: Record<string, string> = {
@@ -164,5 +212,6 @@ export async function fetchWithSessionCookie(
     return await fetch(url, { headers, signal: controller.signal });
   } finally {
     clearTimeout(timer);
+    parentSignal?.removeEventListener('abort', onParentAbort);
   }
 }

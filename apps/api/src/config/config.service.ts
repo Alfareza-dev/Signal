@@ -7,6 +7,7 @@ import { Prisma, WorkspaceSetting } from '@prisma/client';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  ListLlmModelsResponseDto,
   SocialConnectResponseDto,
   SocialPlatformKey,
   SocialTestSessionResponseDto,
@@ -19,6 +20,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
   CreateAccountDto,
+  ListLlmModelsDto,
   SocialConnectDto,
   TestLlmDto,
   UpdateAccountDto,
@@ -263,7 +265,7 @@ export class ConfigService {
       return {
         status: 'connected',
         platform: dto.platform,
-        message: `Akun ${label} berhasil terhubung dan siap digunakan untuk penarikan data.`,
+        message: `Akun ${label} berhasil terhubung untuk penarikan data.`,
         settings: this.maskSettings(updated),
       };
     }
@@ -375,7 +377,7 @@ export class ConfigService {
       return {
         ok: false,
         platform,
-        message: `Akun ${label} belum terhubung. Hubungkan akun di Koneksi Kanal terlebih dahulu.`,
+        message: `Akun ${label} belum terhubung. Hubungkan akun di Sumber Data terlebih dahulu.`,
       };
     }
 
@@ -404,28 +406,50 @@ export class ConfigService {
 
       const location = (res.headers.get('location') || '').toLowerCase();
       if (
-        (res.status === 301 || res.status === 302 || res.status === 307) &&
-        (location.includes('/login') || location.includes('flow/login'))
+        (res.status === 301 ||
+          res.status === 302 ||
+          res.status === 307 ||
+          res.status === 308) &&
+        (location.includes('/login') ||
+          location.includes('flow/login') ||
+          location.includes('/challenge') ||
+          location.includes('/checkpoint'))
       ) {
         return {
           ok: false,
           platform,
-          message: `Sesi login ${label} berakhir — silakan hubungkan ulang akun di Koneksi Kanal.`,
+          message: `Sesi login ${label} berakhir. Hubungkan ulang akun di Sumber Data.`,
         };
       }
 
       if (res.status >= 200 && res.status < 400) {
+        const bodyPreview = (await res.text().catch(() => ''))
+          .slice(0, 12000)
+          .toLowerCase();
+        if (
+          bodyPreview.includes('"require_login":true') ||
+          bodyPreview.includes('checkpoint_required') ||
+          bodyPreview.includes('challenge_required') ||
+          bodyPreview.includes('verify you are human')
+        ) {
+          return {
+            ok: false,
+            platform,
+            message: `Sesi login ${label} terkena verifikasi atau dicabut. Login ulang akun di Sumber Data.`,
+          };
+        }
+
         return {
           ok: true,
           platform,
-          message: `Koneksi akun ${label} aktif dan siap digunakan untuk penarikan data.`,
+          message: `Koneksi akun ${label} aktif untuk penarikan data.`,
         };
       }
 
       return {
         ok: false,
         platform,
-        message: `Sesi login ${label} berakhir atau ditolak platform — silakan hubungkan ulang akun di Koneksi Kanal.`,
+        message: `Sesi login ${label} berakhir atau ditolak platform. Hubungkan ulang akun di Sumber Data.`,
       };
     } catch {
       return {
@@ -661,6 +685,29 @@ export class ConfigService {
       maxOutputTokens: saved?.maxOutputTokens ?? 1500,
       strictStructuredJson:
         dto.strictStructuredJson ?? saved?.strictStructuredJson ?? true,
+    });
+  }
+
+  async listLlmModels(dto: ListLlmModelsDto): Promise<ListLlmModelsResponseDto> {
+    let saved: WorkspaceSetting | null = null;
+    try {
+      saved = await this.prisma.workspaceSetting.findUnique({
+        where: { id: 'default' },
+      });
+    } catch {
+      // Allow querying models even when DB is unreachable
+    }
+
+    const resolvedApiKey =
+      dto.apiKey !== undefined && !isMaskedValue(dto.apiKey)
+        ? dto.apiKey
+        : saved?.apiKey || '';
+
+    return this.llmClient.listModels({
+      llmProvider: dto.llmProvider || saved?.llmProvider || 'claude',
+      apiKey: resolvedApiKey,
+      llmBaseUrl:
+        dto.llmBaseUrl !== undefined ? dto.llmBaseUrl : saved?.llmBaseUrl || '',
     });
   }
 }

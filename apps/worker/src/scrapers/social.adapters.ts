@@ -4,6 +4,8 @@ import {
   extractSubQueries,
   fetchWithSessionCookie,
   inspectSocialResponse,
+  isAbortOrTimeoutError,
+  raceWithSignal,
   RawScrapedItem,
   ScrapeAdapterContext,
   SourceAdapter,
@@ -29,7 +31,7 @@ export class XAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
+        message: 'Akun belum terhubung di Sumber Data.',
       };
     }
 
@@ -40,13 +42,16 @@ export class XAdapter implements SourceAdapter {
     const seenUrls = new Set<string>();
 
     for (const term of searchTerms) {
-      if (collected.length >= limit) break;
+      if (ctx.signal?.aborted || collected.length >= limit) break;
       try {
         const res = await fetchWithSessionCookie(
           `https://x.com/i/api/2/search/adaptive.json?q=${encodeURIComponent(term)}&count=${limit}`,
           cookie,
           ctx.userAgent,
-          ctx.proxyEndpoint
+          ctx.proxyEndpoint,
+          Math.min(10000, ctx.timeoutMs ?? 10000),
+          undefined,
+          ctx.signal
         );
         const rawText = await res.text().catch(() => '');
         const sessionIssue = inspectSocialResponse(res, this.platform, rawText);
@@ -84,7 +89,7 @@ export class XAdapter implements SourceAdapter {
             items: [],
             status: 'session_expired',
             message:
-              'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
+              'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
           };
         }
 
@@ -100,7 +105,7 @@ export class XAdapter implements SourceAdapter {
             const likes = tw.favorite_count ?? 0;
             const shares = tw.retweet_count ?? 0;
             const comments = tw.reply_count ?? 0;
-            collected.push({
+            const item: RawScrapedItem = {
               quote: tw.full_text,
               author: '@x_member',
               source: this.platform,
@@ -109,10 +114,15 @@ export class XAdapter implements SourceAdapter {
               shares,
               comments,
               interactions: likes + shares + comments,
-            });
+            };
+            collected.push(item);
+            ctx.partialItems?.push(item);
           }
         }
       } catch (err) {
+        if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+          throw err;
+        }
         const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:x] Direct cookie request gagal:`, msg);
         if (collected.length === 0) {
@@ -156,7 +166,7 @@ export class InstagramAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
+        message: 'Akun belum terhubung di Sumber Data.',
       };
     }
 
@@ -183,15 +193,16 @@ export class InstagramAdapter implements SourceAdapter {
 
     // 1. Tarik kiriman terbaru dari akun Instagram yang didaftarkan di Akun Pantauan
     for (const handle of targetHandles) {
-      if (collected.length >= limit) break;
+      if (ctx.signal?.aborted || collected.length >= limit) break;
       try {
         const profileRes = await fetchWithSessionCookie(
           `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(handle)}`,
           cookie,
           ctx.userAgent,
           ctx.proxyEndpoint,
-          10000,
-          igHeaders
+          Math.min(10000, ctx.timeoutMs ?? 10000),
+          igHeaders,
+          ctx.signal
         );
         const rawText = await profileRes.text().catch(() => '');
         const issue = inspectSocialResponse(profileRes, this.platform, rawText);
@@ -228,7 +239,7 @@ export class InstagramAdapter implements SourceAdapter {
           detectedSessionIssue = {
             status: 'session_expired',
             message:
-              'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
+              'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
           };
           break;
         }
@@ -272,13 +283,17 @@ export class InstagramAdapter implements SourceAdapter {
           .sort((a, b) => Number(b.matchesQuery) - Number(a.matchesQuery));
 
         for (const post of mappedPosts) {
-          if (collected.length >= limit) break;
+          if (ctx.signal?.aborted || collected.length >= limit) break;
           if (seenUrls.has(post.referenceUrl)) continue;
           seenUrls.add(post.referenceUrl);
           const { matchesQuery: _, ...rawItem } = post;
           collected.push(rawItem);
+          ctx.partialItems?.push(rawItem);
         }
       } catch (err) {
+        if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+          throw err;
+        }
         lastError = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:instagram] Gagal menarik profil @${handle}:`, lastError);
       }
@@ -290,15 +305,16 @@ export class InstagramAdapter implements SourceAdapter {
 
     // 2. Lengkapi dengan pencarian hashtag publik sesuai sub-kata kunci OR
     for (const term of searchTerms) {
-      if (collected.length >= limit || detectedSessionIssue) break;
+      if (ctx.signal?.aborted || collected.length >= limit || detectedSessionIssue) break;
       try {
         const res = await fetchWithSessionCookie(
           `https://www.instagram.com/api/v1/web/search/topsearch/?query=${encodeURIComponent(term)}`,
           cookie,
           ctx.userAgent,
           ctx.proxyEndpoint,
-          10000,
-          igHeaders
+          Math.min(10000, ctx.timeoutMs ?? 10000),
+          igHeaders,
+          ctx.signal
         );
         const rawText = await res.text().catch(() => '');
         const issue = inspectSocialResponse(res, this.platform, rawText);
@@ -316,7 +332,7 @@ export class InstagramAdapter implements SourceAdapter {
             detectedSessionIssue = {
               status: 'session_expired',
               message:
-                'Sesi login berakhir — silakan hubungkan ulang akun di Koneksi Kanal.',
+                'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
             };
             break;
           }
@@ -325,7 +341,7 @@ export class InstagramAdapter implements SourceAdapter {
             const refUrl = `https://www.instagram.com/explore/tags/${encodeURIComponent(topTag.name)}/`;
             if (!seenUrls.has(refUrl)) {
               seenUrls.add(refUrl);
-              collected.push({
+              const item: RawScrapedItem = {
                 quote: `Topik publik #${topTag.name} aktif dengan ${(topTag.media_count ?? 0).toLocaleString('id-ID')} kiriman di Instagram.`,
                 author: `#${topTag.name}`,
                 source: this.platform,
@@ -335,11 +351,16 @@ export class InstagramAdapter implements SourceAdapter {
                 comments: 0,
                 interactions: topTag.media_count ?? 0,
                 hasMedia: true,
-              });
+              };
+              collected.push(item);
+              ctx.partialItems?.push(item);
             }
           }
         }
       } catch (err) {
+        if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+          throw err;
+        }
         lastError = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:instagram] Direct cookie request gagal:`, lastError);
       }
@@ -382,7 +403,7 @@ export class PlayStoreAdapter implements SourceAdapter {
   ): Promise<AdapterScrapeResult> {
     const subQueries = extractSubQueries(ctx.query, 3);
     const terms = subQueries.length > 0 ? subQueries : [ctx.query];
-    const limit = Math.min(50, Math.max(1, ctx.limit));
+    const limit = Math.min(500, Math.max(1, ctx.limit));
     const lang = ctx.language === 'en' ? 'en' : 'id';
     const country = lang === 'id' ? 'id' : 'us';
 
@@ -410,14 +431,18 @@ export class PlayStoreAdapter implements SourceAdapter {
 
       // Search Play Store cleanly for each OR sub-query
       for (const term of terms) {
-        const searchedApps = await gplay
-          .search({
-            term,
-            num: 2,
-            lang,
-            country,
-          })
-          .catch(() => []);
+        if (ctx.signal?.aborted) break;
+        const searchedApps = await raceWithSignal(
+          gplay
+            .search({
+              term,
+              num: 2,
+              lang,
+              country,
+            })
+            .catch(() => []),
+          ctx.signal
+        );
 
         for (const app of searchedApps || []) {
           if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
@@ -439,18 +464,23 @@ export class PlayStoreAdapter implements SourceAdapter {
       );
 
       for (const targetApp of candidateApps.slice(0, maxApps)) {
-        const reviewRes = await gplay
-          .reviews({
-            appId: targetApp.appId,
-            lang,
-            country,
-            sort: sortNewest,
-            num: perAppLimit,
-          })
-          .catch(() => null);
+        if (ctx.signal?.aborted || collected.length >= limit) break;
+        const reviewRes = await raceWithSignal(
+          gplay
+            .reviews({
+              appId: targetApp.appId,
+              lang,
+              country,
+              sort: sortNewest,
+              num: perAppLimit,
+            })
+            .catch(() => null),
+          ctx.signal
+        );
 
         const reviews = reviewRes?.data || [];
         for (const r of reviews) {
+          if (ctx.signal?.aborted || collected.length >= limit) break;
           if (!r.text || !r.text.trim()) continue;
           const cleanQuote = r.text.trim();
           const dedupKey = cleanQuote.toLowerCase();
@@ -458,7 +488,7 @@ export class PlayStoreAdapter implements SourceAdapter {
           seenQuotes.add(dedupKey);
 
           const thumbs = r.thumbsUp ?? 0;
-          collected.push({
+          const item: RawScrapedItem = {
             quote: cleanQuote,
             author: `${r.userName || 'Pengguna Play Store'} (${targetApp.title || targetApp.appId}, Rating ${r.score ?? '-'}/5)`,
             source: this.platform,
@@ -470,10 +500,10 @@ export class PlayStoreAdapter implements SourceAdapter {
             shares: 0,
             comments: r.replyText ? 1 : 0,
             interactions: thumbs + (r.replyText ? 1 : 0),
-          });
-          if (collected.length >= limit) break;
+          };
+          collected.push(item);
+          ctx.partialItems?.push(item);
         }
-        if (collected.length >= limit) break;
       }
 
       return {
@@ -485,6 +515,9 @@ export class PlayStoreAdapter implements SourceAdapter {
             : 'Penarikan data selesai: tidak ada ulasan baru yang cocok di Play Store.',
       };
     } catch (err) {
+      if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+        throw err;
+      }
       const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
       console.warn(
         `[scraper:playstore] Gagal menarik ulasan nyata Google Play:`,

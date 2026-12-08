@@ -4,6 +4,11 @@ import {
   fromFindingStatusEnum,
   fromMoscowCategoryEnum,
 } from '../common/mappers';
+import {
+  clampTargetPerChannel,
+  clampTimeoutSeconds,
+  recoverStaleRunningKeywords,
+} from '../common/keyword-recovery';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProjectDto, UpdateProjectDto } from './projects.dto';
 
@@ -44,8 +49,14 @@ export class ProjectsService {
           query: k.query,
           operator: k.operator || 'AND',
           sources: Array.isArray(k.sources) ? k.sources : [],
+          targetPerChannel: clampTargetPerChannel(k.targetPerChannel),
+          timeoutSeconds: clampTimeoutSeconds(k.timeoutSeconds),
           totalScraped: k.totalScraped ?? 0,
           syncStatus: k.syncStatus || 'idle',
+          syncStartedAt:
+            k.syncStartedAt instanceof Date
+              ? k.syncStartedAt.toISOString()
+              : k.syncStartedAt || null,
           lastSyncReport: Array.isArray(k.lastSyncReport) ? k.lastSyncReport : [],
           lastSyncedAt:
             k.lastSyncedAt instanceof Date
@@ -209,7 +220,24 @@ export class ProjectsService {
         },
       },
     });
-    return rows.map((p) => this.mapProjectRow(p));
+    const allKeywords = rows.flatMap((p) =>
+      p.versions.flatMap((v) => v.keywords)
+    );
+    const recoveredKeywords = await recoverStaleRunningKeywords(
+      this.prisma,
+      allKeywords
+    );
+    const recoveredMap = new Map(recoveredKeywords.map((k) => [k.id, k]));
+
+    const hydrated = rows.map((p) => ({
+      ...p,
+      versions: p.versions.map((v) => ({
+        ...v,
+        keywords: v.keywords.map((k) => recoveredMap.get(k.id) || k),
+      })),
+    }));
+
+    return hydrated.map((p) => this.mapProjectRow(p));
   }
 
   async create(dto: CreateProjectDto) {

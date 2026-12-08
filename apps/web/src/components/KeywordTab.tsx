@@ -512,10 +512,10 @@ export function KeywordTab({
               onChange={(e) =>
                 setChannelFilter(e.target.value as 'All' | Finding['source'])
               }
-              aria-label="Filter kanal keyword"
+              aria-label="Filter sumber data keyword"
               className="bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
             >
-              <option value="All">Semua Kanal</option>
+              <option value="All">Semua Sumber</option>
               <option value="X / Twitter">X / Twitter</option>
               <option value="Instagram">Instagram</option>
               <option value="TikTok">TikTok</option>
@@ -666,7 +666,7 @@ export function KeywordTab({
                       )}
                       {hasSyncError && (
                         <Badge variant="warning" className="font-mono text-[10px]">
-                          Cek Log Kanal
+                          Perlu Tinjauan
                         </Badge>
                       )}
                     </div>

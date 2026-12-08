@@ -309,16 +309,23 @@ export function SignalWorkspaceApp({
             title: `Sesi ${rep.source} Berakhir`,
             source: rep.source,
             message: `${rep.message} (Kata kunci: "${queryLabel}")`,
-            actionLabel: 'Buka Koneksi Kanal →',
+            actionLabel: 'Buka Pengaturan Sumber Data',
             actionTarget: 'settings_channels',
+          });
+        } else if (rep.status === 'timeout') {
+          notify({
+            type: 'warning',
+            title: `Batas Waktu ${rep.source}`,
+            source: rep.source,
+            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
           });
         } else if (rep.status === 'rate_limited' || rep.status === 'error') {
           notify({
             type: 'warning',
-            title: `Kendala Kanal ${rep.source}`,
+            title: `Kendala ${rep.source}`,
             source: rep.source,
             message: `${rep.message} (Kata kunci: "${queryLabel}")`,
-            actionLabel: isSocial ? 'Buka Koneksi Kanal →' : undefined,
+            actionLabel: isSocial ? 'Buka Pengaturan Sumber Data' : undefined,
             actionTarget: isSocial ? 'settings_channels' : undefined,
           });
         } else if (rep.status === 'skipped_unauthenticated') {
@@ -327,7 +334,7 @@ export function SignalWorkspaceApp({
             title: `${rep.source} Dilewati`,
             source: rep.source,
             message: `${rep.message} (Kata kunci: "${queryLabel}")`,
-            actionLabel: isSocial ? 'Buka Koneksi Kanal →' : undefined,
+            actionLabel: isSocial ? 'Buka Pengaturan Sumber Data' : undefined,
             actionTarget: isSocial ? 'settings_channels' : undefined,
           });
         }
@@ -392,6 +399,7 @@ export function SignalWorkspaceApp({
           r.status === 'rate_limited' ||
           r.status === 'error'
       ).length;
+      const timedOutChannels = reports.filter((r) => r.status === 'timeout').length;
 
       const filteredNoiseCount = reports.reduce((acc, rep) => {
         const match = rep.message?.match(
@@ -403,19 +411,22 @@ export function SignalWorkspaceApp({
       const summaryParts: string[] = [];
       if (addedFindings.length > 0) {
         summaryParts.push(
-          `Penarikan data selesai: ${addedFindings.length} kutipan baru berhasil dikumpulkan untuk "${label}".`
+          `${addedFindings.length} kutipan baru tersimpan untuk "${label}".`
         );
       } else {
         summaryParts.push(
-          `Penarikan data "${label}" selesai — belum ada kutipan baru yang cocok.`
+          `Penarikan data "${label}" selesai tanpa kutipan baru.`
         );
       }
+      if (timedOutChannels > 0) {
+        summaryParts.push(`${timedOutChannels} sumber mencapai batas waktu.`);
+      }
       if (skippedChannels > 0) {
-        summaryParts.push(`${skippedChannels} kanal dilewati.`);
+        summaryParts.push(`${skippedChannels} sumber dilewati.`);
       }
       if (filteredNoiseCount > 0) {
         summaryParts.push(
-          `${filteredNoiseCount} kutipan di luar konteks kata kunci disaring otomatis.`
+          `${filteredNoiseCount} kutipan di luar konteks disaring.`
         );
       }
 
@@ -427,7 +438,7 @@ export function SignalWorkspaceApp({
             : 'Penarikan Data Selesai (Nihil Baru)',
         source: 'Penarikan Data',
         message: summaryParts.join(' '),
-        actionLabel: addedFindings.length > 0 ? 'Lihat Temuan →' : undefined,
+        actionLabel: addedFindings.length > 0 ? 'Lihat Temuan' : undefined,
         actionTarget: addedFindings.length > 0 ? 'findings' : undefined,
       });
 
@@ -944,6 +955,8 @@ export function SignalWorkspaceApp({
     operator,
     sources,
     schedule,
+    targetPerChannel,
+    timeoutSeconds,
     rawCsvText,
     onStep,
   }: {
@@ -952,6 +965,8 @@ export function SignalWorkspaceApp({
     operator: 'AND' | 'OR';
     sources: SourcePlatform[];
     schedule?: FarmingSchedule;
+    targetPerChannel: number;
+    timeoutSeconds: number;
     rawCsvText: string;
     onStep: (step: number) => void;
   }) => {
@@ -1003,6 +1018,8 @@ export function SignalWorkspaceApp({
           operator,
           sources,
           schedule: schedule as unknown as Record<string, unknown> | undefined,
+          targetPerChannel,
+          timeoutSeconds,
         }),
       }
     );
@@ -1024,7 +1041,10 @@ export function SignalWorkspaceApp({
         syncRes.lastSyncReport || [];
       let freshProjects: Project[];
       if (syncRes.queued) {
-        const polledKw = await pollKeywordUntilIdle(createdKw.id, 20);
+        const pollAttempts = Math.ceil(
+          Math.max(45, sources.length * timeoutSeconds + 45) / 1.5
+        );
+        const polledKw = await pollKeywordUntilIdle(createdKw.id, pollAttempts);
         if (polledKw?.lastSyncReport) syncReports = polledKw.lastSyncReport;
         freshProjects = await apiFetch<Project[]>('/projects');
         setProjects(freshProjects);
@@ -1035,7 +1055,7 @@ export function SignalWorkspaceApp({
             title: 'Layanan Penarikan Data Tidak Aktif',
             source: 'Penarikan Data',
             message: syncRes.warning,
-            actionLabel: 'Buka Koneksi Kanal →',
+            actionLabel: 'Buka Pengaturan Sumber Data',
             actionTarget: 'settings_channels',
           });
         }
@@ -1090,6 +1110,8 @@ export function SignalWorkspaceApp({
       operator: 'AND' | 'OR';
       sources: string[];
       schedule?: FarmingSchedule;
+      targetPerChannel?: number;
+      timeoutSeconds?: number;
     }
   ) => {
     updateActiveVersion((ver) => {
@@ -1112,6 +1134,8 @@ export function SignalWorkspaceApp({
             query: meta.keywordQuery,
             operator: meta.operator,
             sources: meta.sources,
+            targetPerChannel: meta.targetPerChannel ?? 25,
+            timeoutSeconds: meta.timeoutSeconds ?? 60,
             createdAt: new Date().toISOString().slice(0, 10),
             schedule: meta.schedule,
             totalScraped: newFindings.length,
@@ -1176,7 +1200,13 @@ export function SignalWorkspaceApp({
         let reports: KeywordChannelSyncReport[] = res.lastSyncReport || [];
         let fresh: Project[];
         if (res.queued) {
-          const polledKw = await pollKeywordUntilIdle(kw.id, 20);
+          const pollAttempts = Math.ceil(
+            Math.max(
+              45,
+              Math.max(1, kw.sources?.length || 1) * (kw.timeoutSeconds ?? 60) + 45
+            ) / 1.5
+          );
+          const polledKw = await pollKeywordUntilIdle(kw.id, pollAttempts);
           if (polledKw?.lastSyncReport) reports = polledKw.lastSyncReport;
           fresh = await apiFetch<Project[]>('/projects');
           setProjects(fresh);
@@ -1187,7 +1217,7 @@ export function SignalWorkspaceApp({
               title: 'Layanan Penarikan Data Tidak Aktif',
               source: 'Penarikan Data',
               message: res.warning,
-              actionLabel: 'Buka Koneksi Kanal →',
+              actionLabel: 'Buka Pengaturan Sumber Data',
               actionTarget: 'settings_channels',
             });
           }
@@ -1250,7 +1280,7 @@ export function SignalWorkspaceApp({
       return next;
     });
     showToast(
-      'Penarikan data kanal eksternal memerlukan koneksi aktif ke server API Signal. Hubungkan server API lalu coba lagi.',
+      'Penarikan data sumber eksternal memerlukan koneksi server API Signal.',
       undefined,
       undefined,
       'warning'
@@ -1271,6 +1301,8 @@ export function SignalWorkspaceApp({
               operator: payload.operator,
               sources: payload.sources,
               schedule: payload.schedule,
+              targetPerChannel: payload.targetPerChannel,
+              timeoutSeconds: payload.timeoutSeconds,
             }
           : k
       ),
@@ -1284,6 +1316,8 @@ export function SignalWorkspaceApp({
           operator: payload.operator,
           sources: payload.sources,
           schedule: payload.schedule as unknown as Record<string, unknown>,
+          targetPerChannel: payload.targetPerChannel,
+          timeoutSeconds: payload.timeoutSeconds,
         }),
       });
       await refreshProjectsFromApi();
@@ -1309,6 +1343,8 @@ export function SignalWorkspaceApp({
       operator: payload.operator,
       sources: payload.sources,
       schedule: payload.schedule,
+      targetPerChannel: payload.targetPerChannel,
+      timeoutSeconds: payload.timeoutSeconds,
       createdAt:
         activeVersion?.keywords.find((k) => k.id === keywordId)?.createdAt ||
         new Date().toISOString().slice(0, 10),
@@ -1470,7 +1506,7 @@ export function SignalWorkspaceApp({
               title: 'Layanan Penarikan Data Tidak Aktif',
               source: 'Penarikan Data',
               message: syncRes.warning,
-              actionLabel: 'Buka Koneksi Kanal →',
+              actionLabel: 'Buka Pengaturan Sumber Data',
               actionTarget: 'settings_channels',
             });
           }
@@ -1527,7 +1563,7 @@ export function SignalWorkspaceApp({
 
     setSyncingKeywordIds(new Set());
     showToast(
-      'Penarikan data kanal eksternal memerlukan koneksi aktif ke server API Signal. Hubungkan server API lalu coba lagi.',
+      'Penarikan data sumber eksternal memerlukan koneksi server API Signal.',
       undefined,
       undefined,
       'warning'
@@ -2178,7 +2214,7 @@ export function SignalWorkspaceApp({
                       {activeAdminView === 'threshold'
                         ? 'Threshold & Parameter'
                         : activeAdminView === 'accounts'
-                        ? 'Akun & Kanal Pantauan'
+                        ? 'Akun Pantauan'
                         : activeAdminView === 'settings'
                         ? 'Pengaturan Workspace'
                         : activeAdminView === 'users'
@@ -2577,7 +2613,7 @@ export function SignalWorkspaceApp({
                           onClick={() => setActiveAdminView('settings')}
                           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] text-[#121224] text-xs font-semibold border border-[#DFD7C5] transition-colors cursor-pointer"
                         >
-                          <span>Atur Kredensial &amp; Kanal</span>
+                          <span>Atur Sumber Data</span>
                         </button>
                       </div>
                     </div>

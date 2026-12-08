@@ -617,6 +617,19 @@ async function runTikTokLogin(
     timeout: 25000,
   });
 
+  await page.waitForTimeout(1200);
+  const initialBody = await page
+    .locator('body')
+    .innerText({ timeout: 1500 })
+    .catch(() => '');
+  if (/couldn['’]t load|page isn['’]t available|reload to try again/i.test(initialBody)) {
+    return {
+      status: 'error',
+      message:
+        'Halaman login TikTok gagal dimuat ("This page couldn\'t load") dari jaringan ini. Pastikan tiktok.com dapat diakses di browser (cek DNS/jaringan/proxy), lalu coba lagi atau gunakan tab "Koneksi Manual (Lanjutan)".',
+    };
+  }
+
   const userField = page
     .locator(
       'input[name="username"], input[placeholder*="Email" i], input[placeholder*="Username" i]'
@@ -803,6 +816,14 @@ export async function captureSocialSessionCookie(
       return {
         status: 'error',
         message: `Koneksi jaringan atau proxy ke ${label} gagal (${rawMsg.split('\n')[0].slice(0, 80)}). Periksa internet server atau Proxy Endpoint di Pengaturan.`,
+      };
+    }
+
+    if (/couldn['’]t load|reload to try again/i.test(pageSnippet)) {
+      return {
+        status: 'error',
+        message:
+          'Halaman TikTok gagal dimuat ("This page couldn\'t load"). Periksa akses jaringan/DNS ke tiktok.com atau gunakan tab "Koneksi Manual (Lanjutan)".',
       };
     }
 

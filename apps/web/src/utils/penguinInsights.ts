@@ -143,13 +143,13 @@ export function generateTabInsights(
       insights.unshift({
         id: 'kw-ready',
         mood: 'ready',
-        statusLabel: 'ANALISIS SIGNAL · SIAP LANJUT',
+        statusLabel: 'ANALISIS SIGNAL · LANJUT TAHAP',
         parts: [
           { text: 'Seluruh ' },
           { text: `${validCount} temuan valid`, bold: true },
-          { text: ' sudah bersih dari antrean Raw. Siap dipetakan ke ' },
+          { text: ' sudah bersih dari antrean Raw. Lanjutkan ke ' },
           { text: 'Empathy Map', bold: true },
-          { text: ' atau diklusterkan di AI Synthesis.' },
+          { text: ' atau klusterkan di AI Synthesis.' },
         ],
         ctaLabel: 'Lanjut ke Empathy Map',
         actionType: 'go_empathy',
@@ -234,7 +234,7 @@ export function generateTabInsights(
       {
         id: 'fnd-unmapped',
         mood: unmappedCount > 0 ? 'curious' : 'ready',
-        statusLabel: 'ANALISIS SIGNAL · KESIAPAN EMPATHY MAP',
+        statusLabel: 'ANALISIS SIGNAL · EMPATHY MAP',
         parts:
           unmappedCount > 0
             ? [
@@ -341,7 +341,7 @@ export function generateTabInsights(
         {
           id: 'ai-no-cluster',
           mood: 'idle',
-          statusLabel: 'ANALISIS SIGNAL · SIAP CLUSTERING',
+          statusLabel: 'ANALISIS SIGNAL · CLUSTERING',
           parts: [
             { text: 'Tersedia ' },
             { text: `${cleanFindings.length} temuan Pain/Workaround`, bold: true },
@@ -377,8 +377,8 @@ export function generateTabInsights(
         id: 'ai-ready',
         mood: version.brief ? 'ready' : 'curious',
         statusLabel: version.brief
-          ? 'ANALISIS SIGNAL · SINTESIS SIAP'
-          : 'ANALISIS SIGNAL · SIAP EKSTRAKSI',
+          ? 'ANALISIS SIGNAL · SINTESIS SELESAI'
+          : 'ANALISIS SIGNAL · EKSTRAKSI',
         parts: version.brief
           ? [
               { text: 'Topik terkuat: ' },
@@ -467,7 +467,7 @@ export function generateTabInsights(
                 { text: `${accuracyPct}%`, bold: true },
                 { text: ' dan ' },
                 { text: `${openThreads} diskusi terbuka`, bold: true },
-                { text: '. Siap dikunci di MoSCoW.' },
+                { text: '. Lanjutkan prioritas ke MoSCoW.' },
               ],
         ctaLabel: 'Lanjut ke MoSCoW',
         actionType: 'go_moscow',
@@ -518,7 +518,7 @@ export function generateTabInsights(
               { text: `${mustCount} Must-Have`, bold: true },
               { text: ' dari total ' },
               { text: `${items.length} item`, bold: true },
-              { text: '. Siap dirangkum di Resume.' },
+              { text: '. Tinjau hasil akhir di Resume.' },
             ],
         ctaLabel: 'Lihat Resume Akhir',
         actionType: 'go_resume',
@@ -538,7 +538,7 @@ export function generateTabInsights(
     {
       id: 'res-ready',
       mood: 'ready',
-      statusLabel: 'ANALISIS SIGNAL · SIAP PRESENTASI',
+      statusLabel: 'ANALISIS SIGNAL · RINGKASAN AKHIR',
       parts: [
         { text: 'Ringkasan ' },
         { text: version.label, bold: true },

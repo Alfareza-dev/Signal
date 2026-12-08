@@ -471,7 +471,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
                     ? 'Masukkan email akun Anda. Kami akan mengirim kode verifikasi 6 digit via email (atau meneruskan permintaan ke Super Admin jika SMTP belum aktif).'
                     : forgotStep === 'verify'
                     ? `Masukkan kode verifikasi 6 digit untuk ${forgotEmail} lalu atur password baru.`
-                    : 'Password akun Anda telah diperbarui dan siap digunakan.'}
+                    : 'Password diperbarui. Silakan masuk dengan password baru.'}
                 </p>
               </div>
 

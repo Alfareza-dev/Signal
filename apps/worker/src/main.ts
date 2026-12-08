@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { KeywordChannelSyncReport } from '@signal/shared';
 import { connectPrismaSafely, prisma } from './prisma';
 import { createRedisConnectionSafely } from './queues/connection';
 import { createClusterQueue, createClusterWorker } from './queues/cluster.queue';
@@ -5,10 +7,58 @@ import { createScrapeQueue, createScrapeWorker } from './queues/scrape.queue';
 import { createSocialAuthWorker } from './queues/social-auth.queue';
 import { startKeywordScheduler } from './scheduler';
 
+async function resetStaleRunningKeywordsOnStartup() {
+  try {
+    const stuckKeywords = await prisma.keyword.findMany({
+      where: { syncStatus: 'running' },
+      select: { id: true, lastSyncReport: true },
+    });
+    if (stuckKeywords.length === 0) return;
+
+    const syncedAt = new Date().toISOString();
+    for (const kw of stuckKeywords) {
+      const existingReports = Array.isArray(kw.lastSyncReport)
+        ? (kw.lastSyncReport as unknown as KeywordChannelSyncReport[])
+        : [];
+      const recoveryEntry: KeywordChannelSyncReport = {
+        source: 'system',
+        channel: 'system',
+        status: 'cancelled',
+        collectedCount: 0,
+        addedCount: 0,
+        message: 'Dihentikan otomatis karena layanan dimulai ulang',
+        syncedAt,
+      };
+      await prisma.keyword.update({
+        where: { id: kw.id },
+        data: {
+          syncStatus: 'idle',
+          syncStartedAt: null,
+          lastSyncReport: [
+            ...existingReports,
+            recoveryEntry,
+          ] as unknown as Prisma.InputJsonValue,
+        },
+      });
+    }
+    console.log(
+      `[worker] Reset ${stuckKeywords.length} keyword berstatus running saat startup.`
+    );
+  } catch (err) {
+    console.warn(
+      '[worker] Gagal mereset keyword running saat startup:',
+      err instanceof Error ? err.message : ''
+    );
+  }
+}
+
 async function bootstrap() {
   console.log('[worker] Starting @signal/worker...');
 
   const dbOk = await connectPrismaSafely();
+  if (dbOk) {
+    await resetStaleRunningKeywordsOnStartup();
+  }
   const redis = await createRedisConnectionSafely();
 
   if (!dbOk || !redis) {

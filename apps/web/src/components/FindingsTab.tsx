@@ -335,14 +335,11 @@ export function FindingsTab({
             <DotMatrixPenguin mode="outline" size={92} />
           </div>
           <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-wider text-[#5B5A6E]">
-              <span>Empty Canvas</span>
-            </div>
             <h3 className="text-base font-bold text-[#121224]">
-              Project ini masih kosong
+              Belum ada temuan di versi ini
             </h3>
             <p className="text-[13px] text-[#5B5A6E] leading-relaxed">
-              Mulai tarik data keluhan pengguna dari media sosial, jurnal OpenAlex, atau CSV untuk memulai triage &amp; qualitative coding.
+              Tarik data dari media sosial, jurnal OpenAlex, atau impor CSV untuk mulai memilah temuan.
             </p>
           </div>
           <Button
@@ -351,7 +348,7 @@ export function FindingsTab({
             leadingIcon={<Plus className="w-4 h-4" />}
             onClick={onOpenIntakeModal}
           >
-            Mulai Problem Farming
+            Tambah Keyword
           </Button>
         </div>
       </div>

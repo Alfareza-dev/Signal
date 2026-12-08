@@ -506,7 +506,7 @@ export function HumanTalkTab({
             </Badge>
           </div>
           <p className="text-xs text-[#5B5A6E]">
-            Review akurasi hasil ekstraksi AI, tambahkan komentar koreksi, atau diskusikan langsung dengan AI sebelum diprioritaskan ke MoSCoW.
+            Tinjau akurasi poin AI, tambah catatan koreksi, atau diskusikan langsung sebelum dibawa ke MoSCoW.
           </p>
         </div>
 

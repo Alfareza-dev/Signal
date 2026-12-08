@@ -335,13 +335,13 @@ export function getChannelReadiness(
     if (enabled && enabled.playStore === false) {
       return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
     }
-    return { ready: true, reason: 'free_ready', badgeLabel: 'Akses Publik · Siap' };
+    return { ready: true, reason: 'free_ready', badgeLabel: 'Publik' };
   }
   if (source === 'Jurnal (OpenAlex)') {
     if (enabled && enabled.openAlex === false) {
       return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
     }
-    return { ready: true, reason: 'free_ready', badgeLabel: 'Akses Publik · Siap' };
+    return { ready: true, reason: 'free_ready', badgeLabel: 'Publik' };
   }
 
   const cookies = settings?.sessionCookies || {};
@@ -352,33 +352,33 @@ export function getChannelReadiness(
       return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
     }
     return cookies.twitter?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Akun Terhubung · Siap' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login Akun' };
+      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
+      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
   }
   if (source === 'Instagram') {
     if (enabled && enabled.instagram === false) {
       return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
     }
     return cookies.instagram?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Akun Terhubung · Siap' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login Akun' };
+      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
+      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
   }
   if (source === 'TikTok') {
     if (enabled && enabled.tiktok === false) {
       return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
     }
     return cookies.tiktok?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Akun Terhubung · Siap' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login Akun' };
+      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
+      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
   }
   if (source === 'Threads') {
     if (enabled && enabled.threads === false) {
       return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
     }
     return cookies.threads?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Akun Terhubung · Siap' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login Akun' };
+      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
+      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
   }
 
-  return { ready: true, reason: 'free_ready', badgeLabel: 'Siap' };
+  return { ready: true, reason: 'free_ready', badgeLabel: 'Tersedia' };
 }

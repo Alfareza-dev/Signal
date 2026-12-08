@@ -9,6 +9,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Bell,
@@ -48,7 +49,24 @@ export interface AppNotificationItem {
   actionLabel?: string;
   actionTarget?: NotificationActionTarget;
   createdAt: string;
+  updatedAtMs?: number;
   read: boolean;
+}
+
+const DEDUP_WINDOW_MS = 60_000;
+
+function buildNotificationDedupKey(input: {
+  type: NotificationKind;
+  title?: string;
+  message: string;
+  source?: string;
+}): string {
+  return [
+    input.type,
+    (input.source || '').trim().toLowerCase(),
+    (input.title || '').trim().toLowerCase(),
+    input.message.trim().toLowerCase(),
+  ].join('::');
 }
 
 type PersistedNotification = Omit<AppNotificationItem, never>;
@@ -162,6 +180,7 @@ function saveStoredNotifications(
         actionLabel: item.actionLabel,
         actionTarget: item.actionTarget,
         createdAt: item.createdAt,
+        updatedAtMs: item.updatedAtMs,
         read: Boolean(item.read),
       }));
     localStorage.setItem(getStorageKey(scopeKey), JSON.stringify(serializable));
@@ -220,46 +239,93 @@ export function NotificationProvider({
 
   const notify = useCallback(
     (input: AppNotificationInput) => {
-      const id = `notif-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      const storedItem: AppNotificationItem = {
-        id,
-        type: input.type,
-        title: input.title,
-        message: input.message,
-        source: input.source,
-        actionLabel: input.actionLabel,
-        actionTarget: input.actionTarget,
-        createdAt: new Date().toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        }),
-        read: false,
-      };
-
-      if (input.onAction) {
-        runtimeActionsRef.current.set(id, input.onAction);
-      }
+      const nowMs = Date.now();
+      const formattedTime = new Date(nowMs).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      });
+      const dedupKey = buildNotificationDedupKey(input);
+      const id = `notif-${nowMs}-${Math.random().toString(36).slice(2, 7)}`;
 
       setNotifications((prev) => {
+        const matchIdx = prev.findIndex(
+          (item) =>
+            buildNotificationDedupKey(item) === dedupKey &&
+            typeof item.updatedAtMs === 'number' &&
+            nowMs - item.updatedAtMs <= DEDUP_WINDOW_MS
+        );
+
+        if (matchIdx >= 0) {
+          const existing = prev[matchIdx];
+          const updated: AppNotificationItem = {
+            ...existing,
+            createdAt: formattedTime,
+            updatedAtMs: nowMs,
+          };
+          const next = [
+            updated,
+            ...prev.slice(0, matchIdx),
+            ...prev.slice(matchIdx + 1),
+          ].slice(0, MAX_NOTIFICATIONS);
+          saveStoredNotifications(scopeKey, next);
+          return next;
+        }
+
+        const storedItem: AppNotificationItem = {
+          id,
+          type: input.type,
+          title: input.title,
+          message: input.message,
+          source: input.source,
+          actionLabel: input.actionLabel,
+          actionTarget: input.actionTarget,
+          createdAt: formattedTime,
+          updatedAtMs: nowMs,
+          read: false,
+        };
+        if (input.onAction) {
+          runtimeActionsRef.current.set(id, input.onAction);
+        }
         const next = [storedItem, ...prev].slice(0, MAX_NOTIFICATIONS);
         saveStoredNotifications(scopeKey, next);
         return next;
       });
 
-      const toastItem: RuntimeNotificationToast = {
-        ...storedItem,
-        onAction: input.onAction,
-      };
-      setActiveToasts((prev) => [toastItem, ...prev].slice(0, 4));
+      setActiveToasts((prev) => {
+        const toastMatchIdx = prev.findIndex(
+          (t) =>
+            buildNotificationDedupKey(t) === dedupKey &&
+            typeof t.updatedAtMs === 'number' &&
+            nowMs - t.updatedAtMs <= DEDUP_WINDOW_MS
+        );
+        if (toastMatchIdx >= 0) {
+          return prev;
+        }
+        const toastItem: RuntimeNotificationToast = {
+          id,
+          type: input.type,
+          title: input.title,
+          message: input.message,
+          source: input.source,
+          actionLabel: input.actionLabel,
+          actionTarget: input.actionTarget,
+          createdAt: formattedTime,
+          updatedAtMs: nowMs,
+          read: false,
+          onAction: input.onAction,
+        };
 
-      const duration =
-        input.durationMs ??
-        (input.type === 'error' || input.type === 'warning' ? 8500 : 4500);
-      const timer = setTimeout(() => {
-        dismissToast(id);
-      }, duration);
-      timersRef.current.set(id, timer);
+        const duration =
+          input.durationMs ??
+          (input.type === 'error' || input.type === 'warning' ? 8500 : 4500);
+        const timer = setTimeout(() => {
+          dismissToast(id);
+        }, duration);
+        timersRef.current.set(id, timer);
+
+        return [toastItem, ...prev].slice(0, 4);
+      });
     },
     [dismissToast, scopeKey]
   );
@@ -409,7 +475,44 @@ export function NotificationCenterBell() {
     triggerNotificationAction,
   } = useNotifications();
   const [open, setOpen] = useState(false);
+  const [mounted, setMounted] = useState(false);
   const [filterTab, setFilterTab] = useState<NotificationFilterTab>('all');
+  const bellBtnRef = useRef<HTMLButtonElement>(null);
+  const [popoverPos, setPopoverPos] = useState<{ top: number; right: number }>({
+    top: 56,
+    right: 16,
+  });
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  const updatePopoverPosition = useCallback(() => {
+    const btn = bellBtnRef.current;
+    if (!btn || typeof window === 'undefined') return;
+    const rect = btn.getBoundingClientRect();
+    setPopoverPos({
+      top: Math.round(rect.bottom + 8),
+      right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    updatePopoverPosition();
+    const onResizeOrScroll = () => updatePopoverPosition();
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    window.addEventListener('resize', onResizeOrScroll);
+    window.addEventListener('scroll', onResizeOrScroll, true);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('resize', onResizeOrScroll);
+      window.removeEventListener('scroll', onResizeOrScroll, true);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, updatePopoverPosition]);
 
   const hasUrgentUnread = notifications.some(
     (n) => !n.read && (n.type === 'error' || n.type === 'warning')
@@ -442,19 +545,181 @@ export function NotificationCenterBell() {
     return notifications;
   }, [notifications, filterTab]);
 
+  const popoverNode =
+    open && mounted
+      ? createPortal(
+          <>
+            <div
+              onClick={() => setOpen(false)}
+              className="fixed inset-0 z-40 bg-[#121224]/10"
+              aria-hidden="true"
+            />
+            <div
+              role="dialog"
+              aria-label="Pusat Notifikasi"
+              style={{ top: popoverPos.top, right: popoverPos.right }}
+              className="fixed z-50 w-[420px] max-w-[calc(100vw-24px)] border-[1.5px] border-[#BFB29B] rounded-2xl bg-[#FCFBF7] shadow-[0_22px_50px_-10px_rgba(18,18,36,0.24),0_4px_14px_-2px_rgba(18,18,36,0.08)] flex flex-col overflow-hidden"
+            >
+              {/* Header 2 Baris */}
+              <div className="bg-[#EFE9DA] border-b border-[#D5CBB8] px-4 py-3.5 rounded-t-2xl space-y-3">
+                {/* Baris 1 */}
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <h3 className="text-xs font-bold text-[#121224] whitespace-nowrap">
+                      Pusat Notifikasi
+                    </h3>
+                    {unreadCount > 0 && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-[#1D28F2]/10 text-[#1D28F2] text-[10.5px] font-semibold whitespace-nowrap">
+                        {unreadCount} belum dibaca
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllRead}
+                        title="Tandai semua dibaca"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <CheckCheck className="w-3 h-3 text-[#1D28F2]" />
+                        <span>Tandai Dibaca</span>
+                      </button>
+                    )}
+                    {notifications.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={clearNotifications}
+                        title="Bersihkan riwayat notifikasi"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] whitespace-nowrap cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>Bersihkan</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {/* Baris 2: Filter Tabs */}
+                <div className="flex items-center justify-between gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: `Semua (${notifications.length})` },
+                      {
+                        id: 'alerts',
+                        label: `Peringatan & Error (${alertCount})`,
+                      },
+                      { id: 'activity', label: `Aktivitas (${activityCount})` },
+                    ] as const
+                  ).map((tab) => {
+                    const active = filterTab === tab.id;
+                    return (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setFilterTab(tab.id)}
+                        className={`flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap text-center ${
+                          active
+                            ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                            : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Area Scroll */}
+              <div className="max-h-[400px] overflow-y-auto divide-y divide-[#E6DEC8]">
+                {filteredNotifications.length === 0 ? (
+                  <div className="p-6 text-center text-xs text-[#5B5A6E]">
+                    {notifications.length === 0
+                      ? 'Belum ada log error, peringatan, atau aktivitas pada workspace ini.'
+                      : 'Tidak ada notifikasi pada kategori ini.'}
+                  </div>
+                ) : (
+                  filteredNotifications.map((item) => {
+                    const meta = getKindMeta(item.type);
+                    const Icon = meta.icon;
+                    return (
+                      <div
+                        key={item.id}
+                        onClick={() => {
+                          if (!item.read) markRead(item.id);
+                        }}
+                        className={`p-3.5 space-y-1.5 transition-colors cursor-pointer ${
+                          item.read
+                            ? 'bg-[#FCFBF7]'
+                            : 'border-l-[3px] border-l-[#1D28F2] bg-[#F5F7FF]/70'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.badgeCls}`}
+                          >
+                            <Icon className="w-3 h-3" />
+                            <span>{meta.label}</span>
+                            {item.source ? ` · ${item.source}` : ''}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#5B5A6E]">
+                            {item.createdAt}
+                          </span>
+                        </div>
+                        {item.title && (
+                          <p className="text-xs font-bold text-[#121224]">
+                            {item.title}
+                          </p>
+                        )}
+                        <p className="text-xs text-[#4A4754] leading-relaxed">
+                          {item.message}
+                        </p>
+                        {item.actionLabel && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              triggerNotificationAction(item);
+                              setOpen(false);
+                            }}
+                            className="text-[11px] font-bold text-[#1D28F2] hover:underline cursor-pointer"
+                          >
+                            {item.actionLabel}
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Footer Penutup */}
+              <div className="bg-[#EFE9DA]/60 border-t border-[#D5CBB8] px-4 py-2 text-[11px] text-[#6B645C] rounded-b-2xl flex items-center justify-between gap-2">
+                <span>{notifications.length} catatan tersimpan</span>
+                {unreadCount > 0 && <span>Klik item untuk menandai dibaca</span>}
+              </div>
+            </div>
+          </>,
+          document.body
+        )
+      : null;
+
   return (
-    <div className="relative">
+    <div className="relative overflow-visible">
       <button
+        ref={bellBtnRef}
         type="button"
         onClick={() => setOpen((prev) => !prev)}
         title="Log Notifikasi & Error"
         aria-label="Buka Log Notifikasi & Error"
-        className="relative p-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] transition-colors cursor-pointer shrink-0"
+        aria-expanded={open}
+        className="relative overflow-visible p-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] transition-colors cursor-pointer shrink-0"
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
           <span
-            className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold text-white flex items-center justify-center border border-[#EFE9DA] ${
+            className={`absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-mono font-bold text-white flex items-center justify-center border border-[#EFE9DA] ${
               hasUrgentUnread ? 'bg-rose-600' : 'bg-[#1D28F2]'
             }`}
           >
@@ -463,143 +728,7 @@ export function NotificationCenterBell() {
         )}
       </button>
 
-      {open && (
-        <>
-          <div
-            onClick={() => setOpen(false)}
-            className="fixed inset-0 z-40"
-            aria-hidden="true"
-          />
-          <div className="absolute right-0 top-full mt-2 w-[400px] max-w-[calc(100vw-2rem)] origin-top-right z-50 bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] rounded-2xl overflow-hidden">
-            <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA] space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-bold text-[#121224]">
-                    Pusat Notifikasi
-                  </h3>
-                  <p className="text-[11px] text-[#5B5A6E]">
-                    {notifications.length} catatan aktivitas tersimpan
-                    {unreadCount > 0 ? ` · ${unreadCount} belum dibaca` : ''}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {unreadCount > 0 && (
-                    <button
-                      type="button"
-                      onClick={markAllRead}
-                      title="Tandai Semua Dibaca"
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer transition-colors"
-                    >
-                      <CheckCheck className="w-3 h-3 text-[#1D28F2]" />
-                      <span>Tandai Semua Dibaca</span>
-                    </button>
-                  )}
-                  {notifications.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={clearNotifications}
-                      title="Bersihkan riwayat notifikasi"
-                      className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer transition-colors"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                      <span>Bersihkan</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Filter Tabs */}
-              <div className="flex items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: `Semua (${notifications.length})` },
-                    { id: 'alerts', label: `Error & Peringatan (${alertCount})` },
-                    { id: 'activity', label: `Aktivitas (${activityCount})` },
-                  ] as const
-                ).map((tab) => {
-                  const active = filterTab === tab.id;
-                  return (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      onClick={() => setFilterTab(tab.id)}
-                      className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-                        active
-                          ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
-                          : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
-                      }`}
-                    >
-                      {tab.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="max-h-96 overflow-y-auto divide-y divide-[#DFD7C5]">
-              {filteredNotifications.length === 0 ? (
-                <div className="p-6 text-center text-xs text-[#5B5A6E]">
-                  {notifications.length === 0
-                    ? 'Belum ada log error, peringatan, atau aktivitas pada workspace ini.'
-                    : 'Tidak ada notifikasi pada kategori ini.'}
-                </div>
-              ) : (
-                filteredNotifications.map((item) => {
-                  const meta = getKindMeta(item.type);
-                  const Icon = meta.icon;
-                  return (
-                    <div
-                      key={item.id}
-                      onClick={() => {
-                        if (!item.read) markRead(item.id);
-                      }}
-                      className={`p-3.5 space-y-1.5 transition-colors ${
-                        item.read
-                          ? 'bg-[#FCFBF7]'
-                          : 'bg-[#F4F6FF]/70 border-l-2 border-l-[#1D28F2]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.badgeCls}`}
-                        >
-                          <Icon className="w-3 h-3" />
-                          <span>{meta.label}</span>
-                          {item.source ? ` · ${item.source}` : ''}
-                        </span>
-                        <span className="font-mono text-[10px] text-[#5B5A6E]">
-                          {item.createdAt}
-                        </span>
-                      </div>
-                      {item.title && (
-                        <p className="text-xs font-bold text-[#121224]">
-                          {item.title}
-                        </p>
-                      )}
-                      <p className="text-xs text-[#4A4754] leading-relaxed">
-                        {item.message}
-                      </p>
-                      {item.actionLabel && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            triggerNotificationAction(item);
-                            setOpen(false);
-                          }}
-                          className="text-[11px] font-bold text-[#1D28F2] hover:underline cursor-pointer"
-                        >
-                          {item.actionLabel}
-                        </button>
-                      )}
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        </>
-      )}
+      {popoverNode}
     </div>
   );
 }

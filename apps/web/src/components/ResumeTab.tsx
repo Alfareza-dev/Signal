@@ -242,7 +242,7 @@ export function ResumeTab({
               </Button>
             ) : (
               <span className="text-xs font-medium text-[#5B5A6E]">
-                Siap Dibagikan · Versi{' '}
+                Ringkasan Versi{' '}
                 <span className="font-mono font-semibold text-[#121224]">
                   {version.label}
                 </span>

@@ -3,6 +3,7 @@ import {
   extractSubQueries,
   fetchWithSessionCookie,
   inspectSocialResponse,
+  isAbortOrTimeoutError,
   RawScrapedItem,
   ScrapeAdapterContext,
   SourceAdapter,
@@ -28,7 +29,7 @@ export class ThreadsAdapter implements SourceAdapter {
       return {
         items: [],
         status: 'skipped_unauthenticated',
-        message: 'Dilewati — akun belum terhubung di Koneksi Kanal.',
+        message: 'Akun belum terhubung di Sumber Data.',
       };
     }
 
@@ -39,13 +40,16 @@ export class ThreadsAdapter implements SourceAdapter {
     const seenQuotes = new Set<string>();
 
     for (const term of searchTerms) {
-      if (collected.length >= limit) break;
+      if (ctx.signal?.aborted || collected.length >= limit) break;
       try {
         const res = await fetchWithSessionCookie(
           `https://www.threads.net/search?q=${encodeURIComponent(term)}`,
           cookie,
           ctx.userAgent,
-          ctx.proxyEndpoint
+          ctx.proxyEndpoint,
+          Math.min(10000, ctx.timeoutMs ?? 10000),
+          undefined,
+          ctx.signal
         );
         const html = await res.text().catch(() => '');
         const sessionIssue = inspectSocialResponse(res, this.platform, html);
@@ -67,11 +71,11 @@ export class ThreadsAdapter implements SourceAdapter {
           html.matchAll(/"text":"([^"]{20,280})"/g)
         );
         for (const match of captionMatches) {
-          if (collected.length >= limit) break;
+          if (ctx.signal?.aborted || collected.length >= limit) break;
           const text = match[1]?.trim();
           if (!text || seenQuotes.has(text)) continue;
           seenQuotes.add(text);
-          collected.push({
+          const item: RawScrapedItem = {
             quote: text,
             author: '@threads_member',
             source: this.platform,
@@ -80,9 +84,14 @@ export class ThreadsAdapter implements SourceAdapter {
             shares: 0,
             comments: 0,
             interactions: 0,
-          });
+          };
+          collected.push(item);
+          ctx.partialItems?.push(item);
         }
       } catch (err) {
+        if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+          throw err;
+        }
         const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:threads] Direct cookie request gagal:`, msg);
         if (collected.length === 0) {

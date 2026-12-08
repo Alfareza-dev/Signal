@@ -41,6 +41,8 @@ interface IntakeModalProps {
       operator: 'AND' | 'OR';
       sources: string[];
       schedule?: FarmingSchedule;
+      targetPerChannel?: number;
+      timeoutSeconds?: number;
     }
   ) => void;
   onExecuteLiveIntake?: (params: {
@@ -49,10 +51,21 @@ interface IntakeModalProps {
     operator: 'AND' | 'OR';
     sources: SourcePlatform[];
     schedule?: FarmingSchedule;
+    targetPerChannel: number;
+    timeoutSeconds: number;
     rawCsvText: string;
     onStep: (step: number) => void;
   }) => Promise<void>;
   onSavePreset: (preset: FarmingPreset) => void;
+}
+
+const TARGET_PRESETS = [10, 25, 50, 100] as const;
+const TIMEOUT_PRESETS = [30, 60, 120, 180] as const;
+
+function formatMaxEstimate(activeCount: number, timeoutSeconds: number): string {
+  const totalSec = Math.max(1, activeCount) * timeoutSeconds;
+  if (totalSec < 60) return `~${totalSec} detik`;
+  return `~${Math.ceil(totalSec / 60)} menit`;
 }
 
 type IntakeSourceTab = 'all' | 'social' | 'openalex' | 'csv';
@@ -101,6 +114,8 @@ export function IntakeModal({
   const [scheduleTime, setScheduleTime] = useState('09:00');
   const [scheduleFreq, setScheduleFreq] =
     useState<FarmingSchedule['frequency']>('Harian');
+  const [targetPerChannel, setTargetPerChannel] = useState<number>(25);
+  const [timeoutSeconds, setTimeoutSeconds] = useState<number>(60);
 
   const [presetSavedToast, setPresetSavedToast] = useState(false);
   const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
@@ -138,6 +153,8 @@ export function IntakeModal({
         (src) => getChannelReadiness(src, effectiveSettings).reason !== 'disabled'
       )
     );
+    setTargetPerChannel(25);
+    setTimeoutSeconds(60);
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isLoading) onClose();
     };
@@ -271,7 +288,7 @@ export function IntakeModal({
     e.preventDefault();
     setSubmitError(null);
     if ((sourceTab === 'all' || sourceTab === 'social') && selectedChannels.length === 0) {
-      setSubmitError('Pilih minimal 1 kanal sebelum memulai penarikan data.');
+      setSubmitError('Pilih minimal 1 sumber data sebelum menarik data.');
       return;
     }
     if (sourceTab !== 'csv') {
@@ -314,6 +331,8 @@ export function IntakeModal({
           operator,
           sources: usedSources,
           schedule: schedulePayload,
+          targetPerChannel: Math.min(500, Math.max(1, Number(targetPerChannel) || 25)),
+          timeoutSeconds: Math.min(300, Math.max(15, Number(timeoutSeconds) || 60)),
           rawCsvText,
           onStep: (s) => setProgressStep(s),
         });
@@ -341,7 +360,7 @@ export function IntakeModal({
       setIsLoading(false);
       setProgressStep(0);
       setSubmitError(
-        'Penarikan data kanal eksternal membutuhkan koneksi ke server API Signal. Gunakan tab Import CSV untuk mode luring.'
+        'Penarikan data sumber eksternal memerlukan koneksi server API Signal. Gunakan tab Import CSV untuk mode luring.'
       );
       return;
     }
@@ -358,6 +377,8 @@ export function IntakeModal({
       operator,
       sources: usedSources,
       schedule: schedulePayload,
+      targetPerChannel,
+      timeoutSeconds,
     });
     setIsLoading(false);
     setProgressStep(0);
@@ -382,7 +403,7 @@ export function IntakeModal({
         <div className="px-6 py-4 bg-[#EFE9DA] border-b border-[#DFD7C5] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-sm font-bold text-[#121224]">
-              Tambah &amp; Scrape Keyword (Smart Farming)
+              Tambah &amp; Tarik Keyword
             </h2>
             <p className="text-xs text-[#5B5A6E]">
               Target: <span className="font-semibold text-[#121224]">{projectName}</span>
@@ -761,7 +782,7 @@ export function IntakeModal({
             <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#121224]">
-                  Cakupan Kanal Data ({selectedChannels.length} dipilih)
+                  Sumber Data Aktif ({selectedChannels.length} dipilih)
                 </label>
               </div>
               <ChannelSelectorGuard
@@ -778,6 +799,92 @@ export function IntakeModal({
                     : undefined
                 }
               />
+            </div>
+          )}
+
+          {/* Target per Sumber & Batas Waktu */}
+          {sourceTab !== 'csv' && !isLoading && (
+            <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#121224]">
+                    Target per Sumber
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={targetPerChannel}
+                      onChange={(e) =>
+                        setTargetPerChannel(
+                          Math.min(500, Math.max(1, Number(e.target.value) || 25))
+                        )
+                      }
+                      aria-label="Target kutipan per sumber"
+                      className="w-20 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] px-2.5 py-1.5 font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:outline-none"
+                    />
+                    <div className="flex flex-wrap items-center gap-1">
+                      {TARGET_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setTargetPerChannel(preset)}
+                          className={`px-2 py-1 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
+                            targetPerChannel === preset
+                              ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                              : 'bg-[#F4EFE2] text-[#121224] border-[#DFD7C5] hover:bg-[#EFE9DA]'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#121224]">
+                    Batas Waktu per Sumber
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {TIMEOUT_PRESETS.map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        onClick={() => setTimeoutSeconds(sec)}
+                        className={`px-2.5 py-1.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                          timeoutSeconds === sec
+                            ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                            : 'bg-[#F4EFE2] text-[#121224] border-[#DFD7C5] hover:bg-[#EFE9DA]'
+                        }`}
+                      >
+                        {sec} detik
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              {(() => {
+                const usedCount =
+                  sourceTab === 'openalex'
+                    ? 1
+                    : Math.max(
+                        1,
+                        selectedChannels.filter(
+                          (s) => getChannelReadiness(s, effectiveSettings).ready
+                        ).length || selectedChannels.length
+                      );
+                return (
+                  <p className="text-[11px] text-[#5B5A6E]">
+                    Estimasi maksimal{' '}
+                    <strong className="text-[#121224]">
+                      {formatMaxEstimate(usedCount, timeoutSeconds)}
+                    </strong>{' '}
+                    untuk {usedCount} sumber aktif.
+                  </p>
+                );
+              })()}
             </div>
           )}
 

@@ -140,7 +140,7 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
           available: false,
           reason: 'worker_offline',
           warning:
-            'Layanan penarikan data latar (@signal/worker) sedang tidak aktif. Jalankan worker agar Play Store dan kanal sosial dapat dipindai.',
+            'Layanan penarikan data latar (@signal/worker) sedang tidak aktif. Jalankan worker agar Play Store dan platform sosial dapat dipindai.',
         };
       }
       return { available: true };

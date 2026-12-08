@@ -487,7 +487,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
             {/* Pilih Sumber & Kutipan */}
             <div className="space-y-2">
               <label className="block text-xs font-semibold text-[#121224]">
-                Kanal &amp; Contoh Kutipan Pengguna
+                Sumber Data &amp; Contoh Kutipan
               </label>
               <div className="flex flex-wrap gap-1.5">
                 {SIM_PLATFORMS.map((p) => (

@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
-  CheckCircle2,
   Clock,
   RefreshCw,
   Save,
@@ -15,6 +14,7 @@ import {
 import {
   ChannelSyncStatus,
   FarmingSchedule,
+  getChannelReadiness,
   KeywordEntry,
   SourcePlatform,
   validateKeywordQuery,
@@ -28,6 +28,21 @@ export interface KeywordConfigUpdatePayload {
   operator: 'AND' | 'OR';
   sources: SourcePlatform[];
   schedule?: FarmingSchedule;
+  targetPerChannel: number;
+  timeoutSeconds: number;
+}
+
+const TARGET_PRESETS = [10, 25, 50, 100] as const;
+const TIMEOUT_PRESETS = [30, 60, 120, 180] as const;
+
+function formatMaxEstimate(activeSourcesCount: number, timeoutSeconds: number): string {
+  const count = Math.max(1, activeSourcesCount);
+  const totalSec = count * timeoutSeconds;
+  if (totalSec < 60) {
+    return `~${totalSec} detik`;
+  }
+  const minutes = Math.ceil(totalSec / 60);
+  return `~${minutes} menit`;
 }
 
 interface KeywordDetailDrawerProps {
@@ -65,6 +80,12 @@ function getReportBadge(status: ChannelSyncStatus) {
     return {
       label: 'Berhasil',
       cls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    };
+  }
+  if (status === 'timeout') {
+    return {
+      label: 'Batas Waktu',
+      cls: 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]',
     };
   }
   if (status === 'skipped_unauthenticated') {
@@ -117,11 +138,20 @@ export function KeywordDetailDrawer({
   const [scheduleDate, setScheduleDate] = useState(
     new Date().toISOString().slice(0, 10)
   );
+  const [targetPerChannel, setTargetPerChannel] = useState<number>(25);
+  const [timeoutSeconds, setTimeoutSeconds] = useState<number>(60);
   const [clearRaw, setClearRaw] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const queryValidation = useMemo(() => validateKeywordQuery(query), [query]);
+
+  const activeSourcesCountForEstimate = useMemo(() => {
+    const readyCount = sources.filter(
+      (s) => getChannelReadiness(s, settings).ready
+    ).length;
+    return readyCount > 0 ? readyCount : Math.max(1, sources.length);
+  }, [sources, settings]);
 
   useEffect(() => {
     if (!keyword) return;
@@ -135,6 +165,8 @@ export function KeywordDetailDrawer({
     setScheduleDate(
       keyword.schedule?.date || new Date().toISOString().slice(0, 10)
     );
+    setTargetPerChannel(keyword.targetPerChannel ?? 25);
+    setTimeoutSeconds(keyword.timeoutSeconds ?? 60);
     setClearRaw(false);
     setErrorMsg(null);
     setIsSaving(false);
@@ -194,7 +226,7 @@ export function KeywordDetailDrawer({
       return null;
     }
     if (sources.length === 0) {
-      setErrorMsg('Pilih minimal 1 kanal untuk keyword ini.');
+      setErrorMsg('Pilih minimal 1 sumber data untuk keyword ini.');
       return null;
     }
     setErrorMsg(null);
@@ -203,6 +235,8 @@ export function KeywordDetailDrawer({
       operator,
       sources,
       schedule: buildSchedulePayload(),
+      targetPerChannel: Math.min(500, Math.max(1, Number(targetPerChannel) || 25)),
+      timeoutSeconds: Math.min(300, Math.max(15, Number(timeoutSeconds) || 60)),
     };
   };
 
@@ -294,29 +328,24 @@ export function KeywordDetailDrawer({
               <h2 className="disp text-sm font-bold text-[#121224]">
                 Detail &amp; Konfigurasi Keyword
               </h2>
-              <span
-                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-semibold ${
-                  running
-                    ? 'bg-[#FCFBF7] text-[#1D28F2] border-[#1D28F2]/35'
-                    : keyword.syncStatus === 'error'
-                    ? 'bg-rose-50 text-rose-800 border-rose-200'
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                }`}
-              >
-                {running ? (
-                  <span>Mengambil Data...</span>
-                ) : keyword.syncStatus === 'error' ? (
-                  <>
-                    <AlertTriangle className="w-2.5 h-2.5" />
-                    <span>Ada Error Kanal</span>
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-2.5 h-2.5" />
-                    <span>Siap</span>
-                  </>
-                )}
-              </span>
+              {(running || keyword.syncStatus === 'error') && (
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-semibold ${
+                    running
+                      ? 'bg-[#FCFBF7] text-[#1D28F2] border-[#1D28F2]/35'
+                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                  }`}
+                >
+                  {running ? (
+                    <span>Mengambil Data...</span>
+                  ) : (
+                    <>
+                      <AlertTriangle className="w-2.5 h-2.5" />
+                      <span>Perlu Tinjauan</span>
+                    </>
+                  )}
+                </span>
+              )}
               {running && onStopKeyword && (
                 <button
                   type="button"
@@ -460,9 +489,82 @@ export function KeywordDetailDrawer({
               </div>
             </div>
 
+            <div className="space-y-3 pt-3 border-t border-[#DFD7C5]">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#121224]">
+                    Target per Sumber
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="number"
+                      min={1}
+                      max={500}
+                      disabled={isSaving || running}
+                      value={targetPerChannel}
+                      onChange={(e) =>
+                        setTargetPerChannel(
+                          Math.min(500, Math.max(1, Number(e.target.value) || 25))
+                        )
+                      }
+                      aria-label="Target kutipan per sumber"
+                      className="w-20 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] px-2.5 py-1.5 font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:outline-none"
+                    />
+                    <div className="flex flex-wrap items-center gap-1">
+                      {TARGET_PRESETS.map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          disabled={isSaving || running}
+                          onClick={() => setTargetPerChannel(preset)}
+                          className={`px-2 py-1 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
+                            targetPerChannel === preset
+                              ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                              : 'bg-[#F4EFE2] text-[#121224] border-[#DFD7C5] hover:bg-[#EFE9DA]'
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-semibold text-[#121224]">
+                    Batas Waktu per Sumber
+                  </label>
+                  <div className="flex flex-wrap items-center gap-1">
+                    {TIMEOUT_PRESETS.map((sec) => (
+                      <button
+                        key={sec}
+                        type="button"
+                        disabled={isSaving || running}
+                        onClick={() => setTimeoutSeconds(sec)}
+                        className={`px-2.5 py-1.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
+                          timeoutSeconds === sec
+                            ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                            : 'bg-[#F4EFE2] text-[#121224] border-[#DFD7C5] hover:bg-[#EFE9DA]'
+                        }`}
+                      >
+                        {sec} detik
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+              <p className="text-[11px] text-[#5B5A6E]">
+                Estimasi maksimal{' '}
+                <strong className="text-[#121224]">
+                  {formatMaxEstimate(activeSourcesCountForEstimate, timeoutSeconds)}
+                </strong>{' '}
+                untuk {activeSourcesCountForEstimate} sumber aktif.
+              </p>
+            </div>
+
             <div className="space-y-2 pt-3 border-t border-[#DFD7C5]">
               <label className="block text-xs font-semibold text-[#121224]">
-                Cakupan Kanal Aktif ({sources.length} dipilih)
+                Sumber Data Aktif ({sources.length} dipilih)
               </label>
               <ChannelSelectorGuard
                 selectedSources={sources}
@@ -478,11 +580,11 @@ export function KeywordDetailDrawer({
             </div>
           </section>
 
-          {/* 2. Status & Log Hasil per Kanal */}
+          {/* 2. Riwayat Penarikan Data */}
           <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-xs font-bold uppercase tracking-wider text-[#121224] font-mono">
-                2. Status &amp; Log Hasil per Kanal
+                2. Riwayat Penarikan Data
               </h3>
               <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5B5A6E]">
                 <Clock className="w-3 h-3" />
@@ -492,9 +594,9 @@ export function KeywordDetailDrawer({
 
             {reports.length === 0 ? (
               <p className="text-xs text-[#5B5A6E] py-2">
-                Belum ada laporan eksekusi terstruktur. Klik{' '}
+                Belum ada riwayat penarikan. Klik{' '}
                 <strong>Simpan &amp; Tarik Data</strong> untuk melihat status
-                tiap kanal secara rinci.
+                tiap sumber.
               </p>
             ) : (
               <div className="divide-y divide-[#DFD7C5] rounded-xl border border-[#DFD7C5] bg-[#F4EFE2]/70 overflow-hidden">
@@ -547,7 +649,7 @@ export function KeywordDetailDrawer({
                   }}
                   className="text-xs font-bold text-[#1D28F2] hover:underline cursor-pointer"
                 >
-                  Buka Pengaturan Kanal →
+                  Buka Pengaturan Sumber Data
                 </button>
               </div>
             )}

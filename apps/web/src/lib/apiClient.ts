@@ -6,6 +6,14 @@ export const DATA_MODE: DataMode =
 export const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
 
+if (typeof window !== 'undefined') {
+  try {
+    localStorage.setItem('signal_api_base_v1', API_BASE_URL);
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export const STORAGE_KEY_JWT = 'signal_uxr_jwt_v1';
 export const STORAGE_KEY_REMEMBER = 'signal_uxr_remember_device_v1';
 export const STORAGE_KEY_REMEMBERED_EMAIL = 'signal_uxr_remembered_email_v1';
