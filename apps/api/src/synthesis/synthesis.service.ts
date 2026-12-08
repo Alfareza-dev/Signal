@@ -17,6 +17,8 @@ import {
   toMoscowCategoryEnum,
 } from '../common/mappers';
 import { decryptSecret } from '../common/secret-crypto';
+import { EventsService } from '../events/events.service';
+import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
@@ -70,13 +72,17 @@ export class SynthesisService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly workerBridge: WorkerBridgeService,
-    private readonly llmClient: LlmClientService
+    private readonly llmClient: LlmClientService,
+    private readonly ownership: OwnershipService,
+    private readonly events: EventsService
   ) {}
 
   async runLocalClustering(
     versionId: string,
+    userId: string,
     dto?: RunLocalClusteringDto
   ) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
     const version = await this.prisma.researchVersion.findUnique({
       where: { id: versionId },
       include: { findings: true },
@@ -197,6 +203,13 @@ export class SynthesisService {
       data: { isAiStale: false },
     });
 
+    await this.events.emitWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+
     return {
       mode: 'local-0-token',
       tokensUsed: 0,
@@ -204,7 +217,12 @@ export class SynthesisService {
     };
   }
 
-  async triageCluster(clusterId: string, statusLabel: string) {
+  async triageCluster(
+    clusterId: string,
+    userId: string,
+    statusLabel: string
+  ) {
+    const owned = await this.ownership.assertClusterOwner(clusterId, userId);
     const cluster = await this.prisma.cluster.findUnique({
       where: { id: clusterId },
     });
@@ -245,6 +263,13 @@ export class SynthesisService {
       })
       .catch(() => undefined);
 
+    await this.events.emitWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: cluster.versionId,
+    });
+
     return {
       clusterId,
       versionId: cluster.versionId,
@@ -253,15 +278,14 @@ export class SynthesisService {
     };
   }
 
-  async createManualCluster(versionId: string, dto: CreateManualClusterDto) {
-    const version = await this.prisma.researchVersion.findUnique({
-      where: { id: versionId },
-    });
-    if (!version) {
-      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
-    }
+  async createManualCluster(
+    versionId: string,
+    userId: string,
+    dto: CreateManualClusterDto
+  ) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
     const ids = Array.isArray(dto.findingIds) ? dto.findingIds : [];
-    return this.prisma.cluster.create({
+    const created = await this.prisma.cluster.create({
       data: {
         versionId,
         theme: dto.theme.trim(),
@@ -274,14 +298,18 @@ export class SynthesisService {
         isManual: true,
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+    return created;
   }
 
-  async updateCluster(id: string, dto: UpdateClusterDto) {
-    const existing = await this.prisma.cluster.findUnique({ where: { id } });
-    if (!existing) {
-      throw new NotFoundException(`Cluster ${id} tidak ditemukan.`);
-    }
-    return this.prisma.cluster.update({
+  async updateCluster(id: string, userId: string, dto: UpdateClusterDto) {
+    const owned = await this.ownership.assertClusterOwner(id, userId);
+    const updated = await this.prisma.cluster.update({
       where: { id },
       data: {
         selected: dto.selected,
@@ -289,18 +317,33 @@ export class SynthesisService {
         description: dto.description,
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
+    return updated;
   }
 
-  async deleteCluster(id: string) {
-    const existing = await this.prisma.cluster.findUnique({ where: { id } });
-    if (!existing) {
-      throw new NotFoundException(`Cluster ${id} tidak ditemukan.`);
-    }
+  async deleteCluster(id: string, userId: string) {
+    const owned = await this.ownership.assertClusterOwner(id, userId);
     await this.prisma.cluster.delete({ where: { id } });
+    await this.events.emitWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
     return { deleted: true, id };
   }
 
-  async extractAndSynthesize(versionId: string, dto: ExtractSynthesisDto) {
+  async extractAndSynthesize(
+    versionId: string,
+    userId: string,
+    dto: ExtractSynthesisDto
+  ) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
     const version = await this.prisma.researchVersion.findUnique({
       where: { id: versionId },
       include: { clusters: true, findings: true },
@@ -456,6 +499,12 @@ export class SynthesisService {
         await this.prisma.workspaceSetting.update({
           where: { id: 'default' },
           data: { cacheHits: { increment: 1 } },
+        });
+        await this.events.emitWorkspaceEvent({
+          type: 'cluster-updated',
+          ownerId: userId,
+          projectId: owned.projectId,
+          versionId,
         });
         return {
           ...(cached.payload as Record<string, unknown>),
@@ -662,6 +711,13 @@ export class SynthesisService {
         },
       });
     }
+
+    await this.events.emitWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
 
     return responsePayload;
   }

@@ -6,6 +6,7 @@ import {
   isGenericNoiseFinding,
 } from '@signal/shared';
 import { prisma } from '../prisma';
+import { publishWorkspaceEvent } from '../queues/events-publisher';
 import { computeEmbeddings, dotProduct, l2Normalize } from './minilm';
 
 type ClusterLane = 'pain' | 'workaround' | 'positive';
@@ -538,7 +539,10 @@ export async function runLocalSemanticClustering(
   const [version, settings] = await Promise.all([
     prisma.researchVersion.findUnique({
       where: { id: versionId },
-      include: { findings: true },
+      include: {
+        findings: true,
+        project: { select: { ownerId: true } },
+      },
     }),
     prisma.workspaceSetting.findUnique({ where: { id: 'default' } }),
   ]);
@@ -619,6 +623,12 @@ export async function runLocalSemanticClustering(
   await prisma.researchVersion.update({
     where: { id: versionId },
     data: { isAiStale: false },
+  });
+  await publishWorkspaceEvent({
+    type: 'cluster-updated',
+    ownerId: version.project.ownerId,
+    projectId: version.projectId,
+    versionId,
   });
 
   return { engine, clusterCount: clusters.length };

@@ -3,6 +3,7 @@ import { KeywordChannelSyncReport } from '@signal/shared';
 import { connectPrismaSafely, prisma } from './prisma';
 import { createRedisConnectionSafely } from './queues/connection';
 import { createClusterQueue, createClusterWorker } from './queues/cluster.queue';
+import { closeEventsPublisher } from './queues/events-publisher';
 import { createScrapeQueue, createScrapeWorker } from './queues/scrape.queue';
 import { createSocialAuthWorker } from './queues/social-auth.queue';
 import { startKeywordScheduler } from './scheduler';
@@ -93,6 +94,7 @@ async function bootstrap() {
   const shutdown = async () => {
     console.log('[worker] Shutting down gracefully...');
     if (stopScheduler) stopScheduler();
+    await closeEventsPublisher();
     if (redis) {
       try {
         await redis.quit();

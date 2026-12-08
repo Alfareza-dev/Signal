@@ -5,9 +5,14 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import {
+  AuthenticatedRequest,
+  requireActorId,
+} from '../prisma/ownership.service';
 import {
   ClusterBulkTriageDto,
   CreateManualClusterDto,
@@ -25,39 +30,66 @@ export class SynthesisController {
   @Post('versions/:versionId/clusters/run')
   runLocalClustering(
     @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
     @Body() dto?: RunLocalClusteringDto
   ) {
-    return this.synthesisService.runLocalClustering(versionId, dto);
+    return this.synthesisService.runLocalClustering(
+      versionId,
+      requireActorId(req),
+      dto
+    );
   }
 
   @Post('versions/:versionId/clusters')
   createManualCluster(
     @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
     @Body() dto: CreateManualClusterDto
   ) {
-    return this.synthesisService.createManualCluster(versionId, dto);
+    return this.synthesisService.createManualCluster(
+      versionId,
+      requireActorId(req),
+      dto
+    );
   }
 
   @Patch('clusters/:id')
-  updateCluster(@Param('id') id: string, @Body() dto: UpdateClusterDto) {
-    return this.synthesisService.updateCluster(id, dto);
+  updateCluster(
+    @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateClusterDto
+  ) {
+    return this.synthesisService.updateCluster(id, requireActorId(req), dto);
   }
 
   @Delete('clusters/:id')
-  deleteCluster(@Param('id') id: string) {
-    return this.synthesisService.deleteCluster(id);
+  deleteCluster(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.synthesisService.deleteCluster(id, requireActorId(req));
   }
 
   @Post('clusters/:id/triage')
-  triageCluster(@Param('id') id: string, @Body() dto: ClusterBulkTriageDto) {
-    return this.synthesisService.triageCluster(id, dto.status);
+  triageCluster(
+    @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ClusterBulkTriageDto
+  ) {
+    return this.synthesisService.triageCluster(
+      id,
+      requireActorId(req),
+      dto.status
+    );
   }
 
   @Post('versions/:versionId/synthesis/extract')
   extractAndSynthesize(
     @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
     @Body() dto: ExtractSynthesisDto
   ) {
-    return this.synthesisService.extractAndSynthesize(versionId, dto);
+    return this.synthesisService.extractAndSynthesize(
+      versionId,
+      requireActorId(req),
+      dto
+    );
   }
 }

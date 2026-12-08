@@ -46,7 +46,9 @@ import {
   useSaveSettingsMutation,
   useSaveThresholdMutation,
   useWorkspaceBootstrapQuery,
+  WorkspaceBootstrapData,
 } from '@/lib/signalRepository';
+import { subscribeWorkspaceEvents } from '@/lib/realtime';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLD_CONFIG,
@@ -276,6 +278,7 @@ export function SignalWorkspaceApp({
     {}
   );
   const cancelledKeywordIdsRef = useRef<Set<string>>(new Set());
+  const prevUserIdRef = useRef<string>('');
   const { notify, setWorkspaceScope, registerActionHandlers } =
     useNotifications();
 
@@ -476,6 +479,16 @@ export function SignalWorkspaceApp({
   useEffect(() => {
     if (DATA_MODE === 'api' && currentUserQuery.data) {
       const me = currentUserQuery.data;
+      if (prevUserIdRef.current && prevUserIdRef.current !== me.id) {
+        setProjects([]);
+        setActiveProjectId('');
+        setSelectedFindingId(null);
+        setSelectedKeywordDetailId(null);
+        setHasAppliedInitialSlug(false);
+        queryClient.removeQueries({ queryKey: ['workspace'] });
+        void queryClient.invalidateQueries({ queryKey: ['workspace'] });
+      }
+      prevUserIdRef.current = me.id;
       setUserId(me.id);
       setUserName(me.name);
       setUserEmail(me.email);
@@ -486,6 +499,12 @@ export function SignalWorkspaceApp({
       const status = err instanceof ApiHttpError ? err.status : 0;
       if (status === 401 || status === 403) {
         setAuthToken(null);
+        setProjects([]);
+        setActiveProjectId('');
+        setSelectedFindingId(null);
+        setSelectedKeywordDetailId(null);
+        setHasAppliedInitialSlug(false);
+        queryClient.clear();
         setIsAuthenticated(false);
         setMustChangePassword(false);
       } else {
@@ -499,7 +518,7 @@ export function SignalWorkspaceApp({
         });
       }
     }
-  }, [currentUserQuery.data, currentUserQuery.isError, currentUserQuery.error, notify]);
+  }, [currentUserQuery.data, currentUserQuery.isError, currentUserQuery.error, notify, queryClient]);
 
   const resolvedInitialRoute = useMemo(() => {
     if (initialSlugKey.length > 0) return parsedInitialRoute;
@@ -846,9 +865,98 @@ export function SignalWorkspaceApp({
   const refreshProjectsFromApi = useCallback(async (): Promise<Project[]> => {
     const fresh = await apiFetch<Project[]>('/projects');
     setProjects(fresh);
-    void queryClient.invalidateQueries({ queryKey: ['workspace'] });
+    setActiveProjectId((prevId) => {
+      if (prevId && fresh.some((p) => p.id === prevId)) return prevId;
+      return fresh[0]?.id || '';
+    });
+    queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
+      ['workspace', DATA_MODE],
+      (prev) => (prev ? { ...prev, projects: fresh } : prev)
+    );
     return fresh;
   }, [queryClient]);
+
+  // Realtime workspace synchronization via SSE + focus/visibility refresh
+  useEffect(() => {
+    if (
+      DATA_MODE !== 'api' ||
+      !isHydrated ||
+      !isAuthenticated ||
+      mustChangePassword
+    ) {
+      return;
+    }
+
+    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleRefresh = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        void refreshProjectsFromApi().catch(() => undefined);
+      }, 250);
+    };
+
+    const unsubscribe = subscribeWorkspaceEvents(() => {
+      scheduleRefresh();
+    });
+
+    const onVisibilityOrFocus = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible'
+      ) {
+        scheduleRefresh();
+      }
+    };
+
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      unsubscribe();
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+    };
+  }, [
+    isHydrated,
+    isAuthenticated,
+    mustChangePassword,
+    userId,
+    refreshProjectsFromApi,
+  ]);
+
+  // Lightweight fallback polling ONLY while any keyword has active background scrape
+  const hasAnyRunningKeyword = useMemo(
+    () =>
+      projects.some((p) =>
+        p.versions.some((v) =>
+          (v.keywords || []).some((k) => k.syncStatus === 'running')
+        )
+      ),
+    [projects]
+  );
+
+  useEffect(() => {
+    if (
+      DATA_MODE !== 'api' ||
+      !isHydrated ||
+      !isAuthenticated ||
+      mustChangePassword ||
+      !hasAnyRunningKeyword
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      void refreshProjectsFromApi().catch(() => undefined);
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [
+    isHydrated,
+    isAuthenticated,
+    mustChangePassword,
+    hasAnyRunningKeyword,
+    refreshProjectsFromApi,
+  ]);
 
   const handleSelectProject = (projectId: string) => {
     setActiveAdminView(null);
@@ -2295,6 +2403,14 @@ export function SignalWorkspaceApp({
   };
 
   const handleLogin = (user: UserProfileDto) => {
+    prevUserIdRef.current = user.id;
+    setProjects([]);
+    setActiveProjectId('');
+    setSelectedFindingId(null);
+    setSelectedKeywordDetailId(null);
+    setHasAppliedInitialSlug(false);
+    setActiveAdminView(null);
+    queryClient.removeQueries({ queryKey: ['workspace'] });
     setUserId(user.id);
     setUserName(user.name);
     setUserEmail(user.email);
@@ -2304,14 +2420,23 @@ export function SignalWorkspaceApp({
   };
 
   const handleLogout = () => {
+    prevUserIdRef.current = '';
     setAuthToken(null);
     localStorage.removeItem(STORAGE_KEY_AUTH);
     sessionStorage.removeItem(STORAGE_KEY_AUTH);
+    setProjects([]);
+    setActiveProjectId('');
     setSelectedFindingId(null);
+    setSelectedKeywordDetailId(null);
+    setHasAppliedInitialSlug(false);
     setActiveAdminView(null);
     setIsReaderMode(false);
     setMustChangePassword(false);
+    setUserId('');
+    setUserName('');
+    setUserEmail('');
     setUserRole('member');
+    queryClient.clear();
     setIsAuthenticated(false);
   };
 

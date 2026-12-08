@@ -17,28 +17,21 @@ import {
   fromFindingStatusEnum,
   toFindingStatusEnum,
 } from '../common/mappers';
+import { EventsService } from '../events/events.service';
+import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateFindingDto, UpdateFindingDto } from './findings.dto';
 
 @Injectable()
 export class FindingsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ownership: OwnershipService,
+    private readonly events: EventsService
+  ) {}
 
-  private async resolveFinding(idOrCode: string, versionId?: string) {
-    const byId = await this.prisma.finding.findUnique({
-      where: { id: idOrCode },
-    });
-    if (byId) return byId;
-
-    return this.prisma.finding.findFirst({
-      where: {
-        code: idOrCode,
-        ...(versionId ? { versionId } : {}),
-      },
-    });
-  }
-
-  async create(versionId: string, dto: CreateFindingDto) {
+  async create(versionId: string, userId: string, dto: CreateFindingDto) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
     const version = await this.prisma.researchVersion.findUnique({
       where: { id: versionId },
       include: { findings: { select: { code: true, author: true } } },
@@ -178,11 +171,30 @@ export class FindingsService {
       });
     }
 
+    await this.events.emitWorkspaceEvent({
+      type: 'finding-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+
     return created;
   }
 
-  async update(idOrCode: string, dto: UpdateFindingDto, versionId?: string) {
-    const existing = await this.resolveFinding(idOrCode, versionId);
+  async update(
+    idOrCode: string,
+    userId: string,
+    dto: UpdateFindingDto,
+    versionId?: string
+  ) {
+    const owned = await this.ownership.assertFindingOwner(
+      idOrCode,
+      userId,
+      versionId
+    );
+    const existing = await this.prisma.finding.findUnique({
+      where: { id: owned.id },
+    });
     if (!existing) {
       throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }
@@ -215,11 +227,25 @@ export class FindingsService {
       });
     }
 
+    await this.events.emitWorkspaceEvent({
+      type: 'finding-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: existing.versionId,
+    });
+
     return updated;
   }
 
-  async remove(idOrCode: string, versionId?: string) {
-    const existing = await this.resolveFinding(idOrCode, versionId);
+  async remove(idOrCode: string, userId: string, versionId?: string) {
+    const owned = await this.ownership.assertFindingOwner(
+      idOrCode,
+      userId,
+      versionId
+    );
+    const existing = await this.prisma.finding.findUnique({
+      where: { id: owned.id },
+    });
     if (!existing) {
       throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }
@@ -250,21 +276,23 @@ export class FindingsService {
         .catch(() => undefined);
     }
 
+    await this.events.emitWorkspaceEvent({
+      type: 'finding-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: existing.versionId,
+    });
+
     return { deleted: true, id: existing.id };
   }
 
   async bulkUpdateStatus(
     versionId: string,
+    userId: string,
     findingIds: string[],
     statusLabel: string
   ) {
-    const version = await this.prisma.researchVersion.findUnique({
-      where: { id: versionId },
-      select: { id: true },
-    });
-    if (!version) {
-      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
-    }
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
     const nextStatus = toFindingStatusEnum(statusLabel);
     const res = await this.prisma.finding.updateMany({
@@ -282,6 +310,13 @@ export class FindingsService {
       })
       .catch(() => undefined);
 
+    await this.events.emitWorkspaceEvent({
+      type: 'finding-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+
     return {
       versionId,
       status: statusLabel,
@@ -291,15 +326,10 @@ export class FindingsService {
 
   async autoTriage(
     versionId: string,
+    userId: string,
     mode: 'apply_suggestions' | 'archive_generic_noise'
   ) {
-    const version = await this.prisma.researchVersion.findUnique({
-      where: { id: versionId },
-      select: { id: true },
-    });
-    if (!version) {
-      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
-    }
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
     const rawFindings = await this.prisma.finding.findMany({
       where: { versionId, status: FindingStatusEnum.raw },
@@ -384,6 +414,13 @@ export class FindingsService {
         .catch(() => undefined);
     }
 
+    await this.events.emitWorkspaceEvent({
+      type: 'finding-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+
     return {
       versionId,
       mode,
@@ -407,6 +444,7 @@ export class FindingsService {
 
   async exportCsv(
     versionId: string,
+    userId: string,
     filters?: {
       anonymize?: boolean;
       keywordId?: string;
@@ -416,6 +454,7 @@ export class FindingsService {
       codes?: string[];
     }
   ) {
+    await this.ownership.assertVersionOwner(versionId, userId);
     const version = await this.prisma.researchVersion.findUnique({
       where: { id: versionId },
       select: { id: true, label: true },

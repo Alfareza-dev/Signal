@@ -5,9 +5,14 @@ import {
   Param,
   Patch,
   Post,
+  Req,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import {
+  AuthenticatedRequest,
+  requireActorId,
+} from '../prisma/ownership.service';
 import { CreateMoscowItemDto, UpdateMoscowItemDto } from './moscow.dto';
 import { MoscowService } from './moscow.service';
 
@@ -19,18 +24,23 @@ export class MoscowController {
   @Post('versions/:versionId/moscow')
   create(
     @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
     @Body() dto: CreateMoscowItemDto
   ) {
-    return this.moscowService.create(versionId, dto);
+    return this.moscowService.create(versionId, requireActorId(req), dto);
   }
 
   @Patch('moscow/:id')
-  update(@Param('id') id: string, @Body() dto: UpdateMoscowItemDto) {
-    return this.moscowService.update(id, dto);
+  update(
+    @Param('id') id: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateMoscowItemDto
+  ) {
+    return this.moscowService.update(id, requireActorId(req), dto);
   }
 
   @Delete('moscow/:id')
-  remove(@Param('id') id: string) {
-    return this.moscowService.remove(id);
+  remove(@Param('id') id: string, @Req() req: AuthenticatedRequest) {
+    return this.moscowService.remove(id, requireActorId(req));
   }
 }

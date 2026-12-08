@@ -234,7 +234,7 @@ export function useLoginMutation() {
     mutationFn: (payload: LoginRequestDto) =>
       loginWorkspaceSession(payload, DATA_MODE),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['workspace'] });
+      queryClient.removeQueries({ queryKey: ['workspace'] });
       queryClient.invalidateQueries({ queryKey: ['auth-me'] });
     },
   });

@@ -14,6 +14,7 @@ import {
 } from '@signal/shared';
 import { decryptSecret } from '../common/secret-crypto';
 import { prisma } from '../prisma';
+import { publishWorkspaceEvent } from '../queues/events-publisher';
 import {
   classifyFindingsForPreTriage,
   findingStatusToEnum,
@@ -548,10 +549,22 @@ export async function executeKeywordScrape(
   channelReports: KeywordChannelSyncReport[];
   cancelled?: boolean;
 }> {
-  const kw = await prisma.keyword.findUnique({ where: { id: keywordId } });
+  const kw = await prisma.keyword.findUnique({
+    where: { id: keywordId },
+    include: {
+      version: {
+        select: {
+          projectId: true,
+          project: { select: { ownerId: true } },
+        },
+      },
+    },
+  });
   if (!kw) {
     throw new Error(`Keyword ${keywordId} not found`);
   }
+  const ownerId = kw.version.project.ownerId;
+  const projectId = kw.version.projectId;
 
   const cancelKey = `signal:cancel:keyword:${keywordId}`;
   const isCancelled = async (): Promise<boolean> => {
@@ -583,6 +596,13 @@ export async function executeKeywordScrape(
   await prisma.keyword.update({
     where: { id: kw.id },
     data: { syncStatus: 'running', syncStartedAt: new Date() },
+  });
+  await publishWorkspaceEvent({
+    type: 'keyword-updated',
+    ownerId,
+    projectId,
+    versionId: kw.versionId,
+    keywordId: kw.id,
   });
 
   try {
@@ -849,6 +869,13 @@ export async function executeKeywordScrape(
         lastSyncedAt: finishedAt,
       },
     });
+    await publishWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId,
+      projectId,
+      versionId: kw.versionId,
+      keywordId: kw.id,
+    });
 
     return {
       versionId: kw.versionId,
@@ -890,6 +917,13 @@ export async function executeKeywordScrape(
         },
       })
       .catch(() => undefined);
+    await publishWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId,
+      projectId,
+      versionId: kw.versionId,
+      keywordId: kw.id,
+    });
     throw err;
   }
 }

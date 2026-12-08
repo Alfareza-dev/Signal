@@ -4,6 +4,7 @@ import { AiModule } from './ai/ai.module';
 import { AuthModule } from './auth/auth.module';
 import { ConfigModule } from './config/config.module';
 import { FindingsModule } from './findings/findings.module';
+import { EventsModule } from './events/events.module';
 import { HealthModule } from './health/health.module';
 import { HumanTalkModule } from './human-talk/human-talk.module';
 import { KeywordsModule } from './keywords/keywords.module';
@@ -17,6 +18,7 @@ import { VersionsModule } from './versions/versions.module';
 @Module({
   imports: [
     PrismaModule,
+    EventsModule,
     WorkerBridgeModule,
     AiModule,
     HealthModule,

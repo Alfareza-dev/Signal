@@ -15,8 +15,8 @@
     "test": "node scripts/verify-core.mjs",
     "typecheck": "turbo run typecheck",
     "db:generate": "pnpm --filter @signal/api db:generate",
-    "db:migrate": "pnpm --filter @signal/api db:migrate",
-    "db:seed": "pnpm --filter @signal/api db:seed"
+    "db:migrate": "node scripts/db-migrate.mjs",
+    "db:seed": "node scripts/db-seed.mjs"
   },
   "dependencies": {
     "turbo": "^2.5.4",

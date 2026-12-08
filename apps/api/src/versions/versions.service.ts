@@ -4,14 +4,21 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { EventsService } from '../events/events.service';
+import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateVersionDto, UpdateVersionDto } from './versions.dto';
 
 @Injectable()
 export class VersionsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ownership: OwnershipService,
+    private readonly events: EventsService
+  ) {}
 
-  async create(projectId: string, dto: CreateVersionDto) {
+  async create(projectId: string, userId: string, dto: CreateVersionDto) {
+    await this.ownership.assertProjectOwner(projectId, userId);
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
       include: {
@@ -68,6 +75,13 @@ export class VersionsService {
       data: { activeVersionId: newVersion.id },
     });
 
+    await this.events.emitWorkspaceEvent({
+      type: 'version-updated',
+      ownerId: userId,
+      projectId,
+      versionId: newVersion.id,
+    });
+
     return this.prisma.researchVersion.findUnique({
       where: { id: newVersion.id },
       include: {
@@ -80,15 +94,10 @@ export class VersionsService {
     });
   }
 
-  async update(id: string, dto: UpdateVersionDto) {
-    const existing = await this.prisma.researchVersion.findUnique({
-      where: { id },
-    });
-    if (!existing) {
-      throw new NotFoundException(`Versi ${id} tidak ditemukan.`);
-    }
+  async update(id: string, userId: string, dto: UpdateVersionDto) {
+    const owned = await this.ownership.assertVersionOwner(id, userId);
 
-    return this.prisma.researchVersion.update({
+    const updated = await this.prisma.researchVersion.update({
       where: { id },
       data: {
         label: dto.label,
@@ -101,9 +110,17 @@ export class VersionsService {
         stickyNotes: dto.stickyNotes as Prisma.InputJsonValue | undefined,
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'version-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: id,
+    });
+    return updated;
   }
 
-  async remove(id: string) {
+  async remove(id: string, userId: string) {
+    await this.ownership.assertVersionOwner(id, userId);
     const existing = await this.prisma.researchVersion.findUnique({
       where: { id },
       include: {
@@ -135,6 +152,13 @@ export class VersionsService {
         });
       }
     }
+
+    await this.events.emitWorkspaceEvent({
+      type: 'version-updated',
+      ownerId: userId,
+      projectId: existing.projectId,
+      versionId: id,
+    });
 
     return { deleted: true, id };
   }

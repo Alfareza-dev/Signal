@@ -37,8 +37,9 @@ async function main() {
     where: { email: adminEmail },
   });
 
+  let adminId = existingAdmin?.id || '';
   if (!existingAdmin) {
-    await prisma.user.create({
+    const createdAdmin = await prisma.user.create({
       data: {
         email: adminEmail,
         name: adminName,
@@ -47,6 +48,7 @@ async function main() {
         mustChangePassword,
       },
     });
+    adminId = createdAdmin.id;
     if (!envPassword) {
       console.log(
         `[seed] Akun Super Admin dibuat (${adminEmail}). Password sementara sekali pakai: ${generatedPassword}`
@@ -64,6 +66,13 @@ async function main() {
       },
     });
     console.log(`[seed] Akun Super Admin diperbarui (${adminEmail}).`);
+  }
+
+  if (adminId) {
+    await prisma.project.updateMany({
+      where: { ownerId: null },
+      data: { ownerId: adminId },
+    });
   }
 
   await prisma.workspaceSetting.upsert({

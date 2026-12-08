@@ -13,6 +13,8 @@ import { HumanTalkRevision } from '@signal/shared';
 import { LlmClientService, LlmRuntimeConfig } from '../ai/llm-client.service';
 import { toMoscowCategoryEnum } from '../common/mappers';
 import { decryptSecret } from '../common/secret-crypto';
+import { EventsService } from '../events/events.service';
+import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CreateMessageDto,
@@ -32,7 +34,9 @@ export class HumanTalkService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly llmClient: LlmClientService
+    private readonly llmClient: LlmClientService,
+    private readonly ownership: OwnershipService,
+    private readonly events: EventsService
   ) {}
 
   private async syncPointToMoscow(pointId: string) {
@@ -84,13 +88,8 @@ export class HumanTalkService {
     }
   }
 
-  async createPoint(versionId: string, dto: CreatePointDto) {
-    const version = await this.prisma.researchVersion.findUnique({
-      where: { id: versionId },
-    });
-    if (!version) {
-      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
-    }
+  async createPoint(versionId: string, userId: string, dto: CreatePointDto) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
     const point = await this.prisma.extractedPoint.create({
       data: {
@@ -105,16 +104,17 @@ export class HumanTalkService {
     });
 
     await this.syncPointToMoscow(point.id);
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
     return point;
   }
 
-  async updatePoint(id: string, dto: UpdatePointDto) {
-    const existing = await this.prisma.extractedPoint.findUnique({
-      where: { id },
-    });
-    if (!existing) {
-      throw new NotFoundException(`Poin ${id} tidak ditemukan.`);
-    }
+  async updatePoint(id: string, userId: string, dto: UpdatePointDto) {
+    const owned = await this.ownership.assertPointOwner(id, userId);
 
     const updated = await this.prisma.extractedPoint.update({
       where: { id },
@@ -132,24 +132,32 @@ export class HumanTalkService {
     });
 
     await this.syncPointToMoscow(id);
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
     return updated;
   }
 
-  async deletePoint(id: string) {
-    const existing = await this.prisma.extractedPoint.findUnique({
-      where: { id },
-    });
-    if (!existing) {
-      throw new NotFoundException(`Poin ${id} tidak ditemukan.`);
-    }
+  async deletePoint(id: string, userId: string) {
+    const owned = await this.ownership.assertPointOwner(id, userId);
     await this.prisma.moscowItem.deleteMany({
-      where: { versionId: existing.versionId, sourcePointId: id },
+      where: { versionId: owned.versionId, sourcePointId: id },
     });
     await this.prisma.extractedPoint.delete({ where: { id } });
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
     return { deleted: true, id };
   }
 
-  async addMessage(pointId: string, dto: CreateMessageDto) {
+  async addMessage(pointId: string, userId: string, dto: CreateMessageDto) {
+    const owned = await this.ownership.assertPointOwner(pointId, userId);
     const point = await this.prisma.extractedPoint.findUnique({
       where: { id: pointId },
       include: {
@@ -174,6 +182,12 @@ export class HumanTalkService {
     });
 
     if (dto.messageType === 'note') {
+      await this.events.emitWorkspaceEvent({
+        type: 'point-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId: owned.versionId,
+      });
       return { userMessage: userMsg, aiReply: null };
     }
 
@@ -321,10 +335,18 @@ export class HumanTalkService {
       },
     });
 
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
+
     return { userMessage: userMsg, aiReply };
   }
 
-  async applyRevision(pointId: string, messageId: string) {
+  async applyRevision(pointId: string, userId: string, messageId: string) {
+    const owned = await this.ownership.assertPointOwner(pointId, userId);
     const msg = await this.prisma.discussionMessage.findUnique({
       where: { id: messageId },
     });
@@ -358,10 +380,17 @@ export class HumanTalkService {
     });
 
     await this.syncPointToMoscow(pointId);
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
     return updatedPoint;
   }
 
-  async resolvePoint(pointId: string, dto: ResolvePointDto) {
+  async resolvePoint(pointId: string, userId: string, dto: ResolvePointDto) {
+    const owned = await this.ownership.assertPointOwner(pointId, userId);
     const existing = await this.prisma.extractedPoint.findUnique({
       where: { id: pointId },
     });
@@ -389,6 +418,12 @@ export class HumanTalkService {
     });
 
     await this.syncPointToMoscow(pointId);
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
     return updated;
   }
 }

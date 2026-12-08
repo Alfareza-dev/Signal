@@ -24,7 +24,13 @@ export async function getMiniLmExtractor(): Promise<FeatureExtractorFn> {
       const extractor = await pipeline(
         'feature-extraction',
         'Xenova/paraphrase-multilingual-MiniLM-L12-v2',
-        { dtype: 'q8' }
+        {
+          dtype: 'q8',
+          session_options: {
+            intraOpNumThreads: 1,
+            interOpNumThreads: 1,
+          },
+        }
       );
       console.log(
         '[clustering] Model paraphrase-multilingual-MiniLM-L12-v2 ready.'

@@ -23,6 +23,8 @@ import {
   ThresholdConfig,
   validateKeywordQuery,
 } from '@signal/shared';
+import { EventsService } from '../events/events.service';
+import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { decryptSecret } from '../common/secret-crypto';
 import {
@@ -37,7 +39,9 @@ import { CreateKeywordDto, UpdateKeywordDto } from './keywords.dto';
 export class KeywordsService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly workerBridge: WorkerBridgeService
+    private readonly workerBridge: WorkerBridgeService,
+    private readonly ownership: OwnershipService,
+    private readonly events: EventsService
   ) {}
 
   private serializeKeyword(k: {
@@ -76,7 +80,8 @@ export class KeywordsService {
     };
   }
 
-  async findByProject(projectId: string) {
+  async findByProject(projectId: string, userId: string) {
+    await this.ownership.assertProjectOwner(projectId, userId);
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
       include: {
@@ -97,7 +102,8 @@ export class KeywordsService {
     return recovered.map((k) => this.serializeKeyword(k));
   }
 
-  async findOne(id: string) {
+  async findOne(id: string, userId: string) {
+    await this.ownership.assertKeywordOwner(id, userId);
     const kw = await this.prisma.keyword.findUnique({ where: { id } });
     if (!kw) {
       throw new NotFoundException(`Keyword ${id} tidak ditemukan.`);
@@ -106,7 +112,12 @@ export class KeywordsService {
     return this.serializeKeyword(recovered);
   }
 
-  async getLogs(keywordId: string, limit = 40): Promise<ScrapeLogEntryDto[]> {
+  async getLogs(
+    keywordId: string,
+    userId: string,
+    limit = 40
+  ): Promise<ScrapeLogEntryDto[]> {
+    await this.ownership.assertKeywordOwner(keywordId, userId);
     const kw = await this.prisma.keyword.findUnique({
       where: { id: keywordId },
       select: { id: true },
@@ -140,10 +151,11 @@ export class KeywordsService {
 
   async retrySource(
     keywordId: string,
+    userId: string,
     source: SourcePlatform,
     clearRaw = false
   ): Promise<RetryKeywordSourceResponseDto> {
-    const res = await this.syncKeyword(keywordId, clearRaw, [source]);
+    const res = await this.syncKeyword(keywordId, userId, clearRaw, [source]);
     return {
       keywordId: res.keywordId,
       source,
@@ -157,13 +169,8 @@ export class KeywordsService {
     };
   }
 
-  async create(versionId: string, dto: CreateKeywordDto) {
-    const version = await this.prisma.researchVersion.findUnique({
-      where: { id: versionId },
-    });
-    if (!version) {
-      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
-    }
+  async create(versionId: string, userId: string, dto: CreateKeywordDto) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
     const validation = validateKeywordQuery(dto.query);
     if (!validation.isValid) {
@@ -193,14 +200,18 @@ export class KeywordsService {
         timeoutSeconds: clampTimeoutSeconds(dto.timeoutSeconds),
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+      keywordId: created.id,
+    });
     return this.serializeKeyword(created);
   }
 
-  async update(id: string, dto: UpdateKeywordDto) {
-    const existing = await this.prisma.keyword.findUnique({ where: { id } });
-    if (!existing) {
-      throw new NotFoundException(`Keyword ${id} tidak ditemukan.`);
-    }
+  async update(id: string, userId: string, dto: UpdateKeywordDto) {
+    const owned = await this.ownership.assertKeywordOwner(id, userId);
 
     let nextQuery: string | undefined;
     if (dto.query !== undefined) {
@@ -234,10 +245,18 @@ export class KeywordsService {
             : undefined,
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+      keywordId: id,
+    });
     return this.serializeKeyword(updated);
   }
 
-  async remove(id: string) {
+  async remove(id: string, userId: string) {
+    const owned = await this.ownership.assertKeywordOwner(id, userId);
     const existing = await this.prisma.keyword.findUnique({ where: { id } });
     if (!existing) {
       throw new NotFoundException(`Keyword ${id} tidak ditemukan.`);
@@ -267,6 +286,14 @@ export class KeywordsService {
         })
         .catch(() => undefined);
     }
+
+    await this.events.emitWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+      keywordId: id,
+    });
 
     return { deleted: true, id };
   }
@@ -332,9 +359,11 @@ export class KeywordsService {
 
   async syncKeyword(
     keywordId: string,
+    userId: string,
     clearRaw = false,
     onlySources?: SourcePlatform[]
   ) {
+    const owned = await this.ownership.assertKeywordOwner(keywordId, userId);
     const kw = await this.prisma.keyword.findUnique({
       where: { id: keywordId },
     });
@@ -368,6 +397,13 @@ export class KeywordsService {
       await this.prisma.keyword.update({
         where: { id: kw.id },
         data: { syncStatus: 'running', syncStartedAt: new Date() },
+      });
+      await this.events.emitWorkspaceEvent({
+        type: 'keyword-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId: kw.versionId,
+        keywordId: kw.id,
       });
       return {
         keywordId: kw.id,
@@ -736,6 +772,14 @@ export class KeywordsService {
       },
     });
 
+    await this.events.emitWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: kw.versionId,
+      keywordId: kw.id,
+    });
+
     return {
       keywordId: kw.id,
       queued: false,
@@ -748,7 +792,8 @@ export class KeywordsService {
     };
   }
 
-  async stopKeyword(keywordId: string) {
+  async stopKeyword(keywordId: string, userId: string) {
+    const owned = await this.ownership.assertKeywordOwner(keywordId, userId);
     const kw = await this.prisma.keyword.findUnique({
       where: { id: keywordId },
     });
@@ -783,6 +828,14 @@ export class KeywordsService {
       },
     });
 
+    await this.events.emitWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: kw.versionId,
+      keywordId,
+    });
+
     return {
       keywordId,
       stopped: true,
@@ -792,7 +845,8 @@ export class KeywordsService {
     };
   }
 
-  async stopAllForProject(projectId: string) {
+  async stopAllForProject(projectId: string, userId: string) {
+    await this.ownership.assertProjectOwner(projectId, userId);
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
       include: {
@@ -841,6 +895,12 @@ export class KeywordsService {
       }
     }
 
+    await this.events.emitWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId: userId,
+      projectId,
+    });
+
     return {
       projectId,
       stoppedKeywordIds,
@@ -849,7 +909,8 @@ export class KeywordsService {
     };
   }
 
-  async syncAll(versionId: string) {
+  async syncAll(versionId: string, userId: string) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
     const versionKeywords = await this.prisma.keyword.findMany({
       where: { versionId },
       select: { id: true },
@@ -863,6 +924,12 @@ export class KeywordsService {
       await this.prisma.keyword.updateMany({
         where: { versionId },
         data: { syncStatus: 'running', syncStartedAt: new Date() },
+      });
+      await this.events.emitWorkspaceEvent({
+        type: 'keyword-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId,
       });
       return {
         versionId,
@@ -888,11 +955,18 @@ export class KeywordsService {
 
     const allCreated = [];
     for (const kw of keywords) {
-      const res = await this.syncKeyword(kw.id, false);
+      const res = await this.syncKeyword(kw.id, userId, false);
       if ('findings' in res && res.findings) {
         allCreated.push(...res.findings);
       }
     }
+
+    await this.events.emitWorkspaceEvent({
+      type: 'keyword-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
 
     return {
       versionId,

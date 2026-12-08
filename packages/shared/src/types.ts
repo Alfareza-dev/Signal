@@ -641,3 +641,21 @@ export interface SocialTestSessionResponseDto {
   status?: SocialAccountStatus;
   message: string;
 }
+
+export type WorkspaceRealtimeEventType =
+  | 'project-updated'
+  | 'version-updated'
+  | 'keyword-updated'
+  | 'finding-updated'
+  | 'cluster-updated'
+  | 'point-updated'
+  | 'moscow-updated';
+
+export interface WorkspaceRealtimeEvent {
+  type: WorkspaceRealtimeEventType;
+  ownerId: string;
+  projectId?: string;
+  versionId?: string;
+  keywordId?: string;
+  ts: string;
+}

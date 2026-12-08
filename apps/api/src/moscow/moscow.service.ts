@@ -1,21 +1,22 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
+import { EventsService } from '../events/events.service';
 import { toMoscowCategoryEnum } from '../common/mappers';
+import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateMoscowItemDto, UpdateMoscowItemDto } from './moscow.dto';
 
 @Injectable()
 export class MoscowService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ownership: OwnershipService,
+    private readonly events: EventsService
+  ) {}
 
-  async create(versionId: string, dto: CreateMoscowItemDto) {
-    const version = await this.prisma.researchVersion.findUnique({
-      where: { id: versionId },
-    });
-    if (!version) {
-      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
-    }
+  async create(versionId: string, userId: string, dto: CreateMoscowItemDto) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
-    return this.prisma.moscowItem.create({
+    const created = await this.prisma.moscowItem.create({
       data: {
         versionId,
         title: dto.title.trim(),
@@ -26,17 +27,19 @@ export class MoscowService {
         decisionNote: dto.decisionNote,
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'moscow-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+    return created;
   }
 
-  async update(id: string, dto: UpdateMoscowItemDto) {
-    const existing = await this.prisma.moscowItem.findUnique({
-      where: { id },
-    });
-    if (!existing) {
-      throw new NotFoundException(`Item MoSCoW ${id} tidak ditemukan.`);
-    }
+  async update(id: string, userId: string, dto: UpdateMoscowItemDto) {
+    const owned = await this.ownership.assertMoscowOwner(id, userId);
 
-    return this.prisma.moscowItem.update({
+    const updated = await this.prisma.moscowItem.update({
       where: { id },
       data: {
         title: dto.title,
@@ -48,16 +51,24 @@ export class MoscowService {
         decisionNote: dto.decisionNote,
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'moscow-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
+    return updated;
   }
 
-  async remove(id: string) {
-    const existing = await this.prisma.moscowItem.findUnique({
-      where: { id },
-    });
-    if (!existing) {
-      throw new NotFoundException(`Item MoSCoW ${id} tidak ditemukan.`);
-    }
+  async remove(id: string, userId: string) {
+    const owned = await this.ownership.assertMoscowOwner(id, userId);
     await this.prisma.moscowItem.delete({ where: { id } });
+    await this.events.emitWorkspaceEvent({
+      type: 'moscow-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
     return { deleted: true, id };
   }
 }

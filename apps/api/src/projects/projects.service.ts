@@ -1,5 +1,6 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { EventsService } from '../events/events.service';
 import {
   fromFindingStatusEnum,
   fromMoscowCategoryEnum,
@@ -9,12 +10,17 @@ import {
   clampTimeoutSeconds,
   recoverStaleRunningKeywords,
 } from '../common/keyword-recovery';
+import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateProjectDto, UpdateProjectDto } from './projects.dto';
 
 @Injectable()
 export class ProjectsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly ownership: OwnershipService,
+    private readonly events: EventsService
+  ) {}
 
   private mapProjectRow(p: any) {
     return {
@@ -207,8 +213,9 @@ export class ProjectsService {
     };
   }
 
-  async findAll() {
+  async findAll(userId: string) {
     const rows = await this.prisma.project.findMany({
+      where: { ownerId: userId },
       orderBy: { createdAt: 'asc' },
       include: {
         versions: {
@@ -248,9 +255,10 @@ export class ProjectsService {
     return hydrated.map((p) => this.mapProjectRow(p));
   }
 
-  async create(dto: CreateProjectDto) {
+  async create(userId: string, dto: CreateProjectDto) {
     const project = await this.prisma.project.create({
       data: {
+        ownerId: userId,
         name: dto.name.trim(),
         description: dto.description?.trim() || '',
       },
@@ -285,16 +293,20 @@ export class ProjectsService {
       },
     });
 
+    await this.events.emitWorkspaceEvent({
+      type: 'project-updated',
+      ownerId: userId,
+      projectId: project.id,
+      versionId: version.id,
+    });
+
     return created ? this.mapProjectRow(created) : project;
   }
 
-  async update(id: string, dto: UpdateProjectDto) {
-    const existing = await this.prisma.project.findUnique({ where: { id } });
-    if (!existing) {
-      throw new NotFoundException(`Project ${id} tidak ditemukan.`);
-    }
+  async update(id: string, userId: string, dto: UpdateProjectDto) {
+    await this.ownership.assertProjectOwner(id, userId);
 
-    return this.prisma.project.update({
+    const updated = await this.prisma.project.update({
       where: { id },
       data: {
         name: dto.name,
@@ -303,14 +315,22 @@ export class ProjectsService {
         farmingPresets: dto.farmingPresets as Prisma.InputJsonValue | undefined,
       },
     });
+    await this.events.emitWorkspaceEvent({
+      type: 'project-updated',
+      ownerId: userId,
+      projectId: id,
+    });
+    return updated;
   }
 
-  async remove(id: string) {
-    const existing = await this.prisma.project.findUnique({ where: { id } });
-    if (!existing) {
-      throw new NotFoundException(`Project ${id} tidak ditemukan.`);
-    }
+  async remove(id: string, userId: string) {
+    await this.ownership.assertProjectOwner(id, userId);
     await this.prisma.project.delete({ where: { id } });
+    await this.events.emitWorkspaceEvent({
+      type: 'project-updated',
+      ownerId: userId,
+      projectId: id,
+    });
     return { deleted: true, id };
   }
 }
