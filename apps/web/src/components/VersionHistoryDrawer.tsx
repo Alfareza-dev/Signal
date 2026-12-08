@@ -113,8 +113,8 @@ export function VersionHistoryDrawer({
                 key={version.id}
                 className={`rounded-xl border p-4 space-y-3 transition-colors ${
                   isActive
-                    ? 'bg-[#FBF8F0] border-[#121224] shadow-sm'
-                    : 'bg-[#FBF8F0] border-[#121224]'
+                    ? 'bg-[#FCFBF7] border-[#1D28F2] shadow-sm'
+                    : 'bg-[#FCFBF7] border-[#DFD7C5]'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -161,7 +161,7 @@ export function VersionHistoryDrawer({
                 </div>
 
                 {isEditing ? (
-                  <div className="space-y-2 p-3 rounded-lg bg-[#F4EFE2] border border-[#121224]">
+                  <div className="space-y-2 p-3 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5]">
                     <Input
                       value={editLabel}
                       onChange={(e) => setEditLabel(e.target.value)}
@@ -200,25 +200,25 @@ export function VersionHistoryDrawer({
 
                 {/* Comparison Stats Grid */}
                 <div className="grid grid-cols-4 gap-2 pt-1">
-                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">
+                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5]">
                     <p className="text-[10px] text-[#5B5A6E]">Keyword</p>
                     <p className="text-xs font-mono font-bold text-[#121224] tabular-nums">
                       {kwCount}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">
+                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5]">
                     <p className="text-[10px] text-[#5B5A6E]">Valid</p>
                     <p className="text-xs font-mono font-bold text-[#121224] tabular-nums">
                       {validCount}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">
+                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5]">
                     <p className="text-[10px] text-[#5B5A6E]">Akurasi AI</p>
                     <p className="text-xs font-mono font-bold text-[#121224] tabular-nums">
                       {accuracyPct !== null ? `${accuracyPct}%` : '-'}
                     </p>
                   </div>
-                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">
+                  <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5]">
                     <p className="text-[10px] text-[#5B5A6E]">MoSCoW</p>
                     <p className="text-xs font-mono font-bold text-[#121224] tabular-nums">
                       {moscowCount}

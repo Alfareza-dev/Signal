@@ -14,9 +14,9 @@ export function Card({
 }: CardProps) {
   return (
     <div
-      className={`bg-[#FBF8F0] rounded-[18px] border-[1.5px] border-[#121224] shadow-[5px_5px_0_#121224] ${
+      className={`bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] ${
         interactive
-          ? 'hover:shadow-[5px_5px_0_#1A1AFF] transition-shadow cursor-pointer'
+          ? 'hover:border-[#1D28F2] transition-colors cursor-pointer'
           : ''
       } ${className}`}
       {...rest}
@@ -33,7 +33,7 @@ export function CardHeader({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={`px-5 py-4 border-b-[1.5px] border-[#121224] flex items-center justify-between gap-3 ${className}`}
+      className={`px-5 py-4 border-b border-[#DFD7C5] flex items-center justify-between gap-3 ${className}`}
       {...rest}
     >
       {children}

@@ -62,7 +62,7 @@ const CLUSTER_COLORS: {
     id: 'coral',
     label: 'Coral',
     dot: 'bg-[#1A1AFF]',
-    card: 'border-[#121224]/60 bg-[#F4EFE2]',
+    card: 'border-[#DFD7C5] bg-[#F4EFE2]',
   },
   {
     id: 'amber',
@@ -261,7 +261,7 @@ export function AISynthesisTab({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="rounded-xl border border-[#121224] bg-[#FBF8F0] p-4 shadow-sm space-y-2.5"
+            className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-4 shadow-sm space-y-2.5"
           >
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -316,8 +316,8 @@ export function AISynthesisTab({
       )}
 
       {/* Part 1: Local Clustering (0% AI) */}
-      <section className="rounded-xl border border-[#121224] bg-[#FBF8F0] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#121224] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-3">
+      <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-[#121224]">
               1. Local Clustering (0% AI ·{' '}
@@ -339,7 +339,7 @@ export function AISynthesisTab({
             <button
               type="button"
               onClick={() => setIsAddingCluster((v) => !v)}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#F4EFE2] hover:bg-[#F0F2FF] border border-[#121224] text-xs font-bold text-[#121224] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>+ Tambah Cluster Manual</span>
@@ -353,7 +353,7 @@ export function AISynthesisTab({
                   ? 'Belum ada temuan berstatus Pain Point / Workaround. Pilah temuan Raw di tab Hasil Temuan terlebih dahulu.'
                   : `Kelompokkan ${cleanCount} temuan valid dengan MiniLM-L12-v2 lokal`
               }
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FBF8F0] border border-[#121224] hover:bg-[#F4EFE2] text-xs font-bold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] hover:bg-[#F4EFE2] text-xs font-bold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {isClustering ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[#121224]" />
@@ -394,7 +394,7 @@ export function AISynthesisTab({
           {isAddingCluster && (
             <form
               onSubmit={handleCreateManualCluster}
-              className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-3"
+              className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-3"
             >
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold text-[#121224]">
@@ -415,14 +415,14 @@ export function AISynthesisTab({
                   value={manualTitle}
                   onChange={(e) => setManualTitle(e.target.value)}
                   placeholder="Judul cluster..."
-                  className="px-3 py-2 rounded-xl border border-[#121224] bg-[#FBF8F0] text-xs"
+                  className="px-3 py-2 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs"
                 />
                 <input
                   type="text"
                   value={manualDesc}
                   onChange={(e) => setManualDesc(e.target.value)}
                   placeholder="Deskripsi singkat..."
-                  className="px-3 py-2 rounded-xl border border-[#121224] bg-[#FBF8F0] text-xs"
+                  className="px-3 py-2 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs"
                 />
               </div>
               <div className="flex flex-wrap items-center gap-2">
@@ -433,8 +433,8 @@ export function AISynthesisTab({
                     onClick={() => setManualColor(c.id)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-semibold border cursor-pointer ${
                       manualColor === c.id
-                        ? 'bg-[#FBF8F0] border-[#121224]'
-                        : 'bg-[#FBF8F0]/60 border-[#121224]'
+                        ? 'bg-[#FCFBF7] border-[#1D28F2]'
+                        : 'bg-[#FCFBF7]/60 border-[#DFD7C5]'
                     }`}
                   >
                     <span className={`w-2.5 h-2.5 rounded-full ${c.dot}`} />
@@ -443,7 +443,7 @@ export function AISynthesisTab({
                 ))}
               </div>
               {cleanFindings.length > 0 && (
-                <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-xl bg-[#FBF8F0] border border-[#121224]">
+                <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5]">
                   {cleanFindings.map((f) => {
                     const checked = manualFindingIds.includes(f.id);
                     return (
@@ -459,8 +459,8 @@ export function AISynthesisTab({
                         }
                         className={`text-left px-2.5 py-1.5 rounded-lg text-[11px] border truncate cursor-pointer ${
                           checked
-                            ? 'bg-[#F4EFE2] border-[#121224] font-semibold'
-                            : 'bg-[#FBF8F0] border-[#121224]'
+                            ? 'bg-[#EEF0FF]/70 border-[#1D28F2] font-semibold'
+                            : 'bg-[#FCFBF7] border-[#DFD7C5]'
                         }`}
                       >
                         <span className="font-mono mr-1">{f.id}</span>
@@ -521,7 +521,7 @@ export function AISynthesisTab({
                       cluster.selected
                         ? colorSpec?.card ||
                           'border-[#E9B949] bg-[#F4EFE2]'
-                        : 'border-[#121224] bg-[#FBF8F0] hover:border-[#121224]/50'
+                        : 'border-[#DFD7C5] bg-[#FCFBF7] hover:border-[#C7BDA8]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2 mb-1.5">
@@ -536,7 +536,7 @@ export function AISynthesisTab({
                         </h4>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FBF8F0] border border-[#121224] tabular-nums">
+                        <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FCFBF7] border border-[#DFD7C5] tabular-nums">
                           {cluster.frequency} kutipan
                         </span>
                         {cluster.isManual && (
@@ -563,7 +563,7 @@ export function AISynthesisTab({
                       {clusterFindings.slice(0, 2).map((cf) => (
                         <div
                           key={cf.id}
-                          className="text-[11.5px] text-[#5B5A6E] bg-[#FBF8F0]/80 border border-[#121224] rounded-xl px-2.5 py-1.5 line-clamp-2"
+                          className="text-[11.5px] text-[#5B5A6E] bg-[#FCFBF7]/90 border border-[#DFD7C5] rounded-xl px-2.5 py-1.5 line-clamp-2"
                         >
                           <span className="font-mono text-[#5B5A6E] mr-1.5">
                             {cf.id}
@@ -581,8 +581,8 @@ export function AISynthesisTab({
       </section>
 
       {/* Part 2: Direct AI Extraction to MoSCoW Candidates */}
-      <section className="rounded-xl border border-[#121224] bg-[#FBF8F0] overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#121224] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-3">
+      <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] overflow-hidden">
+        <div className="px-5 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <DotMatrixPenguin
               mode={
@@ -713,7 +713,7 @@ export function AISynthesisTab({
           {brief ? (
             <div className="space-y-4">
               {/* Core Summary + Impact Matrix */}
-              <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2">
+              <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#121224]">
                     Ringkasan Masalah Inti ({brief.impactScore} · {brief.impactLevel})
@@ -735,19 +735,19 @@ export function AISynthesisTab({
                   Impact Matrix (skor 1–10 dihitung dari jumlah temuan tervalidasi, proporsi Pain/Workaround, dan sebaran sosial):
                 </p>
                 <div className="grid grid-cols-3 gap-3">
-                  <div className="p-3 rounded-xl border border-[#121224] bg-[#FBF8F0]">
+                  <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
                     <span className="text-[11px] text-[#5B5A6E] block">Reach</span>
                     <span className="text-base font-bold text-[#121224] tabular-nums">
                       {brief.impactMatrix.reach}/10
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl border border-[#121224] bg-[#FBF8F0]">
+                  <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
                     <span className="text-[11px] text-[#5B5A6E] block">Severity</span>
                     <span className="text-base font-bold text-[#121224] tabular-nums">
                       {brief.impactMatrix.severity}/10
                     </span>
                   </div>
-                  <div className="p-3 rounded-xl border border-[#121224] bg-[#FBF8F0]">
+                  <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
                     <span className="text-[11px] text-[#5B5A6E] block">Virality</span>
                     <span className="text-base font-bold text-[#121224] tabular-nums">
                       {brief.impactMatrix.virality}/10
@@ -764,7 +764,7 @@ export function AISynthesisTab({
 
           {/* Extracted Candidate Points */}
           {extractedPoints.length > 0 && (
-            <div className="space-y-3 pt-2 border-t border-[#121224]">
+            <div className="space-y-3 pt-2 border-t border-[#DFD7C5]">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E]">
                   Kandidat Poin Hasil Ekstraksi AI ({extractedPoints.length})
@@ -774,7 +774,7 @@ export function AISynthesisTab({
                 {extractedPoints.map((pt) => (
                   <div
                     key={pt.id}
-                    className="p-3.5 rounded-xl border border-[#121224] bg-[#FBF8F0] flex flex-wrap items-start justify-between gap-3"
+                    className="p-3.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] flex flex-wrap items-start justify-between gap-3"
                   >
                     <div className="space-y-1 flex-1 min-w-[240px]">
                       <div className="flex items-center gap-2">

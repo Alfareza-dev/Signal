@@ -285,7 +285,7 @@ export function ResumeTab({
         </div>
 
         {/* B. Centered Editorial Document Canvas */}
-        <article className="bg-[#FBF8F0] print:bg-white border-[1.5px] border-[#121224] rounded-[20px] px-8 py-10 md:px-12 space-y-8 shadow-[5px_5px_0_#121224] print:border-0 print:rounded-none print:shadow-none print:px-0 print:py-0">
+        <article className="bg-[#FCFBF7] print:bg-white border border-[#DFD7C5] rounded-xl px-8 py-10 md:px-12 space-y-8 shadow-[0_2px_12px_rgba(18,18,36,0.05)] print:border-0 print:rounded-none print:shadow-none print:px-0 print:py-0">
           {/* 1. Header Dokumen Editorial */}
           <header className="space-y-4 pb-6 border-b-[2px] border-dotted border-[#B9B6CC]">
             <div className="flex items-center justify-between gap-3">
@@ -390,7 +390,7 @@ export function ResumeTab({
           </section>
 
           {/* 3. 02 · Keputusan Prioritas (MoSCoW) */}
-          <section className="space-y-3.5 pt-2 border-t border-[#121224] print-avoid-break">
+          <section className="space-y-3.5 pt-2 border-t border-[#DFD7C5] print-avoid-break">
             <h2 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E]">
               02 · Keputusan Prioritas (MoSCoW)
             </h2>
@@ -430,7 +430,7 @@ export function ResumeTab({
                               </span>
                             )}
                             {item.decisionNote && (
-                              <span className="block text-[11px] text-[#5B5A6E] mt-0.5 pl-2 border-l border-[#121224]">
+                              <span className="block text-[11px] text-[#5B5A6E] mt-0.5 pl-2 border-l border-[#DFD7C5]">
                                 Keputusan: {item.decisionNote}
                               </span>
                             )}
@@ -446,7 +446,7 @@ export function ResumeTab({
 
           {/* 4. 03 · Intisari Suara Pengguna (Empathy Map) */}
           <section
-            className={`space-y-3.5 pt-2 border-t border-[#121224] print-avoid-break ${
+            className={`space-y-3.5 pt-2 border-t border-[#DFD7C5] print-avoid-break ${
               pdfSections.empathySummary ? '' : 'print:hidden'
             }`}
           >
@@ -478,7 +478,7 @@ export function ResumeTab({
                 return (
                   <div
                     key={q.key}
-                    className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2"
+                    className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2"
                   >
                     <div className="flex items-center justify-between">
                       <h3 className="text-xs font-bold text-[#121224]">
@@ -518,14 +518,14 @@ export function ResumeTab({
           {/* 5. 04 · Catatan & Keputusan Tim (Research Notes) */}
           {version.researchNotes?.trim() && (
             <section
-              className={`space-y-2.5 pt-2 border-t border-[#121224] print-avoid-break ${
+              className={`space-y-2.5 pt-2 border-t border-[#DFD7C5] print-avoid-break ${
                 pdfSections.researchNotes ? '' : 'print:hidden'
               }`}
             >
               <h2 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E]">
                 04 · Catatan &amp; Keputusan Tim
               </h2>
-              <div className="border-l-2 border-[#121224] bg-[#F4EFE2]/70 p-4 rounded-r-lg text-xs text-[#121224] leading-relaxed whitespace-pre-wrap">
+              <div className="border-l-2 border-[#1D28F2] bg-[#F4EFE2]/70 p-4 rounded-r-lg text-xs text-[#121224] leading-relaxed whitespace-pre-wrap">
                 {version.researchNotes.trim()}
               </div>
             </section>
@@ -533,7 +533,7 @@ export function ResumeTab({
 
           {/* 6. 05 · Lampiran Data & Bukti (Collapsible Accordion) */}
           <section
-            className={`pt-2 border-t border-[#121224] ${
+            className={`pt-2 border-t border-[#DFD7C5] ${
               pdfSections.keywords || pdfSections.evidenceQuotes
                 ? ''
                 : 'print:hidden'
@@ -577,7 +577,7 @@ export function ResumeTab({
                             return (
                               <div
                                 key={kw.id}
-                                className="p-2.5 rounded-lg bg-[#F4EFE2] border border-[#121224] flex items-center justify-between gap-2 text-xs"
+                                className="p-2.5 rounded-lg bg-[#F4EFE2]/70 border border-[#DFD7C5] flex items-center justify-between gap-2 text-xs"
                               >
                                 <span className="font-mono font-semibold text-[#121224] truncate">
                                   {kw.query}
@@ -607,7 +607,7 @@ export function ResumeTab({
                           {academicFindings.map((f) => (
                             <div
                               key={f.id}
-                              className="p-2.5 rounded-lg bg-[#F4EFE2] border border-[#121224] text-xs"
+                              className="p-2.5 rounded-lg bg-[#F4EFE2]/70 border border-[#DFD7C5] text-xs"
                             >
                               <span className="font-mono font-bold text-[#5B5A6E] mr-2">
                                 {f.id}
@@ -633,7 +633,7 @@ export function ResumeTab({
                           {validFindings.slice(0, 12).map((f) => (
                             <div
                               key={f.id}
-                              className="p-2.5 rounded-lg bg-[#FBF8F0] border border-[#121224] flex items-center justify-between gap-3 text-xs"
+                              className="p-2.5 rounded-lg bg-[#F4EFE2]/70 border border-[#DFD7C5] flex items-center justify-between gap-3 text-xs"
                             >
                               <p className="text-[#121224] flex-1">
                                 <span className="font-mono font-bold text-[#5B5A6E] mr-2">
@@ -675,7 +675,7 @@ export function ResumeTab({
                       return (
                         <div
                           key={kw.id}
-                          className="p-2.5 rounded-lg bg-[#F4EFE2] border border-[#121224] flex items-center justify-between gap-2 text-xs"
+                          className="p-2.5 rounded-lg bg-[#F4EFE2]/70 border border-[#DFD7C5] flex items-center justify-between gap-2 text-xs"
                         >
                           <span className="font-mono font-semibold text-[#121224] truncate">
                             {kw.query}
@@ -701,7 +701,7 @@ export function ResumeTab({
                     {academicFindings.map((f) => (
                       <div
                         key={f.id}
-                        className="p-2.5 rounded-lg bg-[#F4EFE2] border border-[#121224] text-xs"
+                        className="p-2.5 rounded-lg bg-[#F4EFE2]/70 border border-[#DFD7C5] text-xs"
                       >
                         <span className="font-mono font-bold text-[#5B5A6E] mr-2">
                           {f.id}
@@ -730,7 +730,7 @@ export function ResumeTab({
                     {validFindings.slice(0, 12).map((f) => (
                       <div
                         key={f.id}
-                        className="p-2.5 rounded-lg bg-[#FBF8F0] border border-[#121224] flex items-center justify-between gap-3 text-xs"
+                        className="p-2.5 rounded-lg bg-[#F4EFE2]/70 border border-[#DFD7C5] flex items-center justify-between gap-3 text-xs"
                       >
                         <p className="text-[#121224] flex-1">
                           <span className="font-mono font-bold text-[#5B5A6E] mr-2">

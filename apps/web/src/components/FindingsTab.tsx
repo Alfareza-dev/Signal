@@ -326,7 +326,7 @@ export function FindingsTab({
   if (findings.length === 0) {
     return (
       <div className="flex-1 h-full flex items-center justify-center p-8 bg-[#F4EFE2]">
-        <div className="relative max-w-md text-center space-y-4 bg-[#FBF8F0] rounded-2xl border border-[#121224] shadow-sm p-8 overflow-hidden">
+        <div className="relative max-w-md text-center space-y-4 bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-8 overflow-hidden">
           <WildflowerAccents
             variant="corner"
             className="w-28 h-10 mx-auto opacity-85"
@@ -359,9 +359,9 @@ export function FindingsTab({
   }
 
   return (
-    <div className="flex flex-col h-full bg-[#FBF8F0]">
+    <div className="flex flex-col h-full bg-[#F4EFE2]">
       {/* Row 1: Keyword Pill Filter Bar + Tambah Manual & Triage Cepat */}
-      <div className="px-6 py-2.5 border-b border-[#121224] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/80 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] mr-1">
             Keyword:
@@ -371,8 +371,8 @@ export function FindingsTab({
             onClick={() => onSelectKeywordId('All')}
             className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
               selectedKeywordId === 'All'
-                ? 'bg-[#1A1AFF] text-white border-[#121224]'
-                : 'bg-[#FBF8F0] text-[#5B5A6E] border-[#121224] hover:border-[#121224]/40'
+                ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5] hover:border-[#C7BDA8]'
             }`}
           >
             Semua Keyword ({findings.length})
@@ -387,8 +387,8 @@ export function FindingsTab({
                 onClick={() => onSelectKeywordId(kw.id)}
                 className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer max-w-[240px] truncate ${
                   active
-                    ? 'bg-[#1A1AFF] text-white border-[#121224]'
-                    : 'bg-[#FBF8F0] text-[#121224] border-[#121224] hover:border-[#121224]/40'
+                    ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                    : 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5] hover:border-[#C7BDA8]'
                 }`}
                 title={kw.query}
               >
@@ -431,7 +431,7 @@ export function FindingsTab({
       </div>
 
       {/* Filter Bar + View Mode Toggle (Kartu | Daftar) */}
-      <div className="px-6 py-2.5 border-b border-[#121224] flex flex-wrap items-center justify-between gap-3 bg-[#FBF8F0]">
+      <div className="px-6 py-2.5 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/50">
         <div className="flex items-center gap-1 flex-wrap">
           {SOURCE_FILTERS.map((src) => {
             const active = sourceFilter === src;
@@ -458,8 +458,8 @@ export function FindingsTab({
             onClick={() => setMentionCollectionOnly((prev) => !prev)}
             className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
               mentionCollectionOnly
-                ? 'bg-[#1A1AFF] text-white border-[#121224]'
-                : 'bg-[#EAE5D6] text-[#121224] border-[#121224] hover:bg-zinc-200'
+                ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                : 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5] hover:bg-[#EFE9DA]'
             }`}
           >
             <AtSign className="w-3.5 h-3.5" />
@@ -467,8 +467,8 @@ export function FindingsTab({
             <span
               className={`px-1.5 py-0.2 rounded-md text-[10px] font-bold tabular-nums ${
                 mentionCollectionOnly
-                  ? 'bg-[#FBF8F0]/20 text-white'
-                  : 'bg-[#FBF8F0] text-[#121224]'
+                  ? 'bg-[#FCFBF7]/20 text-white'
+                  : 'bg-[#F4EFE2] text-[#121224]'
               }`}
             >
               {mentionCollectionCount}
@@ -488,7 +488,7 @@ export function FindingsTab({
                 )
               }
               aria-label="Urutkan Temuan"
-              className="bg-[#F4EFE2] border border-[#121224] rounded-lg pl-8 pr-6 py-1.5 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#121224] cursor-pointer"
+              className="bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-6 py-1.5 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer"
             >
               <option value="newest">Urut: Terbaru</option>
               <option value="score">Urut: Skor Poin Tertinggi</option>
@@ -505,18 +505,18 @@ export function FindingsTab({
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
               placeholder="Filter temuan..."
-              className="w-full bg-[#F4EFE2] border border-[#121224] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#121224] placeholder:text-neutral-400 focus:outline-none focus:border-[#121224]"
+              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2]"
             />
           </div>
 
           {/* Kartu | Daftar Toggle */}
-          <div className="inline-flex items-center rounded-lg bg-[#F4EFE2] p-0.5 border border-[#121224]">
+          <div className="inline-flex items-center rounded-lg bg-[#EFE9DA] p-0.5 border border-[#DFD7C5]">
             <button
               type="button"
               onClick={() => setViewMode('cards')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'cards'
-                  ? 'bg-[#FBF8F0] text-[#121224] shadow-2xs'
+                  ? 'bg-[#FCFBF7] text-[#121224] shadow-2xs'
                   : 'text-[#5B5A6E] hover:text-[#121224]'
               }`}
             >
@@ -528,7 +528,7 @@ export function FindingsTab({
               onClick={() => setViewMode('list')}
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'list'
-                  ? 'bg-[#FBF8F0] text-[#121224] shadow-2xs'
+                  ? 'bg-[#FCFBF7] text-[#121224] shadow-2xs'
                   : 'text-[#5B5A6E] hover:text-[#121224]'
               }`}
             >
@@ -542,7 +542,7 @@ export function FindingsTab({
       {/* Main Content: Cards (Default) OR List */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
         {filteredFindings.length === 0 ? (
-          <div className="py-12 text-center text-xs text-[#5B5A6E] italic bg-[#FBF8F0] rounded-xl border border-[#121224]">
+          <div className="py-12 text-center text-xs text-[#5B5A6E] italic bg-[#FCFBF7] rounded-xl border border-[#DFD7C5]">
             Tidak ada temuan yang cocok dengan filter saat ini.
           </div>
         ) : viewMode === 'cards' ? (
@@ -567,7 +567,7 @@ export function FindingsTab({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                   onClick={() => onSelectFinding(finding)}
-                  className={`bg-[#FBF8F0] rounded-xl border border-[#121224] shadow-sm ${getStatusStripColor(
+                  className={`bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] ${getStatusStripColor(
                     finding.status
                   )} p-4 hover:border-[#B9B6CC] transition-all duration-150 cursor-pointer flex flex-col justify-between gap-3.5 group ${
                     flashedFindingId === finding.id
@@ -611,7 +611,7 @@ export function FindingsTab({
                       )}
 
                       {statusMenuForId === finding.id && (
-                        <div className="absolute left-0 top-7 z-30 w-48 bg-[#FBF8F0] border border-[#121224] rounded-xl shadow-lg py-1 text-xs">
+                        <div className="absolute left-0 top-7 z-30 w-48 bg-[#FCFBF7] border border-[#DFD7C5] rounded-xl shadow-[0_12px_28px_rgba(18,18,36,0.12)] py-1 text-xs">
                           {STATUS_GROUPS.map((st) => {
                             const isCurrent = finding.status === st;
                             return (
@@ -731,7 +731,7 @@ export function FindingsTab({
                         </button>
 
                         {addingTagForId === finding.id && (
-                          <div className="absolute left-0 top-7 z-30 w-52 bg-[#FBF8F0] border border-[#121224] rounded-xl shadow-lg p-2 space-y-2">
+                          <div className="absolute left-0 top-7 z-30 w-52 bg-[#FCFBF7] border border-[#DFD7C5] rounded-xl shadow-[0_12px_28px_rgba(18,18,36,0.12)] p-2 space-y-2">
                             <form
                               onSubmit={(e) => {
                                 e.preventDefault();
@@ -745,7 +745,7 @@ export function FindingsTab({
                                 value={newTagText}
                                 onChange={(e) => setNewTagText(e.target.value)}
                                 placeholder="Ketik label..."
-                                className="flex-1 min-w-0 px-2 py-1 text-[11px] border border-[#121224] rounded-lg focus:outline-none focus:border-[#121224]"
+                                className="flex-1 min-w-0 px-2 py-1 text-[11px] bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg focus:outline-none focus:border-[#1D28F2]"
                               />
                               <button
                                 type="submit"
@@ -887,7 +887,7 @@ export function FindingsTab({
                         className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                           finding.status === 'Noise / Archived'
                             ? 'bg-zinc-700 text-white border-zinc-700'
-                            : 'bg-[#EAE5D6] text-[#5B5A6E] border-[#121224] hover:bg-zinc-200'
+                            : 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5] hover:bg-[#EFE9DA]'
                         }`}
                       >
                         <Archive className="w-3 h-3" />
@@ -900,7 +900,7 @@ export function FindingsTab({
           </div>
         ) : (
           /* Compact Accordion List View */
-          <div className="rounded-xl border border-[#121224] bg-[#FBF8F0] overflow-hidden divide-y divide-[#B9B6CC]">
+          <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] overflow-hidden divide-y divide-[#DFD7C5]">
             {STATUS_GROUPS.map((status) => {
               const groupItems = filteredFindings.filter(
                 (f) => f.status === status

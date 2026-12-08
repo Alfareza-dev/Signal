@@ -409,17 +409,17 @@ export function SettingsPage({
       className="h-full overflow-y-auto bg-[#F4EFE2]"
     >
       {/* Top Clean Header */}
-      <div className="sticky top-0 z-20 bg-[#FBF8F0]/95 backdrop-blur border-b-[1.5px] border-[#121224]">
+      <div className="sticky top-0 z-20 bg-[#EFE9DA]/95 backdrop-blur border-b border-[#DFD7C5]">
         <div className="max-w-6xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EAE5D6] border border-[#121224]/25 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#121224]">
-                <Sliders className="w-3 h-3 text-[#1A1AFF]" />
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#121224]">
+                <Sliders className="w-3 h-3 text-[#1D28F2]" />
                 Konfigurasi Sistem
               </span>
               {isDirty ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FDF6E7] border border-[#E6C685] text-[#5C3B09] text-[11px] font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#B47814]" />
                   Perubahan belum disimpan ({dirtyTabCount} bagian)
                 </span>
               ) : (
@@ -445,7 +445,7 @@ export function SettingsPage({
                   setDraft(settings);
                   setPingResult({ status: 'idle' });
                 }}
-                className="px-3.5 py-2 rounded-xl bg-[#FBF8F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#121224] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+                className="px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
               >
                 Batalkan
               </button>
@@ -454,7 +454,7 @@ export function SettingsPage({
               type="button"
               disabled={!isDirty}
               onClick={() => onSaveSettings(draft)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1A1AFF] hover:bg-[#1414CC] disabled:bg-[#EAE5D6] disabled:text-[#5B5A6E] disabled:border-[#121224]/20 disabled:shadow-none text-white text-xs font-semibold border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224] transition-all cursor-pointer disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] text-white text-xs font-semibold border border-transparent transition-all cursor-pointer disabled:cursor-not-allowed"
             >
               <Save className="w-3.5 h-3.5" />
               <span>Simpan Perubahan</span>
@@ -466,7 +466,7 @@ export function SettingsPage({
       {/* Spacious Single-Column + Top Horizontal Tab Layout */}
       <div className="max-w-5xl mx-auto px-6 py-6 pb-28 space-y-5">
         {/* Horizontal Tab Navigation + Inline Status Pill */}
-        <div className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <nav
             aria-label="Kategori Pengaturan"
             className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0"
@@ -482,7 +482,7 @@ export function SettingsPage({
                   onClick={() => handleSelectTab(sec.id)}
                   className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                     active
-                      ? 'bg-[#121224] text-[#FBF8F0] shadow-[2px_2px_0_#1A1AFF]'
+                      ? 'bg-[#121224] text-[#FBF8F0] shadow-sm'
                       : 'text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2]'
                   }`}
                 >
@@ -505,7 +505,7 @@ export function SettingsPage({
             })}
           </nav>
 
-          <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/15 text-[11px] shrink-0">
+          <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] shrink-0">
             <span className="font-mono font-bold text-[#121224]">
               {draft.strictZeroAI ? '0% AI Aktif' : 'Hybrid AI'}
             </span>
@@ -533,7 +533,7 @@ export function SettingsPage({
               {activeSection === 'ai-engine' && (
                 <>
                   {/* Card 1A: Strict 0% AI Mode */}
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div className="flex items-start justify-between gap-4">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
@@ -578,7 +578,7 @@ export function SettingsPage({
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/15">
+                      <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
                         <p className="font-bold text-emerald-800 mb-1">
                           Tetap Berjalan 100% Lokal:
                         </p>
@@ -586,7 +586,7 @@ export function SettingsPage({
                           Scraping multi-kanal, Scoring Threshold, Empathy Map, Clustering Lokal MiniLM-L12-v2, Human Talk, &amp; MoSCoW.
                         </p>
                       </div>
-                      <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/15">
+                      <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
                         <p className="font-bold text-rose-800 mb-1">
                           Dinonaktifkan Saat Aktif:
                         </p>
@@ -597,8 +597,8 @@ export function SettingsPage({
                     </div>
                   </section>
 
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#121224]/15 pb-3.5">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
                       <div>
                         <h2 className="text-sm font-bold text-[#121224]">
                           Tier 2: Local Semantic Clustering (0 Token)
@@ -626,7 +626,7 @@ export function SettingsPage({
                                 .value as WorkspaceSettings['localClusteringModel'],
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
                           <option value="minilm-l12-v2">
                             sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (ONNX q8)
@@ -651,7 +651,7 @@ export function SettingsPage({
                                 | 2,
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
                           <option value={1}>1 Job Paralel (Hemat RAM Server)</option>
                           <option value={2}>2 Jobs Paralel (Throughput Tinggi)</option>
@@ -660,7 +660,7 @@ export function SettingsPage({
                     </div>
 
                     {draft.localClusteringModel === 'minilm-l12-v2' && (
-                      <div className="p-3.5 rounded-xl bg-[#EAE5D6]/60 border border-[#121224]/15 flex items-start gap-2.5 text-xs text-[#121224]">
+                      <div className="p-3.5 rounded-xl bg-[#EAE5D6]/60 border border-[#DFD7C5] flex items-start gap-2.5 text-xs text-[#121224]">
                         <Info className="w-4 h-4 text-[#1A1AFF] shrink-0 mt-0.5" />
                         <div className="space-y-0.5 leading-relaxed">
                           <p className="font-semibold">
@@ -673,12 +673,12 @@ export function SettingsPage({
                       </div>
                     )}
 
-                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224]/15 space-y-2">
+                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-[#121224]">
                           Ambang Kemiripan Semantik (Cosine Similarity)
                         </span>
-                        <span className="font-mono font-bold text-[#1A1AFF] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#121224]/20 tabular-nums">
+                        <span className="font-mono font-bold text-[#1A1AFF] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
                           {draft.clusteringSimilarityThreshold.toFixed(2)}
                         </span>
                       </div>
@@ -706,8 +706,8 @@ export function SettingsPage({
                     </div>
                   </section>
 
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-5">
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#121224]/15 pb-3.5">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
                       <div>
                         <h2 className="text-sm font-bold text-[#121224]">
                           Tier 3: Synthesis LLM Provider (On-Demand)
@@ -716,7 +716,7 @@ export function SettingsPage({
                           Mendukung <strong>Claude (Anthropic)</strong>, <strong>OpenRouter</strong>, dan <strong>Custom Provider</strong> (OpenAI-Compatible seperti Groq, DeepSeek, Ollama /v1, atau vLLM).
                         </p>
                       </div>
-                      <span className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-[#EAE5D6] border border-[#121224]/20 text-[#121224]">
+                      <span className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-[#EAE5D6] border border-[#DFD7C5] text-[#121224]">
                         API Key &amp; Endpoint
                       </span>
                     </div>
@@ -737,7 +737,7 @@ export function SettingsPage({
                                 .value as WorkspaceSettings['llmProvider'],
                             }));
                           }}
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
                           <option value="claude">
                             Claude (Anthropic API)
@@ -771,7 +771,7 @@ export function SettingsPage({
                             }));
                           }}
                           placeholder={`Default: ${DEFAULT_MODEL_HINTS[draft.llmProvider]}`}
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
                     </div>
@@ -797,7 +797,7 @@ export function SettingsPage({
                           value={activeEndpointValue}
                           onChange={(e) => handleEndpointChange(e.target.value)}
                           placeholder={DEFAULT_ENDPOINT_HINTS[draft.llmProvider]}
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                         <p className="text-[11px] text-[#5B5A6E] mt-1">
                           {draft.llmProvider === 'claude'
@@ -839,7 +839,7 @@ export function SettingsPage({
                                   ? 'sk-or-v1-...'
                                   : 'sk-... atau token gateway'
                               }
-                              className="w-full px-3.5 py-2.5 pr-9 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                              className="w-full px-3.5 py-2.5 pr-9 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                             />
                             <button
                               type="button"
@@ -875,7 +875,7 @@ export function SettingsPage({
                     </div>
 
                     {/* Panduan Cara Cari Endpoint & Key */}
-                    <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/20 text-[11.5px] text-[#5B5A6E] space-y-1">
+                    <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11.5px] text-[#5B5A6E] space-y-1">
                       <p className="font-bold text-[#121224] flex items-center gap-1.5">
                         <Info className="w-3.5 h-3.5 text-[#1A1AFF]" />
                         <span>Cara Mengisi Endpoint &amp; API Key</span>
@@ -934,13 +934,13 @@ export function SettingsPage({
                     )}
 
                     {/* Row 3: Temperature, Language & Strict Evidence JSON */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#121224]/15">
-                      <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224]/15 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#DFD7C5]">
+                      <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
                         <div className="flex items-center justify-between text-xs">
                           <span className="font-semibold text-[#121224]">
                             Temperature Ekstraksi
                           </span>
-                          <span className="font-mono font-bold text-[#1A1AFF] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#121224]/20 tabular-nums">
+                          <span className="font-mono font-bold text-[#1A1AFF] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
                             {draft.temperature.toFixed(1)}
                           </span>
                         </div>
@@ -978,14 +978,14 @@ export function SettingsPage({
                                   | 'en',
                               }))
                             }
-                            className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                           >
                             <option value="id">Bahasa Indonesia</option>
                             <option value="en">English</option>
                           </select>
                         </div>
 
-                        <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-[#121224]/20 bg-[#F4EFE2] cursor-pointer">
+                        <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                           <div className="space-y-0.5">
                             <span className="block text-xs font-semibold text-[#121224]">
                               Strict Structured JSON Output (wajib bukti FND-xxx)
@@ -1017,8 +1017,8 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'quota-cache' && (
                 <>
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-5">
-                    <div className="border-b border-[#121224]/15 pb-3.5">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
+                    <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                         <Gauge className="w-4 h-4 text-[#1A1AFF]" />
                         <span>Kuota Token Bulanan &amp; Cost Guardrails</span>
@@ -1028,7 +1028,7 @@ export function SettingsPage({
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224]/15 space-y-2.5">
+                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[#121224]">
                           Pemakaian Token Bulan Ini (Diterapkan di Server)
@@ -1083,7 +1083,7 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
 
@@ -1105,7 +1105,7 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
 
@@ -1127,7 +1127,7 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
 
@@ -1150,12 +1150,12 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
                     </div>
 
-                    <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#121224]/20 bg-[#F4EFE2] cursor-pointer">
+                    <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                       <div>
                         <p className="text-xs font-semibold text-[#121224]">
                           Blokir Otomatis saat Kuota Mencapai 100%
@@ -1178,7 +1178,7 @@ export function SettingsPage({
                     </label>
                   </section>
 
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h3 className="text-sm font-bold text-[#121224]">
@@ -1226,7 +1226,7 @@ export function SettingsPage({
                                 .value as WorkspaceSettings['cacheTtl'],
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
                           <option value="permanent">Permanen</option>
                           <option value="30d">30 Hari</option>
@@ -1234,7 +1234,7 @@ export function SettingsPage({
                         </select>
                       </div>
 
-                      <div className="p-3 rounded-xl bg-[#F4EFE2] border border-[#121224]/15">
+                      <div className="p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
                         <p className="text-[11px] text-[#5B5A6E]">
                           Penghematan Cache
                         </p>
@@ -1251,7 +1251,7 @@ export function SettingsPage({
                             setDraft((p) => ({ ...p, cacheHits: 0 }));
                             onClearAICache();
                           }}
-                          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FBF8F0] hover:bg-rose-50 border-[1.5px] border-[#121224] text-xs font-semibold text-rose-700 cursor-pointer transition-colors"
+                          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-rose-50 border border-[#DFD7C5] text-xs font-semibold text-rose-700 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                           <span>Bersihkan Cache</span>
@@ -1267,8 +1267,8 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'scraping-worker' && (
                 <>
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
-                    <div className="border-b border-[#121224]/15 pb-3.5 flex flex-wrap items-start justify-between gap-3">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                    <div className="border-b border-[#DFD7C5] pb-3.5 flex flex-wrap items-start justify-between gap-3">
                       <div>
                         <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                           <Globe className="w-4 h-4 text-[#1A1AFF]" />
@@ -1336,7 +1336,7 @@ export function SettingsPage({
                         return (
                           <div
                             key={src.key}
-                            className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#121224]/20 bg-[#F4EFE2]"
+                            className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2]"
                           >
                             <div>
                               <p className="text-xs font-bold text-[#121224]">
@@ -1346,7 +1346,7 @@ export function SettingsPage({
                                 className={`inline-block mt-1 font-mono text-[10px] px-2 py-0.5 rounded-md border ${
                                   src.ready
                                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                    : 'bg-[#FBF8F0] border-[#121224]/20 text-[#5B5A6E]'
+                                    : 'bg-[#FBF8F0] border-[#DFD7C5] text-[#5B5A6E]'
                                 }`}
                               >
                                 {src.route}
@@ -1381,7 +1381,7 @@ export function SettingsPage({
                     </div>
                   </section>
 
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div>
                       <h3 className="text-sm font-bold text-[#121224]">
                         Login Sesi / Cookie Media Sosial (Opsional)
@@ -1425,7 +1425,7 @@ export function SettingsPage({
                           return (
                             <div
                               key={card.key}
-                              className="p-4 rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] flex flex-col justify-between gap-3.5"
+                              className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_8px_rgba(18,18,36,0.04)] flex flex-col justify-between gap-3.5"
                             >
                               <div className="flex items-start justify-between gap-2.5">
                                 <div>
@@ -1443,7 +1443,7 @@ export function SettingsPage({
                                     Sesi Terhubung
                                   </span>
                                 ) : (
-                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EAE5D6] border border-[#18181B]/25 text-[#5B5A6E] text-[10.5px] font-semibold shrink-0">
+                                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#CFC6B2] text-[#5B5A6E] text-[10.5px] font-semibold shrink-0">
                                     <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
                                     Belum Terhubung
                                   </span>
@@ -1467,7 +1467,7 @@ export function SettingsPage({
                                 </div>
                               )}
 
-                              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#18181B]/10">
+                              <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E8E0CE]">
                                 {hasSession ? (
                                   <>
                                     <button
@@ -1524,7 +1524,7 @@ export function SettingsPage({
                                           }));
                                         }
                                       }}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F4EFE2] border-[1.5px] border-[#18181B] text-[11.5px] font-bold text-[#18181B] cursor-pointer disabled:opacity-60"
+                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11.5px] font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60"
                                     >
                                       {loadingState === 'testing' ? (
                                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1604,7 +1604,7 @@ export function SettingsPage({
                                       }));
                                       setConnectModalPlatform(card.key);
                                     }}
-                                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#18181B] hover:bg-[#1A1AFF] text-[#FAF6F0] text-xs font-bold transition-colors cursor-pointer"
+                                    className="w-full inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer"
                                   >
                                     <Link2 className="w-3.5 h-3.5" />
                                     <span>Hubungkan Akun</span>
@@ -1616,7 +1616,7 @@ export function SettingsPage({
                         })}
                       </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-[#121224]/15">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-[#DFD7C5]">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
                           Batas Data per Scrape
@@ -1635,7 +1635,7 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
 
@@ -1657,7 +1657,7 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
 
@@ -1679,7 +1679,7 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
                     </div>
@@ -1699,11 +1699,11 @@ export function SettingsPage({
                             }))
                           }
                           placeholder="http://user:pass@proxy.internal:8080"
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
 
-                      <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-[#121224]/20 bg-[#F4EFE2] cursor-pointer">
+                      <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                         <span className="text-xs font-semibold text-[#121224]">
                           Rotasi User-Agent Otomatis
                         </span>
@@ -1721,7 +1721,7 @@ export function SettingsPage({
                       </label>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#121224]/15">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#DFD7C5]">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
                           Zona Waktu Scheduler Default
@@ -1734,7 +1734,7 @@ export function SettingsPage({
                               schedulerTimezone: e.target.value,
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
                           <option value="Asia/Jakarta">Asia/Jakarta (WIB)</option>
                           <option value="Asia/Makassar">Asia/Makassar (WITA)</option>
@@ -1756,7 +1756,7 @@ export function SettingsPage({
                               schedulerDefaultTime: e.target.value,
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
                     </div>
@@ -1765,8 +1765,8 @@ export function SettingsPage({
               )}
 
               {activeSection === 'methodology-pdf' && (
-                <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-5">
-                  <div className="border-b border-[#121224]/15 pb-3.5">
+                <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
+                  <div className="border-b border-[#DFD7C5] pb-3.5">
                     <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                       <FileText className="w-4 h-4 text-[#1A1AFF]" />
                       <span>Metodologi UXR &amp; Preferensi Cetak PDF</span>
@@ -1777,7 +1777,7 @@ export function SettingsPage({
                   </div>
 
                   <div className="space-y-3">
-                    <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#121224]/20 bg-[#F4EFE2] cursor-pointer">
+                    <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                       <div>
                         <p className="text-xs font-semibold text-[#121224]">
                           Pisahkan Jurnal Ilmiah (OpenAlex) dari 4 Kuadran Empathy Map
@@ -1799,7 +1799,7 @@ export function SettingsPage({
                       />
                     </label>
 
-                    <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#121224]/20 bg-[#F4EFE2] cursor-pointer">
+                    <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                       <div>
                         <p className="text-xs font-semibold text-[#121224]">
                           Auto-Highlight Kata Kunci Parameter di Kartu Temuan
@@ -1840,7 +1840,7 @@ export function SettingsPage({
                               ),
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-mono text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
 
@@ -1856,7 +1856,7 @@ export function SettingsPage({
                               pdfPaperSize: e.target.value as 'A4' | 'Letter',
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#121224] bg-[#FBF8F0] text-xs font-medium text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
                           <option value="A4">A4 (210 × 297 mm)</option>
                           <option value="Letter">Letter (8.5 × 11 in)</option>
@@ -1865,7 +1865,7 @@ export function SettingsPage({
                     </div>
                   </div>
 
-                  <div className="pt-3 border-t border-[#121224]/15 space-y-3">
+                  <div className="pt-3 border-t border-[#DFD7C5] space-y-3">
                     <p className="text-xs font-bold text-[#121224]">
                       Bagian yang Disertakan pada Clean Print PDF (Tab Resume)
                     </p>
@@ -1890,7 +1890,7 @@ export function SettingsPage({
                       ).map((item) => (
                         <label
                           key={item.key}
-                          className="flex items-center gap-2.5 p-3 rounded-xl border border-[#121224]/20 bg-[#F4EFE2] cursor-pointer text-xs font-medium text-[#121224]"
+                          className="flex items-center gap-2.5 p-3 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer text-xs font-medium text-[#121224]"
                         >
                           <input
                             type="checkbox"
@@ -1919,8 +1919,8 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'workspace-data' && (
                 <>
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-6 space-y-4">
-                    <div className="border-b border-[#121224]/15 pb-3.5">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                    <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                         <Database className="w-4 h-4 text-[#1A1AFF]" />
                         <span>Portabilitas &amp; Backup Workspace (.json)</span>
@@ -1930,7 +1930,7 @@ export function SettingsPage({
                       </p>
                     </div>
 
-                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224]/15 flex flex-wrap items-center justify-between gap-4">
+                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] flex flex-wrap items-center justify-between gap-4">
                       <div className="space-y-1">
                         <p className="text-xs font-bold text-[#121224]">
                           Ringkasan Data Workspace Aktif
@@ -1951,7 +1951,7 @@ export function SettingsPage({
                         <button
                           type="button"
                           onClick={handleExportBackup}
-                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1A1AFF] hover:bg-[#1414CC] text-white text-xs font-semibold border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224] cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm cursor-pointer transition-colors"
                         >
                           <Download className="w-3.5 h-3.5" />
                           <span>Export Backup JSON</span>
@@ -1960,7 +1960,7 @@ export function SettingsPage({
                           <button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FBF8F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#121224] text-[#121224] text-xs font-semibold cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] text-xs font-semibold cursor-pointer transition-colors"
                           >
                             <Upload className="w-3.5 h-3.5" />
                             <span>Import Restore JSON</span>
@@ -1987,7 +1987,7 @@ export function SettingsPage({
                     )}
                   </section>
 
-                  <section className="bg-[#FBF8F0] rounded-2xl border-[1.5px] border-rose-300 p-6 space-y-3">
+                  <section className="bg-[#FCFBF7] rounded-xl border border-rose-200 shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-3">
                     <div className="flex items-center gap-2 text-rose-700">
                       <ShieldAlert className="w-4 h-4 shrink-0" />
                       <h3 className="text-sm font-bold">Pemulihan Konfigurasi</h3>
@@ -2022,7 +2022,7 @@ export function SettingsPage({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 12 }}
               transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto max-w-2xl mx-auto bg-[#121224] text-[#FBF8F0] rounded-2xl px-4 py-3 shadow-[5px_5px_0_#1A1AFF] border-[1.5px] border-[#121224] flex flex-wrap items-center justify-between gap-3"
+              className="pointer-events-auto max-w-2xl mx-auto bg-[#121224] text-[#FBF8F0] rounded-2xl px-4 py-3 shadow-[0_14px_34px_rgba(18,18,36,0.22)] border border-[#2C2C46] flex flex-wrap items-center justify-between gap-3"
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-amber-400 shrink-0" />
@@ -2099,7 +2099,7 @@ export function SettingsPage({
             <button
               type="button"
               onClick={() => setIsResetConfirmOpen(false)}
-              className="px-4 h-9 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] cursor-pointer"
+              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer transition-colors"
             >
               Batal
             </button>
@@ -2110,7 +2110,7 @@ export function SettingsPage({
                 onSaveSettings(DEFAULT_SETTINGS);
                 setIsResetConfirmOpen(false);
               }}
-              className="px-4 h-9 rounded-xl border-[1.5px] border-rose-800 bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white cursor-pointer"
+              className="px-4 h-9 rounded-xl bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white cursor-pointer transition-colors"
             >
               Ya, Reset Standar
             </button>

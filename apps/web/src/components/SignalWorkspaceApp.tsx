@@ -209,9 +209,10 @@ export function SignalWorkspaceApp({
   initialSlug = [],
 }: SignalWorkspaceAppProps) {
   const queryClient = useQueryClient();
+  const initialSlugKey = initialSlug.join('/');
   const parsedInitialRoute = useMemo(
-    () => parseWorkspaceSegments(initialSlug),
-    [initialSlug]
+    () => parseWorkspaceSegments(initialSlugKey ? initialSlugKey.split('/') : []),
+    [initialSlugKey]
   );
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -362,13 +363,13 @@ export function SignalWorkspaceApp({
   }, [currentUserQuery.data, currentUserQuery.isError, currentUserQuery.error, notify]);
 
   const resolvedInitialRoute = useMemo(() => {
-    if (initialSlug.length > 0) return parsedInitialRoute;
+    if (initialSlugKey.length > 0) return parsedInitialRoute;
     if (typeof window !== 'undefined') {
       const segs = window.location.pathname.split('/').filter(Boolean);
       return parseWorkspaceSegments(segs);
     }
     return parsedInitialRoute;
-  }, [initialSlug, parsedInitialRoute]);
+  }, [initialSlugKey, parsedInitialRoute]);
 
   // Hydrate workspace data from PostgreSQL API
   useEffect(() => {
@@ -379,10 +380,12 @@ export function SignalWorkspaceApp({
       setThresholdConfig(bootstrapQuery.data.thresholdConfig);
       setMonitoredAccounts(bootstrapQuery.data.monitoredAccounts);
 
-      if (resolvedInitialRoute.adminView) {
-        setActiveAdminView(resolvedInitialRoute.adminView);
-      } else if (resolvedInitialRoute.tab) {
-        setActiveTab(resolvedInitialRoute.tab);
+      if (!hasAppliedInitialSlug) {
+        if (resolvedInitialRoute.adminView) {
+          setActiveAdminView(resolvedInitialRoute.adminView);
+        } else if (resolvedInitialRoute.tab) {
+          setActiveTab(resolvedInitialRoute.tab);
+        }
       }
 
       setActiveProjectId((prevId) => {
@@ -399,7 +402,9 @@ export function SignalWorkspaceApp({
         }
         return bootstrapQuery.data.activeProjectId || incomingProjects[0]?.id || '';
       });
-      setHasAppliedInitialSlug(true);
+      if (!hasAppliedInitialSlug) {
+        setHasAppliedInitialSlug(true);
+      }
     }
   }, [bootstrapQuery.data, hasAppliedInitialSlug, resolvedInitialRoute]);
 
@@ -1794,7 +1799,7 @@ export function SignalWorkspaceApp({
   if (DATA_MODE === 'api' && bootstrapQuery.isError && !bootstrapQuery.data) {
     return (
       <div className="min-h-screen w-screen bg-[#F4EFE2] flex items-center justify-center p-6 text-[#121224]">
-        <div className="max-w-md w-full bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[5px_5px_0_#121224] p-6 space-y-4">
+        <div className="max-w-md w-full bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] p-6 space-y-4">
           <div className="flex items-center gap-2.5 text-rose-700">
             <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
             <h1 className="disp text-base font-bold text-[#121224]">
@@ -1811,7 +1816,7 @@ export function SignalWorkspaceApp({
             <button
               type="button"
               onClick={() => void bootstrapQuery.refetch()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm cursor-pointer transition-colors"
             >
               <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Coba Lagi</span>
@@ -1819,7 +1824,7 @@ export function SignalWorkspaceApp({
             <button
               type="button"
               onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#F4EFE2] hover:bg-[#EAE5D6] text-[#121224] text-xs font-semibold border-[1.5px] border-[#121224] cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] text-[#121224] text-xs font-semibold border border-[#DFD7C5] cursor-pointer transition-colors"
             >
               <span>Keluar</span>
             </button>
@@ -1838,7 +1843,7 @@ export function SignalWorkspaceApp({
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-screen w-screen overflow-hidden bg-white text-[#111111] print-reset-shell">
+      <div className="flex h-screen w-screen overflow-hidden bg-[#F4EFE2] text-[#121224] print-reset-shell">
         {!showFullReader && (
           <Sidebar
             projects={projects}
@@ -1866,7 +1871,7 @@ export function SignalWorkspaceApp({
 
         <main className="flex-1 flex flex-col min-w-0 bg-[#F4EFE2] overflow-hidden print-reset-main">
           {!showFullReader && (
-            <header className="border-b-[1.5px] border-[#121224] bg-[#FBF8F0] shrink-0 print:hidden">
+            <header className="border-b border-[#DFD7C5] bg-[#EFE9DA] shrink-0 print:hidden">
               <div className="h-15 px-4 sm:px-6 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm min-w-0">
                   <button
@@ -1913,13 +1918,13 @@ export function SignalWorkspaceApp({
                   </span>
 
                   {activeAdminView === null && activeProject && activeVersion && (
-                    <div className="hidden md:flex items-center gap-2 ml-2 pl-2.5 border-l-[1.5px] border-[#B9B6CC]">
+                    <div className="hidden md:flex items-center gap-2 ml-2 pl-2.5 border-l border-[#DFD7C5]">
                       <DropdownMenu
                         trigger={(open, toggle) => (
                           <button
                             type="button"
                             onClick={toggle}
-                            className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FBF8F0] hover:bg-[#EDEBFF] border-[1.2px] border-[#121224] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FCFBF7] hover:bg-[#DCDBFF]/50 border border-[#DFD7C5] hover:border-[#C7BDA8] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
                           >
                             <GitBranch className="w-3.5 h-3.5 text-[#1A1AFF]" />
                             <span className="truncate max-w-[180px]">
@@ -1940,9 +1945,9 @@ export function SignalWorkspaceApp({
                         )}
                       >
                         {(close) => (
-                          <div className="w-72 divide-y divide-[#E4E4E7]">
+                          <div className="w-72 divide-y divide-[#DFD7C5]">
                             <div className="p-1.5 max-h-64 overflow-y-auto space-y-0.5">
-                              <p className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#71717A]">
+                              <p className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#5B5A6E]">
                                 Pilih Versi ({activeProject.versions.length})
                               </p>
                               {activeProject.versions.map((ver) => {
@@ -1959,40 +1964,40 @@ export function SignalWorkspaceApp({
                                     }}
                                     className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
                                       isCurr
-                                        ? 'bg-zinc-100 text-[#111111]'
-                                        : 'hover:bg-zinc-50 text-[#52525B]'
+                                        ? 'bg-[#EAE5D6] text-[#121224]'
+                                        : 'hover:bg-[#F4EFE2] text-[#5B5A6E]'
                                     }`}
                                   >
                                     <div className="min-w-0">
                                       <div className="flex items-center gap-1.5">
-                                        <span className="text-xs font-semibold text-[#111111] truncate">
+                                        <span className="text-xs font-semibold text-[#121224] truncate">
                                           {ver.label}
                                         </span>
-                                        <span className="text-[10.5px] font-mono text-[#71717A]">
+                                        <span className="text-[10.5px] font-mono text-[#5B5A6E]">
                                           {ver.createdAt}
                                         </span>
                                       </div>
-                                      <p className="text-[11px] font-mono text-[#71717A]">
+                                      <p className="text-[11px] font-mono text-[#5B5A6E]">
                                         {kwCount} kw · {dataCount} data
                                       </p>
                                     </div>
                                     {isCurr && (
-                                      <Check className="w-3.5 h-3.5 text-[#0000FF] shrink-0" />
+                                      <Check className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
                                     )}
                                   </button>
                                 );
                               })}
                             </div>
-                            <div className="p-1.5 bg-[#FAFAFA] space-y-0.5">
+                            <div className="p-1.5 bg-[#EFE9DA] space-y-0.5">
                               <button
                                 type="button"
                                 onClick={() => {
                                   close();
                                   setIsNewVersionOpen(true);
                                 }}
-                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold text-[#111111] hover:bg-zinc-100 flex items-center gap-2 cursor-pointer"
+                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold text-[#121224] hover:bg-[#F4EFE2] flex items-center gap-2 cursor-pointer"
                               >
-                                <Plus className="w-3.5 h-3.5 text-[#52525B]" />
+                                <Plus className="w-3.5 h-3.5 text-[#5B5A6E]" />
                                 <span>Buat Versi Baru</span>
                               </button>
                               <button
@@ -2001,7 +2006,7 @@ export function SignalWorkspaceApp({
                                   close();
                                   setIsVersionHistoryOpen(true);
                                 }}
-                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#52525B] hover:text-[#111111] hover:bg-zinc-100 flex items-center gap-2 cursor-pointer"
+                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2] flex items-center gap-2 cursor-pointer"
                               >
                                 <History className="w-3.5 h-3.5" />
                                 <span>Kelola &amp; Riwayat Versi</span>
@@ -2037,13 +2042,13 @@ export function SignalWorkspaceApp({
                         onClick={handleReScrape}
                         disabled={syncingKeywordIds.size > 0}
                         title="Sinkronkan ulang semua keyword pada versi ini"
-                        className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-zinc-50 border border-[#E4E4E7] text-[#18181B] text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60"
+                        className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] text-xs font-semibold transition-colors cursor-pointer shrink-0 disabled:opacity-60"
                       >
                         <RefreshCw
                           aria-hidden="true"
-                          className={`w-3.5 h-3.5 text-[#52525B] ${
+                          className={`w-3.5 h-3.5 text-[#5B5A6E] ${
                             syncingKeywordIds.size > 0
-                              ? 'animate-spin text-[#0000FF]'
+                              ? 'animate-spin text-[#1D28F2]'
                               : ''
                           }`}
                         />
@@ -2056,7 +2061,7 @@ export function SignalWorkspaceApp({
                       <button
                         type="button"
                         onClick={() => setIsIntakeOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#18181B] hover:bg-[#27272A] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                         <span>Tambah Keyword</span>
@@ -2066,7 +2071,7 @@ export function SignalWorkspaceApp({
                     <button
                       type="button"
                       onClick={() => setIsNewProjectOpen(true)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold border-[1.2px] border-[#121224] shadow-[2px_2px_0_#121224] transition-colors cursor-pointer shrink-0"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                       <span>Project Baru</span>
@@ -2076,7 +2081,7 @@ export function SignalWorkspaceApp({
               </div>
 
               {activeAdminView === null && activeProject && activeVersion && (
-                <div className="px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto border-t-[1.5px] border-[#121224]/15">
+                <div className="px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto border-t border-[#DFD7C5]">
                   {TABS.map((tab) => {
                     const isActive = activeTab === tab;
                     const badgeCount =
@@ -2098,10 +2103,10 @@ export function SignalWorkspaceApp({
                       <button
                         key={tab}
                         onClick={() => setActiveTab(tab)}
-                        className={`relative px-3.5 py-1.5 rounded-full text-[13px] transition-colors cursor-pointer inline-flex items-center gap-1.5 border-[1.5px] whitespace-nowrap ${
+                        className={`relative px-3.5 py-1.5 rounded-full text-[13px] transition-colors cursor-pointer inline-flex items-center gap-1.5 border whitespace-nowrap ${
                           isActive
                             ? 'text-[#FBF8F0] font-semibold border-[#121224]'
-                            : 'text-[#121224] font-medium border-transparent hover:border-[#121224]'
+                            : 'text-[#121224] font-medium border-transparent hover:border-[#CFC6B2] hover:bg-[#F4EFE2]/70'
                         }`}
                       >
                         {isActive && (
@@ -2272,8 +2277,8 @@ export function SignalWorkspaceApp({
                   />
                 ) : !activeProject || !activeVersion ? (
                   <div className="h-full overflow-y-auto p-6 flex items-center justify-center">
-                    <div className="max-w-lg w-full bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[5px_5px_0_#121224] p-7 space-y-5">
-                      <div className="w-11 h-11 rounded-2xl bg-[#EDEBFF] border-[1.5px] border-[#121224] flex items-center justify-center text-[#1A1AFF]">
+                    <div className="max-w-lg w-full bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_12px_32px_rgba(18,18,36,0.08)] p-7 space-y-5">
+                      <div className="w-11 h-11 rounded-2xl bg-[#DCDBFF] border border-[#C6C4F7] flex items-center justify-center text-[#1D28F2]">
                         <FolderKanban className="w-5 h-5" aria-hidden="true" />
                       </div>
                       <div className="space-y-2">
@@ -2288,7 +2293,7 @@ export function SignalWorkspaceApp({
                         <button
                           type="button"
                           onClick={() => setIsNewProjectOpen(true)}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold border-[1.5px] border-[#121224] shadow-[3px_3px_0_#121224] transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
                         >
                           <Plus className="w-4 h-4" aria-hidden="true" />
                           <span>Buat Project Pertama</span>
@@ -2296,7 +2301,7 @@ export function SignalWorkspaceApp({
                         <button
                           type="button"
                           onClick={() => setActiveAdminView('settings')}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#F4EFE2] hover:bg-[#EAE5D6] text-[#121224] text-xs font-semibold border-[1.5px] border-[#121224] transition-colors cursor-pointer"
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] text-[#121224] text-xs font-semibold border border-[#DFD7C5] transition-colors cursor-pointer"
                         >
                           <span>Atur Kredensial &amp; Kanal</span>
                         </button>

@@ -96,9 +96,9 @@ export function FindingDrawer({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-[#FBF8F0] h-full border-l border-[#E5E7EB] shadow-xl flex flex-col animate-in slide-in-from-right duration-150"
+        className="w-full max-w-md bg-[#F4EFE2] h-full border-l border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] flex flex-col animate-in slide-in-from-right duration-150"
       >
-        <div className="px-5 py-3.5 border-b border-[#E5E7EB] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <span className="text-xs font-mono font-semibold text-[#5B5A6E] bg-gray-100 px-2 py-0.5 rounded">
               {finding.id}
@@ -120,13 +120,13 @@ export function FindingDrawer({
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-2">
               Kutipan Lengkap Pengguna
             </span>
-            <div className="p-4 rounded-lg bg-[#F8F9FA] border border-[#E5E7EB] text-[13.5px] leading-relaxed text-[#121224]">
+            <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] text-[13.5px] leading-relaxed text-[#121224]">
               "{finding.quote}"
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3 text-xs">
-            <div className="p-3 rounded-lg border border-[#E5E7EB] bg-[#FBF8F0]">
+            <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
               <div className="flex items-center gap-1.5 text-[#5B5A6E] mb-1">
                 <User className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="text-[11px] font-medium">Penulis / Sumber</span>
@@ -134,7 +134,7 @@ export function FindingDrawer({
               <p className="font-medium text-[#121224] truncate">{finding.author}</p>
             </div>
 
-            <div className="p-3 rounded-lg border border-[#E5E7EB] bg-[#FBF8F0]">
+            <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
               <div className="flex items-center gap-1.5 text-[#5B5A6E] mb-1">
                 <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
                 <span className="text-[11px] font-medium">Tanggal Diambil</span>
@@ -171,8 +171,8 @@ export function FindingDrawer({
                     onClick={() => onUpdateFinding(finding.id, { status })}
                     className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
                       active
-                        ? 'border-[#121224] bg-[#1A1AFF] text-white'
-                        : 'border-[#121224] bg-[#FBF8F0] text-gray-600 hover:bg-[#F4EFE2]'
+                        ? 'border-[#1D28F2] bg-[#1D28F2] text-white'
+                        : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#5B5A6E] hover:bg-[#EFE9DA]'
                     }`}
                   >
                     <StatusIcon status={status} className="w-3.5 h-3.5 shrink-0" />
@@ -190,7 +190,7 @@ export function FindingDrawer({
             {finding.source === 'Jurnal (OpenAlex)' ? (
               <div
                 title="Literatur sekunder dipisahkan dari 4 kuadran suara pengguna"
-                className="p-3 rounded-lg bg-[#F4EFE2] border border-[#121224] text-xs text-[#121224]"
+                className="p-3 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] text-xs text-[#121224]"
               >
                 <span className="font-bold block mb-0.5">Validasi Akademik</span>
                 <span className="text-[11px] text-[#5B5A6E]">
@@ -213,7 +213,7 @@ export function FindingDrawer({
                       className={`px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
                         active
                           ? getQuadrantBadgeClass(q.value)
-                          : 'border-[#121224] bg-[#FBF8F0] text-[#5B5A6E] hover:bg-[#F4EFE2]'
+                          : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#5B5A6E] hover:bg-[#EFE9DA]'
                       }`}
                     >
                       {q.label}
@@ -273,7 +273,7 @@ export function FindingDrawer({
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
                 placeholder="Tambah label baru..."
-                className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-md px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF]"
+                className="flex-1 bg-[#FCFBF7] border border-[#D5CCB8] rounded-md px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15"
               />
               <button
                 type="submit"

@@ -15,12 +15,12 @@ export interface BadgeProps extends React.HTMLAttributes<HTMLSpanElement> {
 }
 
 const BADGE_CLS: Record<BadgeVariant, string> = {
-  neutral: 'bg-[#FBF8F0] text-[#121224] border-[#121224]',
-  accent: 'bg-[#1A1AFF] text-[#FBF8F0] border-[#1A1AFF]',
-  success: 'bg-[#E3E2FB] text-[#1A1AFF] border-[#1A1AFF]',
-  warning: 'bg-amber-50 text-amber-900 border-amber-700/40',
-  danger: 'bg-rose-50 text-rose-800 border-rose-700/40',
-  outline: 'bg-[#FBF8F0] text-[#5B5A6E] border-[#B9B6CC]',
+  neutral: 'bg-[#FCFBF7] text-[#121224] border-[#DFD7C5]',
+  accent: 'bg-[#1D28F2] text-white border-[#1D28F2]',
+  success: 'bg-[#DCDBFF]/70 text-[#1D28F2] border-[#1D28F2]/30',
+  warning: 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]',
+  danger: 'bg-rose-50 text-rose-800 border-rose-200',
+  outline: 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5]',
 };
 
 export function Badge({

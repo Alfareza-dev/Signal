@@ -131,13 +131,13 @@ export function KeywordTab({
   return (
     <div className="h-full overflow-y-auto p-6 space-y-5 bg-[#F4EFE2]">
       {/* Compact Summary Strip (1 horizontal card + 100% 5-segment breakdown bar) */}
-      <div className="rounded-[20px] border-[1.5px] border-[#121224] bg-[#FBF8F0] p-5 shadow-[5px_5px_0_#121224] space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 divide-y sm:divide-y-0 sm:divide-x divide-dotted divide-[#B9B6CC]">
+      <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-5 shadow-[0_2px_12px_rgba(18,18,36,0.04)] space-y-4">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 divide-y sm:divide-y-0 sm:divide-x divide-dotted divide-[#D5CCB8]">
           <div className="px-2 space-y-1.5">
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Keyword Aktif
             </span>
-            <span className="dotf block text-[34px] leading-none text-[#1A1AFF] tabular-nums">
+            <span className="dotf block text-[34px] leading-none text-[#1D28F2] tabular-nums">
               <AnimatedNumber value={keywords.length} />
             </span>
           </div>
@@ -145,14 +145,14 @@ export function KeywordTab({
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Total Mentah
             </span>
-            <span className="dotf block text-[34px] leading-none text-[#1A1AFF] tabular-nums">
+            <span className="dotf block text-[34px] leading-none text-[#1D28F2] tabular-nums">
               <AnimatedNumber value={totalRaw} />
             </span>
           </div>
           <button
             type="button"
             onClick={() => onSelectStatusFilter('Raw / Perlu Triage')}
-            className="px-2 text-left hover:bg-[#EAE5D6] rounded-xl transition-colors cursor-pointer space-y-1.5"
+            className="px-2 text-left hover:bg-[#F4EFE2] rounded-xl transition-colors cursor-pointer space-y-1.5"
             title="Klik untuk mulai pilah temuan mentah"
           >
             <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
@@ -164,7 +164,7 @@ export function KeywordTab({
                 />
               )}
             </span>
-            <span className="dotf block text-[34px] leading-none text-[#1A1AFF] tabular-nums">
+            <span className="dotf block text-[34px] leading-none text-[#1D28F2] tabular-nums">
               <AnimatedNumber value={rawCount} />
             </span>
           </button>
@@ -172,14 +172,14 @@ export function KeywordTab({
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Temuan Valid
             </span>
-            <span className="dotf block text-[34px] leading-none text-[#1A1AFF] tabular-nums">
+            <span className="dotf block text-[34px] leading-none text-[#1D28F2] tabular-nums">
               <AnimatedNumber value={validCount} />
             </span>
           </div>
         </div>
 
         {/* Interactive 5-Segment 100% Breakdown Bar */}
-        <div className="relative space-y-2 pt-2 border-t border-[#121224]">
+        <div className="relative space-y-2 pt-2 border-t border-[#DFD7C5]">
           <div className="w-full h-3 rounded-full bg-[#EAE5D6] overflow-hidden flex">
             {(
               [
@@ -253,7 +253,7 @@ export function KeywordTab({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 2 }}
                 transition={{ duration: 0.15 }}
-                className="text-[11px] font-medium text-[#121224] bg-[#EAE5D6] border border-[#121224] rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5"
+                className="text-[11px] font-medium text-[#121224] bg-[#EFE9DA] border border-[#DFD7C5] rounded-lg px-2.5 py-1 inline-flex items-center gap-1.5"
               >
                 {(() => {
                   const map: Record<
@@ -372,9 +372,9 @@ export function KeywordTab({
       </div>
 
       {/* Actionable Keyword List */}
-      <div className="rounded-xl border border-[#121224] bg-[#FBF8F0] shadow-sm overflow-hidden">
+      <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
         {/* Search & Quick Filter Toolbar */}
-        <div className="px-4 py-3 border-b border-[#121224] flex flex-wrap items-center justify-between gap-3 bg-[#FBF8F0]">
+        <div className="px-4 py-3 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/60">
           <div className="flex items-center gap-2">
             <Hash className="w-4 h-4 text-[#5B5A6E] shrink-0" />
             <h3 className="text-sm font-semibold text-[#121224]">
@@ -390,7 +390,7 @@ export function KeywordTab({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari keyword..."
-                className="w-44 bg-[#F4EFE2] border border-[#121224] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
+                className="w-44 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
               />
             </div>
 
@@ -400,7 +400,7 @@ export function KeywordTab({
                 setChannelFilter(e.target.value as 'All' | Finding['source'])
               }
               aria-label="Filter kanal keyword"
-              className="bg-[#F4EFE2] border border-[#121224] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#121224] focus:outline-none cursor-pointer"
+              className="bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
             >
               <option value="All">Semua Kanal</option>
               <option value="X / Twitter">X / Twitter</option>
@@ -411,7 +411,7 @@ export function KeywordTab({
               <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
             </select>
 
-            <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#121224] p-0.5 text-xs">
+            <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#CFC6B2] p-0.5 text-xs">
               {(
                 [
                   { id: 'all', label: 'Semua' },
@@ -425,7 +425,7 @@ export function KeywordTab({
                   onClick={() => setQuickFilter(f.id)}
                   className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
                     quickFilter === f.id
-                      ? 'bg-[#FBF8F0] text-[#121224] shadow-2xs font-semibold'
+                      ? 'bg-[#FCFBF7] text-[#121224] shadow-2xs font-semibold'
                       : 'text-[#5B5A6E] hover:text-[#121224]'
                   }`}
                 >
@@ -451,14 +451,14 @@ export function KeywordTab({
               <button
                 type="button"
                 onClick={onOpenIntakeModal}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-xs font-semibold cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors"
               >
                 + Tambah Keyword Pertama
               </button>
             )}
           </div>
         ) : (
-          <div className="divide-y divide-[#B9B6CC]">
+          <div className="divide-y divide-[#DFD7C5]">
             {filteredKeywords.map((kw) => {
               const kwFindings: Finding[] = findings.filter(
                 (f) => f.keywordId === kw.id

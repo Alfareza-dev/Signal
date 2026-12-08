@@ -62,30 +62,30 @@ function getReportBadge(status: ChannelSyncStatus) {
   if (status === 'success') {
     return {
       label: 'Berhasil',
-      cls: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+      cls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
     };
   }
   if (status === 'skipped_unauthenticated') {
     return {
       label: 'Dilewati',
-      cls: 'bg-amber-50 text-amber-800 border-amber-300',
+      cls: 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]',
     };
   }
   if (status === 'session_expired') {
     return {
       label: 'Sesi Kedaluwarsa',
-      cls: 'bg-rose-50 text-rose-800 border-rose-300',
+      cls: 'bg-rose-50 text-rose-800 border-rose-200',
     };
   }
   if (status === 'rate_limited') {
     return {
       label: 'Rate-Limit',
-      cls: 'bg-amber-50 text-amber-800 border-amber-300',
+      cls: 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]',
     };
   }
   return {
     label: 'Error',
-    cls: 'bg-rose-50 text-rose-800 border-rose-300',
+    cls: 'bg-rose-50 text-rose-800 border-rose-200',
   };
 }
 
@@ -116,11 +116,11 @@ export function KeywordDetailDrawer({
     if (!keyword) return;
     setQuery(keyword.query);
     setOperator(keyword.operator === 'AND' ? 'AND' : 'OR');
-    setSources(
-      (keyword.sources || []) as SourcePlatform[]
-    );
+    setSources((keyword.sources || []) as SourcePlatform[]);
     setScheduleMode(toScheduleMode(keyword.schedule));
-    setScheduleTime(keyword.schedule?.time || settings.schedulerDefaultTime || '09:00');
+    setScheduleTime(
+      keyword.schedule?.time || settings.schedulerDefaultTime || '09:00'
+    );
     setScheduleDate(
       keyword.schedule?.date || new Date().toISOString().slice(0, 10)
     );
@@ -236,29 +236,29 @@ export function KeywordDetailDrawer({
   return (
     <div
       onClick={() => !isSaving && onClose()}
-      className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex justify-end bg-[#121224]/30 backdrop-blur-[2px]"
     >
       <aside
         onClick={(e) => e.stopPropagation()}
         role="dialog"
         aria-modal="true"
         aria-label={`Detail keyword ${keyword.query}`}
-        className="w-full max-w-xl h-full bg-[#FAF6F0] border-l-[1.5px] border-[#18181B] shadow-[-6px_0px_0px_0px_#18181B] flex flex-col overflow-hidden"
+        className="w-full max-w-xl h-full bg-[#F4EFE2] border-l border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] flex flex-col overflow-hidden"
       >
         {/* Header */}
-        <div className="px-5 py-4 border-b-[1.5px] border-[#18181B] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-3 shrink-0">
+        <div className="px-5 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA] flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="space-y-1 min-w-0">
             <div className="flex flex-wrap items-center gap-2">
-              <h2 className="disp text-sm font-bold text-[#18181B]">
+              <h2 className="disp text-sm font-bold text-[#121224]">
                 Detail &amp; Konfigurasi Keyword
               </h2>
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
                   running
-                    ? 'bg-[#EDEBFF] text-[#1A1AFF] border-[#1A1AFF]/40'
+                    ? 'bg-[#DCDBFF]/60 text-[#1D28F2] border-[#1D28F2]/30'
                     : keyword.syncStatus === 'error'
-                    ? 'bg-rose-50 text-rose-800 border-rose-300'
-                    : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    ? 'bg-rose-50 text-rose-800 border-rose-200'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-200'
                 }`}
               >
                 {running ? (
@@ -291,7 +291,7 @@ export function KeywordDetailDrawer({
                 onViewFindings(keyword.id);
                 onClose();
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white border-[1.5px] border-[#18181B] shadow-[2px_2px_0px_0px_#18181B] text-xs font-semibold cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors"
             >
               <span>Lihat Hasil Temuan ({findingsCount})</span>
               <ArrowRight className="w-3.5 h-3.5" />
@@ -301,7 +301,7 @@ export function KeywordDetailDrawer({
               aria-label="Tutup panel keyword"
               disabled={isSaving}
               onClick={onClose}
-              className="p-1.5 rounded-lg text-[#5B5A6E] hover:text-[#18181B] hover:bg-[#EAE5D6] cursor-pointer"
+              className="p-1.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[#121224] cursor-pointer transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -309,26 +309,26 @@ export function KeywordDetailDrawer({
         </div>
 
         {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 overflow-y-auto p-5 pb-6 space-y-5 bg-[#F4EFE2]">
           {errorMsg && (
-            <div className="rounded-xl border-[1.5px] border-rose-400 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
               <span>{errorMsg}</span>
             </div>
           )}
 
           {/* 1. Edit Parameter Pencarian */}
-          <section className="rounded-2xl bg-[#F4EFE2] border-[1.5px] border-[#18181B] p-4 space-y-4">
-            <h3 className="text-xs font-bold uppercase tracking-wider text-[#18181B] font-mono">
+          <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] p-4 space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#121224] font-mono">
               1. Parameter Pencarian &amp; Jadwal
             </h3>
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
-                <label className="text-xs font-semibold text-[#18181B]">
+                <label className="text-xs font-semibold text-[#121224]">
                   Kata Kunci / Query
                 </label>
-                <div className="inline-flex rounded-lg bg-[#FAF6F0] border border-[#18181B] p-0.5">
+                <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#DFD7C5] p-0.5">
                   {(['OR', 'AND'] as const).map((op) => (
                     <button
                       key={op}
@@ -337,8 +337,8 @@ export function KeywordDetailDrawer({
                       onClick={() => setOperator(op)}
                       className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
                         operator === op
-                          ? 'bg-[#1A1AFF] text-white'
-                          : 'text-[#5B5A6E] hover:text-[#18181B]'
+                          ? 'bg-[#1D28F2] text-white'
+                          : 'text-[#5B5A6E] hover:text-[#121224]'
                       }`}
                     >
                       {op}
@@ -352,12 +352,12 @@ export function KeywordDetailDrawer({
                 disabled={isSaving || running}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder='Contoh: ("biaya admin" OR "potongan saldo")'
-                className="w-full rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-3 py-2 font-mono text-xs text-[#18181B] focus:outline-none focus:border-[#1A1AFF]"
+                className="w-full rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-3 py-2 font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
               />
             </div>
 
-            <div className="space-y-2 pt-1 border-t border-[#18181B]/15">
-              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
+            <div className="space-y-2 pt-3 border-t border-[#DFD7C5]">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224]">
                 <CalendarClock className="w-3.5 h-3.5 text-[#5B5A6E]" />
                 <span>Jadwal Sinkronisasi Otomatis</span>
               </label>
@@ -368,7 +368,7 @@ export function KeywordDetailDrawer({
                   onChange={(e) =>
                     setScheduleMode(e.target.value as ScheduleMode)
                   }
-                  className="rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-2.5 py-2 text-xs font-medium text-[#18181B]"
+                  className="rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-2.5 py-2 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                 >
                   <option value="manual">Manual</option>
                   <option value="hourly">Setiap Jam (Hourly)</option>
@@ -384,7 +384,7 @@ export function KeywordDetailDrawer({
                     disabled={isSaving || running}
                     onChange={(e) => setScheduleTime(e.target.value)}
                     aria-label="Jam eksekusi"
-                    className="rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-2.5 py-2 text-xs text-[#18181B]"
+                    className="rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-2.5 py-2 text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                   />
                 )}
 
@@ -395,14 +395,14 @@ export function KeywordDetailDrawer({
                     disabled={isSaving || running}
                     onChange={(e) => setScheduleDate(e.target.value)}
                     aria-label="Tanggal jadwal"
-                    className="rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-2.5 py-2 text-xs text-[#18181B]"
+                    className="rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-2.5 py-2 text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                   />
                 )}
               </div>
             </div>
 
-            <div className="space-y-2 pt-1 border-t border-[#18181B]/15">
-              <label className="block text-xs font-semibold text-[#18181B]">
+            <div className="space-y-2 pt-3 border-t border-[#DFD7C5]">
+              <label className="block text-xs font-semibold text-[#121224]">
                 Cakupan Kanal Aktif ({sources.length} dipilih)
               </label>
               <ChannelSelectorGuard
@@ -419,9 +419,9 @@ export function KeywordDetailDrawer({
           </section>
 
           {/* 2. Status & Log Hasil per Kanal */}
-          <section className="rounded-2xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] p-4 space-y-3">
+          <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#18181B] font-mono">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#121224] font-mono">
                 2. Status &amp; Log Hasil per Kanal
               </h3>
               <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5B5A6E]">
@@ -437,7 +437,7 @@ export function KeywordDetailDrawer({
                 tiap kanal secara rinci.
               </p>
             ) : (
-              <div className="divide-y divide-[#18181B]/15 rounded-xl border border-[#18181B]/25 bg-[#F4EFE2]/60 overflow-hidden">
+              <div className="divide-y divide-[#DFD7C5] rounded-xl border border-[#DFD7C5] bg-[#F4EFE2]/70 overflow-hidden">
                 {reports.map((rep, idx) => {
                   const badge = getReportBadge(rep.status);
                   return (
@@ -451,10 +451,10 @@ export function KeywordDetailDrawer({
                           className="w-4 h-4 mt-0.5 shrink-0"
                         />
                         <div className="min-w-0 space-y-0.5">
-                          <p className="font-bold text-[#18181B]">
+                          <p className="font-bold text-[#121224]">
                             {rep.source}
                           </p>
-                          <p className="text-[11.5px] text-[#3F3F46] leading-snug">
+                          <p className="text-[11.5px] text-[#5B5A6E] leading-snug">
                             {rep.message}
                           </p>
                         </div>
@@ -478,7 +478,7 @@ export function KeywordDetailDrawer({
                     onOpenSettings();
                     onClose();
                   }}
-                  className="text-xs font-bold text-[#1A1AFF] hover:underline cursor-pointer"
+                  className="text-xs font-bold text-[#1D28F2] hover:underline cursor-pointer"
                 >
                   Buka Pengaturan Kanal →
                 </button>
@@ -488,11 +488,9 @@ export function KeywordDetailDrawer({
         </div>
 
         {/* Footer Actions */}
-        <div className="px-5 py-4 border-t-[1.5px] border-[#18181B] bg-[#F4EFE2] space-y-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="font-semibold text-[#18181B]">
-              Mode Scraping Ulang:
-            </span>
+        <div className="px-5 py-4 border-t border-[#DFD7C5] bg-[#EFE9DA] space-y-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-[#121224]">
+            <span className="font-semibold">Mode Scraping Ulang:</span>
             <label className="inline-flex items-center gap-1.5 cursor-pointer">
               <input
                 type="radio"
@@ -500,7 +498,7 @@ export function KeywordDetailDrawer({
                 checked={!clearRaw}
                 disabled={isSaving || running}
                 onChange={() => setClearRaw(false)}
-                className="accent-[#1A1AFF]"
+                className="accent-[#1D28F2]"
               />
               <span>Tambahkan temuan baru saja</span>
             </label>
@@ -511,7 +509,7 @@ export function KeywordDetailDrawer({
                 checked={clearRaw}
                 disabled={isSaving || running}
                 onChange={() => setClearRaw(true)}
-                className="accent-[#1A1AFF]"
+                className="accent-[#1D28F2]"
               />
               <span>Bersihkan Raw lama &amp; tarik ulang</span>
             </label>
@@ -522,7 +520,7 @@ export function KeywordDetailDrawer({
               type="button"
               disabled={isSaving}
               onClick={handleSaveOnly}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#18181B] text-xs font-semibold text-[#18181B] cursor-pointer disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-xs font-semibold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
             >
               <Save className="w-3.5 h-3.5" />
               <span>Simpan Perubahan</span>
@@ -531,7 +529,7 @@ export function KeywordDetailDrawer({
               type="button"
               disabled={isSaving || running || sources.length === 0}
               onClick={handleSaveAndSync}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] border-[1.5px] border-[#18181B] shadow-[3px_3px_0px_0px_#18181B] text-xs font-semibold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-xs font-semibold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${running || isSaving ? 'animate-spin' : ''}`}

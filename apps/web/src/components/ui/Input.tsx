@@ -19,7 +19,7 @@ export function Input({
           {leadingIcon}
         </span>
         <input
-          className={`w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] focus:border-[#1A1AFF] focus:ring-3 focus:ring-[#C9C8FF] rounded-xl pl-9 pr-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-all ${className}`}
+          className={`w-full bg-[#FCFBF7] border border-[#D5CCB8] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 rounded-xl pl-9 pr-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-all ${className}`}
           {...rest}
         />
       </div>
@@ -27,7 +27,7 @@ export function Input({
   }
   return (
     <input
-      className={`w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] focus:border-[#1A1AFF] focus:ring-3 focus:ring-[#C9C8FF] rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-all ${className}`}
+      className={`w-full bg-[#FCFBF7] border border-[#D5CCB8] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-all ${className}`}
       {...rest}
     />
   );
@@ -39,7 +39,7 @@ export function Textarea({
 }: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return (
     <textarea
-      className={`w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] focus:border-[#1A1AFF] focus:ring-3 focus:ring-[#C9C8FF] rounded-xl px-3.5 py-2.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-all ${className}`}
+      className={`w-full bg-[#FCFBF7] border border-[#D5CCB8] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 rounded-xl px-3.5 py-2.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-all ${className}`}
       {...rest}
     />
   );
@@ -52,7 +52,7 @@ export function Select({
 }: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return (
     <select
-      className={`bg-[#FBF8F0] border-[1.5px] border-[#121224] focus:border-[#1A1AFF] focus:ring-3 focus:ring-[#C9C8FF] rounded-xl px-3 py-2 text-xs text-[#121224] font-medium focus:outline-none cursor-pointer transition-all ${className}`}
+      className={`bg-[#FCFBF7] border border-[#D5CCB8] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 rounded-xl px-3 py-2 text-xs text-[#121224] font-medium focus:outline-none cursor-pointer transition-all ${className}`}
       {...rest}
     >
       {children}

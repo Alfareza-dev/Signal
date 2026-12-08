@@ -248,7 +248,7 @@ export function EmpathyMapTab({
   return (
     <div className="h-full overflow-y-auto p-6 space-y-5 bg-[#F4EFE2] animate-fade-slide">
       {/* Clean Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#121224]">
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#DFD7C5]">
         <div>
           <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224]">
             Empathy Map
@@ -366,7 +366,7 @@ export function EmpathyMapTab({
                       exit={{ opacity: 0, scale: 0.96 }}
                       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                       onClick={() => onSelectFinding(f)}
-                      className="group p-3 rounded-xl bg-[#F4EFE2] border border-[#121224] hover:border-[#B9B6CC] cursor-pointer transition-colors duration-150 space-y-1.5"
+                      className="group p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] cursor-pointer transition-colors duration-150 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -431,7 +431,7 @@ export function EmpathyMapTab({
               <div
                 key={f.id}
                 onClick={() => onSelectFinding(f)}
-                className="p-3.5 rounded-xl bg-[#FBF8F0] border border-[#121224] hover:border-[#121224]/40 cursor-pointer space-y-1.5"
+                className="p-3.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] hover:border-[#C7BDA8] cursor-pointer space-y-1.5"
               >
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-mono font-bold text-[#5B5A6E]">
@@ -515,8 +515,8 @@ export function EmpathyMapTab({
                         key={f.id}
                         className={`p-3 rounded-xl border transition-colors flex items-start gap-3 ${
                           checked
-                            ? 'border-[#121224] bg-[#F4EFE2]'
-                            : 'border-[#121224] bg-[#FBF8F0]'
+                            ? 'border-[#1D28F2] bg-[#EEF0FF]/60'
+                            : 'border-[#DFD7C5] bg-[#FCFBF7]'
                         }`}
                       >
                         <input
@@ -565,7 +565,7 @@ export function EmpathyMapTab({
               </div>
 
               {selectedPostIds.size > 0 && (
-                <div className="flex items-center justify-between pt-2 border-t border-[#121224]">
+                <div className="flex items-center justify-between pt-2 border-t border-[#DFD7C5]">
                   <span className="text-xs text-[#5B5A6E]">
                     {selectedPostIds.size} postingan dipilih
                   </span>

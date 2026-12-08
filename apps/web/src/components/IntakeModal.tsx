@@ -338,14 +338,14 @@ export function IntakeModal({
   return (
     <div
       onClick={() => !isLoading && onClose()}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#121224]/30 backdrop-blur-[2px] p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[88vh] flex flex-col bg-[#FBF8F0] rounded-2xl border border-[#121224] shadow-2xl overflow-hidden"
+        className="w-full max-w-xl max-h-[88vh] flex flex-col bg-[#F4EFE2] rounded-2xl border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden"
       >
         {/* Clean Header */}
-        <div className="px-6 py-4 border-b border-[#121224] flex items-center justify-between shrink-0">
+        <div className="px-6 py-4 bg-[#EFE9DA] border-b border-[#DFD7C5] flex items-center justify-between shrink-0">
           <div>
             <h2 className="text-sm font-bold text-[#121224]">
               Tambah &amp; Scrape Keyword (Smart Farming)
@@ -359,14 +359,14 @@ export function IntakeModal({
             aria-label="Tutup dialog"
             onClick={onClose}
             disabled={isLoading}
-            className="p-1.5 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] disabled:opacity-40 cursor-pointer"
+            className="p-1.5 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[#121224] disabled:opacity-40 cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
         {/* Underline Source Tabs */}
-        <div className="px-6 border-b border-[#121224] flex gap-4 overflow-x-auto bg-[#F4EFE2] shrink-0">
+        <div className="px-6 border-b border-[#DFD7C5] flex gap-4 overflow-x-auto bg-[#EFE9DA]/80 shrink-0">
           {(
             [
               { id: 'all', label: 'Semua Sumber', icon: <Layers className="w-3.5 h-3.5" /> },
@@ -401,7 +401,7 @@ export function IntakeModal({
               }}
               className={`inline-flex items-center gap-1.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 sourceTab === t.id
-                  ? 'border-[#121224] text-[#121224]'
+                  ? 'border-[#1D28F2] text-[#121224]'
                   : 'border-transparent text-[#5B5A6E] hover:text-[#121224]'
               }`}
             >
@@ -412,15 +412,15 @@ export function IntakeModal({
         </div>
 
         {/* Scrollable Form Body */}
-        <form id="intake-form" onSubmit={handleSubmit} className="p-6 space-y-4 overflow-y-auto flex-1">
+        <form id="intake-form" onSubmit={handleSubmit} className="p-6 pb-6 space-y-4 overflow-y-auto flex-1 bg-[#F4EFE2]">
           {submitError && (
-            <div className="rounded-xl border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-800">
               {submitError}
             </div>
           )}
           {/* Compact Saved Presets + Active Sources Info */}
           {!isLoading && (farmingPresets.length > 0 || sourceTab === 'all') && (
-            <div className="space-y-2 px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] text-xs">
+            <div className="space-y-2 px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {farmingPresets.length > 0 ? (
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -438,8 +438,8 @@ export function IntakeModal({
                           title={`Klik untuk menerapkan preset "${preset.queryPreview}"`}
                           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
                             isApplied
-                              ? 'bg-[#1A1AFF] text-white border-[#121224]'
-                              : 'bg-[#FBF8F0] hover:bg-[#EAE5D6] border-[#121224] text-[#121224]'
+                              ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                              : 'bg-[#FCFBF7] hover:bg-[#EFE9DA] border-[#DFD7C5] text-[#121224]'
                           }`}
                         >
                           <span>{preset.name}</span>
@@ -484,7 +484,7 @@ export function IntakeModal({
 
           {/* AND / OR Keyword Builder */}
           {sourceTab !== 'csv' ? (
-            <div className="p-4 rounded-xl bg-[#FBF8F0] border border-[#121224] space-y-3">
+            <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <label className="text-xs font-semibold text-[#121224]">
@@ -498,13 +498,13 @@ export function IntakeModal({
                       : 'AND: semua keyword di atas wajib ada bersamaan.'}
                   </p>
                 </div>
-                <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#121224] p-0.5 shrink-0">
+                <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#CFC6B2] p-0.5 shrink-0">
                   <button
                     type="button"
                     onClick={() => setOperator('OR')}
                     className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                       operator === 'OR'
-                        ? 'bg-[#1A1AFF] text-white'
+                        ? 'bg-[#1D28F2] text-white'
                         : 'text-[#5B5A6E] hover:text-[#121224]'
                     }`}
                   >
@@ -515,7 +515,7 @@ export function IntakeModal({
                     onClick={() => setOperator('AND')}
                     className={`px-2.5 py-0.5 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
                       operator === 'AND'
-                        ? 'bg-[#1A1AFF] text-white'
+                        ? 'bg-[#1D28F2] text-white'
                         : 'text-[#5B5A6E] hover:text-[#121224]'
                     }`}
                   >
@@ -538,13 +538,13 @@ export function IntakeModal({
                       }
                     }}
                     placeholder="Ketik kata kunci (misal: biaya admin) lalu Enter"
-                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
+                    className="flex-1 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                   />
                   <button
                     type="button"
                     onClick={addPrimaryTerm}
                     disabled={!keywordInput.trim() || isLoading}
-                    className="px-3 py-2 rounded-lg bg-[#EAE5D6] hover:bg-zinc-200 text-xs font-semibold text-[#121224] disabled:opacity-40 cursor-pointer inline-flex items-center gap-1"
+                    className="px-3 py-2 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#CFC6B2] text-xs font-semibold text-[#121224] disabled:opacity-40 cursor-pointer inline-flex items-center gap-1 transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Tambah
@@ -560,7 +560,7 @@ export function IntakeModal({
                             {operator}
                           </span>
                         )}
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EAE5D6] text-[11.5px] font-medium text-[#121224]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] text-[11.5px] font-medium text-[#121224]">
                           {term}
                           <button
                             type="button"
@@ -581,9 +581,9 @@ export function IntakeModal({
               </div>
 
               {/* Optional AND Context Group */}
-              <div className="pt-2.5 border-t border-[#121224]">
+              <div className="pt-2.5 border-t border-[#DFD7C5]">
                 <div className="flex items-center gap-2 mb-1.5">
-                  <span className="px-1.5 py-0.5 rounded-md bg-[#EAE5D6] text-[#121224] font-mono text-[10px] font-bold">
+                  <span className="px-1.5 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] text-[#121224] font-mono text-[10px] font-bold">
                     AND
                   </span>
                   <span className="text-[11px] text-[#5B5A6E]">
@@ -603,13 +603,13 @@ export function IntakeModal({
                       }
                     }}
                     placeholder="Misal: qris, transfer, top up"
-                    className="flex-1 bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
+                    className="flex-1 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                   />
                   <button
                     type="button"
                     onClick={addSecondaryTerm}
                     disabled={!secondaryInput.trim() || isLoading}
-                    className="px-3 py-1.5 rounded-lg bg-[#EAE5D6] hover:bg-zinc-200 text-xs font-semibold text-[#121224] disabled:opacity-40 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#CFC6B2] text-xs font-semibold text-[#121224] disabled:opacity-40 cursor-pointer transition-colors"
                   >
                     + AND
                   </button>
@@ -623,7 +623,7 @@ export function IntakeModal({
                             OR
                           </span>
                         )}
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#EAE5D6] text-[11.5px] font-medium text-[#121224]">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] text-[11.5px] font-medium text-[#121224]">
                           {term}
                           <button
                             type="button"
@@ -644,7 +644,7 @@ export function IntakeModal({
               </div>
 
               {builtQuery && (
-                <div className="px-3 py-2 rounded-lg bg-[#F4EFE2] border border-[#121224]">
+                <div className="px-3 py-2 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5]">
                   <span className="block text-[10px] font-semibold uppercase tracking-wider text-[#5B5A6E]">
                     Preview Query
                   </span>
@@ -666,7 +666,7 @@ export function IntakeModal({
                   disabled={isLoading}
                   onChange={(e) => setKeywordInput(e.target.value)}
                   placeholder="misal: Transkrip Interview / Keluhan CS"
-                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
+                  className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                 />
               </div>
               <div>
@@ -681,7 +681,7 @@ export function IntakeModal({
                   placeholder={
                     'Top up saldo lewat minimarket sering antri lama.\nNotifikasi transfer masuk suka telat 5 menit.'
                   }
-                  className="w-full bg-[#FBF8F0] border border-[#121224] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#121224]"
+                  className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                 />
               </div>
             </div>
@@ -689,7 +689,7 @@ export function IntakeModal({
 
           {/* Pre-Flight Channel Guard */}
           {(sourceTab === 'all' || sourceTab === 'social') && !isLoading && (
-            <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2.5">
+            <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#121224]">
                   Cakupan Kanal Scraping ({selectedChannels.length} dipilih)
@@ -714,7 +714,7 @@ export function IntakeModal({
 
           {/* Jadwal Otomatis (Collapsed OFF by default) */}
           {sourceTab !== 'csv' && !isLoading && (
-            <div className="px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-3">
+            <div className="px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <CalendarClock className="w-4 h-4 text-[#5B5A6E]" />
@@ -726,11 +726,11 @@ export function IntakeModal({
                   type="button"
                   onClick={() => setScheduleEnabled((v) => !v)}
                   className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer ${
-                    scheduleEnabled ? 'bg-[#1A1AFF]' : 'bg-zinc-300'
+                    scheduleEnabled ? 'bg-[#1D28F2]' : 'bg-[#CFC6B2]'
                   }`}
                 >
                   <div
-                    className={`w-4 h-4 rounded-full bg-[#FBF8F0] shadow transition-transform ${
+                    className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${
                       scheduleEnabled ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
@@ -738,7 +738,7 @@ export function IntakeModal({
               </div>
 
               {scheduleEnabled && (
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#121224]">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-[#DFD7C5]">
                   <div>
                     <label className="block text-[11px] font-medium text-[#5B5A6E] mb-1">
                       Tanggal Mulai
@@ -747,7 +747,7 @@ export function IntakeModal({
                       type="date"
                       value={scheduleDate}
                       onChange={(e) => setScheduleDate(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#121224] bg-[#FBF8F0] text-xs text-[#121224]"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -758,7 +758,7 @@ export function IntakeModal({
                       type="time"
                       value={scheduleTime}
                       onChange={(e) => setScheduleTime(e.target.value)}
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#121224] bg-[#FBF8F0] text-xs text-[#121224]"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                     />
                   </div>
                   <div>
@@ -772,7 +772,7 @@ export function IntakeModal({
                           e.target.value as FarmingSchedule['frequency']
                         )
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#121224] bg-[#FBF8F0] text-xs text-[#121224]"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                     >
                       <option value="Per Jam">Setiap Jam</option>
                       <option value="Sekali">Sekali</option>
@@ -787,7 +787,7 @@ export function IntakeModal({
 
           {/* Scraping Progress */}
           {isLoading && (sourceTab === 'all' || sourceTab === 'social') && (
-            <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2">
+            <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
               <p className="text-xs font-semibold text-[#121224]">
                 Menarik data untuk “{builtQuery || effectiveSingleKeyword}”...
               </p>
@@ -798,7 +798,7 @@ export function IntakeModal({
                   return (
                     <div
                       key={src}
-                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FBF8F0] border border-[#121224] text-[11px]"
+                      className="flex items-center justify-between px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] text-[11px]"
                     >
                       <span className="flex items-center gap-1.5 text-[#121224] font-medium">
                         <SourceIcon source={src} className="w-3.5 h-3.5" />
@@ -807,9 +807,9 @@ export function IntakeModal({
                       {done ? (
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
                       ) : active ? (
-                        <Loader2 className="w-3.5 h-3.5 text-[#121224] animate-spin" />
+                        <Loader2 className="w-3.5 h-3.5 text-[#1D28F2] animate-spin" />
                       ) : (
-                        <span className="w-2 h-2 rounded-full bg-zinc-200" />
+                        <span className="w-2 h-2 rounded-full bg-[#DFD7C5]" />
                       )}
                     </div>
                   );
@@ -820,13 +820,13 @@ export function IntakeModal({
         </form>
 
         {/* Sticky Footer */}
-        <div className="px-6 py-3.5 border-t border-[#121224] bg-[#FBF8F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="px-6 py-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA] flex flex-wrap items-center justify-between gap-2 shrink-0">
           {sourceTab !== 'csv' ? (
             <button
               type="button"
               onClick={handleSaveToPreset}
               disabled={(!builtQuery && !effectiveSingleKeyword) || isLoading}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#EAE5D6] hover:bg-zinc-200 text-xs font-medium text-[#121224] disabled:opacity-40 cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-medium text-[#121224] disabled:opacity-40 cursor-pointer transition-colors"
             >
               <BookmarkPlus className="w-3.5 h-3.5" />
               <span>{presetSavedToast ? 'Tersimpan!' : 'Simpan Preset'}</span>
@@ -840,7 +840,7 @@ export function IntakeModal({
               type="button"
               onClick={onClose}
               disabled={isLoading}
-              className="px-4 py-2 rounded-lg border border-[#121224] text-xs font-medium text-[#5B5A6E] hover:bg-[#F4EFE2] disabled:opacity-50 cursor-pointer"
+              className="px-4 py-2 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] disabled:opacity-50 cursor-pointer transition-colors"
             >
               Batal
             </button>
@@ -852,7 +852,7 @@ export function IntakeModal({
                 ((sourceTab === 'all' || sourceTab === 'social') &&
                   selectedChannels.length === 0)
               }
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >
               {isLoading ? (
                 <>

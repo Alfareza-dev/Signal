@@ -89,9 +89,9 @@ export function Sidebar({
   const sidebarContent = (
     <nav
       aria-label="Navigasi workspace"
-      className="w-[272px] shrink-0 bg-[#F4EFE2] border-r-[1.5px] border-[#121224] flex flex-col h-full select-none overflow-hidden print:hidden"
+      className="w-[272px] shrink-0 bg-[#EFE9DA] border-r border-[#DFD7C5] flex flex-col h-full select-none overflow-hidden print:hidden"
     >
-      <div className="px-3.5 py-3.5 border-b-[1.5px] border-[#121224] flex items-center justify-between gap-2">
+      <div className="px-3.5 py-3.5 border-b border-[#DFD7C5] flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => {
@@ -127,7 +127,7 @@ export function Sidebar({
         )}
       </div>
 
-      <div className="px-3.5 py-3 border-b-[1.5px] border-[#121224]">
+      <div className="px-3.5 py-3 border-b border-[#DFD7C5]">
         <label htmlFor="sidebar-project-search" className="sr-only">
           Cari project
         </label>
@@ -142,7 +142,7 @@ export function Sidebar({
             value={sidebarSearch}
             onChange={(e) => onSidebarSearchChange(e.target.value)}
             placeholder="Cari project..."
-            className="w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] rounded-xl pl-8.5 pr-2.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF] focus:ring-3 focus:ring-[#C9C8FF] transition-all"
+            className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-8.5 pr-2.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 transition-all"
           />
         </div>
       </div>
@@ -178,9 +178,9 @@ export function Sidebar({
               return (
                 <div
                   key={project.id}
-                  className={`group relative flex items-center rounded-xl border-[1.5px] transition-colors ${
+                  className={`group relative flex items-center rounded-xl border transition-colors ${
                     isActive
-                      ? 'bg-[#1A1AFF] text-[#FBF8F0] border-[#121224] shadow-[3px_3px_0_#121224]'
+                      ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-[0_4px_12px_rgba(29,40,242,0.22)]'
                       : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent'
                   }`}
                 >
@@ -277,9 +277,9 @@ export function Sidebar({
                 onSelectAdminView('threshold');
                 onCloseMobile?.();
               }}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
+              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border ${
                 activeAdminView === 'threshold'
-                  ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
+                  ? 'bg-[#1D28F2] text-white font-semibold border-[#1D28F2] shadow-[0_4px_12px_rgba(29,40,242,0.22)]'
                   : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent font-medium'
               }`}
             >
@@ -304,9 +304,9 @@ export function Sidebar({
                 onSelectAdminView('accounts');
                 onCloseMobile?.();
               }}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
+              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border ${
                 activeAdminView === 'accounts'
-                  ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
+                  ? 'bg-[#1D28F2] text-white font-semibold border-[#1D28F2] shadow-[0_4px_12px_rgba(29,40,242,0.22)]'
                   : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent font-medium'
               }`}
             >
@@ -331,9 +331,9 @@ export function Sidebar({
                 onSelectAdminView('settings');
                 onCloseMobile?.();
               }}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
+              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border ${
                 activeAdminView === 'settings'
-                  ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
+                  ? 'bg-[#1D28F2] text-white font-semibold border-[#1D28F2] shadow-[0_4px_12px_rgba(29,40,242,0.22)]'
                   : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent font-medium'
               }`}
             >
@@ -359,9 +359,9 @@ export function Sidebar({
                   onSelectAdminView('users');
                   onCloseMobile?.();
                 }}
-                className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border-[1.5px] ${
+                className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border ${
                   activeAdminView === 'users'
-                    ? 'bg-[#1A1AFF] text-[#FBF8F0] font-semibold border-[#121224] shadow-[3px_3px_0_#121224]'
+                    ? 'bg-[#1D28F2] text-white font-semibold border-[#1D28F2] shadow-[0_4px_12px_rgba(29,40,242,0.22)]'
                     : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent font-medium'
                 }`}
               >
@@ -384,7 +384,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="p-3.5 border-t-[2px] border-dotted border-[#B9B6CC] bg-[#F4EFE2]">
+      <div className="p-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA]">
         <div className="flex items-center justify-between gap-2 px-0.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-full bg-[#121224] text-[#FBF8F0] font-mono flex items-center justify-center text-[11px] font-semibold shrink-0">
@@ -451,7 +451,7 @@ export function Sidebar({
             <button
               type="button"
               onClick={() => setDeleteTarget(null)}
-              className="px-4 h-9.5 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+              className="px-4 h-9.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
             >
               Batal
             </button>
@@ -463,7 +463,7 @@ export function Sidebar({
                   setDeleteTarget(null);
                 }
               }}
-              className="px-4 h-9.5 rounded-xl border-[1.5px] border-rose-800 bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white shadow-[2px_2px_0_#121224] transition-colors cursor-pointer"
+              className="px-4 h-9.5 rounded-xl bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
             >
               Ya, Hapus Project
             </button>

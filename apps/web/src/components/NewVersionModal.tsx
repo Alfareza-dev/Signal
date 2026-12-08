@@ -67,9 +67,9 @@ export function NewVersionModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-[#FAF6F0] border-[1.5px] border-[#18181B] rounded-xl shadow-[4px_4px_0px_0px_#18181B] overflow-hidden flex flex-col max-h-[90vh]"
+        className="w-full max-w-md bg-[#F4EFE2] border border-[#DFD7C5] rounded-2xl shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden flex flex-col max-h-[90vh]"
       >
-        <div className="px-6 py-4 border-b-[1.5px] border-[#18181B] flex items-start justify-between gap-4 shrink-0">
+        <div className="px-6 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-start justify-between gap-4 shrink-0">
           <div className="min-w-0">
             <h3 className="text-sm font-bold text-[#18181B]">
               Buat Versi Baru ({nextLabel})
@@ -103,7 +103,7 @@ export function NewVersionModal({
               value={versionName}
               onChange={(e) => setVersionName(e.target.value)}
               placeholder={`${nextLabel} · Validasi Pasca Rilis`}
-              className="w-full bg-white border-[1.5px] border-[#18181B] focus:border-[#0000FF] rounded-lg px-3 py-2 text-xs text-[#18181B] placeholder:text-[#5B5A6E] focus:outline-none transition-colors"
+              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-colors"
             />
           </div>
 
@@ -120,7 +120,7 @@ export function NewVersionModal({
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               placeholder="Contoh: Validasi pasca rilis perbaikan alur verifikasi..."
-              className="w-full bg-white border-[1.5px] border-[#18181B] focus:border-[#0000FF] rounded-lg px-3 py-2 text-xs text-[#18181B] placeholder:text-[#5B5A6E] focus:outline-none transition-colors resize-none"
+              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 rounded-lg px-3 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none transition-colors resize-none"
             />
           </div>
 
@@ -132,21 +132,21 @@ export function NewVersionModal({
             <button
               type="button"
               onClick={() => setMode('empty')}
-              className={`w-full text-left p-3.5 rounded-lg bg-white transition-colors cursor-pointer ${
+              className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
                 mode === 'empty'
-                  ? 'border-[1.5px] border-[#18181B]'
-                  : 'border border-[#D6D3CD] hover:border-[#18181B]/60'
+                  ? 'bg-[#EEF0FF]/70 border-[#1D28F2]'
+                  : 'bg-[#FCFBF7] border-[#DFD7C5] hover:border-[#C7BDA8]'
               }`}
             >
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-semibold text-[#18181B]">
+                <span className="text-xs font-semibold text-[#121224]">
                   Mulai Kosong
                 </span>
                 <span
                   className={`w-4 h-4 rounded-full border shrink-0 transition-all ${
                     mode === 'empty'
-                      ? 'border-[5px] border-[#18181B]'
-                      : 'border-[#D6D3CD]'
+                      ? 'border-[5px] border-[#1D28F2]'
+                      : 'border-[#CFC6B2]'
                   }`}
                 />
               </div>
@@ -158,21 +158,21 @@ export function NewVersionModal({
             <button
               type="button"
               onClick={() => setMode('continue_keywords')}
-              className={`w-full text-left p-3.5 rounded-lg bg-white transition-colors cursor-pointer ${
+              className={`w-full text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
                 mode === 'continue_keywords'
-                  ? 'border-[1.5px] border-[#18181B]'
-                  : 'border border-[#D6D3CD] hover:border-[#18181B]/60'
+                  ? 'bg-[#EEF0FF]/70 border-[#1D28F2]'
+                  : 'bg-[#FCFBF7] border-[#DFD7C5] hover:border-[#C7BDA8]'
               }`}
             >
               <div className="flex items-center justify-between gap-3">
-                <span className="text-xs font-semibold text-[#18181B]">
+                <span className="text-xs font-semibold text-[#121224]">
                   Lanjutkan Keyword dari {activeVersionLabel} ({activeKeywordsCount} kw)
                 </span>
                 <span
                   className={`w-4 h-4 rounded-full border shrink-0 transition-all ${
                     mode === 'continue_keywords'
-                      ? 'border-[5px] border-[#18181B]'
-                      : 'border-[#D6D3CD]'
+                      ? 'border-[5px] border-[#1D28F2]'
+                      : 'border-[#CFC6B2]'
                   }`}
                 />
               </div>
@@ -186,13 +186,13 @@ export function NewVersionModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-lg text-xs font-semibold text-[#52525B] hover:text-[#111111] hover:bg-zinc-100 transition-colors cursor-pointer"
+              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#0000FF] hover:bg-blue-700 text-white text-xs font-semibold transition-colors cursor-pointer shadow-xs"
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer shadow-sm"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Buat Versi</span>

@@ -268,15 +268,15 @@ export function ConnectSocialAccountModal({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.97, y: 6 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] overflow-hidden"
+          className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden"
         >
           {/* Modal Header */}
-          <div className="px-6 py-4 bg-[#F4EFE2] border-b-[1.5px] border-[#18181B] flex items-center justify-between gap-3">
+          <div className="px-6 py-4 bg-[#EFE9DA] border-b border-[#DFD7C5] flex items-center justify-between gap-3">
             <div>
               <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#5B5A6E]">
                 Koneksi Akun Media Sosial
               </span>
-              <h3 className="disp text-base font-bold text-[#18181B] mt-0.5">
+              <h3 className="disp text-base font-bold text-[#121224] mt-0.5">
                 Hubungkan {meta.name}
               </h3>
             </div>
@@ -284,7 +284,7 @@ export function ConnectSocialAccountModal({
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="w-8 h-8 rounded-lg border-[1.5px] border-[#18181B] bg-[#FAF6F0] hover:bg-[#EAE5D6] flex items-center justify-center text-[#18181B] cursor-pointer disabled:opacity-50"
+              className="w-8 h-8 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] flex items-center justify-center text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
               aria-label="Tutup modal"
             >
               <X className="w-4 h-4" />
@@ -293,7 +293,7 @@ export function ConnectSocialAccountModal({
 
           {/* 2 Clean Tabs */}
           <div className="px-6 pt-4">
-            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#EAE5D6] border-[1.5px] border-[#18181B]">
+            <div className="grid grid-cols-2 gap-2 p-1 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
               <button
                 type="button"
                 disabled={isSubmitting}
@@ -303,8 +303,8 @@ export function ConnectSocialAccountModal({
                 }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   activeTab === 'auto'
-                    ? 'bg-[#18181B] text-[#FAF6F0]'
-                    : 'text-[#18181B] hover:bg-[#FAF6F0]/70'
+                    ? 'bg-[#121224] text-[#FAF6F0]'
+                    : 'text-[#121224] hover:bg-white/80'
                 }`}
               >
                 <Lock className="w-3.5 h-3.5" />
@@ -319,8 +319,8 @@ export function ConnectSocialAccountModal({
                 }}
                 className={`py-2 px-3 rounded-lg text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
                   activeTab === 'manual'
-                    ? 'bg-[#18181B] text-[#FAF6F0]'
-                    : 'text-[#18181B] hover:bg-[#FAF6F0]/70'
+                    ? 'bg-[#121224] text-[#FAF6F0]'
+                    : 'text-[#121224] hover:bg-white/80'
                 }`}
               >
                 <KeyRound className="w-3.5 h-3.5" />
@@ -330,15 +330,15 @@ export function ConnectSocialAccountModal({
           </div>
 
           {/* Modal Body */}
-          <div className="p-6 space-y-4">
+          <div className="p-6 space-y-4 overflow-y-auto">
             {feedback && (
               <div
                 className={`p-3.5 rounded-xl border text-xs flex items-start gap-2.5 leading-relaxed ${
                   feedback.type === 'error'
-                    ? 'bg-rose-50 border-rose-300 text-rose-900'
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
                     : feedback.type === 'info'
-                    ? 'bg-amber-50 border-amber-300 text-amber-900'
-                    : 'bg-emerald-50 border-emerald-300 text-emerald-900'
+                    ? 'bg-[#FDF6E7] border-[#E6C685] text-[#5C3B09]'
+                    : 'bg-emerald-50 border-emerald-200 text-emerald-900'
                 }`}
               >
                 {feedback.type === 'success' ? (
@@ -348,7 +348,7 @@ export function ConnectSocialAccountModal({
                     className={`w-4 h-4 shrink-0 mt-0.5 ${
                       feedback.type === 'error'
                         ? 'text-rose-600'
-                        : 'text-amber-600'
+                        : 'text-[#B47814]'
                     }`}
                   />
                 )}
@@ -359,7 +359,7 @@ export function ConnectSocialAccountModal({
             {activeTab === 'auto' ? (
               <form onSubmit={handleAutoConnect} className="space-y-4">
                 <div>
-                  <label className="block text-xs font-bold text-[#18181B] mb-1.5">
+                  <label className="block text-xs font-bold text-[#121224] mb-1.5">
                     Username atau Email
                   </label>
                   <input
@@ -370,12 +370,12 @@ export function ConnectSocialAccountModal({
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
                     placeholder={meta.usernameHint}
-                    className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs text-[#18181B] focus:outline-none focus:border-[#1A1AFF] disabled:opacity-60"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none disabled:opacity-60 transition-all"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#18181B] mb-1.5">
+                  <label className="block text-xs font-bold text-[#121224] mb-1.5">
                     Password
                   </label>
                   <div className="relative">
@@ -387,12 +387,12 @@ export function ConnectSocialAccountModal({
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Masukkan password akun..."
-                      className="w-full px-3.5 py-2.5 pr-10 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs text-[#18181B] focus:outline-none focus:border-[#1A1AFF] disabled:opacity-60"
+                      className="w-full px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none disabled:opacity-60 transition-all"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5B5A6E] hover:text-[#18181B] cursor-pointer"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
                       aria-label="Tampilkan password"
                     >
                       {showPassword ? (
@@ -405,8 +405,8 @@ export function ConnectSocialAccountModal({
                 </div>
 
                 {requiresVerification && (
-                  <div className="p-3.5 rounded-xl bg-[#F4EFE2] border-[1.5px] border-[#18181B] space-y-1.5">
-                    <label className="block text-xs font-bold text-[#18181B]">
+                  <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-1.5">
+                    <label className="block text-xs font-bold text-[#121224]">
                       Kode Verifikasi / OTP
                     </label>
                     <input
@@ -416,7 +416,7 @@ export function ConnectSocialAccountModal({
                       value={verificationCode}
                       onChange={(e) => setVerificationCode(e.target.value)}
                       placeholder="Masukkan kode 6 digit / konfirmasi akun..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs font-mono text-[#18181B] focus:outline-none focus:border-[#1A1AFF]"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                     />
                     <p className="text-[11px] text-[#5B5A6E]">
                       Cek SMS, email, atau aplikasi autentikator yang terhubung ke akun {meta.name} Anda.
@@ -424,10 +424,10 @@ export function ConnectSocialAccountModal({
                   </div>
                 )}
 
-                <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#18181B]/20 flex items-start gap-2.5">
+                <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] flex items-start gap-2.5">
                   <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                   <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
-                    <strong className="text-[#18181B]">Catatan Privasi:</strong>{' '}
+                    <strong className="text-[#121224]">Catatan Privasi:</strong>{' '}
                     Password hanya digunakan sekali untuk mengambil cookie sesi di worker terisolasi dan <strong>tidak disimpan di database</strong> maupun log server.
                   </p>
                 </div>
@@ -437,14 +437,14 @@ export function ConnectSocialAccountModal({
                     type="button"
                     onClick={onClose}
                     disabled={isSubmitting}
-                    className="px-4 py-2.5 rounded-xl bg-[#FAF6F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#18181B] text-xs font-bold text-[#18181B] cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1A1AFF] hover:bg-[#1414CC] text-white text-xs font-bold border-[1.5px] border-[#18181B] shadow-[3px_3px_0px_0px_#18181B] cursor-pointer disabled:opacity-60 transition-all"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
                   >
                     {isSubmitting ? (
                       <>
@@ -466,23 +466,23 @@ export function ConnectSocialAccountModal({
               </form>
             ) : (
               <form onSubmit={handleManualConnect} className="space-y-4">
-                <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#18181B]/20 space-y-2">
-                  <p className="text-xs font-bold text-[#18181B]">
+                <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
+                  <p className="text-xs font-bold text-[#121224]">
                     Panduan Singkat 3 Langkah (Tanpa Password):
                   </p>
                   <ol className="list-decimal list-inside space-y-1 text-[11.5px] text-[#5B5A6E] leading-relaxed">
                     <li>
-                      Buka <code className="font-mono text-[#18181B]">{meta.domain}</code> di browser Anda dan pastikan sudah login.
+                      Buka <code className="font-mono text-[#121224]">{meta.domain}</code> di browser Anda dan pastikan sudah login.
                     </li>
                     <li>
-                      Tekan <code className="font-mono text-[#18181B]">F12</code> (Inspect) → buka tab{' '}
+                      Tekan <code className="font-mono text-[#121224]">F12</code> (Inspect) → buka tab{' '}
                       <strong>Application</strong> (Chrome) atau{' '}
                       <strong>Storage</strong> (Firefox) → pilih{' '}
                       <strong>Cookies</strong>.
                     </li>
                     <li>
                       Cari baris bernama{' '}
-                      <code className="font-mono font-bold text-[#18181B]">
+                      <code className="font-mono font-bold text-[#121224]">
                         {meta.cookieKey}
                       </code>
                       , salin nilainya, lalu tempel pada kolom di bawah.
@@ -491,7 +491,7 @@ export function ConnectSocialAccountModal({
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-[#18181B] mb-1.5">
+                  <label className="block text-xs font-bold text-[#121224] mb-1.5">
                     Session Cookie ({meta.cookieKey})
                   </label>
                   <textarea
@@ -501,7 +501,7 @@ export function ConnectSocialAccountModal({
                     value={manualCookie}
                     onChange={(e) => setManualCookie(e.target.value)}
                     placeholder={meta.cookiePlaceholder}
-                    className="w-full px-3.5 py-2.5 rounded-xl border-[1.5px] border-[#18181B] bg-white text-xs font-mono text-[#18181B] focus:outline-none focus:border-[#1A1AFF]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                   />
                   <p className="text-[11px] text-[#5B5A6E] mt-1">
                     Anda boleh menempel nilai token langsung maupun format lengkap{' '}
@@ -514,14 +514,14 @@ export function ConnectSocialAccountModal({
                     type="button"
                     onClick={onClose}
                     disabled={isSubmitting}
-                    className="px-4 py-2.5 rounded-xl bg-[#FAF6F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#18181B] text-xs font-bold text-[#18181B] cursor-pointer disabled:opacity-50"
+                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
                   >
                     Batal
                   </button>
                   <button
                     type="submit"
                     disabled={isSubmitting}
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1A1AFF] hover:bg-[#1414CC] text-white text-xs font-bold border-[1.5px] border-[#18181B] shadow-[3px_3px_0px_0px_#18181B] cursor-pointer disabled:opacity-60 transition-all"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-bold cursor-pointer disabled:opacity-60 transition-colors"
                   >
                     {isSubmitting ? (
                       <>

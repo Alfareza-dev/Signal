@@ -485,7 +485,7 @@ export function HumanTalkTab({
   return (
     <div className="h-full flex flex-col bg-[#F4EFE2] overflow-hidden animate-fade-slide">
       {/* Clean Header */}
-      <div className="px-6 py-4 border-b border-[#121224] bg-[#FBF8F0] flex flex-wrap items-center justify-between gap-3 shrink-0">
+      <div className="px-6 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="text-base font-bold text-[#121224]">
@@ -564,9 +564,9 @@ export function HumanTalkTab({
       {/* 2-Column Layout: Left 62% Points | Right 38% Human <-> AI Discussion */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[62%_38%] overflow-hidden">
         {/* Left Column: AI Extraction Points */}
-        <div className="overflow-y-auto p-6 space-y-3 border-r border-[#121224]">
+        <div className="overflow-y-auto p-6 space-y-3 border-r border-[#DFD7C5]">
           {isAddingManual && (
-            <Card className="p-4 border-[#121224] space-y-3">
+            <Card className="p-4 space-y-3">
               <form onSubmit={handleAddManualPoint} className="space-y-3">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-[#121224]">
@@ -637,8 +637,8 @@ export function HumanTalkTab({
                   onClick={() => setSelectedPointId(pt.id)}
                   className={`p-4 rounded-xl border transition-all duration-150 cursor-pointer space-y-3 ${
                     isSelected
-                      ? 'bg-[#F4EFE2]/70 border-[#121224] border-l-4 border-l-[#1A1AFF] shadow-sm'
-                      : 'bg-[#FBF8F0] border-[#121224] hover:border-[#B9B6CC]'
+                      ? 'bg-[#FCFBF7] border-[#DFD7C5] border-l-4 border-l-[#1D28F2] shadow-sm'
+                      : 'bg-[#FCFBF7] border-[#DFD7C5] hover:border-[#C7BDA8]'
                   } ${
                     syncedPointBanner === pt.id
                       ? 'ring-2 ring-emerald-400/50 bg-emerald-50/30'
@@ -671,7 +671,7 @@ export function HumanTalkTab({
                   {isEditing ? (
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="space-y-2 p-3 rounded-lg bg-[#FBF8F0] border border-[#121224]"
+                      className="space-y-2 p-3 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5]"
                     >
                       <Input
                         type="text"
@@ -729,7 +729,7 @@ export function HumanTalkTab({
                       </p>
 
                       {pt.decisionNote && (
-                        <p className="text-[11px] text-[#121224] bg-[#FBF8F0] border-l-2 border-[#1A1AFF] px-2.5 py-1 rounded-r-md">
+                        <p className="text-[11px] text-[#121224] bg-[#F4EFE2] border-l-2 border-[#1D28F2] px-2.5 py-1 rounded-r-md">
                           Keputusan: {pt.decisionNote}
                         </p>
                       )}
@@ -742,7 +742,7 @@ export function HumanTalkTab({
                           <button
                             type="button"
                             onClick={() => toggleEvidence(pt.id)}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EAE5D6] hover:bg-zinc-200 border border-[#121224] text-[11px] font-mono font-medium text-[#121224] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#EFE9DA] hover:bg-[#DFD7C5] border border-[#DFD7C5] text-[11px] font-mono font-medium text-[#121224] transition-colors cursor-pointer"
                           >
                             <span>
                               {pt.evidenceIds.length} Bukti ·{' '}
@@ -757,12 +757,12 @@ export function HumanTalkTab({
                           </button>
 
                           {isEvidenceExpanded && (
-                            <div className="space-y-1.5 pl-3 border-l-2 border-[#121224]">
+                            <div className="space-y-1.5 pl-3 border-l-2 border-[#DFD7C5]">
                               {linkedFindings.length > 0 ? (
                                 linkedFindings.map((f) => (
                                   <div
                                     key={f.id}
-                                    className="p-2.5 rounded-lg bg-[#FBF8F0] border border-[#121224] text-[11.5px] space-y-0.5"
+                                    className="p-2.5 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] text-[11.5px] space-y-0.5"
                                   >
                                     <span className="font-mono font-bold text-[#5B5A6E] mr-1.5">
                                       {f.id}
@@ -787,7 +787,7 @@ export function HumanTalkTab({
                   {/* Validation Actions + Diskusi AI */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#121224]"
+                    className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DFD7C5]"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
@@ -850,8 +850,8 @@ export function HumanTalkTab({
         </div>
 
         {/* Right Column: Human <-> AI Review & Discussion Panel */}
-        <div className="bg-[#FBF8F0] flex flex-col min-h-0 overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#121224] bg-[#FBF8F0] flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="bg-[#F4EFE2] flex flex-col min-h-0 overflow-hidden">
+          <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2 min-w-0">
               <DotMatrixPenguin
                 mode={isAIDisabled ? 'outline' : 'filled'}
@@ -909,7 +909,7 @@ export function HumanTalkTab({
 
           {/* Interactive Composer: Quick Prompts + Textarea + 2 Action Modes */}
           {selectedPoint && (
-            <div className="p-3.5 border-b border-[#121224] bg-[#F4EFE2] space-y-2.5 shrink-0">
+            <div className="p-3.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/40 space-y-2.5 shrink-0">
               <div className="flex flex-wrap gap-1.5">
                 {quickPrompts.map((qp) => (
                   <button
@@ -917,7 +917,7 @@ export function HumanTalkTab({
                     type="button"
                     disabled={isAIDisabled}
                     onClick={() => handleAskAI(qp)}
-                    className="px-2 py-1 rounded-md bg-[#FBF8F0] hover:bg-[#EAE5D6] border border-[#121224] text-[11px] font-medium text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="px-2 py-1 rounded-md bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
                   >
                     {qp}
                   </button>
@@ -981,7 +981,7 @@ export function HumanTalkTab({
                   animate={{ opacity: 1, y: 0 }}
                   exit={{ opacity: 0, y: -4 }}
                   transition={{ duration: 0.18 }}
-                  className="p-3 rounded-xl border border-[#121224] bg-[#F4EFE2] flex items-center gap-2.5"
+                  className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] flex items-center gap-2.5"
                 >
                   <DotMatrixPenguin mode="morphing" size={18} />
                   <span className="text-xs font-medium text-[#5B5A6E]">
@@ -1013,8 +1013,8 @@ export function HumanTalkTab({
                     transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                     className={`p-3 rounded-xl border space-y-2.5 ${
                       entry.resolved
-                        ? 'bg-[#F4EFE2] border-[#121224] opacity-80'
-                        : 'bg-[#FBF8F0] border-[#121224] shadow-2xs'
+                        ? 'bg-[#F4EFE2] border-[#DFD7C5] opacity-80'
+                        : 'bg-[#FCFBF7] border-[#DFD7C5] shadow-2xs'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -1047,7 +1047,7 @@ export function HumanTalkTab({
                     {entry.replies.map((r) => (
                       <div
                         key={r.id}
-                        className="p-3 rounded-lg bg-[#F4EFE2] border border-[#121224] space-y-2"
+                        className="p-3 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5] space-y-2"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-1.5">

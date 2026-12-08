@@ -66,23 +66,23 @@ function getKindMeta(type: NotificationKind) {
   if (type === 'warning') {
     return {
       icon: AlertTriangle,
-      badgeCls: 'bg-amber-100 text-amber-800 border-amber-300',
-      iconCls: 'text-amber-600',
+      badgeCls: 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]',
+      iconCls: 'text-[#B47814]',
       label: 'Peringatan',
     };
   }
   if (type === 'success') {
     return {
       icon: CheckCircle2,
-      badgeCls: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+      badgeCls: 'bg-emerald-50 text-emerald-800 border-emerald-200',
       iconCls: 'text-emerald-600',
       label: 'Berhasil',
     };
   }
   return {
     icon: Info,
-    badgeCls: 'bg-[#EDEBFF] text-[#1A1AFF] border-[#1A1AFF]/30',
-    iconCls: 'text-[#1A1AFF]',
+    badgeCls: 'bg-[#DCDBFF]/60 text-[#1D28F2] border-[#1D28F2]/30',
+    iconCls: 'text-[#1D28F2]',
     label: 'Info',
   };
 }
@@ -182,16 +182,16 @@ export function NotificationProvider({
           return (
             <div
               key={toast.id}
-              className="pointer-events-auto rounded-xl bg-[#FAF6F0] text-[#18181B] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] p-3.5 flex items-start gap-2.5"
+              className="pointer-events-auto rounded-xl bg-[#FCFBF7] text-[#121224] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] p-3.5 flex items-start gap-2.5"
             >
               <Icon className={`w-4 h-4 mt-0.5 shrink-0 ${meta.iconCls}`} />
               <div className="flex-1 min-w-0 space-y-1">
                 {toast.title && (
-                  <p className="text-xs font-bold text-[#18181B] leading-snug">
+                  <p className="text-xs font-bold text-[#121224] leading-snug">
                     {toast.title}
                   </p>
                 )}
-                <p className="text-xs text-[#3F3F46] leading-relaxed break-words">
+                <p className="text-xs text-[#5B5A6E] leading-relaxed break-words">
                   {toast.message}
                 </p>
                 {toast.actionLabel && toast.onAction && (
@@ -201,7 +201,7 @@ export function NotificationProvider({
                       toast.onAction?.();
                       dismissToast(toast.id);
                     }}
-                    className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#1A1AFF] hover:underline cursor-pointer pt-0.5"
+                    className="inline-flex items-center gap-1 text-[11.5px] font-bold text-[#1D28F2] hover:underline cursor-pointer pt-0.5"
                   >
                     {toast.actionLabel}
                   </button>
@@ -211,7 +211,7 @@ export function NotificationProvider({
                 type="button"
                 aria-label="Tutup notifikasi"
                 onClick={() => dismissToast(toast.id)}
-                className="p-1 rounded-md text-[#5B5A6E] hover:text-[#18181B] hover:bg-[#EAE5D6] cursor-pointer shrink-0"
+                className="p-1 rounded-md text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2] cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
@@ -243,13 +243,13 @@ export function NotificationCenterBell() {
         }}
         title="Log Notifikasi & Error"
         aria-label="Buka Log Notifikasi & Error"
-        className="relative p-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#18181B] text-[#18181B] transition-colors cursor-pointer shrink-0"
+        className="relative p-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] transition-colors cursor-pointer shrink-0"
       >
         <Bell className="w-4 h-4" />
         {unreadCount > 0 && (
           <span
-            className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold text-white flex items-center justify-center border border-[#18181B] ${
-              hasUrgentUnread ? 'bg-rose-600' : 'bg-[#1A1AFF]'
+            className={`absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full text-[10px] font-mono font-bold text-white flex items-center justify-center border border-[#EFE9DA] ${
+              hasUrgentUnread ? 'bg-rose-600' : 'bg-[#1D28F2]'
             }`}
           >
             {unreadCount > 9 ? '9+' : unreadCount}
@@ -264,10 +264,10 @@ export function NotificationCenterBell() {
             className="fixed inset-0 z-40"
             aria-hidden="true"
           />
-          <div className="absolute right-0 mt-2 w-80 sm:w-96 z-50 rounded-2xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] overflow-hidden">
-            <div className="px-4 py-3 border-b-[1.5px] border-[#18181B] bg-[#F4EFE2] flex items-center justify-between gap-2">
+          <div className="absolute right-0 mt-2 w-80 sm:w-96 z-50 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden">
+            <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-xs font-bold text-[#18181B]">
+                <h3 className="text-xs font-bold text-[#121224]">
                   Log Notifikasi &amp; Error
                 </h3>
                 <p className="text-[11px] text-[#5B5A6E]">
@@ -278,7 +278,7 @@ export function NotificationCenterBell() {
                 <button
                   type="button"
                   onClick={clearNotifications}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-[#18181B]/30 bg-[#FAF6F0] hover:bg-[#EAE5D6] text-[11px] font-semibold text-[#18181B] cursor-pointer"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[11px] font-semibold text-[#121224] cursor-pointer transition-colors"
                 >
                   <Trash2 className="w-3 h-3" />
                   <span>Bersihkan</span>
@@ -286,7 +286,7 @@ export function NotificationCenterBell() {
               )}
             </div>
 
-            <div className="max-h-96 overflow-y-auto divide-y divide-[#18181B]/15">
+            <div className="max-h-96 overflow-y-auto divide-y divide-[#DFD7C5]">
               {notifications.length === 0 ? (
                 <div className="p-6 text-center text-xs text-[#5B5A6E]">
                   Belum ada log error atau peringatan pada sesi ini.

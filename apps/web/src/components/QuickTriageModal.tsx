@@ -121,7 +121,7 @@ export function QuickTriageModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[6px_6px_0_#121224] p-6 space-y-5"
+        className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] p-6 space-y-5"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3">
@@ -152,7 +152,7 @@ export function QuickTriageModal({
 
         {/* High-Volume Focus Filter & Batch Noise Archive */}
         {rawFindings.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224]/25">
+          <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
@@ -160,7 +160,7 @@ export function QuickTriageModal({
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                   focusMode === 'all'
                     ? 'bg-[#121224] text-[#FBF8F0]'
-                    : 'bg-white text-[#5B5A6E] hover:text-[#121224]'
+                    : 'bg-[#FCFBF7] text-[#5B5A6E] hover:text-[#121224]'
                 }`}
               >
                 Semua ({rawFindings.length})
@@ -171,7 +171,7 @@ export function QuickTriageModal({
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                   focusMode === 'priority'
                     ? 'bg-[#1A1AFF] text-white'
-                    : 'bg-white text-[#5B5A6E] hover:text-[#121224]'
+                    : 'bg-[#FCFBF7] text-[#5B5A6E] hover:text-[#121224]'
                 }`}
               >
                 Prioritas &amp; Mention ({priorityCount})
@@ -183,7 +183,7 @@ export function QuickTriageModal({
                     setSourceFilter(e.target.value as 'All' | SourcePlatform)
                   }
                   aria-label="Filter sumber triage"
-                  className="h-7 px-2 rounded-lg bg-white border border-[#121224]/25 text-[11px] font-medium text-[#121224]"
+                  className="h-7 px-2 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] text-[11px] font-medium text-[#121224]"
                 >
                   <option value="All">Semua Sumber</option>
                   {availableSources.map((src) => (
@@ -199,7 +199,7 @@ export function QuickTriageModal({
               <button
                 type="button"
                 onClick={() => onBulkTriage(lowScoreIds, 'Noise / Archived')}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-zinc-100 border border-[#121224]/30 text-[11px] font-semibold text-[#121224] cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer"
               >
                 <Archive className="w-3 h-3 text-[#5B5A6E]" />
                 <span>Arsipkan Skor Rendah ({lowScoreIds.length})</span>
@@ -232,7 +232,7 @@ export function QuickTriageModal({
                 animate={{ opacity: 1, x: 0 }}
                 exit={{ opacity: 0, x: -40 }}
                 transition={{ duration: 0.18 }}
-                className="bg-[#FBF8F0] rounded-xl border border-[#121224] shadow-sm p-6 space-y-5"
+                className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-sm p-6 space-y-5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2.5">
@@ -258,7 +258,7 @@ export function QuickTriageModal({
                   ”
                 </p>
 
-                <div className="flex items-center gap-4 text-xs text-[#5B5A6E] pt-3 border-t border-[#121224]">
+                <div className="flex items-center gap-4 text-xs text-[#5B5A6E] pt-3 border-t border-[#DFD7C5]">
                   <span className="inline-flex items-center gap-1.5">
                     <Heart className="w-3.5 h-3.5 text-rose-500" />
                     {currentItem.likes ?? currentItem.interactions ?? 18}
@@ -305,7 +305,7 @@ export function QuickTriageModal({
               <button
                 type="button"
                 onClick={() => onTriageItem(currentItem.id, 'Noise / Archived')}
-                className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-[#EAE5D6] text-zinc-700 border border-[#121224] hover:bg-zinc-700 hover:text-white hover:border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
+                className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-[#EAE5D6] text-zinc-700 border border-[#DFD7C5] hover:bg-zinc-700 hover:text-white hover:border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Archive className="w-4 h-4" />
                 <span>4 · Noise</span>
@@ -313,7 +313,7 @@ export function QuickTriageModal({
             </div>
           </div>
         ) : rawFindings.length > 0 ? (
-          <div className="bg-[#F4EFE2] rounded-xl border border-[#121224] p-6 text-center space-y-3">
+          <div className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] p-6 text-center space-y-3">
             <p className="text-sm font-bold text-[#121224]">
               Tidak ada temuan Raw pada filter ini
             </p>
@@ -335,7 +335,7 @@ export function QuickTriageModal({
           <motion.div
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-[#F4EFE2] rounded-xl border border-[#121224] p-8 text-center space-y-4"
+            className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] p-8 text-center space-y-4"
           >
             <WildflowerAccents variant="corner" className="w-28 h-10 mx-auto" />
             <div className="flex justify-center">

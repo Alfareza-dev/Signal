@@ -55,7 +55,7 @@ const MOSCOW_COLUMNS: {
     category: 'Could-Have',
     title: 'Could-Have (Nice-to-Have)',
     subtitle: 'Nilai tambah bila sempat',
-    bgCls: 'bg-[#F4EFE2] border-[#121224]',
+    bgCls: 'bg-[#EFE9DA]/60 border-[#DFD7C5]',
     badgeCls: 'bg-[#111111] text-white',
   },
   {
@@ -128,7 +128,7 @@ export function MoscowFinalTab({
     <div className="h-full overflow-y-auto bg-[#F4EFE2] print:bg-[#FBF8F0] print:overflow-visible animate-fade-slide">
       <div className="max-w-6xl mx-auto p-6 space-y-6 print:p-0 print:space-y-5">
         {/* Screen Header + Single Flow CTA */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#121224]">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#DFD7C5]">
           <div>
             <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224]">
               Prioritas MoSCoW
@@ -154,7 +154,7 @@ export function MoscowFinalTab({
           </h3>
 
           {moscowItems.length === 0 && (
-            <div className="p-4 rounded-xl border border-[#121224] bg-[#FBF8F0] text-xs text-[#5B5A6E] flex flex-wrap items-center justify-between gap-2">
+            <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs text-[#5B5A6E] flex flex-wrap items-center justify-between gap-2">
               <span>
                 Belum ada item prioritas pada versi ini. Lakukan sintesis di AI Synthesis, validasi di Human Talk, atau klik Tambah Item di kolom mana saja.
               </span>
@@ -195,21 +195,21 @@ export function MoscowFinalTab({
                       setAddingCol(isAdding ? null : col.category);
                       setDraftTitle('');
                     }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[#FBF8F0] hover:bg-[#F4EFE2] border border-[#121224] text-[11px] font-semibold text-[#121224] cursor-pointer print:hidden"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer print:hidden"
                   >
                     <Plus className="w-3 h-3 text-[#121224]" />
                     <span>Tambah Item</span>
                   </button>
 
                   {isAdding && (
-                    <div className="p-2.5 rounded-xl bg-[#FBF8F0] border border-[#121224] space-y-2 print:hidden">
+                    <div className="p-2.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2 print:hidden">
                       <input
                         type="text"
                         autoFocus
                         value={draftTitle}
                         onChange={(e) => setDraftTitle(e.target.value)}
                         placeholder={`Item ${col.category}...`}
-                        className="w-full px-2.5 py-1.5 rounded-xl border border-[#121224] text-xs"
+                        className="w-full px-2.5 py-1.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs focus:border-[#1D28F2] focus:outline-none"
                       />
                       <div className="flex justify-end gap-1.5">
                         <button
@@ -245,7 +245,7 @@ export function MoscowFinalTab({
                             stiffness: 380,
                             damping: 32,
                           }}
-                          className={`p-3 rounded-xl bg-[#FBF8F0] border border-[#121224] shadow-2xs space-y-2 transition-shadow ${
+                          className={`p-3 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-2xs space-y-2 transition-shadow ${
                             movedItemId === item.id
                               ? 'ring-2 ring-[#1A1AFF]/35'
                               : ''
@@ -273,7 +273,7 @@ export function MoscowFinalTab({
                               Keputusan: {item.decisionNote}
                             </p>
                           )}
-                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#121224] print:hidden">
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#DFD7C5] print:hidden">
                             <span className="text-[10px] font-bold text-[#5B5A6E]">
                               {item.sourceType}
                             </span>
@@ -285,7 +285,7 @@ export function MoscowFinalTab({
                                   e.target.value as MoscowCategory
                                 )
                               }
-                              className="px-2 py-0.5 rounded-lg border border-[#121224] bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer"
+                              className="px-2 py-0.5 rounded-lg border border-[#D5CCB8] bg-[#F4EFE2] text-[10.5px] font-semibold text-[#121224] cursor-pointer"
                             >
                               {MOSCOW_COLUMNS.map((c) => (
                                 <option key={c.category} value={c.category}>
@@ -305,7 +305,7 @@ export function MoscowFinalTab({
         </section>
 
         {/* Catatan Riset (Notes) */}
-        <section className="rounded-xl border border-[#121224] bg-[#FBF8F0] p-5 space-y-2.5 print-avoid-break">
+        <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-5 space-y-2.5 print-avoid-break">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E] flex items-center gap-1.5">
               <FileEdit className="w-3.5 h-3.5 text-[#121224]" />
@@ -320,7 +320,7 @@ export function MoscowFinalTab({
             value={researchNotes}
             onChange={(e) => onUpdateResearchNotes(e.target.value)}
             placeholder="Tulis catatan keputusan produk, kesimpulan rapat, atau hal yang perlu dipantau pada versi berikutnya..."
-            className="w-full rounded-xl border border-[#121224] bg-[#FBF8F0] p-3.5 text-xs text-[#121224] leading-relaxed focus:outline-none focus:border-[#121224]"
+            className="w-full rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] p-3.5 text-xs text-[#121224] leading-relaxed focus:outline-none focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15"
           />
         </section>
       </div>

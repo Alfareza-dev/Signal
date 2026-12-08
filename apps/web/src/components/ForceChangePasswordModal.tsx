@@ -68,10 +68,10 @@ export function ForceChangePasswordModal({
 
   return (
     <div className="min-h-screen w-screen bg-[#F4EFE2] text-[#121224] flex items-center justify-center p-6 select-none">
-      <div className="w-full max-w-[460px] bg-[#FBF8F0] border-[1.5px] border-[#121224] rounded-[20px] shadow-[5px_5px_0_#121224] p-7 sm:p-8 space-y-6">
+      <div className="w-full max-w-[460px] bg-[#FCFBF7] border border-[#DFD7C5] rounded-xl shadow-[0_16px_40px_rgba(18,18,36,0.14)] p-7 sm:p-8 space-y-6">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#EDEBFF] border border-[#1A1AFF]/30 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#DCDBFF]/60 border border-[#1D28F2]/25 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#1D28F2]">
               <KeyRound className="w-3 h-3" />
               Keamanan Akun Baru
             </span>
@@ -95,7 +95,7 @@ export function ForceChangePasswordModal({
             >
               Password Sementara
             </label>
-            <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-white border-[1.5px] border-[#121224] focus-within:border-[#1A1AFF] focus-within:ring-2 focus-within:ring-[#1A1AFF]/15 transition-all">
+            <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
               <Lock className="w-4 h-4 text-[#5B5A6E] shrink-0" />
               <input
                 id="curr-pw"
@@ -129,7 +129,7 @@ export function ForceChangePasswordModal({
             >
               Password Baru
             </label>
-            <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-white border-[1.5px] border-[#121224] focus-within:border-[#1A1AFF] focus-within:ring-2 focus-within:ring-[#1A1AFF]/15 transition-all">
+            <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
               <Lock className="w-4 h-4 text-[#5B5A6E] shrink-0" />
               <input
                 id="new-pw"
@@ -163,7 +163,7 @@ export function ForceChangePasswordModal({
             >
               Konfirmasi Password Baru
             </label>
-            <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-white border-[1.5px] border-[#121224] focus-within:border-[#1A1AFF] focus-within:ring-2 focus-within:ring-[#1A1AFF]/15 transition-all">
+            <div className="flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
               <Lock className="w-4 h-4 text-[#5B5A6E] shrink-0" />
               <input
                 id="conf-pw"
@@ -199,7 +199,7 @@ export function ForceChangePasswordModal({
             <button
               type="button"
               onClick={onLogout}
-              className="inline-flex items-center gap-1.5 px-3.5 h-11 rounded-xl border-[1.5px] border-[#121224] bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3.5 h-11 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>Keluar</span>
@@ -208,7 +208,7 @@ export function ForceChangePasswordModal({
             <button
               type="submit"
               disabled={changePasswordMutation.isPending}
-              className="flex-1 inline-flex items-center justify-center gap-2 px-4 h-11 rounded-xl border-[1.5px] border-[#121224] bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold shadow-[3px_3px_0_#121224] transition-colors cursor-pointer disabled:opacity-60"
+              className="flex-1 inline-flex items-center justify-center gap-2 px-4 h-11 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
             >
               <span>
                 {changePasswordMutation.isPending

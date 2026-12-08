@@ -189,9 +189,9 @@ export function UsersManagementPage({
     <div className="h-full overflow-y-auto px-6 py-6 bg-[#F4EFE2]">
       <div className="max-w-5xl mx-auto space-y-6 pb-10">
         {/* Header Bar */}
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b-[1.5px] border-[#121224]">
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#DFD7C5]">
           <div className="space-y-1">
-            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
+            <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1D28F2]">
               <Shield className="w-3.5 h-3.5" />
               <span>Akses Tim</span>
             </div>
@@ -206,7 +206,7 @@ export function UsersManagementPage({
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl border-[1.5px] border-[#121224] bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold shadow-[3px_3px_0_#121224] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
             <span>Tambah Anggota</span>
@@ -215,7 +215,7 @@ export function UsersManagementPage({
 
         {/* Ringkasan Angka */}
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="rounded-2xl bg-[#FBF8F0] border border-[#121224]/25 px-4 py-3 flex items-center justify-between">
+          <div className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] px-4 py-3 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold text-[#5B5A6E]">Total Akun</p>
               <p className="disp text-2xl font-bold text-[#121224] tabular-nums">
@@ -225,7 +225,7 @@ export function UsersManagementPage({
             <Users className="w-5 h-5 text-[#5B5A6E]" />
           </div>
 
-          <div className="rounded-2xl bg-[#FBF8F0] border border-[#121224]/25 px-4 py-3 flex items-center justify-between">
+          <div className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] px-4 py-3 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold text-[#5B5A6E]">Status Aktif</p>
               <p className="disp text-2xl font-bold text-emerald-800 tabular-nums">
@@ -235,7 +235,7 @@ export function UsersManagementPage({
             <CheckCircle2 className="w-5 h-5 text-emerald-700" />
           </div>
 
-          <div className="rounded-2xl bg-[#FBF8F0] border border-[#121224]/25 px-4 py-3 flex items-center justify-between">
+          <div className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] px-4 py-3 flex items-center justify-between">
             <div>
               <p className="text-[11px] font-semibold text-[#5B5A6E]">
                 Perlu Reset / Ganti Password
@@ -249,16 +249,16 @@ export function UsersManagementPage({
         </div>
 
         {/* Full-Width Directory */}
-        <section className="bg-[#FBF8F0] border-[1.5px] border-[#121224] rounded-[18px] shadow-[4px_4px_0_#121224] overflow-hidden">
-          <div className="px-5 py-4 border-b-[1.5px] border-[#121224] flex flex-wrap items-center justify-between gap-3">
+        <section className="bg-[#FCFBF7] border border-[#DFD7C5] rounded-xl shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
+          <div className="px-5 py-4 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setStatusTab('all')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   statusTab === 'all'
-                    ? 'bg-[#121224] text-[#FBF8F0]'
-                    : 'text-[#5B5A6E] hover:bg-[#EAE5D6]'
+                    ? 'bg-[#121224] text-[#FAF6F0]'
+                    : 'text-[#5B5A6E] hover:bg-[#F4EFE2]'
                 }`}
               >
                 Semua ({users.length})
@@ -268,8 +268,8 @@ export function UsersManagementPage({
                 onClick={() => setStatusTab('pending')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
                   statusTab === 'pending'
-                    ? 'bg-[#121224] text-[#FBF8F0]'
-                    : 'text-[#5B5A6E] hover:bg-[#EAE5D6]'
+                    ? 'bg-[#121224] text-[#FAF6F0]'
+                    : 'text-[#5B5A6E] hover:bg-[#F4EFE2]'
                 }`}
               >
                 Perlu Tindakan ({pendingActionCount})
@@ -283,12 +283,12 @@ export function UsersManagementPage({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari nama atau email..."
-                className="w-full h-9 pl-8.5 pr-3 rounded-xl bg-white border border-[#121224]/30 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF]"
+                className="w-full h-9 pl-8.5 pr-3 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
               />
             </div>
           </div>
 
-          <div className="divide-y divide-[#121224]/12">
+          <div className="divide-y divide-[#DFD7C5]">
             {filteredUsers.map((u) => {
               const isSelf = u.id === currentUserId;
               const isResettingThis = resettingUserId === u.id;
@@ -310,10 +310,10 @@ export function UsersManagementPage({
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-center gap-3.5 min-w-0">
                       <div
-                        className={`w-10 h-10 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 border border-[#121224] ${
+                        className={`w-10 h-10 rounded-full font-mono text-xs font-bold flex items-center justify-center shrink-0 border ${
                           u.role === 'super_admin'
-                            ? 'bg-[#1A1AFF] text-[#FBF8F0]'
-                            : 'bg-white text-[#121224]'
+                            ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                            : 'bg-[#FCFBF7] text-[#121224] border-[#D5CCB8]'
                         }`}
                       >
                         {initials || 'US'}
@@ -326,8 +326,8 @@ export function UsersManagementPage({
                           <span
                             className={`font-mono text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-full border ${
                               u.role === 'super_admin'
-                                ? 'bg-[#EDEBFF] text-[#1A1AFF] border-[#1A1AFF]/40 font-semibold'
-                                : 'bg-white text-[#5B5A6E] border-[#121224]/25'
+                                ? 'bg-[#DCDBFF]/60 text-[#1D28F2] border-[#1D28F2]/30 font-semibold'
+                                : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5]'
                             }`}
                           >
                             {u.role === 'super_admin' ? 'Super Admin' : 'Anggota'}
@@ -377,9 +377,9 @@ export function UsersManagementPage({
                                 setResetPasswordInput(generateTempPassword());
                               }
                             }}
-                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-[#EAE5D6] border border-[#121224]/30 text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
                           >
-                            <KeyRound className="w-3.5 h-3.5 text-[#1A1AFF]" />
+                            <KeyRound className="w-3.5 h-3.5 text-[#1D28F2]" />
                             <span>Reset Password</span>
                           </button>
 
@@ -401,7 +401,7 @@ export function UsersManagementPage({
                   </div>
 
                   {isResettingThis && (
-                    <div className="p-3.5 rounded-xl bg-white border border-[#1A1AFF]/40 flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="p-3.5 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5] flex flex-wrap items-center justify-between gap-2.5">
                       <div className="flex items-center gap-2 flex-1 min-w-[240px]">
                         <span className="text-xs font-semibold text-[#121224] shrink-0">
                           Password Sementara:
@@ -410,14 +410,14 @@ export function UsersManagementPage({
                           type="text"
                           value={resetPasswordInput}
                           onChange={(e) => setResetPasswordInput(e.target.value)}
-                          className="flex-1 min-w-0 h-8.5 px-3 rounded-lg bg-[#FBF8F0] border border-[#121224]/35 font-mono text-xs text-[#121224]"
+                          className="flex-1 min-w-0 h-8.5 px-3 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => setResettingUserId(null)}
-                          className="px-3 h-8.5 rounded-lg text-xs font-medium text-[#5B5A6E] hover:bg-zinc-100 cursor-pointer"
+                          className="px-3 h-8.5 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-medium text-[#121224] cursor-pointer"
                         >
                           Batal
                         </button>
@@ -427,7 +427,7 @@ export function UsersManagementPage({
                           onClick={() =>
                             handleConfirmResetPassword(u.id, u.email)
                           }
-                          className="px-3.5 h-8.5 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                          className="px-3.5 h-8.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
                         >
                           Simpan
                         </button>
@@ -459,7 +459,7 @@ export function UsersManagementPage({
             <button
               type="button"
               onClick={() => setIsCreateOpen(false)}
-              className="px-4 h-9.5 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+              className="px-4 h-9.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
             >
               Batal
             </button>
@@ -467,7 +467,7 @@ export function UsersManagementPage({
               type="submit"
               form="create-user-form"
               disabled={createUserMutation.isPending}
-              className="px-4 h-9.5 rounded-xl border-[1.5px] border-[#121224] bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold shadow-[2px_2px_0_#121224] transition-colors cursor-pointer disabled:opacity-60"
+              className="px-4 h-9.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
             >
               {createUserMutation.isPending ? 'Menyimpan...' : 'Simpan Akun'}
             </button>
@@ -482,7 +482,7 @@ export function UsersManagementPage({
             >
               Email Kerja <span className="text-rose-600">*</span>
             </label>
-            <div className="flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-white border-[1.5px] border-[#121224] focus-within:border-[#1A1AFF]">
+            <div className="flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
               <Mail className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
               <input
                 id="new-user-email"
@@ -504,7 +504,7 @@ export function UsersManagementPage({
               Nama Lengkap{' '}
               <span className="font-normal text-[#5B5A6E]">(opsional)</span>
             </label>
-            <div className="flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-white border border-[#121224]/35 focus-within:border-[#1A1AFF]">
+            <div className="flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
               <User className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
               <input
                 id="new-user-name"
@@ -528,14 +528,14 @@ export function UsersManagementPage({
               <button
                 type="button"
                 onClick={handleGeneratePassword}
-                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1A1AFF] hover:underline cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
               >
                 <RefreshCw className="w-3 h-3" />
                 <span>Acak Baru</span>
               </button>
             </div>
 
-            <div className="flex items-center gap-2 h-10 px-3.5 rounded-xl bg-white border-[1.5px] border-[#121224] focus-within:border-[#1A1AFF]">
+            <div className="flex items-center gap-2 h-10 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
               <Lock className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
               <input
                 id="new-user-pass"
@@ -594,7 +594,7 @@ export function UsersManagementPage({
             <button
               type="button"
               onClick={() => setDeleteTarget(null)}
-              className="px-4 h-9 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] cursor-pointer"
+              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer"
             >
               Batal
             </button>

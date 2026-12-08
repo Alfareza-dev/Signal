@@ -56,45 +56,45 @@ export function ChannelSelectorGuard({
 
   return (
     <div className="space-y-2.5">
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2">
         {readinessMap.map((item) => {
           const checked = selectedSources.includes(item.source);
           return (
             <label
               key={item.source}
-              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border-[1.5px] transition-colors cursor-pointer ${
+              className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl border transition-colors cursor-pointer ${
                 checked
-                  ? 'bg-[#FAF6F0] border-[#18181B]'
-                  : 'bg-[#F4EFE2] border-[#18181B]/25 opacity-80 hover:opacity-100'
+                  ? 'bg-[#EEF0FF]/70 border-[#1D28F2]'
+                  : 'bg-[#FCFBF7] border-[#DFD7C5] hover:border-[#C7BDA8]'
               } ${disabled ? 'pointer-events-none opacity-60' : ''}`}
             >
-              <span className="flex items-center gap-2 min-w-0">
+              <span className="flex items-center gap-2.5 min-w-0">
                 <input
                   type="checkbox"
                   checked={checked}
                   disabled={disabled}
                   onChange={() => toggleSource(item.source)}
-                  className="accent-[#1A1AFF] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
+                  className="accent-[#1D28F2] w-3.5 h-3.5 rounded cursor-pointer shrink-0"
                 />
-                <SourceIcon source={item.source} className="w-3.5 h-3.5 shrink-0" />
-                <span className="text-xs font-semibold text-[#18181B] truncate">
+                <SourceIcon source={item.source} className="w-4 h-4 shrink-0" />
+                <span className="text-xs font-semibold text-[#121224] whitespace-nowrap">
                   {item.source}
                 </span>
               </span>
 
               <span
-                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold border shrink-0 whitespace-nowrap ${
                   item.ready
-                    ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                     : item.reason === 'disabled'
-                    ? 'bg-zinc-100 text-zinc-700 border-zinc-300'
-                    : 'bg-amber-50 text-amber-800 border-amber-300'
+                    ? 'bg-[#F4EFE2] text-[#5B5A6E] border-[#D5CCB8]'
+                    : 'bg-[#FDF6E7] text-[#5C3B09] border-[#E6C685]'
                 }`}
               >
                 {item.ready ? (
-                  <CheckCircle2 className="w-2.5 h-2.5" />
+                  <CheckCircle2 className="w-3 h-3" />
                 ) : (
-                  <AlertTriangle className="w-2.5 h-2.5" />
+                  <AlertTriangle className="w-3 h-3" />
                 )}
                 <span>{item.badgeLabel}</span>
               </span>
@@ -104,9 +104,9 @@ export function ChannelSelectorGuard({
       </div>
 
       {selectedUnready.length > 0 && (
-        <div className="rounded-xl border-[1.5px] border-amber-400 bg-amber-50 px-3.5 py-2.5 space-y-2 text-xs text-amber-950">
+        <div className="rounded-xl border border-[#E6C685] bg-[#FDF6E7] px-3.5 py-3 space-y-2.5 text-xs text-[#5C3B09]">
           <div className="flex items-start gap-2">
-            <AlertTriangle className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
+            <AlertTriangle className="w-4 h-4 text-[#B47814] mt-0.5 shrink-0" />
             <p className="leading-relaxed">
               Kanal{' '}
               <span className="font-semibold">
@@ -122,7 +122,7 @@ export function ChannelSelectorGuard({
               type="button"
               disabled={disabled || readySources.length === 0}
               onClick={() => onChange(readySources)}
-              className="px-2.5 py-1 rounded-lg bg-[#FAF6F0] hover:bg-[#EAE5D6] border border-[#18181B] text-[11px] font-bold text-[#18181B] cursor-pointer disabled:opacity-50"
+              className="px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
             >
               Pilih Kanal yang Siap Saja ({readySources.length})
             </button>
@@ -130,7 +130,7 @@ export function ChannelSelectorGuard({
               <button
                 type="button"
                 onClick={onOpenSettings}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white hover:bg-amber-100 border border-amber-400 text-[11px] font-semibold text-amber-900 cursor-pointer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#E6C685] text-[11px] font-semibold text-[#5C3B09] cursor-pointer transition-colors"
               >
                 <Sliders className="w-3 h-3" />
                 <span>Buka Pengaturan Kanal →</span>

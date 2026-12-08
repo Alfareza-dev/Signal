@@ -42,11 +42,11 @@ export function NewProjectModal({
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-[1px] p-4"
     >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-md bg-[#FBF8F0] rounded-2xl border-[1.5px] border-[#121224] shadow-[5px_5px_0_#121224] overflow-hidden"
-      >
-        <div className="px-5 py-3.5 border-b-[1.5px] border-[#121224] bg-[#F4EFE2] flex items-center justify-between">
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="w-full max-w-md bg-[#F4EFE2] rounded-2xl border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden"
+        >
+        <div className="px-5 py-3.5 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-center justify-between">
           <h2 className="disp text-sm font-bold text-[#121224]">
             Buat Project Riset Baru
           </h2>
@@ -76,7 +76,7 @@ export function NewProjectModal({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="Contoh: Riset Onboarding Kurir"
-              className="w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF]"
+              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
             />
           </div>
 
@@ -93,7 +93,7 @@ export function NewProjectModal({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="Fokus eksplorasi masalah dan segmen pengguna..."
-              className="w-full bg-[#FBF8F0] border-[1.5px] border-[#121224] rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1A1AFF] resize-none"
+              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none resize-none"
             />
           </div>
 
@@ -101,13 +101,13 @@ export function NewProjectModal({
             <button
               type="button"
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl border-[1.5px] border-[#121224] text-xs font-semibold text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer"
+              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="px-4 py-2 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] text-xs font-semibold border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224] transition-colors cursor-pointer"
+              className="px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
             >
               Buat Project
             </button>

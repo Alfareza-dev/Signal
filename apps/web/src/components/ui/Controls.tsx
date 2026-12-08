@@ -23,12 +23,12 @@ export function Switch({
       aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => onCheckedChange(!checked)}
-      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-[1.5px] border-[#121224] transition-colors cursor-pointer disabled:opacity-50 ${
-        checked ? 'bg-[#1A1AFF]' : 'bg-[#EAE5D6]'
+      className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border border-[#DFD7C5] transition-colors cursor-pointer disabled:opacity-50 ${
+        checked ? 'bg-[#1D28F2] border-[#1D28F2]' : 'bg-[#EFE9DA]'
       }`}
     >
       <span
-        className={`inline-block h-4.5 w-4.5 mt-[1px] ml-[1px] rounded-full bg-[#FBF8F0] border border-[#121224] transform transition-transform ${
+        className={`inline-block h-4.5 w-4.5 mt-[1px] ml-[1px] rounded-full bg-[#FCFBF7] border border-[#DFD7C5] transform transition-transform ${
           checked ? 'translate-x-5' : 'translate-x-0'
         }`}
       />
@@ -85,7 +85,7 @@ export function Tabs<T extends string>({
 }) {
   return (
     <div
-      className={`inline-flex items-center rounded-full bg-[#FBF8F0] border-[1.5px] border-[#121224] p-1 gap-0.5 ${className}`}
+      className={`inline-flex items-center rounded-full bg-[#EFE9DA] border border-[#DFD7C5] p-1 gap-0.5 ${className}`}
     >
       {options.map((opt) => {
         const active = opt.id === value;
@@ -96,8 +96,8 @@ export function Tabs<T extends string>({
             onClick={() => onChange(opt.id)}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold transition-all cursor-pointer ${
               active
-                ? 'bg-[#121224] text-[#FBF8F0]'
-                : 'text-[#121224] hover:bg-[#EAE5D6]'
+                ? 'bg-[#1D28F2] text-white'
+                : 'text-[#121224] hover:bg-[#FCFBF7]/70'
             }`}
           >
             <span>{opt.label}</span>

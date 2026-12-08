@@ -106,7 +106,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
     <div className="h-full overflow-y-auto bg-[#F4EFE2] px-6 py-6">
       <div className="max-w-6xl mx-auto space-y-6 pb-10">
         {/* Top Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b-[1.5px] border-[#121224]">
+        <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#DFD7C5]">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
               <Sliders className="w-3.5 h-3.5" />
@@ -125,7 +125,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           <button
             type="button"
             onClick={() => setIsResetConfirmOpen(true)}
-            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#FBF8F0] border-[1.5px] border-[#121224] hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5 text-[#5B5A6E]" />
             <span>Reset ke Default</span>
@@ -133,8 +133,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
         </div>
 
         {/* Mode & Opsi Penggunaan Saat Scraping */}
-        <section className="rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#121224]/20">
+        <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-4 sm:p-5 grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#F4EFE2]/55 border border-[#DFD7C5]">
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-[#121224]">
                 Gunakan Penilaian Threshold Saat Scraping
@@ -167,7 +167,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
             </button>
           </div>
 
-          <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-white border border-[#121224]/20">
+          <div className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#F4EFE2]/55 border border-[#DFD7C5]">
             <div className="space-y-0.5">
               <p className="text-xs font-bold text-[#121224]">
                 Auto-Arsip Noise di Bawah Threshold
@@ -209,7 +209,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           {/* LEFT COLUMN */}
           <div className="space-y-5">
             {/* Card 1: Ambang Batas Skor Utama */}
-            <section className="rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-5 sm:p-6 space-y-4">
+            <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-0.5">
                   <h2 className="disp text-base font-bold text-[#121224]">
@@ -223,7 +223,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                   </p>
                 </div>
 
-                <div className="inline-flex items-center gap-2 bg-white border-[1.5px] border-[#121224] rounded-xl p-1">
+                <div className="inline-flex items-center gap-2 bg-[#F4EFE2] border border-[#DFD7C5] rounded-xl p-1">
                   <button
                     type="button"
                     onClick={() =>
@@ -276,7 +276,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
 
               {/* Urgency Scale Legend */}
               <div className="grid grid-cols-3 gap-2.5 pt-1 text-xs">
-                <div className="rounded-xl bg-white border border-[#D8D3C4] px-3 py-2.5">
+                <div className="rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5] px-3 py-2.5">
                   <div className="flex items-center gap-1.5 font-semibold text-[#5B5A6E]">
                     <span className="w-2 h-2 rounded-full bg-zinc-400" />
                     <span>Urgensi Rendah</span>
@@ -307,8 +307,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
             </section>
 
             {/* Card 2: Daftar Terpadu Seluruh Parameter */}
-            <section className="rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] overflow-hidden">
-              <div className="px-5 sm:px-6 py-4 border-b-[1.5px] border-[#121224] flex items-center justify-between gap-2">
+            <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
+              <div className="px-5 sm:px-6 py-4 border-b border-[#DFD7C5] flex items-center justify-between gap-2">
                 <div>
                   <h2 className="disp text-base font-bold text-[#121224]">
                     Kriteria &amp; Bobot Poin Sinyal
@@ -322,12 +322,12 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                 </span>
               </div>
 
-              <div className="divide-y divide-[#121224]/12">
+              <div className="divide-y divide-[#E8E0CE]">
                 {config.parameters.map((param) => (
                   <div
                     key={param.id}
                     className={`px-5 sm:px-6 py-4 transition-colors space-y-3 ${
-                      param.active ? 'bg-[#FBF8F0]' : 'bg-[#F4EFE2]/60 opacity-75'
+                      param.active ? 'bg-[#FCFBF7]' : 'bg-[#F4EFE2]/60 opacity-75'
                     }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -363,7 +363,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                       </div>
 
                       {/* Stepper Bobot Poin */}
-                      <div className="inline-flex items-center gap-1.5 bg-white border border-[#121224]/30 rounded-xl p-1 shrink-0">
+                      <div className="inline-flex items-center gap-1.5 bg-[#F4EFE2] border border-[#DFD7C5] rounded-xl p-1 shrink-0">
                         <button
                           type="button"
                           disabled={!param.active || param.points <= 1}
@@ -396,12 +396,12 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
 
                     {/* Sub-konfigurasi bila aktif */}
                     {param.active && param.type === 'keyword' && (
-                      <div className="ml-0 sm:ml-14 p-3.5 rounded-xl bg-white border border-[#D8D3C4] space-y-2.5">
+                      <div className="ml-0 sm:ml-14 p-3.5 rounded-xl bg-[#F4EFE2]/55 border border-[#DFD7C5] space-y-2.5">
                         <div className="flex flex-wrap gap-1.5">
                           {(param.keywords || []).map((kw) => (
                             <span
                               key={kw}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F4EFE2] text-[#121224] border border-[#121224]/25 text-xs font-medium"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#F4EFE2] text-[#121224] border border-[#CFC6B2] text-xs font-medium"
                             >
                               <span>{kw}</span>
                               <button
@@ -431,7 +431,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                               }
                             }}
                             placeholder="Ketik kata kunci pemicu lalu tekan Enter..."
-                            className="flex-1 min-w-0 bg-[#FBF8F0] border border-[#121224]/30 rounded-lg px-3 py-1.5 text-xs text-[#121224] focus:outline-none focus:border-[#1A1AFF]"
+                            className="flex-1 min-w-0 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-3 py-1.5 text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                           />
                           <button
                             type="button"
@@ -445,7 +445,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                     )}
 
                     {param.active && param.type === 'interactions' && (
-                      <div className="ml-0 sm:ml-14 flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-white border border-[#D8D3C4]">
+                      <div className="ml-0 sm:ml-14 flex flex-wrap items-center justify-between gap-3 p-3 rounded-xl bg-[#F4EFE2]/55 border border-[#DFD7C5]">
                         <span className="text-xs font-medium text-[#121224]">
                           Ambang minimum interaksi (Likes + Shares + Komentar):
                         </span>
@@ -462,7 +462,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                               ),
                             })
                           }
-                          className="w-28 bg-[#FBF8F0] border border-[#121224]/35 rounded-lg px-3 py-1.5 font-mono text-xs font-bold text-[#121224] text-right tabular-nums focus:outline-none focus:border-[#1A1AFF]"
+                          className="w-28 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-3 py-1.5 font-mono text-xs font-bold text-[#121224] text-right tabular-nums focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
                     )}
@@ -473,8 +473,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           </div>
 
           {/* RIGHT COLUMN: Sticky Live Simulator */}
-          <aside className="xl:sticky xl:top-6 rounded-[18px] bg-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[4px_4px_0_#121224] p-5 sm:p-6 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b-[1.5px] border-[#121224]">
+          <aside className="xl:sticky xl:top-6 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 sm:p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#DFD7C5]">
               <div className="flex items-center gap-2">
                 <FlaskConical className="w-4 h-4 text-[#1A1AFF]" />
                 <h2 className="disp text-base font-bold text-[#121224]">
@@ -497,8 +497,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                     onClick={() => setSimSource(p)}
                     className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
                       simSource === p
-                        ? 'bg-[#121224] text-[#FBF8F0] border-[#121224]'
-                        : 'bg-white text-[#5B5A6E] border-[#D8D3C4] hover:text-[#121224]'
+                        ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                        : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5] hover:text-[#121224] hover:border-[#C7BDA8]'
                     }`}
                   >
                     {p}
@@ -509,7 +509,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                 rows={3}
                 value={simText}
                 onChange={(e) => setSimText(e.target.value)}
-                className="w-full rounded-xl bg-white border border-[#121224]/35 p-3 text-xs text-[#121224] leading-relaxed focus:outline-none focus:border-[#1A1AFF]"
+                className="w-full rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] p-3 text-xs text-[#121224] leading-relaxed focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
               />
             </div>
 
@@ -564,8 +564,8 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                   onClick={attr.toggle}
                   className={`px-3 py-2 rounded-xl border text-xs font-semibold text-left flex items-center justify-between transition-colors cursor-pointer ${
                     attr.checked
-                      ? 'bg-[#EDEBFF] border-[#1A1AFF] text-[#1A1AFF]'
-                      : 'bg-white border-[#D8D3C4] text-[#5B5A6E]'
+                      ? 'bg-[#DCDBFF]/70 border-[#1D28F2] text-[#1D28F2]'
+                      : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#5B5A6E]'
                   }`}
                 >
                   <span>{attr.label}</span>
@@ -578,10 +578,10 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
 
             {/* Hasil Evaluasi Skor */}
             <div
-              className={`rounded-2xl border-[1.5px] p-4 space-y-3 ${
+              className={`rounded-2xl border p-4 space-y-3 ${
                 simResult.passedThreshold
-                  ? 'bg-emerald-50/80 border-emerald-500'
-                  : 'bg-white border-[#121224]/30'
+                  ? 'bg-emerald-50/80 border-emerald-400'
+                  : 'bg-[#F4EFE2]/55 border-[#DFD7C5]'
               }`}
             >
               <div className="flex items-center justify-between gap-2">
@@ -647,7 +647,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
             <button
               type="button"
               onClick={() => setIsResetConfirmOpen(false)}
-              className="px-4 h-9.5 rounded-xl border border-[#121224]/30 bg-white hover:bg-[#EAE5D6] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+              className="px-4 h-9.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
             >
               Batal
             </button>
@@ -657,7 +657,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                 onUpdateConfig(DEFAULT_THRESHOLD_CONFIG);
                 setIsResetConfirmOpen(false);
               }}
-              className="px-4 h-9.5 rounded-xl border-[1.5px] border-[#121224] bg-[#1A1AFF] hover:bg-[#0F0FD6] text-xs font-semibold text-[#FBF8F0] shadow-[2px_2px_0_#121224] transition-colors cursor-pointer"
+              className="px-4 h-9.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-xs font-semibold text-white shadow-sm transition-colors cursor-pointer"
             >
               Ya, Reset ke Default
             </button>
@@ -668,7 +668,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
           <p className="text-xs text-[#121224] leading-relaxed">
             Apakah Anda yakin ingin mengembalikan konfigurasi skor ke setelan awal? Perubahan berikut akan diterapkan:
           </p>
-          <ul className="space-y-2 rounded-xl bg-[#F4EFE2] border border-[#121224]/20 p-3.5 text-xs text-[#5B5A6E]">
+          <ul className="space-y-2 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] p-3.5 text-xs text-[#5B5A6E]">
             <li className="flex items-center justify-between gap-2">
               <span>Ambang skor prioritas</span>
               <span className="font-mono font-bold text-[#121224]">

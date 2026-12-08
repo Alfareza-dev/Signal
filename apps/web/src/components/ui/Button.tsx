@@ -22,14 +22,14 @@ export interface ButtonProps
 
 const VARIANT_CLS: Record<ButtonVariant, string> = {
   primary:
-    'bg-[#1A1AFF] hover:bg-[#0F0FD6] text-[#FBF8F0] border-[1.5px] border-[#1A1AFF] shadow-[3px_3px_0_#121224]',
+    'bg-[#1D28F2] hover:bg-[#1520D6] text-white border border-[#1D28F2]',
   secondary:
-    'bg-[#FBF8F0] hover:bg-[#EDEBFF] text-[#121224] border-[1.5px] border-[#121224]',
+    'bg-[#FCFBF7] hover:bg-[#EFE9DA] text-[#121224] border border-[#DFD7C5]',
   ghost:
-    'bg-transparent hover:bg-[#EAE5D6] text-[#5B5A6E] hover:text-[#121224] border-[1.5px] border-transparent',
+    'bg-transparent hover:bg-[#F4EFE2] text-[#5B5A6E] hover:text-[#121224] border border-transparent',
   destructive:
-    'bg-rose-600 hover:bg-rose-700 text-[#FBF8F0] border-[1.5px] border-[#121224] shadow-[2px_2px_0_#121224]',
-  soft: 'bg-[#EAE5D6] hover:bg-[#EDEBFF] text-[#121224] border-[1.5px] border-[#121224]',
+    'bg-rose-600 hover:bg-rose-700 text-white border border-rose-700',
+  soft: 'bg-[#F4EFE2] hover:bg-[#DCDBFF]/60 text-[#121224] border border-[#DFD7C5]',
 };
 
 const SIZE_CLS: Record<ButtonSize, string> = {
