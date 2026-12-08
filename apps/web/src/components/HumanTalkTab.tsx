@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -13,7 +13,6 @@ import {
   NotebookPen,
   Pencil,
   Plus,
-  StickyNote,
   X,
   XCircle,
 } from 'lucide-react';
@@ -126,11 +125,14 @@ export function HumanTalkTab({
   const [panelFilter, setPanelFilter] = useState<
     'all' | 'ai_discussion' | 'note'
   >('all');
+  const [showHeaderEvidence, setShowHeaderEvidence] = useState(false);
   const [draftMessage, setDraftMessage] = useState('');
   const [isAIThinking, setIsAIThinking] = useState(false);
   const [syncedPointBanner, setSyncedPointBanner] = useState<string | null>(
     null
   );
+  const chatBottomRef = useRef<HTMLDivElement>(null);
+  const chatTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const accuracyTarget = settings.humanTalkAccuracyTarget ?? 80;
   const tokenUsagePct = Math.min(
@@ -320,14 +322,30 @@ export function HumanTalkTab({
   };
 
   const visibleEntries = useMemo(() => {
-    return humanComments.filter((c) => {
+    const filtered = humanComments.filter((c) => {
       if (effectiveSelectedId && c.pointId !== effectiveSelectedId) return false;
       const entryKind =
         c.kind || (c.replies.some((r) => r.isAI) ? 'ai_discussion' : 'note');
       if (panelFilter !== 'all' && entryKind !== panelFilter) return false;
       return true;
     });
+    return [...filtered].reverse();
   }, [humanComments, effectiveSelectedId, panelFilter]);
+
+  useEffect(() => {
+    setShowHeaderEvidence(false);
+  }, [effectiveSelectedId]);
+
+  useEffect(() => {
+    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [effectiveSelectedId, visibleEntries.length, isAIThinking]);
+
+  useEffect(() => {
+    const el = chatTextareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 96)}px`;
+  }, [draftMessage]);
 
   const handleSaveNote = async () => {
     if (!draftMessage.trim() || !effectiveSelectedId) return;
@@ -628,10 +646,10 @@ export function HumanTalkTab({
         </div>
       )}
 
-      {/* 2-Column Layout: Left 62% Points | Right 38% Human <-> AI Discussion */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[62%_38%] items-start">
+      {/* 2-Column Layout: Left 5 cols Points | Right 7 cols Two-Way Chat Room */}
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 px-6 py-5 items-start">
         {/* Left Column: AI Extraction Points */}
-        <div className="p-6 space-y-3 lg:border-r border-[#DFD7C5]">
+        <div className="lg:col-span-5 space-y-3">
           {isAddingManual && (
             <Card className="p-4 space-y-3">
               <form onSubmit={handleAddManualPoint} className="space-y-3">
@@ -921,50 +939,110 @@ export function HumanTalkTab({
           )}
         </div>
 
-        {/* Right Column: Thread-First + Sticky Bottom Composer */}
-        <div className="bg-[#F4EFE2] flex flex-col h-[calc(100vh-230px)] min-h-[540px] sticky top-4 border-t lg:border-t-0 border-[#DFD7C5] overflow-hidden">
-          <div className="px-4 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 space-y-2 shrink-0">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Right Column: Two-Way Modern Chat Room */}
+        <div className="lg:col-span-7 flex flex-col h-[calc(100vh-220px)] min-h-[560px] sticky top-4 rounded-2xl border border-[#DFD7C5] bg-[#F7F3E8] overflow-hidden shadow-[0_6px_20px_rgba(18,18,36,0.05)]">
+          {/* Chat Room Header */}
+          <div className="bg-[#FCFBF7] border-b border-[#DFD7C5] px-4 py-3 space-y-2.5 shrink-0">
+            <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2 min-w-0 flex-1">
-                <DotMatrixPenguin
-                  mode={isAIDisabled ? 'outline' : 'filled'}
-                  size={18}
-                />
                 {selectedPointCode && (
-                  <Badge variant="outline" className="font-mono text-[10px] shrink-0">
+                  <span className="font-mono text-[11px] font-bold px-2 py-0.5 rounded-md bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] shrink-0">
                     {selectedPointCode}
-                  </Badge>
+                  </span>
                 )}
-                <span className="text-xs font-bold text-[#121224] truncate">
+                <h3 className="font-semibold text-sm text-[#121224] line-clamp-1">
                   {selectedPoint
                     ? selectedPoint.editedTitle || selectedPoint.title
-                    : 'Human Talk'}
-                </span>
+                    : 'Ruang Diskusi Human Talk'}
+                </h3>
               </div>
 
-              <div className="flex items-center gap-1.5 shrink-0">
-                {selectedPoint && selectedPoint.validationStatus !== 'rejected' && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleRejectAndClose(selectedPoint.id)}
-                    className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
-                  >
-                    Tolak Poin
-                  </Button>
-                )}
-                <Tabs
-                  value={panelFilter}
-                  onChange={setPanelFilter}
-                  options={[
-                    { id: 'all', label: 'Semua' },
-                    { id: 'ai_discussion', label: 'Diskusi AI' },
-                    { id: 'note', label: 'Catatan' },
-                  ]}
-                />
-              </div>
+              {selectedPoint && selectedPoint.evidenceIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHeaderEvidence((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] transition-colors cursor-pointer shrink-0"
+                >
+                  <span>Lihat Bukti ({selectedPoint.evidenceIds.length})</span>
+                  {showHeaderEvidence ? (
+                    <ChevronUp className="w-3 h-3" />
+                  ) : (
+                    <ChevronDown className="w-3 h-3" />
+                  )}
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <Tabs
+                value={panelFilter}
+                onChange={setPanelFilter}
+                options={[
+                  { id: 'all', label: 'Semua' },
+                  { id: 'ai_discussion', label: 'Chat AI' },
+                  { id: 'note', label: 'Catatan' },
+                ]}
+              />
+
+              {selectedPoint && (
+                <div className="flex items-center gap-1.5">
+                  <Badge variant={getPointDiscussionState(selectedPoint).variant}>
+                    {getPointDiscussionState(selectedPoint).label}
+                  </Badge>
+                  {selectedPoint.validationStatus !== 'rejected' && (
+                    <button
+                      type="button"
+                      onClick={() => handleRejectAndClose(selectedPoint.id)}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer transition-colors"
+                    >
+                      Tolak Poin
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
           </div>
+
+          {/* Inline Evidence Drawer */}
+          <AnimatePresence>
+            {showHeaderEvidence &&
+              selectedPoint &&
+              selectedPoint.evidenceIds.length > 0 && (
+                <motion.div
+                  initial={{ height: 0, opacity: 0 }}
+                  animate={{ height: 'auto', opacity: 1 }}
+                  exit={{ height: 0, opacity: 0 }}
+                  transition={{ duration: 0.16 }}
+                  className="overflow-hidden border-b border-[#DFD7C5] bg-[#F4EFE2] shrink-0"
+                >
+                  <div className="max-h-40 overflow-y-auto px-4 py-2.5 space-y-1.5">
+                    {(() => {
+                      const headerFindings = findings.filter((f) =>
+                        selectedPoint.evidenceIds.includes(f.id)
+                      );
+                      if (headerFindings.length === 0) {
+                        return (
+                          <p className="text-[11px] text-[#5B5A6E] italic">
+                            Referensi kutipan: {selectedPoint.evidenceIds.join(', ')}
+                          </p>
+                        );
+                      }
+                      return headerFindings.map((f) => (
+                        <div
+                          key={f.id}
+                          className="p-2 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] text-[11.5px] leading-snug"
+                        >
+                          <span className="font-mono font-bold text-[#5B5A6E] mr-1.5">
+                            {f.id}
+                          </span>
+                          <span className="text-[#121224]">“{f.quote}”</span>
+                        </div>
+                      ));
+                    })()}
+                  </div>
+                </motion.div>
+              )}
+          </AnimatePresence>
 
           {/* Sync Confirmation Mini Banner */}
           {syncedPointBanner && syncedPointBanner === effectiveSelectedId && (
@@ -983,117 +1061,110 @@ export function HumanTalkTab({
             </div>
           )}
 
-          {/* Thread List (Center, scrollable) */}
-          <div className="flex-1 overflow-y-auto p-3.5 space-y-3">
-            <AnimatePresence>
-              {isAIThinking && (
-                <motion.div
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -4 }}
-                  transition={{ duration: 0.18 }}
-                  className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] flex items-center gap-2.5"
-                >
-                  <DotMatrixPenguin mode="morphing" size={18} />
-                  <span className="text-xs font-medium text-[#5B5A6E]">
-                    Menganalisis bukti terkait...
-                  </span>
-                  <span className="inline-flex gap-1 ml-auto">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#1A1AFF] animate-pulse" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#1A1AFF] animate-pulse [animation-delay:150ms]" />
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#1A1AFF] animate-pulse [animation-delay:300ms]" />
-                  </span>
-                </motion.div>
-              )}
-            </AnimatePresence>
-
+          {/* Chat Message Stream */}
+          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5">
             {visibleEntries.length === 0 && !isAIThinking ? (
-              <p className="py-10 text-center text-xs text-[#5B5A6E]">
-                Belum ada catatan atau diskusi. Pilih prompt cepat atau tulis arahan di bawah.
-              </p>
+              <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10 space-y-2.5">
+                <DotMatrixPenguin
+                  mode={isAIDisabled ? 'outline' : 'filled'}
+                  size={34}
+                />
+                <p className="text-xs text-[#5B5A6E] max-w-sm leading-relaxed">
+                  Tanyakan alasan prioritas, minta pertajam solusi, atau simpan catatan untuk poin ini.
+                </p>
+              </div>
             ) : (
               visibleEntries.map((entry) => {
                 const isNote =
                   entry.kind === 'note' ||
                   (!entry.kind && !entry.replies.some((r) => r.isAI));
+
                 return (
-                  <motion.div
-                    key={entry.id}
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-                    className={`p-3 rounded-xl border space-y-2.5 ${
-                      entry.resolved
-                        ? 'bg-[#F4EFE2] border-[#DFD7C5] opacity-80'
-                        : 'bg-[#FCFBF7] border-[#DFD7C5] shadow-2xs'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-[#121224]">
-                          Anda
-                        </span>
-                        <Badge variant={isNote ? 'outline' : 'neutral'}>
-                          {isNote ? 'Catatan (0 token)' : 'Diskusi AI'}
-                        </Badge>
-                        <span className="text-[10.5px] text-[#5B5A6E]">
-                          {entry.timestamp}
-                        </span>
-                      </div>
-
-                      <Button
-                        variant={entry.resolved ? 'soft' : 'ghost'}
-                        size="sm"
-                        leadingIcon={<Check className="w-3 h-3" />}
-                        onClick={() => handleToggleResolve(entry.id)}
-                      >
-                        {entry.resolved ? 'Selesai' : 'Tandai Selesai'}
-                      </Button>
-                    </div>
-
-                    <p className="text-xs text-[#121224] leading-relaxed">
-                      {entry.text}
-                    </p>
-
-                    {entry.replies.map((r) => (
-                      <div
-                        key={r.id}
-                        className="p-3 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5] space-y-2"
-                      >
+                  <div key={entry.id} className="space-y-2.5">
+                    {/* User Message / Note Bubble (Right-aligned) */}
+                    <motion.div
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className={
+                        isNote
+                          ? 'ml-auto max-w-[82%] rounded-2xl rounded-br-sm bg-[#EFE9DA] border border-[#D4C9B4] px-3.5 py-2.5 text-[#121224] space-y-1.5'
+                          : 'ml-auto max-w-[82%] rounded-2xl rounded-br-sm bg-[#EEF0FF] border border-[#CFD6FF] px-3.5 py-2.5 text-[#121224] space-y-1'
+                      }
+                    >
+                      {isNote && (
                         <div className="flex items-center justify-between gap-2">
+                          <span className="px-1.5 py-0.5 rounded bg-[#FCFBF7] border border-[#D4C9B4] text-[10px] font-semibold text-[#5B5A6E]">
+                            Catatan Internal
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleToggleResolve(entry.id)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer transition-colors ${
+                              entry.resolved
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-[#FCFBF7] border-[#D4C9B4] text-[#5B5A6E] hover:text-[#121224]'
+                            }`}
+                          >
+                            <Check className="w-2.5 h-2.5" />
+                            <span>{entry.resolved ? 'Selesai' : 'Tandai Selesai'}</span>
+                          </button>
+                        </div>
+                      )}
+
+                      <p className="text-xs leading-relaxed whitespace-pre-line">
+                        {entry.text}
+                      </p>
+                      <p
+                        className={`text-[10px] text-right ${
+                          isNote ? 'text-[#5B5A6E]' : 'text-[#5B6399]'
+                        }`}
+                      >
+                        {entry.timestamp}
+                      </p>
+                    </motion.div>
+
+                    {/* Signal AI Reply Bubble (Separate Left-aligned) */}
+                    {entry.replies.map((r) => (
+                      <motion.div
+                        key={r.id}
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+                        className="mr-auto max-w-[88%] rounded-2xl rounded-bl-sm bg-[#FCFBF7] border border-[#DFD7C5] px-4 py-3 shadow-[0_2px_8px_rgba(18,18,36,0.04)]"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
                           <div className="flex items-center gap-1.5">
-                            <DotMatrixPenguin mode="filled" size={16} />
-                            <span className="text-[11px] font-bold text-[#121224]">
+                            <DotMatrixPenguin mode="filled" size={15} />
+                            <span className="px-1.5 py-0.5 rounded bg-[#EFE9DA] text-[10px] font-bold text-[#121224]">
                               Signal AI
                             </span>
-                            <span className="text-[10px] text-[#5B5A6E]">
+                            <span className="text-[10px] text-[#8C857B]">
                               {r.timestamp}
                             </span>
                           </div>
                           {r.tokensUsed ? (
-                            <span className="font-mono text-[10px] text-[#5B5A6E]">
+                            <span className="font-mono text-[10px] text-[#8C857B]">
                               {r.tokensUsed} token
                             </span>
                           ) : null}
                         </div>
 
-                        <p className="text-xs text-[#5B5A6E] leading-relaxed whitespace-pre-line">
+                        <p className="text-xs leading-relaxed text-[#22202E] whitespace-pre-line">
                           {r.text}
                         </p>
 
-                        {/* Closure Actions */}
-                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                        <div className="border-t border-[#EFE9DA] pt-2 mt-2.5 flex flex-wrap items-center gap-2">
                           {r.suggestedRevision?.newPointIdea ? (
                             r.suggestedRevision.applied ? (
-                              <Badge variant="success">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-700">
                                 <Check className="w-3 h-3" />
                                 <span>Poin Baru Ditambahkan</span>
-                              </Badge>
+                              </span>
                             ) : (
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                leadingIcon={<FilePlus2 className="w-3 h-3" />}
+                              <button
+                                type="button"
+                                disabled={isSavingPoint}
                                 onClick={() =>
                                   handleCreatePointFromAI(
                                     entry.id,
@@ -1101,22 +1172,23 @@ export function HumanTalkTab({
                                     r.suggestedRevision!.newPointIdea!
                                   )
                                 }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1D28F2] hover:bg-[#1520D6] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 transition-colors"
                               >
-                                Jadikan Poin Baru
-                              </Button>
+                                <FilePlus2 className="w-3 h-3" />
+                                <span>Jadikan Poin Baru</span>
+                              </button>
                             )
                           ) : (
                             r.suggestedRevision &&
                             (r.suggestedRevision.applied ? (
-                              <Badge variant="success">
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-700">
                                 <Check className="w-3 h-3" />
-                                <span>Revisi Diterapkan &amp; Selesai</span>
-                              </Badge>
+                                <span>Revisi Diterapkan</span>
+                              </span>
                             ) : (
-                              <Button
-                                variant="primary"
-                                size="sm"
-                                leadingIcon={<Check className="w-3 h-3" />}
+                              <button
+                                type="button"
+                                disabled={applyingRevisionId === r.id}
                                 onClick={() =>
                                   handleApplyAndResolve(
                                     entry.id,
@@ -1124,16 +1196,16 @@ export function HumanTalkTab({
                                     r.suggestedRevision!
                                   )
                                 }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#1D28F2] hover:bg-[#1520D6] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50 transition-colors"
                               >
-                                Terapkan &amp; Selesaikan
-                              </Button>
+                                <Check className="w-3 h-3" />
+                                <span>Terapkan Revisi</span>
+                              </button>
                             ))
                           )}
 
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            leadingIcon={<NotebookPen className="w-3 h-3" />}
+                          <button
+                            type="button"
                             onClick={() =>
                               onAppendResearchNote(
                                 `[${selectedPointCode || 'PT'}] ${
@@ -1142,49 +1214,80 @@ export function HumanTalkTab({
                                 }`
                               )
                             }
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer transition-colors"
                           >
-                            Kirim ke Catatan Riset
-                          </Button>
+                            <NotebookPen className="w-3 h-3" />
+                            <span>Kirim ke Catatan Riset</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleToggleResolve(entry.id)}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold border cursor-pointer transition-colors ${
+                              entry.resolved
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2]'
+                            }`}
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>Selesai</span>
+                          </button>
                         </div>
-                      </div>
+                      </motion.div>
                     ))}
-                  </motion.div>
+                  </div>
                 );
               })
             )}
+
+            <AnimatePresence>
+              {isAIThinking && (
+                <motion.div
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18 }}
+                  className="mr-auto max-w-[75%] rounded-2xl rounded-bl-sm bg-[#FCFBF7] border border-[#DFD7C5] px-4 py-2.5 flex items-center gap-2.5 shadow-[0_2px_8px_rgba(18,18,36,0.04)]"
+                >
+                  <DotMatrixPenguin mode="morphing" size={18} />
+                  <span className="text-xs font-medium text-[#5B5A6E]">
+                    Signal AI sedang mengetik...
+                  </span>
+                  <span className="inline-flex gap-1 ml-1">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#1D28F2] animate-pulse" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#1D28F2] animate-pulse [animation-delay:150ms]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#1D28F2] animate-pulse [animation-delay:300ms]" />
+                  </span>
+                </motion.div>
+              )}
+            </AnimatePresence>
+
+            <div ref={chatBottomRef} />
           </div>
 
-          {/* Sticky Bottom Composer */}
+          {/* Chat Input Dock */}
           {selectedPoint && (
-            <div className="p-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA]/60 space-y-2.5 shrink-0">
-              <div className="flex flex-wrap gap-1.5">
+            <div className="bg-[#FCFBF7] border-t border-[#DFD7C5] px-3.5 py-3 shrink-0 space-y-2">
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
                 {quickPrompts.map((qp) => (
                   <button
                     key={qp}
                     type="button"
-                    disabled={isAIDisabled}
+                    disabled={isAIDisabled || isAIThinking}
                     onClick={() => handleAskAI(qp)}
-                    className="px-2 py-1 rounded-md bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                    className="px-2.5 py-1 rounded-full bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#121224] whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
                   >
                     {qp}
                   </button>
                 ))}
               </div>
 
-              <Textarea
-                rows={2}
-                value={draftMessage}
-                onChange={(e) => setDraftMessage(e.target.value)}
-                placeholder="Tulis komentar koreksi, pertanyaan, atau arahan revisi untuk AI pada poin ini..."
-                className="resize-none bg-[#FCFBF7]"
-              />
-
               {isAIDisabled && (
                 <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
                   <span>
                     {settings.strictZeroAI
-                      ? 'Strict 0% AI Mode aktif: hanya Simpan Catatan (0 token) yang tersedia.'
-                      : 'Kuota token bulanan 100%: diskusi AI diblokir.'}
+                      ? 'Strict 0% AI Mode aktif: hanya + Catatan (0 token) yang tersedia.'
+                      : 'Kuota token bulanan 100%: chat AI diblokir.'}
                   </span>
                   <button
                     type="button"
@@ -1196,25 +1299,41 @@ export function HumanTalkTab({
                 </div>
               )}
 
-              <div className="flex items-center justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="sm"
+              <div className="flex items-end gap-2 rounded-xl border border-[#D5CBB8] bg-[#F4EFE2]/60 px-3 py-2 focus-within:border-[#1D28F2] focus-within:bg-[#FCFBF7] transition-colors">
+                <textarea
+                  ref={chatTextareaRef}
+                  rows={1}
+                  value={draftMessage}
+                  onChange={(e) => setDraftMessage(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      if (draftMessage.trim() && !isAIDisabled && !isAIThinking) {
+                        void handleAskAI();
+                      }
+                    }
+                  }}
+                  placeholder="Tulis pesan untuk AI atau catatan poin..."
+                  className="flex-1 min-w-0 bg-transparent text-xs text-[#121224] placeholder:text-[#5B5A6E] resize-none focus:outline-none leading-relaxed max-h-[96px] py-1"
+                />
+
+                <button
+                  type="button"
                   disabled={!draftMessage.trim()}
-                  leadingIcon={<StickyNote className="w-3.5 h-3.5" />}
                   onClick={handleSaveNote}
+                  className="px-2.5 py-1.5 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
                 >
-                  Simpan Catatan
-                </Button>
-                <Button
-                  variant="primary"
-                  size="sm"
-                  disabled={!draftMessage.trim() || isAIDisabled}
-                  leadingIcon={<DotMatrixPenguin mode="filled" size={14} />}
+                  + Catatan
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!draftMessage.trim() || isAIDisabled || isAIThinking}
                   onClick={() => handleAskAI()}
+                  className="px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
                 >
-                  Tanya AI
-                </Button>
+                  Kirim
+                </button>
               </div>
             </div>
           )}
