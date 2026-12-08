@@ -1,5 +1,5 @@
 import { Queue } from 'bullmq';
-import { prisma } from './prisma';
+import { isMissingSchemaTableError, prisma } from './prisma';
 import { ScrapeJobData } from './queues/scrape.queue';
 
 interface KeywordScheduleJson {
@@ -7,7 +7,7 @@ interface KeywordScheduleJson {
   scheduleStatus?: 'active' | 'paused';
   date?: string;
   time?: string;
-  frequency?: 'Sekali' | 'Harian' | 'Mingguan';
+  frequency?: 'Per Jam' | 'Sekali' | 'Harian' | 'Mingguan';
 }
 
 function resolveIanaTimeZone(rawTz?: string): string {
@@ -37,6 +37,8 @@ function formatNowInTimeZone(now: Date, timeZone: string) {
 export function startKeywordScheduler(
   scrapeQueue: Queue<ScrapeJobData> | null
 ) {
+  let missingSchemaWarned = false;
+
   const tick = async () => {
     if (!scrapeQueue) return;
 
@@ -45,6 +47,13 @@ export function startKeywordScheduler(
         prisma.workspaceSetting.findUnique({ where: { id: 'default' } }),
         prisma.keyword.findMany(),
       ]);
+
+      if (missingSchemaWarned) {
+        missingSchemaWarned = false;
+        console.log(
+          '[worker:scheduler] Tabel database terdeteksi, penjadwal aktif kembali.'
+        );
+      }
 
       const timeZone = resolveIanaTimeZone(settings?.schedulerTimezone);
       const defaultTime = settings?.schedulerDefaultTime || '09:00';
@@ -58,10 +67,11 @@ export function startKeywordScheduler(
           sched.enabled === true || sched.scheduleStatus === 'active';
         if (!isActive) continue;
 
-        const targetTime = sched.time || defaultTime;
-        if (hourStr !== targetTime.slice(0, 2)) continue;
+        if (kw.syncStatus === 'running') continue;
 
+        const targetTime = sched.time || defaultTime;
         const freq = sched.frequency || 'Harian';
+        if (freq !== 'Per Jam' && hourStr !== targetTime.slice(0, 2)) continue;
         if (freq === 'Sekali' && sched.date && sched.date !== dateStr) {
           continue;
         }
@@ -87,6 +97,15 @@ export function startKeywordScheduler(
         );
       }
     } catch (err) {
+      if (isMissingSchemaTableError(err)) {
+        if (!missingSchemaWarned) {
+          missingSchemaWarned = true;
+          console.warn(
+            '[worker:scheduler] Tabel database belum tersedia (migrasi belum dijalankan). Jalankan "pnpm db:migrate && pnpm db:seed" di root project.'
+          );
+        }
+        return;
+      }
       console.warn(
         '[worker:scheduler] Lewati siklus jadwal:',
         err instanceof Error ? err.message : ''

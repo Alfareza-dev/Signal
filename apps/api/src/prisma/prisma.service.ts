@@ -16,6 +16,22 @@ export class PrismaService
   async onModuleInit() {
     try {
       await this.$connect();
+      try {
+        await this.$queryRaw`SELECT 1 FROM "WorkspaceSetting" LIMIT 1`;
+      } catch (schemaErr) {
+        const msg =
+          schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
+        const code = (schemaErr as { code?: unknown })?.code;
+        if (
+          code === 'P2021' ||
+          msg.includes('does not exist in the current database') ||
+          (msg.includes('relation') && msg.includes('does not exist'))
+        ) {
+          this.logger.warn(
+            'Tabel database belum dimigrasi. Jalankan "pnpm db:migrate && pnpm db:seed" pada direktori root.'
+          );
+        }
+      }
     } catch {
       this.logger.warn(
         'Database belum terhubung, berjalan dalam mode offline-ready'

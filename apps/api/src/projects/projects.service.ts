@@ -45,6 +45,12 @@ export class ProjectsService {
           operator: k.operator || 'AND',
           sources: Array.isArray(k.sources) ? k.sources : [],
           totalScraped: k.totalScraped ?? 0,
+          syncStatus: k.syncStatus || 'idle',
+          lastSyncReport: Array.isArray(k.lastSyncReport) ? k.lastSyncReport : [],
+          lastSyncedAt:
+            k.lastSyncedAt instanceof Date
+              ? k.lastSyncedAt.toISOString()
+              : k.lastSyncedAt || null,
           createdAt:
             k.createdAt instanceof Date
               ? k.createdAt.toISOString().slice(0, 10)

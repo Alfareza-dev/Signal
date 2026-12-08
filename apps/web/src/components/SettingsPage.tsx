@@ -153,6 +153,16 @@ export function SettingsPage({
     [draft, settings]
   );
 
+  useEffect(() => {
+    if (!isDirty || typeof window === 'undefined') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
+
   const tokenUsagePct = Math.min(
     100,
     Math.round((totalTokensUsed / Math.max(1, draft.monthlyTokenCap)) * 100)
@@ -410,7 +420,7 @@ export function SettingsPage({
               {isDirty ? (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
                   <span className="w-1.5 h-1.5 rounded-full bg-amber-500" />
-                  {dirtyTabCount} bagian belum disimpan
+                  Perubahan belum disimpan ({dirtyTabCount} bagian)
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[11px] font-semibold">

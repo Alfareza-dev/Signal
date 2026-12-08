@@ -1,4 +1,8 @@
-import { SourcePlatform } from '@signal/shared';
+import {
+  ChannelSyncStatus,
+  parseSearchSubQueries,
+  SourcePlatform,
+} from '@signal/shared';
 
 export interface SessionCookiesConfig {
   twitter?: string;
@@ -15,6 +19,7 @@ export interface ScrapeAdapterContext {
   proxyEndpoint?: string;
   sessionCookies?: SessionCookiesConfig;
   monitoredAppIds?: string[];
+  monitoredInstagramHandles?: string[];
 }
 
 export interface RawScrapedItem {
@@ -34,6 +39,12 @@ export interface RawScrapedItem {
 
 export type ScrapedCandidate = RawScrapedItem;
 
+export interface AdapterScrapeResult {
+  items: RawScrapedItem[];
+  status: ChannelSyncStatus;
+  message: string;
+}
+
 export interface SourceAdapter {
   readonly key:
     | 'openalex'
@@ -44,6 +55,7 @@ export interface SourceAdapter {
     | 'playstore';
   readonly platform: SourcePlatform;
   scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]>;
+  scrapeWithReport?(ctx: ScrapeAdapterContext): Promise<AdapterScrapeResult>;
 }
 
 const USER_AGENTS = [
@@ -58,9 +70,70 @@ export function pickUserAgent(rotate: boolean, index = 0): string {
 }
 
 export function extractCleanTerm(query: string): string {
-  return (
-    query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0]?.trim() || query
-  );
+  const subs = parseSearchSubQueries(query, undefined, 1);
+  return subs[0] || query.trim();
+}
+
+export function extractSubQueries(query: string, maxTerms = 3): string[] {
+  return parseSearchSubQueries(query, undefined, maxTerms);
+}
+
+export function inspectSocialResponse(
+  res: Response,
+  platformLabel: string,
+  bodyText = ''
+): { status: ChannelSyncStatus; message: string } | null {
+  if (res.status === 401 || res.status === 403) {
+    return {
+      status: 'session_expired',
+      message: `Error — Sesi ${platformLabel} kedaluwarsa atau ditolak (HTTP ${res.status}). Silakan hubungkan ulang akun di Pengaturan.`,
+    };
+  }
+  if (res.status === 429) {
+    return {
+      status: 'rate_limited',
+      message: `Rate-limit — ${platformLabel} membatasi permintaan sementara (HTTP 429). Coba lagi beberapa saat.`,
+    };
+  }
+
+  const finalUrl = (res.url || '').toLowerCase();
+  if (
+    finalUrl.includes('/accounts/login') ||
+    finalUrl.includes('/i/flow/login') ||
+    finalUrl.includes('/login') ||
+    finalUrl.includes('/challenge') ||
+    finalUrl.includes('/checkpoint')
+  ) {
+    return {
+      status: 'session_expired',
+      message: `Error — Sesi ${platformLabel} kedaluwarsa (dialihkan ke halaman login). Silakan hubungkan ulang di Pengaturan.`,
+    };
+  }
+
+  const lowerBody = bodyText.toLowerCase();
+  if (
+    lowerBody.includes('"require_login":true') ||
+    lowerBody.includes('checkpoint_required') ||
+    lowerBody.includes('challenge_required') ||
+    lowerBody.includes('loginpage') ||
+    lowerBody.includes('verify you are human') ||
+    lowerBody.includes('challenges.cloudflare.com') ||
+    lowerBody.includes('arkoselabs')
+  ) {
+    return {
+      status: 'session_expired',
+      message: `Error — Sesi ${platformLabel} kedaluwarsa atau tertahan verifikasi/CAPTCHA. Perbarui cookie sesi di Pengaturan.`,
+    };
+  }
+
+  if (lowerBody.includes('rate limit exceeded') || lowerBody.includes('please wait a few minutes')) {
+    return {
+      status: 'rate_limited',
+      message: `Rate-limit — ${platformLabel} membatasi permintaan sementara.`,
+    };
+  }
+
+  return null;
 }
 
 export async function fetchWithSessionCookie(
@@ -68,7 +141,8 @@ export async function fetchWithSessionCookie(
   cookie: string,
   userAgent: string,
   proxyEndpoint?: string,
-  timeoutMs = 10000
+  timeoutMs = 10000,
+  extraHeaders?: Record<string, string>
 ): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -77,6 +151,7 @@ export async function fetchWithSessionCookie(
       'User-Agent': userAgent,
       Accept: 'application/json, text/html;q=0.9, */*;q=0.8',
       Cookie: cookie,
+      ...extraHeaders,
     };
     if (proxyEndpoint) {
       headers['X-Forwarded-Host-Proxy'] = proxyEndpoint;

@@ -78,6 +78,16 @@ export function setAuthToken(
   }
 }
 
+export class ApiHttpError extends Error {
+  status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = 'ApiHttpError';
+    this.status = status;
+  }
+}
+
 export async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
@@ -98,7 +108,7 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new Error(errText || `API Error ${res.status}`);
+    throw new ApiHttpError(res.status, errText || `API Error ${res.status}`);
   }
 
   return res.json() as Promise<T>;

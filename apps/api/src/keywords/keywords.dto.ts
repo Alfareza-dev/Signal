@@ -1,4 +1,11 @@
-import { IsArray, IsIn, IsObject, IsOptional, IsString } from 'class-validator';
+import {
+  IsArray,
+  IsBoolean,
+  IsIn,
+  IsObject,
+  IsOptional,
+  IsString,
+} from 'class-validator';
 
 export class CreateKeywordDto {
   @IsString()
@@ -33,4 +40,10 @@ export class UpdateKeywordDto {
   @IsOptional()
   @IsObject()
   schedule?: Record<string, unknown>;
+}
+
+export class SyncKeywordDto {
+  @IsOptional()
+  @IsBoolean()
+  clearRaw?: boolean;
 }

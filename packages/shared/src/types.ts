@@ -55,7 +55,25 @@ export interface FarmingSchedule {
   enabled: boolean;
   date: string;
   time: string;
-  frequency: 'Sekali' | 'Harian' | 'Mingguan';
+  frequency: 'Per Jam' | 'Sekali' | 'Harian' | 'Mingguan';
+}
+
+export type ChannelSyncStatus =
+  | 'success'
+  | 'skipped_unauthenticated'
+  | 'session_expired'
+  | 'rate_limited'
+  | 'error';
+
+export type KeywordSyncStatus = 'idle' | 'running' | 'error';
+
+export interface KeywordChannelSyncReport {
+  source: SourcePlatform;
+  status: ChannelSyncStatus;
+  collectedCount: number;
+  addedCount?: number;
+  message: string;
+  syncedAt: string;
 }
 
 export interface FarmingPreset {
@@ -74,6 +92,9 @@ export interface KeywordEntry {
   operator?: 'AND' | 'OR';
   sources: string[];
   createdAt: string;
+  lastSyncedAt?: string | null;
+  syncStatus?: KeywordSyncStatus;
+  lastSyncReport?: KeywordChannelSyncReport[];
   schedule?: FarmingSchedule;
   totalScraped: number;
 }

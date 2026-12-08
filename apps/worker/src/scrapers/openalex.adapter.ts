@@ -1,4 +1,10 @@
-import { ScrapeAdapterContext, ScrapedCandidate, SourceAdapter } from './types';
+import {
+  AdapterScrapeResult,
+  extractSubQueries,
+  ScrapeAdapterContext,
+  ScrapedCandidate,
+  SourceAdapter,
+} from './types';
 
 interface OpenAlexWork {
   id?: string;
@@ -30,66 +36,109 @@ export class OpenAlexAdapter implements SourceAdapter {
   readonly platform = 'Jurnal (OpenAlex)' as const;
 
   async scrape(ctx: ScrapeAdapterContext): Promise<ScrapedCandidate[]> {
-    const clean =
-      ctx.query.replace(/["()]/g, '').split(/\s+(?:AND|OR)\s+/i)[0]?.trim() ||
-      ctx.query;
-    const perPage = Math.min(15, Math.max(1, ctx.limit));
-    const url = `https://api.openalex.org/works?search=${encodeURIComponent(
-      clean
-    )}&per-page=${perPage}`;
+    const res = await this.scrapeWithReport(ctx);
+    return res.items;
+  }
 
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
-      try {
-        const res = await fetch(url, {
-          headers: {
-            'User-Agent': 'SignalUXR/2.1 (mailto:research@signal.app)',
-            Accept: 'application/json',
-          },
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
+  async scrapeWithReport(
+    ctx: ScrapeAdapterContext
+  ): Promise<AdapterScrapeResult> {
+    const subQueries = extractSubQueries(ctx.query, 3);
+    const terms = subQueries.length > 0 ? subQueries : [ctx.query];
+    const perPage = Math.min(
+      15,
+      Math.max(1, Math.ceil(ctx.limit / Math.max(1, terms.length)))
+    );
 
-        if (!res.ok) {
-          throw new Error(`OpenAlex HTTP ${res.status}`);
-        }
+    const collected: ScrapedCandidate[] = [];
+    const seenUrls = new Set<string>();
+    let lastError = '';
 
-        const data = (await res.json()) as { results?: OpenAlexWork[] };
-        const works = (data.results || []).filter((w) => Boolean(w.title?.trim()));
-        return works.slice(0, perPage).map((w) => {
-          const authorName =
-            w.authorships?.[0]?.author?.display_name || 'OpenAlex Researcher';
-          const year = w.publication_year || new Date().getFullYear();
-          const cites = w.cited_by_count ?? 0;
-          const abstractSnippet = reconstructAbstract(w.abstract_inverted_index);
-          const quote = abstractSnippet
-            ? `${w.title} (${year}): ${abstractSnippet}`
-            : `Studi (${year}): "${w.title}"`;
-          return {
-            quote,
-            author: `${authorName} (${year})`,
-            source: this.platform,
-            referenceUrl: w.id || url,
-            interactions: cites,
-            likes: cites,
-            shares: 0,
-            comments: 0,
-          };
-        });
-      } catch (err) {
-        clearTimeout(timer);
-        if (attempt === 0) {
-          await new Promise((r) => setTimeout(r, 400));
-        } else {
-          console.warn(
-            `[scraper:openalex] Gagal mengambil data nyata dari OpenAlex:`,
-            err instanceof Error ? err.message : ''
+    for (const term of terms) {
+      if (collected.length >= ctx.limit) break;
+      const url = `https://api.openalex.org/works?search=${encodeURIComponent(
+        term
+      )}&per-page=${perPage}`;
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 12000);
+        try {
+          const res = await fetch(url, {
+            headers: {
+              'User-Agent': 'SignalUXR/2.1 (mailto:research@signal.app)',
+              Accept: 'application/json',
+            },
+            signal: controller.signal,
+          });
+          clearTimeout(timer);
+
+          if (!res.ok) {
+            throw new Error(`OpenAlex HTTP ${res.status}`);
+          }
+
+          const data = (await res.json()) as { results?: OpenAlexWork[] };
+          const works = (data.results || []).filter((w) =>
+            Boolean(w.title?.trim())
           );
+          for (const w of works) {
+            if (collected.length >= ctx.limit) break;
+            const refUrl = w.id || url;
+            if (seenUrls.has(refUrl)) continue;
+            seenUrls.add(refUrl);
+
+            const authorName =
+              w.authorships?.[0]?.author?.display_name || 'OpenAlex Researcher';
+            const year = w.publication_year || new Date().getFullYear();
+            const cites = w.cited_by_count ?? 0;
+            const abstractSnippet = reconstructAbstract(
+              w.abstract_inverted_index
+            );
+            const quote = abstractSnippet
+              ? `${w.title} (${year}): ${abstractSnippet}`
+              : `Studi (${year}): "${w.title}"`;
+            collected.push({
+              quote,
+              author: `${authorName} (${year})`,
+              source: this.platform,
+              referenceUrl: refUrl,
+              interactions: cites,
+              likes: cites,
+              shares: 0,
+              comments: 0,
+            });
+          }
+          break;
+        } catch (err) {
+          clearTimeout(timer);
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 400));
+          } else {
+            lastError = err instanceof Error ? err.message : 'Kesalahan jaringan';
+            console.warn(
+              `[scraper:openalex] Gagal mengambil data nyata dari OpenAlex:`,
+              lastError
+            );
+          }
         }
       }
     }
 
-    return [];
+    if (collected.length === 0 && lastError) {
+      return {
+        items: [],
+        status: 'error',
+        message: `Gagal menghubungi OpenAlex (${lastError})`,
+      };
+    }
+
+    return {
+      items: collected,
+      status: 'success',
+      message:
+        collected.length > 0
+          ? `${collected.length} studi jurnal ditemukan`
+          : 'Tidak ada studi jurnal baru yang cocok',
+    };
   }
 }

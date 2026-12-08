@@ -216,7 +216,7 @@ export function MonitoredAccountsView({
         </div>
 
         {/* Penjelasan Cara Kerja Nyata (Menjawab fungsi halaman ini secara jelas) */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="rounded-2xl bg-[#FBF8F0] border border-[#D8D3C4] p-4 flex items-start gap-3">
             <div className="w-8 h-8 rounded-xl bg-[#EDEBFF] text-[#1A1AFF] flex items-center justify-center shrink-0">
               <AtSign className="w-4 h-4" />
@@ -226,7 +226,8 @@ export function MonitoredAccountsView({
                 1. Auto-Boost Skor &amp; Koleksi Mention
               </p>
               <p className="text-[#5B5A6E] leading-relaxed">
-                Setiap kutipan hasil scrape yang menyebut handle aktif (misal{' '}
+                Setiap kutipan hasil scrape atau impor CSV yang menyebut handle
+                aktif (misal{' '}
                 <span className="font-mono text-[#121224]">@akun_produk</span>)
                 otomatis mendapat poin <strong>Tag Langsung</strong> dan masuk ke
                 filter <strong>Mention</strong> di Hasil Temuan.
@@ -240,14 +241,31 @@ export function MonitoredAccountsView({
             </div>
             <div className="space-y-0.5 text-xs">
               <p className="font-bold text-[#121224]">
-                2. Target Langsung App ID Google Play Store
+                2. Pantau Tanpa Login Sosial
               </p>
               <p className="text-[#5B5A6E] leading-relaxed">
-                Jika Anda menambahkan Package ID Android (contoh{' '}
-                <span className="font-mono text-[#121224]">id.dana</span> atau{' '}
-                <span className="font-mono text-[#121224]">com.gojek.app</span>)
-                pada platform <strong>Play Store</strong>, scraper otomatis
-                menarik ulasan nyata terbaru dari aplikasi tersebut.
+                Tanpa akun sosial yang login, worker tetap menarik data publik
+                dari <strong>Play Store</strong> (Package ID seperti{' '}
+                <span className="font-mono text-[#121224]">id.dana</span>) dan{' '}
+                <strong>Jurnal (OpenAlex)</strong>, lalu menandai mention secara
+                otomatis.
+              </p>
+            </div>
+          </div>
+
+          <div className="rounded-2xl bg-[#FBF8F0] border border-[#D8D3C4] p-4 flex items-start gap-3">
+            <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+              <Radio className="w-4 h-4" />
+            </div>
+            <div className="space-y-0.5 text-xs">
+              <p className="font-bold text-[#121224]">
+                3. Kanal Sosial Butuh Sesi Login
+              </p>
+              <p className="text-[#5B5A6E] leading-relaxed">
+                Instagram, X, TikTok, dan Threads menerapkan <em>login-wall</em>.
+                Hubungkan <strong>Sesi Sosial</strong> (atau <em>Tempel Cookie</em>)
+                di <strong>Pengaturan</strong> agar worker dapat menarik kiriman
+                langsung dari kanal tersebut.
               </p>
             </div>
           </div>

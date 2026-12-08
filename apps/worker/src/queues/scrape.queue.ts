@@ -6,7 +6,7 @@ import { executeKeywordScrape } from '../scrapers';
 export const SCRAPE_QUEUE_NAME = 'scrape-queue';
 
 export type ScrapeJobData =
-  | { type: 'sync-keyword'; keywordId: string }
+  | { type: 'sync-keyword'; keywordId: string; clearRaw?: boolean }
   | { type: 'sync-version'; versionId: string };
 
 export function createScrapeQueue(connection: IORedis) {
@@ -21,7 +21,9 @@ export function createScrapeWorker(
     SCRAPE_QUEUE_NAME,
     async (job) => {
       if (job.data.type === 'sync-keyword') {
-        const res = await executeKeywordScrape(job.data.keywordId);
+        const res = await executeKeywordScrape(job.data.keywordId, {
+          clearRaw: Boolean(job.data.clearRaw),
+        });
         if (res.addedCount > 0 && clusterQueue) {
           await clusterQueue.add('run-local-clustering', {
             versionId: res.versionId,

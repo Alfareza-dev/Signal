@@ -17,7 +17,9 @@ import {
   SourcePlatform,
   WorkspaceSettings,
 } from '@/types/problemhub';
+import { getChannelReadiness } from '@signal/shared';
 import { parseCsvFindings } from '@/lib/workspaceDefaults';
+import { ChannelSelectorGuard, SCRAPABLE_CHANNELS } from './ChannelSelectorGuard';
 import { SourceIcon } from './SourceBadge';
 
 interface IntakeModalProps {
@@ -25,9 +27,11 @@ interface IntakeModalProps {
   projectName: string;
   nextCodeStart: number;
   enabledSources: WorkspaceSettings['enabledSources'];
+  settings?: WorkspaceSettings;
   maxItemsPerScrape?: number;
   farmingPresets: FarmingPreset[];
   onClose: () => void;
+  onOpenSettings?: () => void;
   onAddFindings: (
     newFindings: Finding[],
     meta?: {
@@ -66,15 +70,18 @@ export function IntakeModal({
   projectName,
   nextCodeStart,
   enabledSources,
+  settings,
   maxItemsPerScrape = 50,
   farmingPresets,
   onClose,
+  onOpenSettings,
   onAddFindings,
   onExecuteLiveIntake,
   onSavePreset,
 }: IntakeModalProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [sourceTab, setSourceTab] = useState<IntakeSourceTab>('all');
+  const [selectedChannels, setSelectedChannels] = useState<SourcePlatform[]>([]);
   const [keywordInput, setKeywordInput] = useState('');
   const [keywordTerms, setKeywordTerms] = useState<string[]>([]);
   const [operator, setOperator] = useState<'AND' | 'OR'>('OR');
@@ -91,9 +98,8 @@ export function IntakeModal({
     new Date().toISOString().slice(0, 10)
   );
   const [scheduleTime, setScheduleTime] = useState('09:00');
-  const [scheduleFreq, setScheduleFreq] = useState<
-    'Sekali' | 'Harian' | 'Mingguan'
-  >('Harian');
+  const [scheduleFreq, setScheduleFreq] =
+    useState<FarmingSchedule['frequency']>('Harian');
 
   const [presetSavedToast, setPresetSavedToast] = useState(false);
   const [appliedPresetId, setAppliedPresetId] = useState<string | null>(null);
@@ -108,6 +114,16 @@ export function IntakeModal({
     return false;
   });
 
+  const effectiveSettings = useMemo<WorkspaceSettings>(
+    () =>
+      settings ||
+      ({
+        enabledSources,
+        sessionCookies: {},
+      } as WorkspaceSettings),
+    [settings, enabledSources]
+  );
+
   useEffect(() => {
     if (!isOpen) {
       setIsLoading(false);
@@ -116,12 +132,17 @@ export function IntakeModal({
       setAppliedPresetId(null);
       return;
     }
+    setSelectedChannels(
+      SCRAPABLE_CHANNELS.filter(
+        (src) => getChannelReadiness(src, effectiveSettings).reason !== 'disabled'
+      )
+    );
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isLoading) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isLoading, onClose]);
+  }, [isOpen, isLoading, onClose, effectiveSettings]);
 
   const builtQuery = useMemo(() => {
     const primaryList = [...keywordTerms];
@@ -223,7 +244,10 @@ export function IntakeModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
-    if (sourceTab === 'all' && activeScrapeSources.length === 0) return;
+    if ((sourceTab === 'all' || sourceTab === 'social') && selectedChannels.length === 0) {
+      setSubmitError('Pilih minimal 1 kanal scraping sebelum memulai.');
+      return;
+    }
     if (sourceTab !== 'csv' && !builtQuery && !effectiveSingleKeyword) return;
     if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) return;
 
@@ -231,10 +255,8 @@ export function IntakeModal({
     const queryLabel = builtQuery || kwForMock;
     const newKwId = `kw-${Date.now()}`;
     const usedSources: SourcePlatform[] =
-      sourceTab === 'all'
-        ? activeScrapeSources
-        : sourceTab === 'social'
-        ? ['X / Twitter', 'Instagram', 'TikTok', 'Threads', 'Play Store']
+      sourceTab === 'all' || sourceTab === 'social'
+        ? selectedChannels
         : sourceTab === 'openalex'
         ? ['Jurnal (OpenAlex)']
         : ['CSV / Manual'];
@@ -357,7 +379,26 @@ export function IntakeModal({
               key={t.id}
               type="button"
               disabled={isLoading}
-              onClick={() => setSourceTab(t.id)}
+              onClick={() => {
+                setSourceTab(t.id);
+                if (t.id === 'social') {
+                  setSelectedChannels([
+                    'Play Store',
+                    'X / Twitter',
+                    'Instagram',
+                    'TikTok',
+                    'Threads',
+                  ]);
+                } else if (t.id === 'all') {
+                  setSelectedChannels(
+                    SCRAPABLE_CHANNELS.filter(
+                      (src) =>
+                        getChannelReadiness(src, effectiveSettings).reason !==
+                        'disabled'
+                    )
+                  );
+                }
+              }}
               className={`inline-flex items-center gap-1.5 py-2.5 text-xs font-semibold border-b-2 transition-colors whitespace-nowrap cursor-pointer ${
                 sourceTab === t.id
                   ? 'border-[#121224] text-[#121224]'
@@ -646,6 +687,31 @@ export function IntakeModal({
             </div>
           )}
 
+          {/* Pre-Flight Channel Guard */}
+          {(sourceTab === 'all' || sourceTab === 'social') && !isLoading && (
+            <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#121224]">
+                  Cakupan Kanal Scraping ({selectedChannels.length} dipilih)
+                </label>
+              </div>
+              <ChannelSelectorGuard
+                selectedSources={selectedChannels}
+                onChange={setSelectedChannels}
+                settings={effectiveSettings}
+                disabled={isLoading}
+                onOpenSettings={
+                  onOpenSettings
+                    ? () => {
+                        onOpenSettings();
+                        onClose();
+                      }
+                    : undefined
+                }
+              />
+            </div>
+          )}
+
           {/* Jadwal Otomatis (Collapsed OFF by default) */}
           {sourceTab !== 'csv' && !isLoading && (
             <div className="px-3.5 py-2.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-3">
@@ -703,11 +769,12 @@ export function IntakeModal({
                       value={scheduleFreq}
                       onChange={(e) =>
                         setScheduleFreq(
-                          e.target.value as 'Sekali' | 'Harian' | 'Mingguan'
+                          e.target.value as FarmingSchedule['frequency']
                         )
                       }
                       className="w-full px-2.5 py-1.5 rounded-lg border border-[#121224] bg-[#FBF8F0] text-xs text-[#121224]"
                     >
+                      <option value="Per Jam">Setiap Jam</option>
                       <option value="Sekali">Sekali</option>
                       <option value="Harian">Harian</option>
                       <option value="Mingguan">Mingguan</option>
@@ -719,13 +786,13 @@ export function IntakeModal({
           )}
 
           {/* Scraping Progress */}
-          {isLoading && sourceTab === 'all' && (
+          {isLoading && (sourceTab === 'all' || sourceTab === 'social') && (
             <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#121224] space-y-2">
               <p className="text-xs font-semibold text-[#121224]">
                 Menarik data untuk “{builtQuery || effectiveSingleKeyword}”...
               </p>
               <div className="grid grid-cols-2 gap-2">
-                {activeScrapeSources.map((src, idx) => {
+                {selectedChannels.map((src, idx) => {
                   const done = progressStep > idx + 1;
                   const active = progressStep === idx + 1;
                   return (
@@ -782,7 +849,8 @@ export function IntakeModal({
               form="intake-form"
               disabled={
                 isLoading ||
-                (sourceTab === 'all' && activeScrapeSources.length === 0)
+                ((sourceTab === 'all' || sourceTab === 'social') &&
+                  selectedChannels.length === 0)
               }
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >

@@ -144,16 +144,18 @@ model ResearchVersion {
 }
 
 model Keyword {
-  id           String          @id @default(cuid())
-  versionId    String
-  version      ResearchVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
-  query        String
-  operator     String?
-  sources      Json
-  schedule     Json?
-  totalScraped Int             @default(0)
-  lastSyncedAt DateTime?
-  createdAt    DateTime        @default(now())
+  id             String          @id @default(cuid())
+  versionId      String
+  version        ResearchVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+  query          String
+  operator       String?
+  sources        Json
+  schedule       Json?
+  totalScraped   Int             @default(0)
+  syncStatus     String          @default("idle")
+  lastSyncReport Json            @default("[]")
+  lastSyncedAt   DateTime?
+  createdAt      DateTime        @default(now())
 
   findings Finding[]
 

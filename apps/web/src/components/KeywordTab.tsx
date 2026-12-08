@@ -30,7 +30,6 @@ interface KeywordTabProps {
   version: ResearchVersion;
   thresholdConfig: ThresholdConfig;
   monitoredAccounts: MonitoredAccount[];
-  totalTokensUsed: number;
   syncingKeywordIds?: Set<string>;
   keywordDeltas?: Record<string, number>;
   onOpenIntakeModal: () => void;
@@ -44,7 +43,6 @@ export function KeywordTab({
   version,
   thresholdConfig,
   monitoredAccounts,
-  totalTokensUsed,
   syncingKeywordIds = new Set(),
   keywordDeltas = {},
   onOpenIntakeModal,
@@ -134,7 +132,7 @@ export function KeywordTab({
     <div className="h-full overflow-y-auto p-6 space-y-5 bg-[#F4EFE2]">
       {/* Compact Summary Strip (1 horizontal card + 100% 5-segment breakdown bar) */}
       <div className="rounded-[20px] border-[1.5px] border-[#121224] bg-[#FBF8F0] p-5 shadow-[5px_5px_0_#121224] space-y-4">
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 divide-y sm:divide-y-0 sm:divide-x divide-dotted divide-[#B9B6CC]">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 divide-y sm:divide-y-0 sm:divide-x divide-dotted divide-[#B9B6CC]">
           <div className="px-2 space-y-1.5">
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Keyword Aktif
@@ -176,17 +174,6 @@ export function KeywordTab({
             </span>
             <span className="dotf block text-[34px] leading-none text-[#1A1AFF] tabular-nums">
               <AnimatedNumber value={validCount} />
-            </span>
-          </div>
-          <div className="px-2 space-y-1.5">
-            <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
-              Token AI
-            </span>
-            <span className="dotf block text-[34px] leading-none text-[#1A1AFF] tabular-nums">
-              <AnimatedNumber
-                value={totalTokensUsed}
-                format={(n) => n.toLocaleString('id-ID')}
-              />
             </span>
           </div>
         </div>
@@ -500,7 +487,9 @@ export function KeywordTab({
                   ).isMentionCollection
               ).length;
 
-              const isRowSyncing = syncingKeywordIds.has(kw.id);
+              const isRowSyncing =
+                syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running';
+              const hasSyncError = kw.syncStatus === 'error' && !isRowSyncing;
               const deltaCount = keywordDeltas[kw.id] || 0;
               const validRatio =
                 kwFindings.length > 0
@@ -530,6 +519,16 @@ export function KeywordTab({
                       <span className="font-mono text-[13px] font-semibold text-[#121224] truncate">
                         {kw.query}
                       </span>
+                      {isRowSyncing && (
+                        <Badge variant="neutral" className="font-mono text-[10px] bg-[#EDEBFF] text-[#1A1AFF] border-[#1A1AFF]/40">
+                          Menyinkronkan...
+                        </Badge>
+                      )}
+                      {hasSyncError && (
+                        <Badge variant="warning" className="font-mono text-[10px]">
+                          Cek Log Kanal
+                        </Badge>
+                      )}
                       <AnimatePresence>
                         {deltaCount > 0 && (
                           <motion.span
@@ -614,9 +613,14 @@ export function KeywordTab({
                   >
                     <button
                       type="button"
+                      disabled={isRowSyncing}
                       onClick={() => onReScrapeKeyword(kw)}
-                      title="Ambil Ulang keyword ini"
-                      className="p-2 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer"
+                      title={
+                        isRowSyncing
+                          ? 'Sedang sinkronisasi...'
+                          : 'Ambil Ulang keyword ini'
+                      }
+                      className="p-2 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <RefreshCw
                         className={`w-3.5 h-3.5 ${

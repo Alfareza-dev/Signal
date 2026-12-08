@@ -2,13 +2,18 @@ import {
   Body,
   Controller,
   Delete,
+  Get,
   Param,
   Patch,
   Post,
   UseGuards,
 } from '@nestjs/common';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CreateKeywordDto, UpdateKeywordDto } from './keywords.dto';
+import {
+  CreateKeywordDto,
+  SyncKeywordDto,
+  UpdateKeywordDto,
+} from './keywords.dto';
 import { KeywordsService } from './keywords.service';
 
 @UseGuards(JwtAuthGuard)
@@ -24,6 +29,11 @@ export class KeywordsController {
     return this.keywordsService.create(versionId, dto);
   }
 
+  @Get('keywords/:id')
+  findOne(@Param('id') id: string) {
+    return this.keywordsService.findOne(id);
+  }
+
   @Patch('keywords/:id')
   update(@Param('id') id: string, @Body() dto: UpdateKeywordDto) {
     return this.keywordsService.update(id, dto);
@@ -35,8 +45,8 @@ export class KeywordsController {
   }
 
   @Post('keywords/:id/sync')
-  syncKeyword(@Param('id') id: string) {
-    return this.keywordsService.syncKeyword(id);
+  syncKeyword(@Param('id') id: string, @Body() dto?: SyncKeywordDto) {
+    return this.keywordsService.syncKeyword(id, Boolean(dto?.clearRaw));
   }
 
   @Post('versions/:versionId/sync-all')

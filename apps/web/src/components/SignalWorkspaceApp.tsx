@@ -22,10 +22,12 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Badge, DropdownMenu } from '@/components/ui';
 import {
   deduplicateFindings,
+  KeywordChannelSyncReport,
   UserProfileDto,
   UserRole,
 } from '@signal/shared';
 import {
+  ApiHttpError,
   apiFetch,
   DATA_MODE,
   getAuthToken,
@@ -77,7 +79,15 @@ import { ThresholdPage } from '@/components/ThresholdPage';
 import { MonitoredAccountsView } from '@/components/MonitoredAccountsView';
 import { SettingsPage } from '@/components/SettingsPage';
 import { FindingDrawer } from '@/components/FindingDrawer';
+import {
+  KeywordConfigUpdatePayload,
+  KeywordDetailDrawer,
+} from '@/components/KeywordDetailDrawer';
 import { IntakeModal } from '@/components/IntakeModal';
+import {
+  NotificationCenterBell,
+  useNotifications,
+} from '@/components/NotificationProvider';
 import { NewProjectModal } from '@/components/NewProjectModal';
 import { NewVersionModal } from '@/components/NewVersionModal';
 import { VersionHistoryDrawer } from '@/components/VersionHistoryDrawer';
@@ -221,6 +231,9 @@ export function SignalWorkspaceApp({
   const [selectedFindingId, setSelectedFindingId] = useState<string | null>(
     null
   );
+  const [selectedKeywordDetailId, setSelectedKeywordDetailId] = useState<
+    string | null
+  >(null);
   const [isIntakeOpen, setIsIntakeOpen] = useState(false);
   const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
   const [isNewVersionOpen, setIsNewVersionOpen] = useState(false);
@@ -253,12 +266,7 @@ export function SignalWorkspaceApp({
   const [keywordDeltas, setKeywordDeltas] = useState<Record<string, number>>(
     {}
   );
-  const [toast, setToast] = useState<{
-    message: string;
-    actionLabel?: string;
-    onAction?: () => void;
-  } | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const { notify } = useNotifications();
 
   const currentUserQuery = useCurrentUserQuery(isHydrated && isAuthenticated);
   const bootstrapQuery = useWorkspaceBootstrapQuery(
@@ -268,17 +276,63 @@ export function SignalWorkspaceApp({
   const saveThresholdMutation = useSaveThresholdMutation();
 
   const showToast = useCallback(
-    (message: string, actionLabel?: string, onAction?: () => void) => {
-      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
-      setToast({ message, actionLabel, onAction });
-      toastTimerRef.current = setTimeout(() => {
-        setToast(null);
-      }, 3600);
+    (
+      message: string,
+      actionLabel?: string,
+      onAction?: () => void,
+      type: 'info' | 'success' | 'warning' | 'error' = 'info'
+    ) => {
+      notify({ type, message, actionLabel, onAction });
     },
-    []
+    [notify]
   );
 
-  // Sync authenticated user profile from API
+  const reportChannelSyncIssues = useCallback(
+    (queryLabel: string, reports: KeywordChannelSyncReport[] = []) => {
+      for (const rep of reports) {
+        const isSocial =
+          rep.source === 'X / Twitter' ||
+          rep.source === 'Instagram' ||
+          rep.source === 'TikTok' ||
+          rep.source === 'Threads';
+        if (rep.status === 'session_expired') {
+          notify({
+            type: 'error',
+            title: `Sesi ${rep.source} Kedaluwarsa`,
+            source: rep.source,
+            message: `${rep.message} (Keyword: "${queryLabel}")`,
+            actionLabel: 'Buka Pengaturan Kanal →',
+            onAction: () => setActiveAdminView('settings'),
+          });
+        } else if (rep.status === 'rate_limited' || rep.status === 'error') {
+          notify({
+            type: 'warning',
+            title: `Kendala Kanal ${rep.source}`,
+            source: rep.source,
+            message: `${rep.message} (Keyword: "${queryLabel}")`,
+            actionLabel: isSocial ? 'Buka Pengaturan Kanal →' : undefined,
+            onAction: isSocial
+              ? () => setActiveAdminView('settings')
+              : undefined,
+          });
+        } else if (rep.status === 'skipped_unauthenticated') {
+          notify({
+            type: 'warning',
+            title: `${rep.source} Dilewati`,
+            source: rep.source,
+            message: `${rep.message} (Keyword: "${queryLabel}")`,
+            actionLabel: isSocial ? 'Buka Pengaturan Kanal →' : undefined,
+            onAction: isSocial
+              ? () => setActiveAdminView('settings')
+              : undefined,
+          });
+        }
+      }
+    },
+    [notify]
+  );
+
+  // Sync authenticated user profile from API (only clear token on 401/403)
   useEffect(() => {
     if (DATA_MODE === 'api' && currentUserQuery.data) {
       const me = currentUserQuery.data;
@@ -288,11 +342,33 @@ export function SignalWorkspaceApp({
       setUserRole(me.role);
       setMustChangePassword(Boolean(me.mustChangePassword));
     } else if (DATA_MODE === 'api' && currentUserQuery.isError) {
-      setAuthToken(null);
-      setIsAuthenticated(false);
-      setMustChangePassword(false);
+      const err = currentUserQuery.error;
+      const status = err instanceof ApiHttpError ? err.status : 0;
+      if (status === 401 || status === 403) {
+        setAuthToken(null);
+        setIsAuthenticated(false);
+        setMustChangePassword(false);
+      } else {
+        notify({
+          type: 'error',
+          title: 'Koneksi API Bermasalah',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal memverifikasi sesi ke server API Signal.'
+          ),
+        });
+      }
     }
-  }, [currentUserQuery.data, currentUserQuery.isError]);
+  }, [currentUserQuery.data, currentUserQuery.isError, currentUserQuery.error, notify]);
+
+  const resolvedInitialRoute = useMemo(() => {
+    if (initialSlug.length > 0) return parsedInitialRoute;
+    if (typeof window !== 'undefined') {
+      const segs = window.location.pathname.split('/').filter(Boolean);
+      return parseWorkspaceSegments(segs);
+    }
+    return parsedInitialRoute;
+  }, [initialSlug, parsedInitialRoute]);
 
   // Hydrate workspace data from PostgreSQL API
   useEffect(() => {
@@ -303,12 +379,18 @@ export function SignalWorkspaceApp({
       setThresholdConfig(bootstrapQuery.data.thresholdConfig);
       setMonitoredAccounts(bootstrapQuery.data.monitoredAccounts);
 
+      if (resolvedInitialRoute.adminView) {
+        setActiveAdminView(resolvedInitialRoute.adminView);
+      } else if (resolvedInitialRoute.tab) {
+        setActiveTab(resolvedInitialRoute.tab);
+      }
+
       setActiveProjectId((prevId) => {
-        if (!hasAppliedInitialSlug && parsedInitialRoute.projectSlug) {
+        if (!hasAppliedInitialSlug && resolvedInitialRoute.projectSlug) {
           const matched = incomingProjects.find(
             (p) =>
-              slugifyName(p.name) === parsedInitialRoute.projectSlug ||
-              p.id.toLowerCase() === parsedInitialRoute.projectSlug
+              slugifyName(p.name) === resolvedInitialRoute.projectSlug ||
+              p.id.toLowerCase() === resolvedInitialRoute.projectSlug
           );
           if (matched) return matched.id;
         }
@@ -319,7 +401,7 @@ export function SignalWorkspaceApp({
       });
       setHasAppliedInitialSlug(true);
     }
-  }, [bootstrapQuery.data, hasAppliedInitialSlug, parsedInitialRoute.projectSlug]);
+  }, [bootstrapQuery.data, hasAppliedInitialSlug, resolvedInitialRoute]);
 
   // Hydrate auth (and local-mode storage only when DATA_MODE === 'local')
   useEffect(() => {
@@ -624,55 +706,6 @@ export function SignalWorkspaceApp({
     return fresh;
   }, [queryClient]);
 
-  const pollVersionFindingsAfterSync = useCallback(
-    async (
-      versionId: string,
-      prevIds: Set<string>,
-      maxAttempts = 10
-    ): Promise<{ freshProjects: Project[]; addedIds: string[] }> => {
-      let latestProjects = projects;
-      let stableRoundsAfterGrowth = 0;
-      let lastAddedCount = 0;
-
-      for (let attempt = 0; attempt < maxAttempts; attempt++) {
-        await sleep(1500);
-        latestProjects = await apiFetch<Project[]>('/projects');
-        const targetVer = latestProjects
-          .flatMap((p) => p.versions)
-          .find((v) => v.id === versionId);
-        const currentIds = (targetVer?.findings || []).map((f) => f.id);
-        const added = currentIds.filter((id) => !prevIds.has(id));
-
-        if (added.length > 0) {
-          if (added.length === lastAddedCount) {
-            stableRoundsAfterGrowth += 1;
-            if (stableRoundsAfterGrowth >= 1) {
-              setProjects(latestProjects);
-              void queryClient.invalidateQueries({
-                queryKey: ['workspace'],
-              });
-              return { freshProjects: latestProjects, addedIds: added };
-            }
-          } else {
-            lastAddedCount = added.length;
-            stableRoundsAfterGrowth = 0;
-          }
-        }
-      }
-
-      setProjects(latestProjects);
-      void queryClient.invalidateQueries({ queryKey: ['workspace'] });
-      const targetVer = latestProjects
-        .flatMap((p) => p.versions)
-        .find((v) => v.id === versionId);
-      const added = (targetVer?.findings || [])
-        .map((f) => f.id)
-        .filter((id) => !prevIds.has(id));
-      return { freshProjects: latestProjects, addedIds: added };
-    },
-    [projects, queryClient]
-  );
-
   const handleSelectProject = (projectId: string) => {
     setActiveAdminView(null);
     setActiveProjectId(projectId);
@@ -727,8 +760,15 @@ export function SignalWorkspaceApp({
           method: 'PATCH',
           body: JSON.stringify(payload),
         }
-      ).catch(() => {
-        showToast(`Gagal menyimpan perubahan ${findingId} ke server`);
+      ).catch((err) => {
+        notify({
+          type: 'error',
+          title: 'Gagal Menyimpan Temuan',
+          message: extractApiErrorMessage(
+            err,
+            `Gagal menyimpan perubahan ${findingId} ke server`
+          ),
+        });
       });
     }
 
@@ -736,15 +776,37 @@ export function SignalWorkspaceApp({
       showToast(
         `${findingId} dipetakan ke Kuadran ${updates.quadrant}`,
         'Buka Empathy Map',
-        () => {
-          setActiveTab('Empathy Map');
-          setToast(null);
-        }
+        () => setActiveTab('Empathy Map'),
+        'success'
       );
     } else if (updates.status === 'Raw / Perlu Triage') {
       showToast(`${findingId} dikembalikan ke Raw / Perlu Triage`);
     }
   };
+
+  const pollKeywordUntilIdle = useCallback(
+    async (
+      keywordId: string,
+      maxAttempts = 20
+    ): Promise<KeywordEntry | null> => {
+      let latest: KeywordEntry | null = null;
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        await sleep(1500);
+        try {
+          const kw = await apiFetch<KeywordEntry>(`/keywords/${keywordId}`);
+          latest = kw;
+          if (kw.syncStatus !== 'running') {
+            break;
+          }
+        } catch {
+          break;
+        }
+      }
+      await refreshProjectsFromApi();
+      return latest;
+    },
+    [refreshProjectsFromApi]
+  );
 
   const handleExecuteLiveIntake = async ({
     sourceTab,
@@ -790,7 +852,12 @@ export function SignalWorkspaceApp({
       await refreshProjectsFromApi();
       onStep(3);
       setActiveTab('Hasil Temuan');
-      showToast(`Berhasil mengimpor ${lines.length} baris CSV ke database`);
+      showToast(
+        `Berhasil mengimpor ${lines.length} baris CSV ke database`,
+        undefined,
+        undefined,
+        'success'
+      );
       return;
     }
 
@@ -816,32 +883,43 @@ export function SignalWorkspaceApp({
       onStep(2);
       const syncRes = await apiFetch<{
         queued?: boolean;
-        addedFindings?: number;
+        workerOffline?: boolean;
+        warning?: string;
+        lastSyncReport?: KeywordChannelSyncReport[];
       }>(`/keywords/${createdKw.id}/sync`, {
         method: 'POST',
       });
 
-      let addedIds: string[] = [];
+      let syncReports: KeywordChannelSyncReport[] =
+        syncRes.lastSyncReport || [];
+      let freshProjects: Project[];
       if (syncRes.queued) {
-        const polled = await pollVersionFindingsAfterSync(
-          activeVersion.id,
-          prevIds,
-          10
-        );
-        addedIds = polled.addedIds;
+        const polledKw = await pollKeywordUntilIdle(createdKw.id, 20);
+        if (polledKw?.lastSyncReport) syncReports = polledKw.lastSyncReport;
+        freshProjects = await apiFetch<Project[]>('/projects');
+        setProjects(freshProjects);
       } else {
-        const fresh = await refreshProjectsFromApi();
-        const ver = fresh
-          .flatMap((p) => p.versions)
-          .find((v) => v.id === activeVersion.id);
-        addedIds = (ver?.findings || [])
-          .map((f) => f.id)
-          .filter((id) => !prevIds.has(id));
+        if (syncRes.workerOffline && syncRes.warning) {
+          notify({
+            type: 'warning',
+            title: 'Worker Scraping Offline',
+            message: syncRes.warning,
+          });
+        }
+        freshProjects = await refreshProjectsFromApi();
       }
+
+      const ver = freshProjects
+        .flatMap((p) => p.versions)
+        .find((v) => v.id === activeVersion.id);
+      const addedIds = (ver?.findings || [])
+        .map((f) => f.id)
+        .filter((id) => !prevIds.has(id));
 
       onStep(3);
       setSelectedKeywordId(createdKw.id);
       setActiveTab('Hasil Temuan');
+      reportChannelSyncIssues(query, syncReports);
 
       if (addedIds.length > 0) {
         const addedSet = new Set(addedIds);
@@ -854,11 +932,14 @@ export function SignalWorkspaceApp({
           });
         }, 8000);
         showToast(
-          `Berhasil menarik ${addedIds.length} temuan dari kanal aktif untuk "${query}"`
+          `Berhasil menarik ${addedIds.length} temuan dari kanal aktif untuk "${query}"`,
+          undefined,
+          undefined,
+          'success'
         );
       } else {
         showToast(
-          `Keyword "${query}" tersimpan (belum ada hasil baru yang cocok, coba perluas kata kunci atau cek kredensial kanal)`
+          `Keyword "${query}" tersimpan (belum ada hasil baru yang cocok, cek log kanal untuk detail)`
         );
       }
     } finally {
@@ -935,34 +1016,56 @@ export function SignalWorkspaceApp({
     );
   };
 
-  const handleReScrapeKeyword = async (kw: KeywordEntry) => {
+  const handleReScrapeKeyword = async (
+    kw: KeywordEntry,
+    clearRaw = false
+  ) => {
     if (!activeProject || !activeVersion) return;
+    if (syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running') {
+      showToast(`Keyword "${kw.query}" sedang dalam proses sinkronisasi.`);
+      return;
+    }
+
     setSyncingKeywordIds((prev) => new Set(prev).add(kw.id));
 
     if (DATA_MODE === 'api') {
       try {
         const prevIds = new Set(activeVersion.findings.map((f) => f.id));
-        const res = await apiFetch<{ queued?: boolean }>(
-          `/keywords/${kw.id}/sync`,
-          { method: 'POST' }
-        );
-        let addedIds: string[] = [];
+        const res = await apiFetch<{
+          queued?: boolean;
+          alreadyRunning?: boolean;
+          workerOffline?: boolean;
+          warning?: string;
+          lastSyncReport?: KeywordChannelSyncReport[];
+        }>(`/keywords/${kw.id}/sync`, {
+          method: 'POST',
+          body: JSON.stringify({ clearRaw }),
+        });
+
+        let reports: KeywordChannelSyncReport[] = res.lastSyncReport || [];
+        let fresh: Project[];
         if (res.queued) {
-          const polled = await pollVersionFindingsAfterSync(
-            activeVersion.id,
-            prevIds,
-            9
-          );
-          addedIds = polled.addedIds;
+          const polledKw = await pollKeywordUntilIdle(kw.id, 20);
+          if (polledKw?.lastSyncReport) reports = polledKw.lastSyncReport;
+          fresh = await apiFetch<Project[]>('/projects');
+          setProjects(fresh);
         } else {
-          const fresh = await refreshProjectsFromApi();
-          const ver = fresh
-            .flatMap((p) => p.versions)
-            .find((v) => v.id === activeVersion.id);
-          addedIds = (ver?.findings || [])
-            .map((f) => f.id)
-            .filter((id) => !prevIds.has(id));
+          if (res.workerOffline && res.warning) {
+            notify({
+              type: 'warning',
+              title: 'Worker Scraping Offline',
+              message: res.warning,
+            });
+          }
+          fresh = await refreshProjectsFromApi();
         }
+
+        const ver = fresh
+          .flatMap((p) => p.versions)
+          .find((v) => v.id === activeVersion.id);
+        const addedIds = (ver?.findings || [])
+          .map((f) => f.id)
+          .filter((id) => !prevIds.has(id));
 
         setKeywordDeltas((prev) => ({ ...prev, [kw.id]: addedIds.length }));
         setTimeout(() => {
@@ -973,17 +1076,25 @@ export function SignalWorkspaceApp({
           });
         }, 4000);
 
+        reportChannelSyncIssues(kw.query, reports);
+
         showToast(
           addedIds.length > 0
             ? `+${addedIds.length} temuan riil baru ditambahkan untuk "${kw.query}"`
-            : `Sinkronisasi selesai untuk "${kw.query}" (belum ada postingan baru yang belum terambil)`
+            : `Sinkronisasi selesai untuk "${kw.query}" (belum ada postingan baru yang belum terambil)`,
+          undefined,
+          undefined,
+          addedIds.length > 0 ? 'success' : 'info'
         );
       } catch (err) {
-        showToast(
-          err instanceof Error
-            ? err.message
-            : 'Gagal menyinkronkan keyword dengan server'
-        );
+        notify({
+          type: 'error',
+          title: 'Sinkronisasi Keyword Gagal',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal menyinkronkan keyword dengan server'
+          ),
+        });
       } finally {
         setSyncingKeywordIds((prev) => {
           const next = new Set(prev);
@@ -1000,8 +1111,73 @@ export function SignalWorkspaceApp({
       return next;
     });
     showToast(
-      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal'
+      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal',
+      undefined,
+      undefined,
+      'warning'
     );
+  };
+
+  const handleSaveKeywordConfig = async (
+    keywordId: string,
+    payload: KeywordConfigUpdatePayload
+  ) => {
+    updateActiveVersion((ver) => ({
+      ...ver,
+      keywords: (ver.keywords || []).map((k) =>
+        k.id === keywordId
+          ? {
+              ...k,
+              query: payload.query,
+              operator: payload.operator,
+              sources: payload.sources,
+              schedule: payload.schedule,
+            }
+          : k
+      ),
+    }));
+
+    if (DATA_MODE === 'api') {
+      await apiFetch(`/keywords/${keywordId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          query: payload.query,
+          operator: payload.operator,
+          sources: payload.sources,
+          schedule: payload.schedule as unknown as Record<string, unknown>,
+        }),
+      });
+      await refreshProjectsFromApi();
+    }
+
+    showToast(
+      `Konfigurasi keyword "${payload.query}" disimpan`,
+      undefined,
+      undefined,
+      'success'
+    );
+  };
+
+  const handleSaveAndRescrapeKeyword = async (
+    keywordId: string,
+    payload: KeywordConfigUpdatePayload,
+    clearRaw: boolean
+  ) => {
+    await handleSaveKeywordConfig(keywordId, payload);
+    const updatedKw: KeywordEntry = {
+      id: keywordId,
+      query: payload.query,
+      operator: payload.operator,
+      sources: payload.sources,
+      schedule: payload.schedule,
+      createdAt:
+        activeVersion?.keywords.find((k) => k.id === keywordId)?.createdAt ||
+        new Date().toISOString().slice(0, 10),
+      totalScraped:
+        activeVersion?.keywords.find((k) => k.id === keywordId)?.totalScraped ||
+        0,
+    };
+    await handleReScrapeKeyword(updatedKw, clearRaw);
   };
 
   const handleDeleteKeyword = async (keywordId: string) => {
@@ -1013,13 +1189,20 @@ export function SignalWorkspaceApp({
     if (selectedKeywordId === keywordId) {
       setSelectedKeywordId('All');
     }
+    if (selectedKeywordDetailId === keywordId) {
+      setSelectedKeywordDetailId(null);
+    }
 
     if (DATA_MODE === 'api') {
       try {
         await apiFetch(`/keywords/${keywordId}`, { method: 'DELETE' });
         await refreshProjectsFromApi();
-      } catch {
-        showToast('Gagal menghapus keyword di server');
+      } catch (err) {
+        notify({
+          type: 'error',
+          title: 'Gagal Menghapus Keyword',
+          message: extractApiErrorMessage(err, 'Gagal menghapus keyword di server'),
+        });
         return;
       }
     }
@@ -1028,6 +1211,7 @@ export function SignalWorkspaceApp({
 
   const handleReScrape = async () => {
     if (!activeProject || !activeVersion) return;
+    if (syncingKeywordIds.size > 0) return;
     const allKeywords = activeVersion.keywords || [];
     if (allKeywords.length === 0) {
       setIsIntakeOpen(true);
@@ -1040,26 +1224,72 @@ export function SignalWorkspaceApp({
     if (DATA_MODE === 'api') {
       try {
         const prevIds = new Set(activeVersion.findings.map((f) => f.id));
-        await apiFetch(`/versions/${activeVersion.id}/sync-all`, {
+        const syncRes = await apiFetch<{
+          queued?: boolean;
+          workerOffline?: boolean;
+          warning?: string;
+        }>(`/versions/${activeVersion.id}/sync-all`, {
           method: 'POST',
         });
-        const { addedIds } = await pollVersionFindingsAfterSync(
-          activeVersion.id,
-          prevIds,
-          10
-        );
+
+        let fresh: Project[] = [];
+        if (syncRes.queued) {
+          for (let attempt = 0; attempt < 24; attempt++) {
+            await sleep(1500);
+            fresh = await apiFetch<Project[]>('/projects');
+            const targetVer = fresh
+              .flatMap((p) => p.versions)
+              .find((v) => v.id === activeVersion.id);
+            const stillRunning = (targetVer?.keywords || []).some(
+              (k) => k.syncStatus === 'running'
+            );
+            if (!stillRunning) break;
+          }
+          setProjects(fresh);
+          void queryClient.invalidateQueries({ queryKey: ['workspace'] });
+        } else {
+          if (syncRes.workerOffline && syncRes.warning) {
+            notify({
+              type: 'warning',
+              title: 'Worker Scraping Offline',
+              message: syncRes.warning,
+            });
+          }
+          fresh = await refreshProjectsFromApi();
+        }
+
+        const targetVer = fresh
+          .flatMap((p) => p.versions)
+          .find((v) => v.id === activeVersion.id);
+        const addedIds = (targetVer?.findings || [])
+          .map((f) => f.id)
+          .filter((id) => !prevIds.has(id));
+
         if (addedIds.length > 0) {
           const addedSet = new Set(addedIds);
           setNewFindingIds(addedSet);
           setTimeout(() => setNewFindingIds(new Set()), 8000);
         }
+
+        for (const kw of targetVer?.keywords || []) {
+          reportChannelSyncIssues(kw.query, kw.lastSyncReport || []);
+        }
+
         showToast(
-          `Sinkronisasi ${allKeywords.length} keyword selesai (+${addedIds.length} temuan riil baru)`
+          `Sinkronisasi ${allKeywords.length} keyword selesai (+${addedIds.length} temuan riil baru)`,
+          undefined,
+          undefined,
+          addedIds.length > 0 ? 'success' : 'info'
         );
       } catch (err) {
-        showToast(
-          err instanceof Error ? err.message : 'Gagal menyinkronkan semua keyword'
-        );
+        notify({
+          type: 'error',
+          title: 'Sync Semua Keyword Gagal',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal menyinkronkan semua keyword'
+          ),
+        });
       } finally {
         setSyncingKeywordIds(new Set());
       }
@@ -1068,7 +1298,10 @@ export function SignalWorkspaceApp({
 
     setSyncingKeywordIds(new Set());
     showToast(
-      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal'
+      'Sinkronisasi kanal eksternal membutuhkan koneksi ke server API Signal',
+      undefined,
+      undefined,
+      'warning'
     );
   };
 
@@ -1278,20 +1511,44 @@ export function SignalWorkspaceApp({
         `Clustering selesai (${ver?.clusters.length ?? 0} klaster terbentuk)`
       );
     } catch (err) {
-      showToast(
-        err instanceof Error ? err.message : 'Gagal menjalankan clustering lokal'
-      );
+      notify({
+        type: 'error',
+        title: 'Clustering Lokal Gagal',
+        message: extractApiErrorMessage(
+          err,
+          'Gagal menjalankan clustering lokal'
+        ),
+      });
     }
   };
 
   const handleExecuteSynthesis = async (selectedClusterIds: string[]) => {
     if (!activeProject || !activeVersion) return;
-    await apiFetch(`/versions/${activeVersion.id}/synthesis/extract`, {
-      method: 'POST',
-      body: JSON.stringify({ clusterIds: selectedClusterIds }),
-    });
-    await refreshProjectsFromApi();
-    showToast('Ekstraksi poin masalah & sintesis AI berhasil disimpan');
+    try {
+      await apiFetch(`/versions/${activeVersion.id}/synthesis/extract`, {
+        method: 'POST',
+        body: JSON.stringify({ clusterIds: selectedClusterIds }),
+      });
+      await refreshProjectsFromApi();
+      showToast(
+        'Ekstraksi poin masalah & sintesis AI berhasil disimpan',
+        undefined,
+        undefined,
+        'success'
+      );
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Sintesis AI Gagal',
+        message: extractApiErrorMessage(
+          err,
+          'Gagal menjalankan ekstraksi sintesis AI'
+        ),
+        actionLabel: 'Buka Pengaturan AI →',
+        onAction: () => setActiveAdminView('settings'),
+      });
+      throw err;
+    }
   };
 
   const handleSaveSettings = (newSettings: WorkspaceSettings) => {
@@ -1299,12 +1556,19 @@ export function SignalWorkspaceApp({
     saveSettingsMutation.mutate(newSettings, {
       onSuccess: (saved) => {
         setSettings(saved);
-        showToast('Pengaturan workspace berhasil disimpan ke server');
+        showToast(
+          'Pengaturan workspace berhasil disimpan ke server',
+          undefined,
+          undefined,
+          'success'
+        );
       },
       onError: (err) => {
-        showToast(
-          err instanceof Error ? err.message : 'Gagal menyimpan pengaturan'
-        );
+        notify({
+          type: 'error',
+          title: 'Gagal Menyimpan Pengaturan',
+          message: extractApiErrorMessage(err, 'Gagal menyimpan pengaturan'),
+        });
       },
     });
   };
@@ -1765,6 +2029,7 @@ export function SignalWorkspaceApp({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <NotificationCenterBell />
                   {activeAdminView === null && activeProject && activeVersion ? (
                     <>
                       <button
@@ -2045,16 +2310,13 @@ export function SignalWorkspaceApp({
                         version={activeVersion}
                         thresholdConfig={thresholdConfig}
                         monitoredAccounts={monitoredAccounts}
-                        totalTokensUsed={totalTokensUsed}
                         syncingKeywordIds={syncingKeywordIds}
                         keywordDeltas={keywordDeltas}
                         onOpenIntakeModal={() => setIsIntakeOpen(true)}
                         onReScrapeKeyword={handleReScrapeKeyword}
                         onDeleteKeyword={handleDeleteKeyword}
                         onSelectKeywordDetail={(kwId) => {
-                          setSelectedKeywordId(kwId);
-                          setFindingsStatusFilter('All');
-                          setActiveTab('Hasil Temuan');
+                          setSelectedKeywordDetailId(kwId);
                         }}
                         onSelectStatusFilter={(status) => {
                           setSelectedKeywordId('All');
@@ -2400,14 +2662,44 @@ export function SignalWorkspaceApp({
 
         {activeProject && activeVersion && (
           <>
+            <KeywordDetailDrawer
+              keyword={
+                (activeVersion.keywords || []).find(
+                  (k) => k.id === selectedKeywordDetailId
+                ) || null
+              }
+              findingsCount={
+                activeVersion.findings.filter(
+                  (f) => f.keywordId === selectedKeywordDetailId
+                ).length
+              }
+              settings={settings}
+              isSyncing={
+                selectedKeywordDetailId
+                  ? syncingKeywordIds.has(selectedKeywordDetailId)
+                  : false
+              }
+              onClose={() => setSelectedKeywordDetailId(null)}
+              onViewFindings={(kwId) => {
+                setSelectedKeywordId(kwId);
+                setFindingsStatusFilter('All');
+                setActiveTab('Hasil Temuan');
+              }}
+              onSaveConfig={handleSaveKeywordConfig}
+              onSaveAndRescrape={handleSaveAndRescrapeKeyword}
+              onOpenSettings={() => setActiveAdminView('settings')}
+            />
+
             <IntakeModal
               isOpen={isIntakeOpen}
               projectName={`${activeProject.name} (${activeVersion.label})`}
               nextCodeStart={nextCodeStart}
               enabledSources={settings.enabledSources}
+              settings={settings}
               maxItemsPerScrape={settings.maxItemsPerScrape}
               farmingPresets={activeProject.farmingPresets || []}
               onClose={() => setIsIntakeOpen(false)}
+              onOpenSettings={() => setActiveAdminView('settings')}
               onAddFindings={handleAddFindings}
               onExecuteLiveIntake={
                 DATA_MODE === 'api' ? handleExecuteLiveIntake : undefined
@@ -2437,23 +2729,6 @@ export function SignalWorkspaceApp({
               onOpenNewVersionModal={() => setIsNewVersionOpen(true)}
             />
           </>
-        )}
-
-        {/* Bottom-Right Instant Toast */}
-        {toast && (
-          <div className="fixed bottom-5 right-5 z-50 flex items-center gap-3 px-4 py-2.5 rounded-lg bg-gray-900 text-white text-xs shadow-lg border border-gray-800">
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-            <span>{toast.message}</span>
-            {toast.actionLabel && toast.onAction && (
-              <button
-                type="button"
-                onClick={toast.onAction}
-                className="text-[#6C7CF5] hover:text-white font-semibold underline-offset-2 hover:underline cursor-pointer shrink-0"
-              >
-                {toast.actionLabel}
-              </button>
-            )}
-          </div>
         )}
 
         <NewProjectModal

@@ -115,15 +115,103 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  async checkScrapeWorkerAvailability(): Promise<
+    | { available: true }
+    | {
+        available: false;
+        reason: 'redis_offline' | 'worker_offline';
+        warning: string;
+      }
+  > {
+    if (!this.redis || this.redis.status !== 'ready' || !this.scrapeQueue) {
+      return {
+        available: false,
+        reason: 'redis_offline',
+        warning:
+          'Koneksi Redis belum aktif. Worker antrean tidak dapat dihubungi.',
+      };
+    }
+
+    try {
+      await this.redis.ping();
+      const workers = await this.scrapeQueue.getWorkers();
+      if (!workers || workers.length === 0) {
+        return {
+          available: false,
+          reason: 'worker_offline',
+          warning:
+            'Worker scraping (@signal/worker) sedang tidak aktif/offline. Jalankan worker agar Play Store dan kanal sosial dapat ditarik.',
+        };
+      }
+      return { available: true };
+    } catch {
+      return {
+        available: false,
+        reason: 'redis_offline',
+        warning:
+          'Gagal memeriksa antrean Redis/worker. Jalankan ulang Redis dan @signal/worker.',
+      };
+    }
+  }
+
+  async hasActiveKeywordJob(keywordId: string): Promise<string | null> {
+    if (!this.scrapeQueue) return null;
+    try {
+      const jobs = await this.scrapeQueue.getJobs([
+        'active',
+        'waiting',
+        'delayed',
+      ]);
+      const match = jobs.find(
+        (j) =>
+          j?.data &&
+          (j.data as { type?: string; keywordId?: string }).type ===
+            'sync-keyword' &&
+          (j.data as { keywordId?: string }).keywordId === keywordId
+      );
+      return match ? String(match.id) : null;
+    } catch {
+      return null;
+    }
+  }
+
   async enqueueScrapeKeyword(
     keywordId: string,
-    attempts = 3
-  ): Promise<{ queued: true; jobId: string } | null> {
-    if (!this.scrapeQueue) return null;
+    attempts = 3,
+    clearRaw = false
+  ): Promise<
+    | {
+        queued: true;
+        jobId: string;
+        alreadyRunning?: boolean;
+      }
+    | {
+        queued: false;
+        reason: 'redis_offline' | 'worker_offline';
+        warning: string;
+      }
+  > {
+    const avail = await this.checkScrapeWorkerAvailability();
+    if (!avail.available || !this.scrapeQueue) {
+      return {
+        queued: false,
+        reason: avail.available ? 'worker_offline' : avail.reason,
+        warning: avail.available
+          ? 'Worker scraping tidak tersedia.'
+          : avail.warning,
+      };
+    }
+
+    const existingJobId = await this.hasActiveKeywordJob(keywordId);
+    if (existingJobId) {
+      return { queued: true, jobId: existingJobId, alreadyRunning: true };
+    }
+
     const job = await this.scrapeQueue.add(
       'sync-keyword',
-      { type: 'sync-keyword', keywordId },
+      { type: 'sync-keyword', keywordId, clearRaw },
       {
+        jobId: `sync-kw-${keywordId}-${Date.now()}`,
         attempts: Math.max(1, attempts),
         backoff: { type: 'exponential', delay: 2000 },
       }
@@ -134,12 +222,58 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
   async enqueueScrapeVersion(
     versionId: string,
     attempts = 3
-  ): Promise<{ queued: true; jobId: string } | null> {
-    if (!this.scrapeQueue) return null;
+  ): Promise<
+    | {
+        queued: true;
+        jobId: string;
+        alreadyRunning?: boolean;
+      }
+    | {
+        queued: false;
+        reason: 'redis_offline' | 'worker_offline';
+        warning: string;
+      }
+  > {
+    const avail = await this.checkScrapeWorkerAvailability();
+    if (!avail.available || !this.scrapeQueue) {
+      return {
+        queued: false,
+        reason: avail.available ? 'worker_offline' : avail.reason,
+        warning: avail.available
+          ? 'Worker scraping tidak tersedia.'
+          : avail.warning,
+      };
+    }
+
+    try {
+      const jobs = await this.scrapeQueue.getJobs([
+        'active',
+        'waiting',
+        'delayed',
+      ]);
+      const existing = jobs.find(
+        (j) =>
+          j?.data &&
+          (j.data as { type?: string; versionId?: string }).type ===
+            'sync-version' &&
+          (j.data as { versionId?: string }).versionId === versionId
+      );
+      if (existing) {
+        return {
+          queued: true,
+          jobId: String(existing.id),
+          alreadyRunning: true,
+        };
+      }
+    } catch {
+      // proceed
+    }
+
     const job = await this.scrapeQueue.add(
       'sync-version',
       { type: 'sync-version', versionId },
       {
+        jobId: `sync-ver-${versionId}-${Date.now()}`,
         attempts: Math.max(1, attempts),
         backoff: { type: 'exponential', delay: 2000 },
       }
@@ -150,7 +284,11 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
   async enqueueLocalClustering(
     versionId: string
   ): Promise<{ queued: true; jobId: string } | null> {
-    if (!this.clusterQueue) return null;
+    if (!this.clusterQueue || !this.redis || this.redis.status !== 'ready') {
+      return null;
+    }
+    const workers = await this.clusterQueue.getWorkers().catch(() => []);
+    if (!workers || workers.length === 0) return null;
     const job = await this.clusterQueue.add('run-local-clustering', {
       versionId,
     });
@@ -160,7 +298,17 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
   async captureSocialSession(
     payload: SocialLoginJobPayload
   ): Promise<SocialLoginJobResult | null> {
-    if (!this.socialAuthQueue || !this.socialAuthEvents) {
+    if (
+      !this.socialAuthQueue ||
+      !this.socialAuthEvents ||
+      !this.redis ||
+      this.redis.status !== 'ready'
+    ) {
+      return null;
+    }
+
+    const workers = await this.socialAuthQueue.getWorkers().catch(() => []);
+    if (!workers || workers.length === 0) {
       return null;
     }
 

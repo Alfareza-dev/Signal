@@ -179,6 +179,32 @@ export class FindingsService {
       throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }
     await this.prisma.finding.delete({ where: { id: existing.id } });
+
+    if (existing.keywordId) {
+      const remaining = await this.prisma.finding.count({
+        where: { keywordId: existing.keywordId },
+      });
+      await this.prisma.keyword
+        .update({
+          where: { id: existing.keywordId },
+          data: { totalScraped: remaining },
+        })
+        .catch(() => undefined);
+    }
+
+    if (
+      existing.status === FindingStatusEnum.pain ||
+      existing.status === FindingStatusEnum.workaround ||
+      existing.status === FindingStatusEnum.positive
+    ) {
+      await this.prisma.researchVersion
+        .update({
+          where: { id: existing.versionId },
+          data: { isAiStale: true },
+        })
+        .catch(() => undefined);
+    }
+
     return { deleted: true, id: existing.id };
   }
 }

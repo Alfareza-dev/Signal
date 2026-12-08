@@ -1,7 +1,9 @@
 import gplay from 'google-play-scraper';
 import {
-  extractCleanTerm,
+  AdapterScrapeResult,
+  extractSubQueries,
   fetchWithSessionCookie,
+  inspectSocialResponse,
   RawScrapedItem,
   ScrapeAdapterContext,
   SourceAdapter,
@@ -12,67 +14,125 @@ export class XAdapter implements SourceAdapter {
   readonly platform = 'X / Twitter' as const;
 
   async scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]> {
-    const clean = extractCleanTerm(ctx.query);
-    const limit = Math.max(1, ctx.limit);
+    const res = await this.scrapeWithReport(ctx);
+    return res.items;
+  }
+
+  async scrapeWithReport(
+    ctx: ScrapeAdapterContext
+  ): Promise<AdapterScrapeResult> {
     const cookie = ctx.sessionCookies?.twitter?.trim();
-    if (cookie) {
+    if (!cookie) {
+      console.log(
+        '[scraper:x] Lewati X / Twitter karena Session Cookie belum terhubung.'
+      );
+      return {
+        items: [],
+        status: 'skipped_unauthenticated',
+        message: 'Dilewati — Akun belum terhubung',
+      };
+    }
+
+    const terms = extractSubQueries(ctx.query, 3);
+    const searchTerms = terms.length > 0 ? terms : [ctx.query];
+    const limit = Math.max(1, ctx.limit);
+    const collected: RawScrapedItem[] = [];
+    const seenUrls = new Set<string>();
+
+    for (const term of searchTerms) {
+      if (collected.length >= limit) break;
       try {
         const res = await fetchWithSessionCookie(
-          `https://x.com/i/api/2/search/adaptive.json?q=${encodeURIComponent(clean)}&count=${limit}`,
+          `https://x.com/i/api/2/search/adaptive.json?q=${encodeURIComponent(term)}&count=${limit}`,
           cookie,
           ctx.userAgent,
           ctx.proxyEndpoint
         );
-        if (res.ok) {
-          const data = (await res.json().catch(() => null)) as {
-            globalObjects?: {
-              tweets?: Record<
-                string,
-                {
-                  full_text?: string;
-                  favorite_count?: number;
-                  retweet_count?: number;
-                  reply_count?: number;
-                }
-              >;
-            };
-          } | null;
-          const tweetsObj = data?.globalObjects?.tweets;
-          if (tweetsObj) {
-            return Object.entries(tweetsObj)
-              .map(([tweetId, tw]): RawScrapedItem | null => {
-                if (!tw.full_text) return null;
-                const likes = tw.favorite_count ?? 0;
-                const shares = tw.retweet_count ?? 0;
-                const comments = tw.reply_count ?? 0;
-                return {
-                  quote: tw.full_text,
-                  author: '@x_member',
-                  source: this.platform,
-                  referenceUrl: `https://x.com/i/web/status/${tweetId}`,
-                  likes,
-                  shares,
-                  comments,
-                  interactions: likes + shares + comments,
-                };
-              })
-              .filter((x): x is RawScrapedItem => x !== null)
-              .slice(0, limit);
+        const rawText = await res.text().catch(() => '');
+        const sessionIssue = inspectSocialResponse(res, this.platform, rawText);
+        if (sessionIssue) {
+          return { items: [], ...sessionIssue };
+        }
+        if (!res.ok) {
+          return {
+            items: collected,
+            status: collected.length > 0 ? 'success' : 'error',
+            message:
+              collected.length > 0
+                ? `${collected.length} postingan X ditemukan`
+                : `Gagal mengambil data X / Twitter (HTTP ${res.status})`,
+          };
+        }
+
+        let data: {
+          globalObjects?: {
+            tweets?: Record<
+              string,
+              {
+                full_text?: string;
+                favorite_count?: number;
+                retweet_count?: number;
+                reply_count?: number;
+              }
+            >;
+          };
+        } | null = null;
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          return {
+            items: [],
+            status: 'session_expired',
+            message:
+              'Error — Sesi X / Twitter kedaluwarsa atau dialihkan ke halaman login.',
+          };
+        }
+
+        const tweetsObj = data?.globalObjects?.tweets;
+        if (tweetsObj) {
+          for (const [tweetId, tw] of Object.entries(tweetsObj)) {
+            if (collected.length >= limit) break;
+            if (!tw.full_text) continue;
+            const refUrl = `https://x.com/i/web/status/${tweetId}`;
+            if (seenUrls.has(refUrl)) continue;
+            seenUrls.add(refUrl);
+
+            const likes = tw.favorite_count ?? 0;
+            const shares = tw.retweet_count ?? 0;
+            const comments = tw.reply_count ?? 0;
+            collected.push({
+              quote: tw.full_text,
+              author: '@x_member',
+              source: this.platform,
+              referenceUrl: refUrl,
+              likes,
+              shares,
+              comments,
+              interactions: likes + shares + comments,
+            });
           }
         }
       } catch (err) {
-        console.warn(
-          `[scraper:x] Direct cookie request gagal:`,
-          err instanceof Error ? err.message : ''
-        );
+        const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
+        console.warn(`[scraper:x] Direct cookie request gagal:`, msg);
+        if (collected.length === 0) {
+          return {
+            items: [],
+            status: 'error',
+            message: `Gagal menghubungi X / Twitter (${msg})`,
+          };
+        }
       }
-    } else {
-      console.log(
-        '[scraper:x] Lewati X / Twitter karena Session Cookie belum terhubung.'
-      );
     }
 
-    return [];
+    return {
+      items: collected.slice(0, limit),
+      status: 'success',
+      message:
+        collected.length > 0
+          ? `${collected.length} postingan X ditemukan`
+          : 'Tidak ada postingan X baru yang cocok',
+    };
   }
 }
 
@@ -81,50 +141,230 @@ export class InstagramAdapter implements SourceAdapter {
   readonly platform = 'Instagram' as const;
 
   async scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]> {
-    const clean = extractCleanTerm(ctx.query);
+    const res = await this.scrapeWithReport(ctx);
+    return res.items;
+  }
+
+  async scrapeWithReport(
+    ctx: ScrapeAdapterContext
+  ): Promise<AdapterScrapeResult> {
     const cookie = ctx.sessionCookies?.instagram?.trim();
-    if (cookie) {
+    if (!cookie) {
+      console.log(
+        '[scraper:instagram] Lewati Instagram karena Session Cookie belum terhubung.'
+      );
+      return {
+        items: [],
+        status: 'skipped_unauthenticated',
+        message: 'Dilewati — Akun belum terhubung',
+      };
+    }
+
+    const terms = extractSubQueries(ctx.query, 3);
+    const searchTerms = terms.length > 0 ? terms : [ctx.query];
+    const limit = Math.max(1, ctx.limit);
+
+    const igHeaders = {
+      'X-IG-App-ID': '936619743392459',
+      Referer: 'https://www.instagram.com/',
+    };
+    const collected: RawScrapedItem[] = [];
+    const seenUrls = new Set<string>();
+    const targetHandles = (ctx.monitoredInstagramHandles || [])
+      .map((h) => h.trim().replace(/^@+/, ''))
+      .filter(Boolean)
+      .slice(0, 3);
+
+    let detectedSessionIssue: {
+      status: AdapterScrapeResult['status'];
+      message: string;
+    } | null = null;
+    let lastError = '';
+
+    // 1. Tarik kiriman terbaru dari akun Instagram yang didaftarkan di Akun Pantauan
+    for (const handle of targetHandles) {
+      if (collected.length >= limit) break;
       try {
-        const res = await fetchWithSessionCookie(
-          `https://www.instagram.com/api/v1/web/search/topsearch/?query=${encodeURIComponent(clean)}`,
+        const profileRes = await fetchWithSessionCookie(
+          `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(handle)}`,
           cookie,
           ctx.userAgent,
-          ctx.proxyEndpoint
+          ctx.proxyEndpoint,
+          10000,
+          igHeaders
         );
+        const rawText = await profileRes.text().catch(() => '');
+        const issue = inspectSocialResponse(profileRes, this.platform, rawText);
+        if (issue) {
+          detectedSessionIssue = issue;
+          break;
+        }
+        if (!profileRes.ok) continue;
+
+        let profileJson: {
+          data?: {
+            user?: {
+              is_verified?: boolean;
+              edge_owner_to_timeline_media?: {
+                edges?: {
+                  node?: {
+                    shortcode?: string;
+                    is_video?: boolean;
+                    display_url?: string;
+                    edge_liked_by?: { count?: number };
+                    edge_media_to_comment?: { count?: number };
+                    edge_media_to_caption?: {
+                      edges?: { node?: { text?: string } }[];
+                    };
+                  };
+                }[];
+              };
+            };
+          };
+        } | null = null;
+        try {
+          profileJson = JSON.parse(rawText);
+        } catch {
+          detectedSessionIssue = {
+            status: 'session_expired',
+            message:
+              'Error — Sesi Instagram kedaluwarsa atau dialihkan ke halaman login.',
+          };
+          break;
+        }
+
+        const user = profileJson?.data?.user;
+        const edges = user?.edge_owner_to_timeline_media?.edges || [];
+        const lowerTerms = searchTerms.map((t) => t.toLowerCase());
+        const mappedPosts = edges
+          .map((edge): (RawScrapedItem & { matchesQuery: boolean }) | null => {
+            const node = edge.node;
+            const caption =
+              node?.edge_media_to_caption?.edges?.[0]?.node?.text?.trim();
+            if (!caption) return null;
+            const likes = node?.edge_liked_by?.count ?? 0;
+            const comments = node?.edge_media_to_comment?.count ?? 0;
+            const refUrl = node?.shortcode
+              ? `https://www.instagram.com/p/${node.shortcode}/`
+              : `https://www.instagram.com/${encodeURIComponent(handle)}/`;
+            return {
+              quote: caption,
+              author: `@${handle}`,
+              source: this.platform,
+              referenceUrl: refUrl,
+              likes,
+              shares: 0,
+              comments,
+              interactions: likes + comments,
+              isVerified: Boolean(user?.is_verified),
+              hasMedia: Boolean(node?.is_video || node?.display_url),
+              isDirectTag: true,
+              mentionedAccount: `@${handle}`,
+              matchesQuery: lowerTerms.some((t) =>
+                caption.toLowerCase().includes(t)
+              ),
+            };
+          })
+          .filter(
+            (item): item is RawScrapedItem & { matchesQuery: boolean } =>
+              item !== null
+          )
+          .sort((a, b) => Number(b.matchesQuery) - Number(a.matchesQuery));
+
+        for (const post of mappedPosts) {
+          if (collected.length >= limit) break;
+          if (seenUrls.has(post.referenceUrl)) continue;
+          seenUrls.add(post.referenceUrl);
+          const { matchesQuery: _, ...rawItem } = post;
+          collected.push(rawItem);
+        }
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : 'kesalahan jaringan';
+        console.warn(`[scraper:instagram] Gagal menarik profil @${handle}:`, lastError);
+      }
+    }
+
+    if (detectedSessionIssue && collected.length === 0) {
+      return { items: [], ...detectedSessionIssue };
+    }
+
+    // 2. Lengkapi dengan pencarian hashtag publik sesuai sub-kata kunci OR
+    for (const term of searchTerms) {
+      if (collected.length >= limit || detectedSessionIssue) break;
+      try {
+        const res = await fetchWithSessionCookie(
+          `https://www.instagram.com/api/v1/web/search/topsearch/?query=${encodeURIComponent(term)}`,
+          cookie,
+          ctx.userAgent,
+          ctx.proxyEndpoint,
+          10000,
+          igHeaders
+        );
+        const rawText = await res.text().catch(() => '');
+        const issue = inspectSocialResponse(res, this.platform, rawText);
+        if (issue) {
+          detectedSessionIssue = issue;
+          break;
+        }
         if (res.ok) {
-          const data = (await res.json().catch(() => null)) as {
+          let data: {
             hashtags?: { hashtag?: { name?: string; media_count?: number } }[];
-          } | null;
+          } | null = null;
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            detectedSessionIssue = {
+              status: 'session_expired',
+              message:
+                'Error — Sesi Instagram kedaluwarsa atau dialihkan ke halaman login.',
+            };
+            break;
+          }
           const topTag = data?.hashtags?.[0]?.hashtag;
           if (topTag?.name && (topTag.media_count ?? 0) > 0) {
-            return [
-              {
+            const refUrl = `https://www.instagram.com/explore/tags/${encodeURIComponent(topTag.name)}/`;
+            if (!seenUrls.has(refUrl)) {
+              seenUrls.add(refUrl);
+              collected.push({
                 quote: `Topik publik #${topTag.name} aktif dengan ${(topTag.media_count ?? 0).toLocaleString('id-ID')} kiriman di Instagram.`,
                 author: `#${topTag.name}`,
                 source: this.platform,
-                referenceUrl: `https://www.instagram.com/explore/tags/${encodeURIComponent(topTag.name)}/`,
+                referenceUrl: refUrl,
                 likes: topTag.media_count ?? 0,
                 shares: 0,
                 comments: 0,
                 interactions: topTag.media_count ?? 0,
                 hasMedia: true,
-              },
-            ];
+              });
+            }
           }
         }
       } catch (err) {
-        console.warn(
-          `[scraper:instagram] Direct cookie request gagal:`,
-          err instanceof Error ? err.message : ''
-        );
+        lastError = err instanceof Error ? err.message : 'kesalahan jaringan';
+        console.warn(`[scraper:instagram] Direct cookie request gagal:`, lastError);
       }
-    } else {
-      console.log(
-        '[scraper:instagram] Lewati Instagram karena Session Cookie belum terhubung.'
-      );
     }
 
-    return [];
+    if (detectedSessionIssue && collected.length === 0) {
+      return { items: [], ...detectedSessionIssue };
+    }
+
+    if (collected.length === 0 && lastError) {
+      return {
+        items: [],
+        status: 'error',
+        message: `Gagal menghubungi Instagram (${lastError})`,
+      };
+    }
+
+    return {
+      items: collected.slice(0, limit),
+      status: 'success',
+      message:
+        collected.length > 0
+          ? `${collected.length} kiriman/topik Instagram ditemukan`
+          : 'Tidak ada hasil publik Instagram baru yang cocok',
+    };
   }
 }
 
@@ -133,7 +373,15 @@ export class PlayStoreAdapter implements SourceAdapter {
   readonly platform = 'Play Store' as const;
 
   async scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]> {
-    const clean = extractCleanTerm(ctx.query);
+    const res = await this.scrapeWithReport(ctx);
+    return res.items;
+  }
+
+  async scrapeWithReport(
+    ctx: ScrapeAdapterContext
+  ): Promise<AdapterScrapeResult> {
+    const subQueries = extractSubQueries(ctx.query, 3);
+    const terms = subQueries.length > 0 ? subQueries : [ctx.query];
     const limit = Math.min(50, Math.max(1, ctx.limit));
     const lang = ctx.language === 'en' ? 'en' : 'id';
     const country = lang === 'id' ? 'id' : 'us';
@@ -142,12 +390,14 @@ export class PlayStoreAdapter implements SourceAdapter {
       const sortNewest = ((gplay.sort as unknown as { NEWEST?: number })?.NEWEST ??
         2) as NonNullable<Parameters<typeof gplay.reviews>[0]['sort']>;
 
-      // Kumpulkan target app: cek jika query sendiri adalah package ID Android (misal id.dana / com.gojek.app)
-      // atau dari hasil pencarian teratas Play Store
       const candidateApps: { appId: string; title?: string; url?: string }[] = [];
 
-      if (/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(clean)) {
-        candidateApps.push({ appId: clean, title: clean });
+      for (const term of terms) {
+        if (/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(term)) {
+          if (!candidateApps.some((a) => a.appId === term)) {
+            candidateApps.push({ appId: term, title: term });
+          }
+        }
       }
 
       if (ctx.monitoredAppIds && ctx.monitoredAppIds.length > 0) {
@@ -158,32 +408,37 @@ export class PlayStoreAdapter implements SourceAdapter {
         }
       }
 
-      const searchedApps = await gplay
-        .search({
-          term: clean,
-          num: 3,
-          lang,
-          country,
-        })
-        .catch(() => []);
+      // Search Play Store cleanly for each OR sub-query
+      for (const term of terms) {
+        const searchedApps = await gplay
+          .search({
+            term,
+            num: 2,
+            lang,
+            country,
+          })
+          .catch(() => []);
 
-      for (const app of searchedApps || []) {
-        if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
-          candidateApps.push({
-            appId: app.appId,
-            title: app.title,
-            url: app.url,
-          });
+        for (const app of searchedApps || []) {
+          if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
+            candidateApps.push({
+              appId: app.appId,
+              title: app.title,
+              url: app.url,
+            });
+          }
         }
       }
 
+      const maxApps = Math.min(4, candidateApps.length);
       const collected: RawScrapedItem[] = [];
+      const seenQuotes = new Set<string>();
       const perAppLimit = Math.max(
         3,
-        Math.ceil(limit / Math.max(1, Math.min(2, candidateApps.length)))
+        Math.ceil(limit / Math.max(1, maxApps))
       );
 
-      for (const targetApp of candidateApps.slice(0, 2)) {
+      for (const targetApp of candidateApps.slice(0, maxApps)) {
         const reviewRes = await gplay
           .reviews({
             appId: targetApp.appId,
@@ -197,9 +452,14 @@ export class PlayStoreAdapter implements SourceAdapter {
         const reviews = reviewRes?.data || [];
         for (const r of reviews) {
           if (!r.text || !r.text.trim()) continue;
+          const cleanQuote = r.text.trim();
+          const dedupKey = cleanQuote.toLowerCase();
+          if (seenQuotes.has(dedupKey)) continue;
+          seenQuotes.add(dedupKey);
+
           const thumbs = r.thumbsUp ?? 0;
           collected.push({
-            quote: r.text.trim(),
+            quote: cleanQuote,
             author: `${r.userName || 'Pengguna Play Store'} (${targetApp.title || targetApp.appId}, Rating ${r.score ?? '-'}/5)`,
             source: this.platform,
             referenceUrl:
@@ -216,13 +476,25 @@ export class PlayStoreAdapter implements SourceAdapter {
         if (collected.length >= limit) break;
       }
 
-      return collected.slice(0, limit);
+      return {
+        items: collected.slice(0, limit),
+        status: 'success',
+        message:
+          collected.length > 0
+            ? `${collected.length} ulasan Play Store ditemukan`
+            : 'Tidak ada ulasan baru yang cocok di Play Store',
+      };
     } catch (err) {
+      const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
       console.warn(
         `[scraper:playstore] Gagal menarik ulasan nyata Google Play:`,
-        err instanceof Error ? err.message : ''
+        msg
       );
-      return [];
+      return {
+        items: [],
+        status: 'error',
+        message: `Gagal menarik ulasan Play Store (${msg})`,
+      };
     }
   }
 }

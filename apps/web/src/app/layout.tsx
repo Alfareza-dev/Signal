@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Space_Grotesk, Inter, JetBrains_Mono, Doto } from "next/font/google";
 import { SignalQueryProvider } from "@/lib/queryClient";
+import { NotificationProvider } from "@/components/NotificationProvider";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({
@@ -49,7 +50,9 @@ export default function RootLayout({
       className={`${spaceGrotesk.variable} ${inter.variable} ${jetbrainsMono.variable} ${doto.variable}`}
     >
       <body className="bg-[#F4EFE2] text-[#121224] antialiased selection:bg-[#DCDBFF] selection:text-[#121224]">
-        <SignalQueryProvider>{children}</SignalQueryProvider>
+        <SignalQueryProvider>
+          <NotificationProvider>{children}</NotificationProvider>
+        </SignalQueryProvider>
       </body>
     </html>
   );

@@ -173,6 +173,76 @@ async function detectCaptchaGate(page: Page): Promise<boolean> {
   }
 }
 
+type AuthOutcomeKind =
+  | 'authenticated'
+  | 'captcha'
+  | 'otp'
+  | 'invalid_credentials'
+  | 'account_not_found'
+  | 'rate_limited'
+  | 'checkpoint'
+  | 'timeout';
+
+interface AuthOutcomeResult {
+  outcome: AuthOutcomeKind;
+  detail?: string;
+}
+
+const WRONG_PASSWORD_PATTERN =
+  /(sorry, your password was incorrect|the password that you entered is incorrect|password you entered is incorrect|kata sandi anda salah|kata sandi yang anda masukkan salah|password salah|periksa kembali kata sandi|check your password|wrong password|incorrect password|incorrect account or password|akun atau kata sandi salah|kata sandi.*salah)/i;
+
+const ACCOUNT_NOT_FOUND_PATTERN =
+  /(couldn't find an account|doesn't belong to an account|bukan milik akun|tidak dapat menemukan akun|akun tidak ditemukan|user not found|unable to locate your account)/i;
+
+const RATE_LIMIT_PATTERN =
+  /(please wait a few minutes|wait a few minutes before you try again|tunggu beberapa menit|terlalu banyak percobaan|maximum number of attempts|try again later|coba lagi nanti)/i;
+
+const CHECKPOINT_TEXT_PATTERN =
+  /(there was a problem logging you into|terjadi masalah saat login|suspicious login|unusual login|login tidak biasa|confirm it's you|konfirmasi identitas|approve.*login|setujui login|help us confirm)/i;
+
+async function extractLoginAlertText(page: Page): Promise<string> {
+  const selectors = [
+    '[role="alert"]',
+    '#slfErrorAlert',
+    'p[id*="error" i]',
+    '[data-testid="error-message"]',
+    '[data-testid="toast"]',
+  ];
+  for (const selector of selectors) {
+    try {
+      const loc = page.locator(selector).first();
+      if (await loc.isVisible().catch(() => false)) {
+        const txt = (await loc.innerText({ timeout: 800 }).catch(() => ''))
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (txt && txt.length >= 4) {
+          return txt.slice(0, 180);
+        }
+      }
+    } catch {
+      // ignore selector probe errors
+    }
+  }
+  return '';
+}
+
+export function classifyPageTextError(
+  combinedText: string,
+  extraPattern?: RegExp
+): AuthOutcomeKind | null {
+  if (!combinedText) return null;
+  if (RATE_LIMIT_PATTERN.test(combinedText)) return 'rate_limited';
+  if (ACCOUNT_NOT_FOUND_PATTERN.test(combinedText)) return 'account_not_found';
+  if (
+    WRONG_PASSWORD_PATTERN.test(combinedText) ||
+    (extraPattern && extraPattern.test(combinedText))
+  ) {
+    return 'invalid_credentials';
+  }
+  if (CHECKPOINT_TEXT_PATTERN.test(combinedText)) return 'checkpoint';
+  return null;
+}
+
 async function waitForAuthOutcome(
   platform: SocialPlatformKey,
   context: BrowserContext,
@@ -180,16 +250,17 @@ async function waitForAuthOutcome(
   otpSelector: string,
   errorPattern: RegExp,
   timeoutMs = 16000
-): Promise<'authenticated' | 'captcha' | 'otp' | 'invalid_credentials' | 'timeout'> {
+): Promise<AuthOutcomeResult> {
   const started = Date.now();
+  let lastAlert = '';
   while (Date.now() - started < timeoutMs) {
     const cookies = await context.cookies();
     if (hasPrimaryAuthCookie(platform, cookies)) {
-      return 'authenticated';
+      return { outcome: 'authenticated' };
     }
 
     if (await detectCaptchaGate(page)) {
-      return 'captcha';
+      return { outcome: 'captcha' };
     }
 
     const otpVisible = await page
@@ -198,15 +269,28 @@ async function waitForAuthOutcome(
       .isVisible()
       .catch(() => false);
     if (otpVisible) {
-      return 'otp';
+      return { outcome: 'otp' };
     }
+
+    const url = page.url();
+    if (/challenge|checkpoint|two_factor|accounts\/suspended/i.test(url)) {
+      const alertText = await extractLoginAlertText(page);
+      return { outcome: 'checkpoint', detail: alertText || undefined };
+    }
+
+    const alertText = await extractLoginAlertText(page);
+    if (alertText) lastAlert = alertText;
 
     const bodyText = await page
       .locator('body')
       .innerText({ timeout: 1500 })
       .catch(() => '');
-    if (errorPattern.test(bodyText)) {
-      return 'invalid_credentials';
+    const classified = classifyPageTextError(
+      `${alertText}\n${bodyText}`,
+      errorPattern
+    );
+    if (classified) {
+      return { outcome: classified, detail: alertText || undefined };
     }
 
     await page.waitForTimeout(700);
@@ -214,9 +298,66 @@ async function waitForAuthOutcome(
 
   const finalCookies = await context.cookies();
   if (hasPrimaryAuthCookie(platform, finalCookies)) {
-    return 'authenticated';
+    return { outcome: 'authenticated' };
   }
-  return 'timeout';
+  const finalAlert = lastAlert || (await extractLoginAlertText(page));
+  return { outcome: 'timeout', detail: finalAlert || undefined };
+}
+
+export function mapAuthFailureResult(
+  platform: SocialPlatformKey,
+  authRes: AuthOutcomeResult,
+  cookieKeyName: string
+): SocialLoginCaptureResult {
+  const label = PLATFORM_LABELS[platform];
+  const detailSuffix = authRes.detail ? ` (${authRes.detail})` : '';
+
+  if (authRes.outcome === 'captcha') {
+    return {
+      status: 'error',
+      message: `${label} meminta verifikasi Captcha / anti-bot. Gunakan tab "Tempel Cookie (Lanjutan)" agar lebih aman.`,
+    };
+  }
+
+  if (authRes.outcome === 'invalid_credentials') {
+    return {
+      status: 'error',
+      message: `Password ${label} salah. Periksa kembali kata sandi Anda (pastikan tidak ada spasi atau salah ketik).`,
+    };
+  }
+
+  if (authRes.outcome === 'account_not_found') {
+    return {
+      status: 'error',
+      message: `Username, email, atau akun ${label} tidak ditemukan.`,
+    };
+  }
+
+  if (authRes.outcome === 'rate_limited') {
+    return {
+      status: 'error',
+      message: `${label} membatasi percobaan login sementara karena terlalu sering dicoba${detailSuffix}. Tunggu beberapa menit atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+    };
+  }
+
+  if (authRes.outcome === 'checkpoint') {
+    return {
+      status: 'error',
+      message: `${label} menahan login dengan pemeriksaan keamanan perangkat baru (checkpoint)${detailSuffix}. Setujui login di aplikasi ${label} atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+    };
+  }
+
+  if (authRes.detail) {
+    return {
+      status: 'error',
+      message: `Login ${label} ditolak: ${authRes.detail}. Periksa akun Anda atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+    };
+  }
+
+  return {
+    status: 'error',
+    message: `Login ${label} belum memperoleh cookie ${cookieKeyName} hingga batas waktu habis (kemungkinan tertahan verifikasi ${label}). Silakan coba ulang atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+  };
 }
 
 async function runTwitterLogin(
@@ -280,7 +421,7 @@ async function runTwitterLogin(
   await passwordInput.fill(input.password);
   await passwordInput.press('Enter');
 
-  const outcome = await waitForAuthOutcome(
+  const authRes = await waitForAuthOutcome(
     'twitter',
     context,
     page,
@@ -288,7 +429,7 @@ async function runTwitterLogin(
     /(wrong password|kata sandi salah|incorrect password|try again|coba lagi)/i
   );
 
-  if (outcome === 'otp') {
+  if (authRes.outcome === 'otp') {
     if (input.verificationCode?.trim()) {
       const otpInput = page
         .locator(
@@ -305,7 +446,7 @@ async function runTwitterLogin(
         /(incorrect|wrong|salah|invalid)/i,
         12000
       );
-      if (afterOtp === 'authenticated') {
+      if (afterOtp.outcome === 'authenticated') {
         const cookieString = formatCapturedCookieHeader(
           'twitter',
           await context.cookies()
@@ -329,7 +470,7 @@ async function runTwitterLogin(
     };
   }
 
-  if (outcome === 'authenticated') {
+  if (authRes.outcome === 'authenticated') {
     const cookieString = formatCapturedCookieHeader(
       'twitter',
       await context.cookies()
@@ -341,26 +482,7 @@ async function runTwitterLogin(
     };
   }
 
-  if (outcome === 'captcha') {
-    return {
-      status: 'error',
-      message:
-        'X / Twitter menampilkan tantangan Captcha otomatis. Gunakan tab "Tempel Cookie (Lanjutan)" agar lebih aman.',
-    };
-  }
-
-  if (outcome === 'invalid_credentials') {
-    return {
-      status: 'error',
-      message: 'Username atau password X / Twitter salah.',
-    };
-  }
-
-  return {
-    status: 'error',
-    message:
-      'Login X / Twitter belum berhasil mendapatkan cookie auth_token. Silakan coba kembali atau gunakan tab "Tempel Cookie (Lanjutan)".',
-  };
+  return mapAuthFailureResult('twitter', authRes, 'auth_token');
 }
 
 async function runInstagramOrThreadsLogin(
@@ -382,42 +504,59 @@ async function runInstagramOrThreadsLogin(
 
   // Dismiss optional cookie consent dialog if shown
   const allowCookiesBtn = page
-    .locator('button:has-text("Allow all cookies"), button:has-text("Izinkan semua cookie")')
+    .locator(
+      'button:has-text("Allow all cookies"), button:has-text("Only allow essential cookies"), button:has-text("Izinkan semua cookie"), button:has-text("Tolak cookie opsional")'
+    )
     .first();
   if (await allowCookiesBtn.isVisible().catch(() => false)) {
     await allowCookiesBtn.click().catch(() => undefined);
+    await page.waitForTimeout(600);
   }
 
   const userSelector =
     platform === 'instagram'
-      ? 'input[name="username"]'
-      : 'input[autocomplete="username"], input[type="text"]';
+      ? 'input[name="username"], input[name="email"], input[autocomplete="username"], input[aria-label*="username" i], input[aria-label*="email" i], input[aria-label*="telepon" i], input[type="text"]'
+      : 'input[autocomplete="username"], input[name="username"], input[type="text"]';
   const passSelector =
     platform === 'instagram'
-      ? 'input[name="password"]'
-      : 'input[autocomplete="current-password"], input[type="password"]';
+      ? 'input[name="password"], input[name="pass"], input[autocomplete="current-password"], input[type="password"]'
+      : 'input[autocomplete="current-password"], input[name="password"], input[type="password"]';
 
   const userField = page.locator(userSelector).first();
   await userField.waitFor({ state: 'visible', timeout: 15000 });
   await userField.fill(input.username.trim());
 
   const passField = page.locator(passSelector).first();
+  await passField.waitFor({ state: 'visible', timeout: 8000 });
   await passField.fill(input.password);
-  await passField.press('Enter');
 
-  const outcome = await waitForAuthOutcome(
+  const loginSubmitBtn = page
+    .locator(
+      'button[type="submit"], [role="button"][aria-label="Masuk"], [role="button"][aria-label="Log in"], form button:has-text("Log in"), form button:has-text("Masuk"), [role="button"]:text-is("Login"), [role="button"]:text-is("Log in"), [role="button"]:text-is("Masuk")'
+    )
+    .first();
+  if (
+    (await loginSubmitBtn.isVisible().catch(() => false)) &&
+    (await loginSubmitBtn.isEnabled().catch(() => false))
+  ) {
+    await loginSubmitBtn.click().catch(() => passField.press('Enter'));
+  } else {
+    await passField.press('Enter');
+  }
+
+  const authRes = await waitForAuthOutcome(
     platform,
     context,
     page,
-    'input[name="verificationCode"], input[autocomplete="one-time-code"]',
-    /(sorry, your password was incorrect|kata sandi anda salah|incorrect|check your password|periksa kata sandi)/i
+    'input[name="verificationCode"], input[autocomplete="one-time-code"], input[name="approvals_code"]',
+    /(sorry, your password was incorrect|the password that you entered is incorrect|kata sandi anda salah|password salah|incorrect|check your password|periksa kata sandi|couldn't find an account|tidak dapat menemukan akun|tidak cocok)/i
   );
 
-  if (outcome === 'otp') {
+  if (authRes.outcome === 'otp') {
     if (input.verificationCode?.trim()) {
       const otpField = page
         .locator(
-          'input[name="verificationCode"], input[autocomplete="one-time-code"]'
+          'input[name="verificationCode"], input[autocomplete="one-time-code"], input[name="approvals_code"]'
         )
         .first();
       await otpField.fill(input.verificationCode.trim());
@@ -430,7 +569,7 @@ async function runInstagramOrThreadsLogin(
         /(check the security code|kode keamanan salah|incorrect)/i,
         12000
       );
-      if (afterOtp === 'authenticated') {
+      if (afterOtp.outcome === 'authenticated') {
         const cookieString = formatCapturedCookieHeader(
           platform,
           await context.cookies()
@@ -453,7 +592,7 @@ async function runInstagramOrThreadsLogin(
     };
   }
 
-  if (outcome === 'authenticated') {
+  if (authRes.outcome === 'authenticated') {
     const cookieString = formatCapturedCookieHeader(
       platform,
       await context.cookies()
@@ -465,24 +604,7 @@ async function runInstagramOrThreadsLogin(
     };
   }
 
-  if (outcome === 'captcha') {
-    return {
-      status: 'error',
-      message: `${label} meminta verifikasi Captcha / keamanan tambahan. Gunakan tab "Tempel Cookie (Lanjutan)" untuk menempelkan sessionid secara langsung.`,
-    };
-  }
-
-  if (outcome === 'invalid_credentials') {
-    return {
-      status: 'error',
-      message: `Username/email atau password ${label} salah.`,
-    };
-  }
-
-  return {
-    status: 'error',
-    message: `${label} meminta pemeriksaan keamanan perangkat baru (checkpoint). Silakan setujui login di aplikasi ${label} atau gunakan tab "Tempel Cookie (Lanjutan)".`,
-  };
+  return mapAuthFailureResult(platform, authRes, 'sessionid');
 }
 
 async function runTikTokLogin(
@@ -513,7 +635,7 @@ async function runTikTokLogin(
     await passField.press('Enter');
   }
 
-  const outcome = await waitForAuthOutcome(
+  const authRes = await waitForAuthOutcome(
     'tiktok',
     context,
     page,
@@ -521,15 +643,7 @@ async function runTikTokLogin(
     /(incorrect account or password|akun atau kata sandi salah|wrong password|maximum number of attempts)/i
   );
 
-  if (outcome === 'captcha') {
-    return {
-      status: 'error',
-      message:
-        'TikTok menampilkan puzzle Captcha anti-bot saat login otomatis. Silakan gunakan tab "Tempel Cookie (Lanjutan)".',
-    };
-  }
-
-  if (outcome === 'otp') {
+  if (authRes.outcome === 'otp') {
     if (input.verificationCode?.trim()) {
       const otpField = page
         .locator(
@@ -546,7 +660,7 @@ async function runTikTokLogin(
         /(incorrect|invalid|expired|salah)/i,
         12000
       );
-      if (afterOtp === 'authenticated') {
+      if (afterOtp.outcome === 'authenticated') {
         const cookieString = formatCapturedCookieHeader(
           'tiktok',
           await context.cookies()
@@ -570,7 +684,7 @@ async function runTikTokLogin(
     };
   }
 
-  if (outcome === 'authenticated') {
+  if (authRes.outcome === 'authenticated') {
     const cookieString = formatCapturedCookieHeader(
       'tiktok',
       await context.cookies()
@@ -582,18 +696,7 @@ async function runTikTokLogin(
     };
   }
 
-  if (outcome === 'invalid_credentials') {
-    return {
-      status: 'error',
-      message: 'Email/username atau password TikTok salah.',
-    };
-  }
-
-  return {
-    status: 'error',
-    message:
-      'TikTok membatasi login otomatis dari browser baru. Gunakan tab "Tempel Cookie (Lanjutan)" untuk menghubungkan sesi secara instan.',
-  };
+  return mapAuthFailureResult('tiktok', authRes, 'sessionid');
 }
 
 export async function captureSocialSessionCookie(
@@ -611,10 +714,12 @@ export async function captureSocialSessionCookie(
 
   let browser: Browser | null = null;
   let context: BrowserContext | null = null;
+  let page: Page | null = null;
+  const label = PLATFORM_LABELS[input.platform];
 
   try {
     console.log(
-      `[social-auth] Memulai sesi login headless untuk ${PLATFORM_LABELS[input.platform]} (user: ${input.username.slice(0, 3)}***)`
+      `[social-auth] Memulai sesi login headless untuk ${label} (user: ${input.username.slice(0, 3)}***)`
     );
 
     browser = await launchHeadlessBrowser(settings?.proxyEndpoint);
@@ -623,7 +728,7 @@ export async function captureSocialSessionCookie(
       locale: 'id-ID',
       viewport: { width: 1280, height: 800 },
     });
-    const page = await context.newPage();
+    page = await context.newPage();
 
     if (input.platform === 'twitter') {
       return await runTwitterLogin(context, page, input);
@@ -646,20 +751,71 @@ export async function captureSocialSessionCookie(
     };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : '';
-    if (rawMsg.includes('Executable doesn\'t exist')) {
+    const currentUrl = page?.url() || '';
+    const alertText = page ? await extractLoginAlertText(page) : '';
+    const pageSnippet = page
+      ? await page
+          .locator('body')
+          .innerText({ timeout: 1200 })
+          .catch(() => '')
+      : '';
+    const cookieKey = input.platform === 'twitter' ? 'auth_token' : 'sessionid';
+
+    console.warn(
+      `[social-auth] Gagal pada proses login ${label} (url: ${currentUrl || '-'}):`,
+      rawMsg.slice(0, 160)
+    );
+
+    if (rawMsg.includes("Executable doesn't exist")) {
       return {
         status: 'error',
         message:
           'Browser Chromium Playwright belum terpasang di server. Jalankan `npx playwright install chromium` atau gunakan tab "Tempel Cookie (Lanjutan)".',
       };
     }
-    console.warn(
-      `[social-auth] Gagal membuka halaman login ${PLATFORM_LABELS[input.platform]}:`,
-      rawMsg.slice(0, 140)
-    );
+
+    const classified = classifyPageTextError(`${alertText}\n${pageSnippet}`);
+    if (classified) {
+      return mapAuthFailureResult(
+        input.platform,
+        { outcome: classified, detail: alertText || undefined },
+        cookieKey
+      );
+    }
+
+    if (page && (await detectCaptchaGate(page))) {
+      return mapAuthFailureResult(
+        input.platform,
+        { outcome: 'captcha', detail: alertText || undefined },
+        cookieKey
+      );
+    }
+
+    if (/challenge|checkpoint|two_factor|accounts\/suspended/i.test(currentUrl)) {
+      return mapAuthFailureResult(
+        input.platform,
+        { outcome: 'checkpoint', detail: alertText || undefined },
+        cookieKey
+      );
+    }
+
+    if (/net::ERR_|ENOTFOUND|ECONNREFUSED|ECONNRESET|ERR_PROXY/i.test(rawMsg)) {
+      return {
+        status: 'error',
+        message: `Koneksi jaringan atau proxy ke ${label} gagal (${rawMsg.split('\n')[0].slice(0, 80)}). Periksa internet server atau Proxy Endpoint di Pengaturan.`,
+      };
+    }
+
+    if (/Timeout|waiting for locator/i.test(rawMsg)) {
+      return {
+        status: 'error',
+        message: `Halaman ${label} berhasil terbuka, tetapi form login tidak muncul dalam batas waktu${alertText ? ` (${alertText})` : ''} — kemungkinan tertahan pembatasan bot atau perubahan halaman ${label}. Gunakan tab "Tempel Cookie (Lanjutan)".`,
+      };
+    }
+
     return {
       status: 'error',
-      message: `Gagal menghubungi halaman login ${PLATFORM_LABELS[input.platform]}. Periksa koneksi jaringan/proxy atau gunakan tab "Tempel Cookie (Lanjutan)".`,
+      message: `Login ${label} gagal diproses (${alertText || rawMsg.split('\n')[0].slice(0, 80) || 'kesalahan tidak diketahui'}). Gunakan tab "Tempel Cookie (Lanjutan)".`,
     };
   } finally {
     await context?.close().catch(() => undefined);

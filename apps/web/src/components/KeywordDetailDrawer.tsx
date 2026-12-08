@@ -1,0 +1,552 @@
+'use client';
+
+import React, { useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarClock,
+  CheckCircle2,
+  Clock,
+  Loader2,
+  RefreshCw,
+  Save,
+  X,
+} from 'lucide-react';
+import {
+  ChannelSyncStatus,
+  FarmingSchedule,
+  KeywordEntry,
+  SourcePlatform,
+  WorkspaceSettings,
+} from '@signal/shared';
+import { ChannelSelectorGuard } from './ChannelSelectorGuard';
+import { SourceIcon } from './SourceBadge';
+
+export interface KeywordConfigUpdatePayload {
+  query: string;
+  operator: 'AND' | 'OR';
+  sources: SourcePlatform[];
+  schedule?: FarmingSchedule;
+}
+
+interface KeywordDetailDrawerProps {
+  keyword: KeywordEntry | null;
+  findingsCount: number;
+  settings: WorkspaceSettings;
+  isSyncing: boolean;
+  onClose: () => void;
+  onViewFindings: (keywordId: string) => void;
+  onSaveConfig: (
+    keywordId: string,
+    payload: KeywordConfigUpdatePayload
+  ) => Promise<void>;
+  onSaveAndRescrape: (
+    keywordId: string,
+    payload: KeywordConfigUpdatePayload,
+    clearRaw: boolean
+  ) => Promise<void>;
+  onOpenSettings: () => void;
+}
+
+type ScheduleMode = 'manual' | 'hourly' | 'daily' | 'weekly' | 'once';
+
+function toScheduleMode(schedule?: FarmingSchedule): ScheduleMode {
+  if (!schedule?.enabled) return 'manual';
+  if (schedule.frequency === 'Per Jam') return 'hourly';
+  if (schedule.frequency === 'Mingguan') return 'weekly';
+  if (schedule.frequency === 'Sekali') return 'once';
+  return 'daily';
+}
+
+function getReportBadge(status: ChannelSyncStatus) {
+  if (status === 'success') {
+    return {
+      label: 'Berhasil',
+      cls: 'bg-emerald-50 text-emerald-800 border-emerald-300',
+    };
+  }
+  if (status === 'skipped_unauthenticated') {
+    return {
+      label: 'Dilewati',
+      cls: 'bg-amber-50 text-amber-800 border-amber-300',
+    };
+  }
+  if (status === 'session_expired') {
+    return {
+      label: 'Sesi Kedaluwarsa',
+      cls: 'bg-rose-50 text-rose-800 border-rose-300',
+    };
+  }
+  if (status === 'rate_limited') {
+    return {
+      label: 'Rate-Limit',
+      cls: 'bg-amber-50 text-amber-800 border-amber-300',
+    };
+  }
+  return {
+    label: 'Error',
+    cls: 'bg-rose-50 text-rose-800 border-rose-300',
+  };
+}
+
+export function KeywordDetailDrawer({
+  keyword,
+  findingsCount,
+  settings,
+  isSyncing,
+  onClose,
+  onViewFindings,
+  onSaveConfig,
+  onSaveAndRescrape,
+  onOpenSettings,
+}: KeywordDetailDrawerProps) {
+  const [query, setQuery] = useState('');
+  const [operator, setOperator] = useState<'AND' | 'OR'>('OR');
+  const [sources, setSources] = useState<SourcePlatform[]>([]);
+  const [scheduleMode, setScheduleMode] = useState<ScheduleMode>('manual');
+  const [scheduleTime, setScheduleTime] = useState('09:00');
+  const [scheduleDate, setScheduleDate] = useState(
+    new Date().toISOString().slice(0, 10)
+  );
+  const [clearRaw, setClearRaw] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!keyword) return;
+    setQuery(keyword.query);
+    setOperator(keyword.operator === 'AND' ? 'AND' : 'OR');
+    setSources(
+      (keyword.sources || []) as SourcePlatform[]
+    );
+    setScheduleMode(toScheduleMode(keyword.schedule));
+    setScheduleTime(keyword.schedule?.time || settings.schedulerDefaultTime || '09:00');
+    setScheduleDate(
+      keyword.schedule?.date || new Date().toISOString().slice(0, 10)
+    );
+    setClearRaw(false);
+    setErrorMsg(null);
+    setIsSaving(false);
+  }, [keyword, settings.schedulerDefaultTime]);
+
+  useEffect(() => {
+    if (!keyword) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSaving) onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [keyword, isSaving, onClose]);
+
+  if (!keyword) return null;
+
+  const running = isSyncing || keyword.syncStatus === 'running';
+  const reports = keyword.lastSyncReport || [];
+  const hasAuthIssueInReport = reports.some(
+    (r) =>
+      r.status === 'skipped_unauthenticated' || r.status === 'session_expired'
+  );
+
+  const buildSchedulePayload = (): FarmingSchedule => {
+    if (scheduleMode === 'manual') {
+      return {
+        enabled: false,
+        date: scheduleDate,
+        time: scheduleTime,
+        frequency: 'Harian',
+      };
+    }
+    const freqMap: Record<
+      Exclude<ScheduleMode, 'manual'>,
+      FarmingSchedule['frequency']
+    > = {
+      hourly: 'Per Jam',
+      daily: 'Harian',
+      weekly: 'Mingguan',
+      once: 'Sekali',
+    };
+    return {
+      enabled: true,
+      date: scheduleDate,
+      time: scheduleTime,
+      frequency: freqMap[scheduleMode],
+    };
+  };
+
+  const buildPayload = (): KeywordConfigUpdatePayload | null => {
+    const cleanQuery = query.trim();
+    if (!cleanQuery) {
+      setErrorMsg('Kata kunci pencarian tidak boleh kosong.');
+      return null;
+    }
+    if (sources.length === 0) {
+      setErrorMsg('Pilih minimal 1 kanal untuk keyword ini.');
+      return null;
+    }
+    setErrorMsg(null);
+    return {
+      query: cleanQuery,
+      operator,
+      sources,
+      schedule: buildSchedulePayload(),
+    };
+  };
+
+  const handleSaveOnly = async () => {
+    const payload = buildPayload();
+    if (!payload) return;
+    setIsSaving(true);
+    try {
+      await onSaveConfig(keyword.id, payload);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menyimpan konfigurasi keyword.'
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleSaveAndSync = async () => {
+    const payload = buildPayload();
+    if (!payload) return;
+    setIsSaving(true);
+    try {
+      await onSaveAndRescrape(keyword.id, payload, clearRaw);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menjalankan scraping ulang keyword.'
+      );
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const formattedLastSync = keyword.lastSyncedAt
+    ? new Date(keyword.lastSyncedAt).toLocaleString('id-ID', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    : 'Belum pernah dijalankan';
+
+  return (
+    <div
+      onClick={() => !isSaving && onClose()}
+      className="fixed inset-0 z-50 flex justify-end bg-black/30 backdrop-blur-[1px]"
+    >
+      <aside
+        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Detail keyword ${keyword.query}`}
+        className="w-full max-w-xl h-full bg-[#FAF6F0] border-l-[1.5px] border-[#18181B] shadow-[-6px_0px_0px_0px_#18181B] flex flex-col overflow-hidden"
+      >
+        {/* Header */}
+        <div className="px-5 py-4 border-b-[1.5px] border-[#18181B] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="space-y-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="disp text-sm font-bold text-[#18181B]">
+                Detail &amp; Konfigurasi Keyword
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[10px] font-bold ${
+                  running
+                    ? 'bg-[#EDEBFF] text-[#1A1AFF] border-[#1A1AFF]/40'
+                    : keyword.syncStatus === 'error'
+                    ? 'bg-rose-50 text-rose-800 border-rose-300'
+                    : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                }`}
+              >
+                {running ? (
+                  <>
+                    <Loader2 className="w-2.5 h-2.5 animate-spin" />
+                    <span>Menyinkronkan...</span>
+                  </>
+                ) : keyword.syncStatus === 'error' ? (
+                  <>
+                    <AlertTriangle className="w-2.5 h-2.5" />
+                    <span>Ada Error Kanal</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-2.5 h-2.5" />
+                    <span>Siap</span>
+                  </>
+                )}
+              </span>
+            </div>
+            <p className="text-[11px] font-mono text-[#5B5A6E] truncate">
+              Dibuat {keyword.createdAt} · {findingsCount} temuan di versi ini
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onViewFindings(keyword.id);
+                onClose();
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white border-[1.5px] border-[#18181B] shadow-[2px_2px_0px_0px_#18181B] text-xs font-semibold cursor-pointer transition-colors"
+            >
+              <span>Lihat Hasil Temuan ({findingsCount})</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              aria-label="Tutup panel keyword"
+              disabled={isSaving}
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-[#5B5A6E] hover:text-[#18181B] hover:bg-[#EAE5D6] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+          {errorMsg && (
+            <div className="rounded-xl border-[1.5px] border-rose-400 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-900 flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-rose-600 mt-0.5 shrink-0" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* 1. Edit Parameter Pencarian */}
+          <section className="rounded-2xl bg-[#F4EFE2] border-[1.5px] border-[#18181B] p-4 space-y-4">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#18181B] font-mono">
+              1. Parameter Pencarian &amp; Jadwal
+            </h3>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-[#18181B]">
+                  Kata Kunci / Query
+                </label>
+                <div className="inline-flex rounded-lg bg-[#FAF6F0] border border-[#18181B] p-0.5">
+                  {(['OR', 'AND'] as const).map((op) => (
+                    <button
+                      key={op}
+                      type="button"
+                      disabled={isSaving || running}
+                      onClick={() => setOperator(op)}
+                      className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
+                        operator === op
+                          ? 'bg-[#1A1AFF] text-white'
+                          : 'text-[#5B5A6E] hover:text-[#18181B]'
+                      }`}
+                    >
+                      {op}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <input
+                type="text"
+                value={query}
+                disabled={isSaving || running}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder='Contoh: ("biaya admin" OR "potongan saldo")'
+                className="w-full rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-3 py-2 font-mono text-xs text-[#18181B] focus:outline-none focus:border-[#1A1AFF]"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1 border-t border-[#18181B]/15">
+              <label className="flex items-center gap-1.5 text-xs font-semibold text-[#18181B]">
+                <CalendarClock className="w-3.5 h-3.5 text-[#5B5A6E]" />
+                <span>Jadwal Sinkronisasi Otomatis</span>
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                <select
+                  value={scheduleMode}
+                  disabled={isSaving || running}
+                  onChange={(e) =>
+                    setScheduleMode(e.target.value as ScheduleMode)
+                  }
+                  className="rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-2.5 py-2 text-xs font-medium text-[#18181B]"
+                >
+                  <option value="manual">Manual</option>
+                  <option value="hourly">Setiap Jam (Hourly)</option>
+                  <option value="daily">Harian (Daily)</option>
+                  <option value="weekly">Mingguan</option>
+                  <option value="once">Sekali</option>
+                </select>
+
+                {scheduleMode !== 'manual' && scheduleMode !== 'hourly' && (
+                  <input
+                    type="time"
+                    value={scheduleTime}
+                    disabled={isSaving || running}
+                    onChange={(e) => setScheduleTime(e.target.value)}
+                    aria-label="Jam eksekusi"
+                    className="rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-2.5 py-2 text-xs text-[#18181B]"
+                  />
+                )}
+
+                {(scheduleMode === 'once' || scheduleMode === 'weekly') && (
+                  <input
+                    type="date"
+                    value={scheduleDate}
+                    disabled={isSaving || running}
+                    onChange={(e) => setScheduleDate(e.target.value)}
+                    aria-label="Tanggal jadwal"
+                    className="rounded-xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] px-2.5 py-2 text-xs text-[#18181B]"
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="space-y-2 pt-1 border-t border-[#18181B]/15">
+              <label className="block text-xs font-semibold text-[#18181B]">
+                Cakupan Kanal Aktif ({sources.length} dipilih)
+              </label>
+              <ChannelSelectorGuard
+                selectedSources={sources}
+                onChange={setSources}
+                settings={settings}
+                disabled={isSaving || running}
+                onOpenSettings={() => {
+                  onOpenSettings();
+                  onClose();
+                }}
+              />
+            </div>
+          </section>
+
+          {/* 2. Status & Log Hasil per Kanal */}
+          <section className="rounded-2xl bg-[#FAF6F0] border-[1.5px] border-[#18181B] shadow-[4px_4px_0px_0px_#18181B] p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-[#18181B] font-mono">
+                2. Status &amp; Log Hasil per Kanal
+              </h3>
+              <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#5B5A6E]">
+                <Clock className="w-3 h-3" />
+                <span>{formattedLastSync}</span>
+              </span>
+            </div>
+
+            {reports.length === 0 ? (
+              <p className="text-xs text-[#5B5A6E] py-2">
+                Belum ada laporan eksekusi terstruktur. Klik{' '}
+                <strong>Simpan &amp; Scraping Ulang</strong> untuk melihat status
+                tiap kanal secara rinci.
+              </p>
+            ) : (
+              <div className="divide-y divide-[#18181B]/15 rounded-xl border border-[#18181B]/25 bg-[#F4EFE2]/60 overflow-hidden">
+                {reports.map((rep, idx) => {
+                  const badge = getReportBadge(rep.status);
+                  return (
+                    <div
+                      key={`${rep.source}-${idx}`}
+                      className="px-3.5 py-2.5 flex items-start justify-between gap-3 text-xs"
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <SourceIcon
+                          source={rep.source}
+                          className="w-4 h-4 mt-0.5 shrink-0"
+                        />
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-bold text-[#18181B]">
+                            {rep.source}
+                          </p>
+                          <p className="text-[11.5px] text-[#3F3F46] leading-snug">
+                            {rep.message}
+                          </p>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${badge.cls}`}
+                      >
+                        {badge.label}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {hasAuthIssueInReport && (
+              <div className="pt-1 flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onOpenSettings();
+                    onClose();
+                  }}
+                  className="text-xs font-bold text-[#1A1AFF] hover:underline cursor-pointer"
+                >
+                  Buka Pengaturan Kanal →
+                </button>
+              </div>
+            )}
+          </section>
+        </div>
+
+        {/* Footer Actions */}
+        <div className="px-5 py-4 border-t-[1.5px] border-[#18181B] bg-[#F4EFE2] space-y-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 text-xs">
+            <span className="font-semibold text-[#18181B]">
+              Mode Scraping Ulang:
+            </span>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="radio"
+                name="rescrape-mode"
+                checked={!clearRaw}
+                disabled={isSaving || running}
+                onChange={() => setClearRaw(false)}
+                className="accent-[#1A1AFF]"
+              />
+              <span>Tambahkan temuan baru saja</span>
+            </label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="radio"
+                name="rescrape-mode"
+                checked={clearRaw}
+                disabled={isSaving || running}
+                onChange={() => setClearRaw(true)}
+                className="accent-[#1A1AFF]"
+              />
+              <span>Bersihkan Raw lama &amp; tarik ulang</span>
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2.5">
+            <button
+              type="button"
+              disabled={isSaving}
+              onClick={handleSaveOnly}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF6F0] hover:bg-[#EAE5D6] border-[1.5px] border-[#18181B] text-xs font-semibold text-[#18181B] cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Simpan Perubahan</span>
+            </button>
+            <button
+              type="button"
+              disabled={isSaving || running || sources.length === 0}
+              onClick={handleSaveAndSync}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1A1AFF] hover:bg-[#0F0FD6] border-[1.5px] border-[#18181B] shadow-[3px_3px_0px_0px_#18181B] text-xs font-semibold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${running || isSaving ? 'animate-spin' : ''}`}
+              />
+              <span>
+                {running
+                  ? 'Menyinkronkan...'
+                  : isSaving
+                  ? 'Memproses...'
+                  : 'Simpan & Scraping Ulang'}
+              </span>
+            </button>
+          </div>
+        </div>
+      </aside>
+    </div>
+  );
+}
