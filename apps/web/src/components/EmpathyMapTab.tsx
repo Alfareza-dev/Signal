@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  AiExecutionOverrideMode,
   AutoPopulateEmpathyMapResponseDto,
   EmpathyQuadrant,
   Finding,
@@ -22,6 +23,7 @@ import {
   WorkspaceSettings,
 } from '@/types/problemhub';
 import { getActiveAiEngineDisplay } from '@/lib/workspaceDefaults';
+import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
 import {
@@ -41,7 +43,11 @@ interface EmpathyMapTabProps {
   stickyNotes: StickyNote[];
   separateJournalFromEmpathy?: boolean;
   settings?: WorkspaceSettings;
-  onAutoPopulate?: () => Promise<AutoPopulateEmpathyMapResponseDto | void>;
+  aiMode?: AiExecutionOverrideMode;
+  onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
+  onAutoPopulate?: (
+    providerMode?: AiExecutionOverrideMode
+  ) => Promise<AutoPopulateEmpathyMapResponseDto | void>;
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
   onUpdateStickyNotes: (notes: StickyNote[]) => void;
   onSelectFinding: (finding: Finding) => void;
@@ -118,12 +124,19 @@ export function EmpathyMapTab({
   stickyNotes,
   separateJournalFromEmpathy = true,
   settings,
+  aiMode: controlledAiMode,
+  onAiModeChange,
   onAutoPopulate,
   onUpdateFinding,
   onUpdateStickyNotes,
   onSelectFinding,
   onGoToAISynthesis,
 }: EmpathyMapTabProps) {
+  const [localAiMode, setLocalAiMode] = useState<AiExecutionOverrideMode>(() =>
+    settings?.aiProviderMode === 'cloud_token' ? 'external' : 'local'
+  );
+  const effectiveAiMode = controlledAiMode ?? localAiMode;
+  const setEffectiveAiMode = onAiModeChange ?? setLocalAiMode;
   const [modalQuad, setModalQuad] = useState<EmpathyQuadrant | null>(null);
   const [modalTab, setModalTab] = useState<'findings' | 'manual'>('findings');
   const [postSearch, setPostSearch] = useState('');
@@ -188,15 +201,18 @@ export function EmpathyMapTab({
     return includeRaw ? nonNoiseUnmapped.length : 0;
   }, [findings, separateJournalFromEmpathy, settings]);
 
-  const handleAutoMapToQuadrants = async () => {
+  const handleAutoMapToQuadrants = async (
+    overrideMode?: AiExecutionOverrideMode
+  ) => {
     if (isAutoPopulating) return;
+    const modeToUse = overrideMode ?? effectiveAiMode;
     setAutoMapError(null);
     setAutoMapMsg(null);
 
     if (onAutoPopulate) {
       setIsAutoPopulating(true);
       try {
-        const res = await onAutoPopulate();
+        const res = await onAutoPopulate(modeToUse);
         if (res?.message) {
           setAutoMapMsg(res.message);
           setTimeout(() => setAutoMapMsg(null), 5000);
@@ -338,25 +354,18 @@ export function EmpathyMapTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={isAutoPopulating || unmappedEligibleCount === 0}
-            onClick={handleAutoMapToQuadrants}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            {isAutoPopulating ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D28F2]" />
-            ) : (
-              <Cpu className="w-3.5 h-3.5 text-[#1D28F2]" />
-            )}
-            <span>
-              {isAutoPopulating ? 'Memetakan…' : 'Auto-Isi dengan AI'}
-            </span>
-            <span className="px-1.5 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] font-mono text-[10px] font-semibold text-[#1D28F2]">
-              {aiDisplay.shortBadge}
-            </span>
-          </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <AiActionControl
+            settings={settings}
+            mode={effectiveAiMode}
+            onModeChange={setEffectiveAiMode}
+            onExecute={(mode) => handleAutoMapToQuadrants(mode)}
+            buttonLabel="Auto-Isi Kuadran"
+            loadingLabel="Memetakan…"
+            isLoading={isAutoPopulating}
+            disabled={unmappedEligibleCount === 0}
+            variant="secondary"
+          />
           <Button
             variant="primary"
             onClick={onGoToAISynthesis}
@@ -371,7 +380,8 @@ export function EmpathyMapTab({
         <div className="px-4 py-2.5 rounded-xl bg-[#EEF0FF]/75 border border-[#CFD6FF] text-xs font-medium text-[#1D28F2] flex items-center gap-2.5">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           <span>
-            Menganalisis {Math.min(unmappedEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan {aiDisplay.shortBadge}…
+            Menganalisis {Math.min(unmappedEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan{' '}
+            {effectiveAiMode === 'external' ? 'AI Eksternal' : aiDisplay.shortBadge}…
           </span>
         </div>
       )}
@@ -549,7 +559,7 @@ export function EmpathyMapTab({
                       <button
                         type="button"
                         disabled={isAutoPopulating}
-                        onClick={handleAutoMapToQuadrants}
+                        onClick={() => void handleAutoMapToQuadrants(effectiveAiMode)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EEF0FF] hover:bg-[#E1E5FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <Cpu className="w-3 h-3" />

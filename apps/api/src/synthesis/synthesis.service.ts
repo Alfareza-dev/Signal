@@ -12,7 +12,10 @@ import {
   ClusteringScope,
 } from '@signal/shared';
 import { createHash } from 'crypto';
-import { AiOrchestratorService } from '../ai/ai-orchestrator.service';
+import {
+  AiOrchestratorService,
+  isTutorialOrPromoContent,
+} from '../ai/ai-orchestrator.service';
 import { LlmClientService } from '../ai/llm-client.service';
 import {
   toFindingStatusEnum,
@@ -360,7 +363,7 @@ export class SynthesisService {
       where: { id: 'default' },
     });
 
-    if (settings?.strictZeroAI) {
+    if (settings?.strictZeroAI && !dto.providerMode) {
       throw new ForbiddenException(
         'Strict 0% AI Mode sedang aktif. Matikan di Pengaturan Workspace > AI Engine & Routing untuk menjalankan sintesis AI.'
       );
@@ -395,19 +398,100 @@ export class SynthesisService {
       );
     }
 
-    const selectedClusters =
+    let selectedClusters =
       dto.clusterIds && dto.clusterIds.length > 0
         ? version.clusters.filter((c) => dto.clusterIds!.includes(c.id))
         : version.clusters.filter((c) => c.selected);
 
+    if (selectedClusters.length === 0 && version.clusters.length > 0) {
+      selectedClusters = version.clusters;
+    }
+
     if (selectedClusters.length === 0) {
-      throw new BadRequestException(
-        'Pilih minimal 1 cluster untuk dijalankan sintesis.'
+      // Auto-cluster non-noise findings directly so 1-click AI Synthesis works even before manual clustering
+      const hasValidFindings = version.findings.some(
+        (f) =>
+          f.status === FindingStatusEnum.pain ||
+          f.status === FindingStatusEnum.workaround ||
+          f.status === FindingStatusEnum.positive
       );
+      const eligible = version.findings.filter((f) => {
+        if (f.status === FindingStatusEnum.noise) return false;
+        if (hasValidFindings) {
+          return (
+            f.status === FindingStatusEnum.pain ||
+            f.status === FindingStatusEnum.workaround ||
+            f.status === FindingStatusEnum.positive
+          );
+        }
+        return true;
+      });
+
+      if (eligible.length === 0) {
+        throw new BadRequestException(
+          'Belum ada temuan riset yang dapat disintesis. Tarik atau tambahkan temuan terlebih dahulu.'
+        );
+      }
+
+      const groups = new Map<
+        string,
+        { lane: 'pain' | 'workaround' | 'positive'; ids: string[] }
+      >();
+      for (const f of eligible) {
+        const h = classifyFindingHeuristic({
+          quote: f.quote,
+          author: f.author,
+          source: f.source,
+        });
+        const lane: 'pain' | 'workaround' | 'positive' =
+          f.status === FindingStatusEnum.positive
+            ? 'positive'
+            : f.status === FindingStatusEnum.workaround
+            ? 'workaround'
+            : f.status === FindingStatusEnum.pain
+            ? 'pain'
+            : h.lane === 'positive'
+            ? 'positive'
+            : h.lane === 'workaround'
+            ? 'workaround'
+            : 'pain';
+        const prefix =
+          lane === 'positive'
+            ? 'Apresiasi'
+            : lane === 'workaround'
+            ? 'Workaround & Saran'
+            : 'Kendala';
+        const labels = Array.isArray(f.labels) ? (f.labels as string[]) : [];
+        const topic = labels[0] || f.keywordLabel || 'Topik Umum';
+        const theme = topic.startsWith(prefix) ? topic : `${prefix}: ${topic}`;
+        const existing = groups.get(`${lane}:${theme}`) || { lane, ids: [] };
+        existing.ids.push(f.code);
+        groups.set(`${lane}:${theme}`, existing);
+      }
+
+      const autoCreated = [];
+      for (const [key, entry] of groups.entries()) {
+        const theme = key.slice(key.indexOf(':') + 1);
+        const row = await this.prisma.cluster.create({
+          data: {
+            versionId,
+            theme,
+            description: `${entry.ids.length} temuan pada kelompok ${theme}`,
+            findingIds: entry.ids as Prisma.InputJsonValue,
+            frequency: entry.ids.length,
+            selected: true,
+            isManual: false,
+          },
+        });
+        autoCreated.push(row);
+      }
+      selectedClusters = autoCreated;
     }
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
-    const resolvedConfig = this.aiOrchestrator.resolveConfig(settings);
+    const resolvedConfig = this.aiOrchestrator.resolveConfig(settings, {
+      providerMode: dto.providerMode,
+    });
     const provider =
       resolvedConfig.mode === 'local_heuristic'
         ? 'local_heuristic'
@@ -423,7 +507,7 @@ export class SynthesisService {
       throw new BadRequestException(
         resolvedConfig.mode === 'local_ollama'
           ? 'Server URL Ollama belum diisi. Buka Pengaturan > AI Engine untuk melengkapi konfigurasi.'
-          : 'Provider AI belum memiliki kredensial aktif. Buka Pengaturan > AI Engine untuk mengisi API Key atau pilih AI Lokal Bawaan.'
+          : 'API Key AI Eksternal belum diisi. Buka Pengaturan > AI Engine untuk mengisi API Key atau pilih mode AI Lokal.'
       );
     }
 
@@ -701,9 +785,19 @@ export class SynthesisService {
     const resolvedConfig = this.aiOrchestrator.resolveConfig(settings, {
       maxQuotesPerRun: dto?.maxQuotesPerRun,
       includeRawFindings: dto?.includeRawFindings,
+      providerMode: dto?.providerMode,
     });
     const separateJournal = settings?.separateJournalFromEmpathy ?? true;
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
+
+    if (
+      resolvedConfig.mode === 'cloud_token' &&
+      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
+    ) {
+      throw new BadRequestException(
+        'API Key AI Eksternal belum diisi. Buka Pengaturan > AI Engine untuk mengisi API Key atau pilih mode AI Lokal.'
+      );
+    }
 
     const unmappedNonNoise = version.findings.filter(
       (f) =>
@@ -746,7 +840,11 @@ export class SynthesisService {
       candidates = rawUnmapped;
     }
 
-    const toProcess = candidates.slice(0, resolvedConfig.maxQuotesPerRun);
+    const filteredCandidates = candidates.filter(
+      (f) => !isTutorialOrPromoContent(f.quote)
+    );
+    const skippedTutorialCount = candidates.length - filteredCandidates.length;
+    const toProcess = filteredCandidates.slice(0, resolvedConfig.maxQuotesPerRun);
 
     if (toProcess.length === 0) {
       return {
@@ -755,9 +853,12 @@ export class SynthesisService {
         model: resolvedConfig.model,
         totalAnalyzed: 0,
         totalAdded: 0,
+        skippedTutorialCount,
         counts: { says: 0, thinks: 0, feels: 0, does: 0 },
         message:
-          validUnmapped.length === 0 && !resolvedConfig.includeRawFindings
+          skippedTutorialCount > 0
+            ? `${skippedTutorialCount} kutipan dilewati karena terdeteksi konten tutorial/promosi. Tidak ada temuan pengalaman pengguna baru untuk dipetakan.`
+            : validUnmapped.length === 0 && !resolvedConfig.includeRawFindings
             ? 'Tidak ada temuan Valid baru untuk dipetakan. Triage temuan terlebih dahulu atau izinkan Raw di Pengaturan AI.'
             : 'Semua temuan aktif sudah berada pada kuadran Empathy Map.',
       };
@@ -819,8 +920,9 @@ export class SynthesisService {
       model: resolvedConfig.model,
       totalAnalyzed: toProcess.length,
       totalAdded: updates.length,
+      skippedTutorialCount,
       counts,
-      message: `${updates.length} kutipan dipetakan otomatis (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does}).`,
+      message: `${updates.length} kutipan dipetakan otomatis (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does})${skippedTutorialCount > 0 ? ` · ${skippedTutorialCount} tutorial/promo disaring` : ''}.`,
     };
   }
 

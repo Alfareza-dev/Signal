@@ -84,6 +84,7 @@ const ALLOWED_RESTORE_SETTING_KEYS = new Set<keyof UpdateSettingsDto>([
   'aiIncludeRawFindings',
   'llmProvider',
   'apiKey',
+  'localApiKey',
   'llmBaseUrl',
   'llmModelName',
   'ollamaBaseUrl',

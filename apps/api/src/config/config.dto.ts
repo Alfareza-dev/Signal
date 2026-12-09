@@ -21,6 +21,7 @@ export class AiConfigInputDto {
   @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) mode?: AiProviderMode;
   @IsOptional() @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']) cloudVendor?: CloudAiVendor;
   @IsOptional() @IsString() apiKey?: string;
+  @IsOptional() @IsString() localApiKey?: string;
   @IsOptional() @IsBoolean() hasApiKey?: boolean;
   @IsOptional() @IsString() baseUrl?: string;
   @IsOptional() @IsString() model?: string;
@@ -40,6 +41,7 @@ export class UpdateSettingsDto {
   @IsOptional() @IsObject() aiConfig?: AiConfigInputDto;
   @IsOptional() @IsIn(['claude', 'openrouter', 'custom-openai', 'gemini', 'openai', 'ollama']) llmProvider?: string;
   @IsOptional() @IsString() apiKey?: string;
+  @IsOptional() @IsString() localApiKey?: string;
   @IsOptional() @IsString() llmBaseUrl?: string;
   @IsOptional() @IsString() llmModelName?: string;
   @IsOptional() @IsString() ollamaBaseUrl?: string;
@@ -178,6 +180,10 @@ export class TestLlmDto {
 
   @IsOptional()
   @IsString()
+  localApiKey?: string;
+
+  @IsOptional()
+  @IsString()
   llmBaseUrl?: string;
 
   @IsOptional()
@@ -217,6 +223,10 @@ export class ListLlmModelsDto {
   @IsOptional()
   @IsString()
   apiKey?: string;
+
+  @IsOptional()
+  @IsString()
+  localApiKey?: string;
 
   @IsOptional()
   @IsString()

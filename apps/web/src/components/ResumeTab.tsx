@@ -16,12 +16,14 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import {
+  AiExecutionOverrideMode,
   EmpathyQuadrant,
   MoscowCategory,
   ResearchVersion,
   WorkspaceSettings,
 } from '@/types/problemhub';
 import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
+import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
 import { Badge, Button, DropdownMenu } from '@/components/ui';
@@ -31,6 +33,10 @@ interface ResumeTabProps {
   projectDescription: string;
   version: ResearchVersion;
   settings: WorkspaceSettings;
+  aiMode?: AiExecutionOverrideMode;
+  onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
+  isGeneratingAi?: boolean;
+  onGenerateAi?: (mode: AiExecutionOverrideMode) => Promise<void>;
   isReaderMode: boolean;
   onToggleReaderMode: () => void;
   onGoToMoscow?: () => void;
@@ -75,6 +81,10 @@ export function ResumeTab({
   projectDescription,
   version,
   settings,
+  aiMode = 'local',
+  onAiModeChange,
+  isGeneratingAi = false,
+  onGenerateAi,
   isReaderMode,
   onToggleReaderMode,
   onGoToMoscow,
@@ -309,6 +319,19 @@ export function ResumeTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onGenerateAi && onAiModeChange && (
+              <AiActionControl
+                settings={settings}
+                mode={aiMode}
+                onModeChange={onAiModeChange}
+                onExecute={onGenerateAi}
+                buttonLabel="Generate / Perbarui"
+                loadingLabel="Memperbarui…"
+                isLoading={isGeneratingAi}
+                size="sm"
+                variant="secondary"
+              />
+            )}
             <Button
               variant="secondary"
               size="sm"

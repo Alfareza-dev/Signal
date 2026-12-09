@@ -523,6 +523,9 @@ export class ConfigService implements OnModuleInit {
     const plainApiKey = decryptSecret(row.apiKey);
     const hasApiKey = Boolean(plainApiKey && plainApiKey.trim().length > 0);
     const maskedApiKey = formatMaskedApiKey(plainApiKey);
+    const plainLocalKey = decryptSecret(row.localApiKey);
+    const hasLocalApiKey = Boolean(plainLocalKey && plainLocalKey.trim().length > 0);
+    const maskedLocalKey = formatMaskedApiKey(plainLocalKey);
     const resolvedAi = this.aiOrchestrator.resolveConfig(row);
 
     return {
@@ -531,6 +534,8 @@ export class ConfigService implements OnModuleInit {
       aiProviderMode: resolvedAi.mode,
       cloudAiVendor: resolvedAi.cloudVendor,
       hasApiKey,
+      localApiKey: maskedLocalKey,
+      hasLocalApiKey,
       aiMaxQuotesPerRun: resolvedAi.maxQuotesPerRun,
       aiIncludeRawFindings: resolvedAi.includeRawFindings,
       aiConfig: {
@@ -538,6 +543,8 @@ export class ConfigService implements OnModuleInit {
         cloudVendor: resolvedAi.cloudVendor,
         apiKey: maskedApiKey,
         hasApiKey,
+        localApiKey: maskedLocalKey,
+        hasLocalApiKey,
         baseUrl: resolvedAi.baseUrl,
         model: resolvedAi.model,
         maxQuotesPerRun: resolvedAi.maxQuotesPerRun,
@@ -619,6 +626,7 @@ export class ConfigService implements OnModuleInit {
 
     const {
       apiKey: incomingApiKey,
+      localApiKey: incomingLocalApiKey,
       sessionCookies: _ignoredCookies,
       enabledSources,
       pdfSections,
@@ -637,6 +645,10 @@ export class ConfigService implements OnModuleInit {
       incomingAiConfig?.apiKey !== undefined
         ? incomingAiConfig.apiKey
         : incomingApiKey;
+    const effectiveLocalApiKey =
+      incomingAiConfig?.localApiKey !== undefined
+        ? incomingAiConfig.localApiKey
+        : incomingLocalApiKey;
     const effectiveMaxQuotes =
       incomingAiConfig?.maxQuotesPerRun ?? incomingMaxQuotesPerRun;
     const effectiveIncludeRaw =
@@ -683,6 +695,13 @@ export class ConfigService implements OnModuleInit {
       strictStructuredJson: true,
       ...(effectiveApiKey !== undefined && !isMaskedValue(effectiveApiKey)
         ? { apiKey: effectiveApiKey ? encryptSecret(effectiveApiKey) : '' }
+        : {}),
+      ...(effectiveLocalApiKey !== undefined && !isMaskedValue(effectiveLocalApiKey)
+        ? {
+            localApiKey: effectiveLocalApiKey
+              ? encryptSecret(effectiveLocalApiKey)
+              : '',
+          }
         : {}),
       ...(mergedCookies !== undefined
         ? { sessionCookies: mergedCookies as Prisma.InputJsonValue }
@@ -1813,12 +1832,17 @@ export class ConfigService implements OnModuleInit {
       dto.apiKey !== undefined && !isMaskedValue(dto.apiKey)
         ? dto.apiKey
         : decryptSecret(saved?.apiKey);
+    const resolvedLocalApiKey =
+      dto.localApiKey !== undefined && !isMaskedValue(dto.localApiKey)
+        ? dto.localApiKey
+        : decryptSecret(saved?.localApiKey);
 
     return this.aiOrchestrator.testConnection(saved, {
       mode: dto.mode,
       cloudVendor: dto.cloudVendor,
       llmProvider: dto.llmProvider as WorkspaceSettings['llmProvider'] | undefined,
       rawApiKey: resolvedApiKey,
+      rawLocalApiKey: resolvedLocalApiKey,
       baseUrl: dto.baseUrl,
       model: dto.model,
       llmBaseUrl: dto.llmBaseUrl,
@@ -1843,6 +1867,10 @@ export class ConfigService implements OnModuleInit {
       dto.apiKey !== undefined && !isMaskedValue(dto.apiKey)
         ? dto.apiKey
         : decryptSecret(saved?.apiKey);
+    const resolvedLocalApiKey =
+      dto.localApiKey !== undefined && !isMaskedValue(dto.localApiKey)
+        ? dto.localApiKey
+        : decryptSecret(saved?.localApiKey);
 
     const effectiveProvider =
       dto.mode === 'local_ollama'
@@ -1864,7 +1892,8 @@ export class ConfigService implements OnModuleInit {
 
     return this.llmClient.listModels({
       llmProvider: effectiveProvider,
-      apiKey: resolvedApiKey,
+      apiKey:
+        effectiveProvider === 'ollama' ? resolvedLocalApiKey : resolvedApiKey,
       llmBaseUrl: effectiveBaseUrl,
       ollamaBaseUrl: saved?.ollamaBaseUrl || 'http://localhost:11434/v1',
     });

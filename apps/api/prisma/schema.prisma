@@ -59,6 +59,7 @@ model WorkspaceSetting {
   aiIncludeRawFindings          Boolean  @default(true)
   llmProvider                   String   @default("claude")
   apiKey                        String   @default("")
+  localApiKey                   String   @default("")
   llmBaseUrl                    String   @default("")
   llmModelName                  String   @default("")
   ollamaBaseUrl                 String   @default("http://localhost:11434")

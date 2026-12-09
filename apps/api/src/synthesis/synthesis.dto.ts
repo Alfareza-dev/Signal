@@ -10,7 +10,7 @@ import {
   Max,
   Min,
 } from 'class-validator';
-import { ClusteringScope } from '@signal/shared';
+import { AiExecutionOverrideMode, ClusteringScope } from '@signal/shared';
 
 export class AutoPopulateEmpathyMapDto {
   @IsOptional()
@@ -23,6 +23,10 @@ export class AutoPopulateEmpathyMapDto {
   @IsOptional()
   @IsBoolean()
   includeRawFindings?: boolean;
+
+  @IsOptional()
+  @IsIn(['local', 'external'])
+  providerMode?: AiExecutionOverrideMode;
 }
 
 export class RunLocalClusteringDto {
@@ -62,6 +66,10 @@ export class ExtractSynthesisDto {
   @IsOptional()
   @IsString()
   extraContext?: string;
+
+  @IsOptional()
+  @IsIn(['local', 'external'])
+  providerMode?: AiExecutionOverrideMode;
 }
 
 export class CreateManualClusterDto {

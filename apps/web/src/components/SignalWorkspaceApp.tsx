@@ -22,6 +22,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { Badge, DropdownMenu } from '@/components/ui';
 import {
+  AiExecutionOverrideMode,
   AutoPopulateEmpathyMapResponseDto,
   buildAuthorFrequencyMap,
   calculateFindingScore,
@@ -2347,10 +2348,11 @@ export function SignalWorkspaceApp({
     showToast(`${targetCluster.findingIds.length} temuan klaster ditandai ${status}`);
   };
 
-  const handleAutoPopulateEmpathyMap = async (): Promise<
-    AutoPopulateEmpathyMapResponseDto | void
-  > => {
+  const handleAutoPopulateEmpathyMap = async (
+    overrideMode?: AiExecutionOverrideMode
+  ): Promise<AutoPopulateEmpathyMapResponseDto | void> => {
     if (!activeProject || !activeVersion) return;
+    const modeToUse = overrideMode ?? aiExecutionMode;
 
     if (DATA_MODE === 'local') {
       const includeRaw =
@@ -2418,7 +2420,7 @@ export function SignalWorkspaceApp({
         `/versions/${activeVersion.id}/empathy-map/auto-populate`,
         {
           method: 'POST',
-          body: JSON.stringify({}),
+          body: JSON.stringify({ providerMode: modeToUse }),
         }
       );
       await refreshProjectsFromApi();
@@ -2449,19 +2451,38 @@ export function SignalWorkspaceApp({
     }
   };
 
-  const handleExecuteSynthesis = async (selectedClusterIds: string[]) => {
+  const [aiExecutionMode, setAiExecutionMode] =
+    useState<AiExecutionOverrideMode>('local');
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+
+  useEffect(() => {
+    setAiExecutionMode(
+      settings.aiProviderMode === 'cloud_token' ? 'external' : 'local'
+    );
+  }, [settings.aiProviderMode]);
+
+  const handleExecuteSynthesis = async (
+    selectedClusterIds: string[],
+    overrideMode?: AiExecutionOverrideMode
+  ) => {
     if (!activeProject || !activeVersion) return;
+    const modeToUse = overrideMode ?? aiExecutionMode;
+    setIsGeneratingAi(true);
     try {
       await apiFetch(`/versions/${activeVersion.id}/synthesis/generate`, {
         method: 'POST',
-        body: JSON.stringify({ clusterIds: selectedClusterIds }),
+        body: JSON.stringify({
+          clusterIds: selectedClusterIds,
+          providerMode: modeToUse,
+        }),
       });
       await refreshProjectsFromApi();
       notify({
         type: 'success',
         title: 'Sintesis AI Selesai',
         source: 'AI Synthesis',
-        message: 'Ekstraksi poin masalah & sintesis AI berhasil disimpan.',
+        message:
+          'Ringkasan AI Synthesis, Human Talk, MoSCoW, & Resume berhasil diperbarui.',
       });
     } catch (err) {
       notify({
@@ -2476,6 +2497,8 @@ export function SignalWorkspaceApp({
         actionTarget: 'settings_ai',
       });
       throw err;
+    } finally {
+      setIsGeneratingAi(false);
     }
   };
 
@@ -3613,6 +3636,8 @@ export function SignalWorkspaceApp({
                           settings.separateJournalFromEmpathy
                         }
                         settings={settings}
+                        aiMode={aiExecutionMode}
+                        onAiModeChange={setAiExecutionMode}
                         onAutoPopulate={handleAutoPopulateEmpathyMap}
                         onUpdateFinding={handleUpdateFinding}
                         onUpdateStickyNotes={(notes: StickyNote[]) => {
@@ -3667,6 +3692,8 @@ export function SignalWorkspaceApp({
                             ? handleExecuteLocalClustering
                             : undefined
                         }
+                        aiMode={aiExecutionMode}
+                        onAiModeChange={setAiExecutionMode}
                         onExecuteSynthesis={
                           DATA_MODE === 'api'
                             ? handleExecuteSynthesis
@@ -3836,6 +3863,14 @@ export function SignalWorkspaceApp({
                         humanComments={activeVersion.humanComments || []}
                         findings={activeVersion.findings}
                         settings={settings}
+                        aiMode={aiExecutionMode}
+                        onAiModeChange={setAiExecutionMode}
+                        isGeneratingAi={isGeneratingAi}
+                        onGenerateAi={
+                          DATA_MODE === 'api'
+                            ? (mode) => handleExecuteSynthesis([], mode).catch(() => undefined)
+                            : undefined
+                        }
                         onOpenSettings={() => setActiveAdminView('settings')}
                         onUpdateExtractedPoints={(
                           points: ExtractedCandidatePoint[]
@@ -4072,6 +4107,15 @@ export function SignalWorkspaceApp({
                     {activeTab === 'MoSCoW' && (
                       <MoscowFinalTab
                         version={activeVersion}
+                        settings={settings}
+                        aiMode={aiExecutionMode}
+                        onAiModeChange={setAiExecutionMode}
+                        isGeneratingAi={isGeneratingAi}
+                        onGenerateAi={
+                          DATA_MODE === 'api'
+                            ? (mode) => handleExecuteSynthesis([], mode).catch(() => undefined)
+                            : undefined
+                        }
                         onUpdateMoscowItems={(items: MoscowItem[]) =>
                           updateActiveVersion((ver) => ({
                             ...ver,
@@ -4187,6 +4231,14 @@ export function SignalWorkspaceApp({
                         projectDescription={activeProject.description}
                         version={activeVersion}
                         settings={settings}
+                        aiMode={aiExecutionMode}
+                        onAiModeChange={setAiExecutionMode}
+                        isGeneratingAi={isGeneratingAi}
+                        onGenerateAi={
+                          DATA_MODE === 'api'
+                            ? (mode) => handleExecuteSynthesis([], mode).catch(() => undefined)
+                            : undefined
+                        }
                         isReaderMode={isReaderMode}
                         onToggleReaderMode={() => setIsReaderMode((v) => !v)}
                         onGoToMoscow={() => setActiveTab('MoSCoW')}

@@ -136,6 +136,61 @@ export function getActiveAiEngineDisplay(settings?: WorkspaceSettings): {
   };
 }
 
+export function getAiModeTooltips(settings?: WorkspaceSettings): {
+  local: string;
+  external: string;
+} {
+  const ollamaUrl = (
+    settings?.aiConfig?.mode === 'local_ollama'
+      ? settings.aiConfig.baseUrl || settings.ollamaBaseUrl || ''
+      : settings?.ollamaBaseUrl || ''
+  ).trim();
+  const hasLocalKey = Boolean(
+    settings?.hasLocalApiKey || settings?.aiConfig?.hasLocalApiKey
+  );
+  const savedModel = (settings?.llmModelName || '').trim();
+  const hasCustomOllama =
+    settings?.aiProviderMode === 'local_ollama' ||
+    hasLocalKey ||
+    (Boolean(ollamaUrl) &&
+      ollamaUrl !== 'http://localhost:11434' &&
+      ollamaUrl !== 'http://localhost:11434/v1') ||
+    (Boolean(savedModel) &&
+      settings?.aiProviderMode !== 'cloud_token' &&
+      !/^(gemini|gpt|claude|anthropic\/|openai\/|google\/)/i.test(savedModel));
+
+  const localModel =
+    hasCustomOllama && savedModel
+      ? savedModel
+      : settings?.aiProviderMode === 'local_ollama'
+      ? 'qwen2.5:7b'
+      : 'AI Lokal Bawaan';
+
+  const cloudVendor =
+    settings?.aiConfig?.cloudVendor || settings?.cloudAiVendor || 'gemini';
+  const vendorMeta =
+    CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === cloudVendor) ||
+    CLOUD_AI_VENDOR_OPTIONS[0];
+  const extModel =
+    (settings?.aiProviderMode !== 'local_ollama'
+      ? settings?.aiConfig?.model || savedModel
+      : '') || vendorMeta.defaultModel;
+  const hasCloudKey = Boolean(
+    settings?.aiConfig?.hasApiKey ||
+      settings?.hasApiKey ||
+      settings?.apiKey?.trim()
+  );
+
+  return {
+    local: hasCustomOllama
+      ? `AI Lokal · ${localModel}`
+      : 'AI Lokal Bawaan (Tanpa Token)',
+    external: hasCloudKey || cloudVendor === 'custom'
+      ? `AI Eksternal · ${formatFriendlyAiModelName(extModel)}`
+      : `AI Eksternal · ${formatFriendlyAiModelName(extModel)} (Atur API Key di Pengaturan)`,
+  };
+}
+
 export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
   enabled: true,
   autoArchiveBelowThreshold: false,
@@ -202,6 +257,8 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   aiProviderMode: 'local_heuristic',
   cloudAiVendor: 'gemini',
   hasApiKey: false,
+  localApiKey: '',
+  hasLocalApiKey: false,
   aiMaxQuotesPerRun: 100,
   aiIncludeRawFindings: true,
   aiConfig: {
@@ -209,6 +266,8 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
     cloudVendor: 'gemini',
     apiKey: '',
     hasApiKey: false,
+    localApiKey: '',
+    hasLocalApiKey: false,
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
     model: 'gemini-2.5-flash',
     maxQuotesPerRun: 100,

@@ -17,6 +17,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AiExecutionOverrideMode,
   ExtractedCandidatePoint,
   Finding,
   HumanTalkComment,
@@ -25,6 +26,7 @@ import {
   MoscowCategory,
   WorkspaceSettings,
 } from '@/types/problemhub';
+import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import {
   Badge,
@@ -41,6 +43,10 @@ interface HumanTalkTabProps {
   humanComments: HumanTalkComment[];
   findings?: Finding[];
   settings: WorkspaceSettings;
+  aiMode?: AiExecutionOverrideMode;
+  onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
+  isGeneratingAi?: boolean;
+  onGenerateAi?: (mode: AiExecutionOverrideMode) => Promise<void>;
   onOpenSettings: () => void;
   onUpdateExtractedPoints: (points: ExtractedCandidatePoint[]) => void;
   onUpdateHumanComments: (comments: HumanTalkComment[]) => void;
@@ -87,6 +93,10 @@ export function HumanTalkTab({
   humanComments,
   findings = [],
   settings,
+  aiMode = 'local',
+  onAiModeChange,
+  isGeneratingAi = false,
+  onGenerateAi,
   onOpenSettings,
   onUpdateExtractedPoints,
   onUpdateHumanComments,
@@ -588,6 +598,19 @@ export function HumanTalkTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onGenerateAi && onAiModeChange && (
+            <AiActionControl
+              settings={settings}
+              mode={aiMode}
+              onModeChange={onAiModeChange}
+              onExecute={onGenerateAi}
+              buttonLabel="Generate / Perbarui"
+              loadingLabel="Memperbarui…"
+              isLoading={isGeneratingAi}
+              size="sm"
+              variant="secondary"
+            />
+          )}
           <Button
             variant="secondary"
             leadingIcon={<Plus className="w-3.5 h-3.5" />}

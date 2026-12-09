@@ -388,19 +388,32 @@ export function generateTabInsights(
         (autoClusterIds !== cleanIdKey && autoClusterIds !== nonNoiseIdKey));
 
     if (version.clusters.length === 0) {
+      const readyCount =
+        cleanFindings.length > 0 ? cleanFindings.length : nonNoiseFindings.length;
+      const readyDesc =
+        cleanFindings.length > 0
+          ? `${readyCount} temuan valid`
+          : `${readyCount} temuan (Valid + Raw)`;
       return [
         {
           id: 'ai-no-cluster',
-          mood: 'idle',
-          statusLabel: 'ANALISIS SIGNAL · CLUSTERING',
-          parts: [
-            { text: 'Tersedia ' },
-            { text: `${cleanFindings.length} temuan Pain/Workaround`, bold: true },
-            { text: '. Jalankan Pengelompokan Lokal untuk mengelompokkan pola keluhan.' },
-          ],
-          ctaLabel: settings.strictZeroAI
-            ? 'Tambah Poin di Human Talk'
-            : 'Review di Human Talk',
+          mood: readyCount > 0 ? 'curious' : 'idle',
+          statusLabel: 'ANALISIS SIGNAL · SINTESIS AI',
+          parts:
+            readyCount > 0
+              ? [
+                  { text: 'Tersedia ' },
+                  { text: readyDesc, bold: true },
+                  {
+                    text: ' siap dianalisis. Klik Generate Sintesis AI atau jalankan Clustering Lokal terlebih dahulu.',
+                  },
+                ]
+              : [
+                  {
+                    text: 'Belum ada temuan aktif. Tarik atau tambahkan temuan terlebih dahulu.',
+                  },
+                ],
+          ctaLabel: 'Review di Human Talk',
           actionType: 'go_human_talk',
         },
       ];

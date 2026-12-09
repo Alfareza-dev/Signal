@@ -11,20 +11,28 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  AiExecutionOverrideMode,
   MoscowCategory,
   MoscowEffortLevel,
   MoscowImpactLevel,
   MoscowItem,
   ResearchVersion,
+  WorkspaceSettings,
 } from '@/types/problemhub';
 import {
   getEffectiveMoscowItems,
   normalizeMoscowSourceType,
 } from '@/lib/workspaceDefaults';
+import { AiActionControl } from './AiActionControl';
 import { Button } from '@/components/ui';
 
 interface MoscowFinalTabProps {
   version: ResearchVersion;
+  settings?: WorkspaceSettings;
+  aiMode?: AiExecutionOverrideMode;
+  onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
+  isGeneratingAi?: boolean;
+  onGenerateAi?: (mode: AiExecutionOverrideMode) => Promise<void>;
   onUpdateMoscowItems: (items: MoscowItem[]) => void;
   onAddItemApi?: (payload: {
     title: string;
@@ -82,6 +90,11 @@ const MOSCOW_COLUMNS: {
 
 export function MoscowFinalTab({
   version,
+  settings,
+  aiMode = 'local',
+  onAiModeChange,
+  isGeneratingAi = false,
+  onGenerateAi,
   onUpdateMoscowItems,
   onAddItemApi,
   onUpdateItemApi,
@@ -214,13 +227,28 @@ export function MoscowFinalTab({
             </p>
           </div>
 
-          <Button
-            variant="primary"
-            trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
-            onClick={onGoToResume}
-          >
-            Lihat Resume Akhir
-          </Button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onGenerateAi && onAiModeChange && (
+              <AiActionControl
+                settings={settings}
+                mode={aiMode}
+                onModeChange={onAiModeChange}
+                onExecute={onGenerateAi}
+                buttonLabel="Generate / Perbarui"
+                loadingLabel="Memperbarui…"
+                isLoading={isGeneratingAi}
+                size="sm"
+                variant="secondary"
+              />
+            )}
+            <Button
+              variant="primary"
+              trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
+              onClick={onGoToResume}
+            >
+              Lihat Resume Akhir
+            </Button>
+          </div>
         </div>
 
         {/* 4-Column MoSCoW Board */}

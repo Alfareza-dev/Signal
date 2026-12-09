@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import {
+  AiExecutionOverrideMode,
   ClusteringScope,
   ExtractedCandidatePoint,
   Finding,
@@ -29,6 +30,7 @@ import {
   buildLocalClusters,
   getActiveAiEngineDisplay,
 } from '@/lib/workspaceDefaults';
+import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { useNotifications } from './NotificationProvider';
 
@@ -47,7 +49,12 @@ interface AISynthesisTabProps {
   onExecuteLocalClustering?: (
     options?: RunLocalClusteringRequestDto
   ) => Promise<void>;
-  onExecuteSynthesis?: (selectedClusterIds: string[]) => Promise<void>;
+  aiMode?: AiExecutionOverrideMode;
+  onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
+  onExecuteSynthesis?: (
+    selectedClusterIds: string[],
+    providerMode?: AiExecutionOverrideMode
+  ) => Promise<void>;
   onCreateManualClusterApi?: (payload: {
     theme: string;
     description: string;
@@ -104,6 +111,8 @@ export function AISynthesisTab({
   onUpdateClusters,
   onUpdateBriefAndPoints,
   onExecuteLocalClustering,
+  aiMode: controlledAiMode,
+  onAiModeChange,
   onExecuteSynthesis,
   onCreateManualClusterApi,
   onToggleClusterSelectedApi,
@@ -116,8 +125,20 @@ export function AISynthesisTab({
 }: AISynthesisTabProps) {
   const { notify } = useNotifications();
   const [synthesisError, setSynthesisError] = useState<string | null>(null);
+  const [localAiMode, setLocalAiMode] = useState<AiExecutionOverrideMode>(() =>
+    settings.aiProviderMode === 'cloud_token' ? 'external' : 'local'
+  );
+  const effectiveAiMode = controlledAiMode ?? localAiMode;
+  const setEffectiveAiMode = onAiModeChange ?? setLocalAiMode;
   const aiEngine = getActiveAiEngineDisplay(settings);
-  const needsLlmCredentials = aiEngine.needsCredentials;
+  const hasExternalCredentials = Boolean(
+    settings.hasApiKey ||
+      settings.aiConfig?.hasApiKey ||
+      settings.apiKey?.trim() ||
+      (settings.cloudAiVendor === 'custom' && settings.llmBaseUrl?.trim())
+  );
+  const needsLlmCredentials =
+    effectiveAiMode === 'external' && !hasExternalCredentials;
   const [isClustering, setIsClustering] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [progressStep, setProgressStep] = useState<0 | 1 | 2 | 3>(0);
@@ -273,8 +294,11 @@ export function AISynthesisTab({
     setIsAddingCluster(false);
   };
 
-  const handleExtractAndSynthesize = async () => {
-    if (settings.strictZeroAI || selectedClusters.length === 0) return;
+  const handleExtractAndSynthesize = async (
+    overrideMode?: AiExecutionOverrideMode
+  ) => {
+    const modeToUse = overrideMode ?? effectiveAiMode;
+    if (selectedClusters.length === 0 && nonNoiseFindings.length === 0) return;
     setSynthesisError(null);
     setIsSynthesizing(true);
     setProgressStep(1);
@@ -283,7 +307,10 @@ export function AISynthesisTab({
 
     if (onExecuteSynthesis) {
       try {
-        await onExecuteSynthesis(selectedClusters.map((c) => c.id));
+        await onExecuteSynthesis(
+          selectedClusters.map((c) => c.id),
+          modeToUse
+        );
       } catch (err) {
         setSynthesisError(
           err instanceof Error
@@ -838,28 +865,22 @@ export function AISynthesisTab({
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">
-                Buat ringkasan masalah, Impact Matrix, dan kandidat poin prioritas untuk ditinjau di Human Talk.
+                Buat ringkasan masalah, Impact Matrix, dan kandidat poin prioritas ke Human Talk, MoSCoW, &amp; Resume.
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            disabled={
-              settings.strictZeroAI ||
-              isSynthesizing ||
-              selectedClusters.length === 0
-            }
-            onClick={handleExtractAndSynthesize}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6]  text-white text-xs font-bold disabled:opacity-50 disabled:cursor-not-allowed transition-all cursor-pointer"
-          >
-            {isSynthesizing ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <DotMatrixPenguin mode="filled" size={16} />
-            )}
-            <span>Ekstrak & Sintesis AI ke Bahan MoSCoW</span>
-          </button>
+          <AiActionControl
+            settings={settings}
+            mode={effectiveAiMode}
+            onModeChange={setEffectiveAiMode}
+            onExecute={(mode) => handleExtractAndSynthesize(mode)}
+            buttonLabel="Generate Sintesis AI"
+            loadingLabel="Menyintesis…"
+            isLoading={isSynthesizing}
+            disabled={selectedClusters.length === 0 && nonNoiseFindings.length === 0}
+            variant="primary"
+          />
         </div>
 
         <div className="p-5 space-y-5">
@@ -900,36 +921,6 @@ export function AISynthesisTab({
               >
                 Cek Pengaturan AI
               </button>
-            </div>
-          )}
-
-          {settings.strictZeroAI && (
-            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="font-semibold">
-                  Mode Lokal Penuh aktif: ekstraksi AI otomatis dinonaktifkan.
-                </p>
-                <p className="text-[11px] opacity-85 mt-0.5">
-                  Anda tetap dapat menyusun poin prioritas secara manual di tab berikutnya.
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="underline font-semibold cursor-pointer"
-                >
-                  Pengaturan
-                </button>
-                <button
-                  type="button"
-                  onClick={onGoToHumanTalk}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#1A1AFF] text-white font-semibold cursor-pointer"
-                >
-                  <span>Lanjut Tambah Poin Manual di Human Talk</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              </div>
             </div>
           )}
 

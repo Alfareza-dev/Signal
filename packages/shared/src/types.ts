@@ -362,6 +362,8 @@ export type AiProviderMode =
   | 'local_ollama'
   | 'cloud_token';
 
+export type AiExecutionOverrideMode = 'local' | 'external';
+
 export type CloudAiVendor =
   | 'gemini'
   | 'openai'
@@ -374,6 +376,8 @@ export interface AiConfig {
   cloudVendor: CloudAiVendor;
   apiKey: string;
   hasApiKey: boolean;
+  localApiKey?: string;
+  hasLocalApiKey?: boolean;
   baseUrl?: string;
   model?: string;
   maxQuotesPerRun: 50 | 100 | 200;
@@ -388,6 +392,8 @@ export interface WorkspaceSettings {
   aiProviderMode?: AiProviderMode;
   cloudAiVendor?: CloudAiVendor;
   hasApiKey?: boolean;
+  localApiKey?: string;
+  hasLocalApiKey?: boolean;
   aiMaxQuotesPerRun?: 50 | 100 | 200;
   aiIncludeRawFindings?: boolean;
   aiConfig?: AiConfig;
@@ -642,6 +648,7 @@ export interface TestLlmRequestDto {
   cloudVendor?: CloudAiVendor;
   llmProvider?: WorkspaceSettings['llmProvider'];
   apiKey?: string;
+  localApiKey?: string;
   baseUrl?: string;
   model?: string;
   llmBaseUrl?: string;
@@ -662,6 +669,7 @@ export interface TestLlmResponseDto {
 export interface AutoPopulateEmpathyMapRequestDto {
   maxQuotesPerRun?: 50 | 100 | 200;
   includeRawFindings?: boolean;
+  providerMode?: AiExecutionOverrideMode;
 }
 
 export interface AutoPopulateEmpathyMapResponseDto {
@@ -670,6 +678,7 @@ export interface AutoPopulateEmpathyMapResponseDto {
   model: string;
   totalAnalyzed: number;
   totalAdded: number;
+  skippedTutorialCount?: number;
   counts: {
     says: number;
     thinks: number;
@@ -690,6 +699,7 @@ export interface ListLlmModelsRequestDto {
   cloudVendor?: CloudAiVendor;
   llmProvider?: WorkspaceSettings['llmProvider'];
   apiKey?: string;
+  localApiKey?: string;
   baseUrl?: string;
   llmBaseUrl?: string;
 }

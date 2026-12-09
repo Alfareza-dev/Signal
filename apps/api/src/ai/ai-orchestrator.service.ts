@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { FindingStatusEnum, WorkspaceSetting } from '@prisma/client';
 import {
+  AiExecutionOverrideMode,
   AiProviderMode,
   CloudAiVendor,
   EmpathyQuadrant,
@@ -21,6 +22,7 @@ export interface ResolvedAiExecutionConfig {
   model: string;
   baseUrl: string;
   apiKey: string;
+  localApiKey: string;
   maxQuotesPerRun: 50 | 100 | 200;
   includeRawFindings: boolean;
   runtimeConfig: LlmRuntimeConfig;
@@ -81,6 +83,22 @@ const THINKS_RE =
   /(kira-kira|pikir|harusnya|seharusnya|mestinya|ekspektasi|berharap|semoga|kenapa\s+ya|kok\s+bisa|asumsi|menurutku|menurut\s+saya|sebaiknya|wajarnya|logikanya|butuh\s+fitur|perlu\s+fitur|should|expected|wish|wonder|why\s+does)/i;
 const ACTION_RE =
   /(klik|pencet|buka\s+aplikasi|buka\s+lewat|transfer\s+lewat|bayar\s+pakai|daftar\s+ulang|verifikasi\s+ulang|login\s+ulang|masukkan\s+otp|kirim\s+tiket|chat\s+cs)/i;
+const TUTORIAL_OR_PROMO_RE =
+  /(?:\bpanik\s+jangan\b|\bjangan\s+langsung\s+(?:reset|beli|ganti|bawa|panik)\b|\bsimak\s+caranya\b|\bikuti\s+langkah|\bberikut\s+caranya\b|\bcaranya\s*:|\blangkah-langkah\b|\btips\s*(?:&|dan)?\s*trik\b|\bvideo\s+tutorial\b|#tips\w*|#tutorial\w*|#edukasi\w*|#fyp\b|\bcek\s+keranjang\b|\bkeranjang\s+kuning\b|\blink\s+di\s+bio\b|\bpromo\s+terbatas\b|\bdiskon\s+\d+%|\border\s+sekarang\b|\bhubungi\s+wa\b)/i;
+const INSTRUCTION_STEP_RE =
+  /(?:^|\n)\s*[1-5][.)]\s*(?:buka|masuk|pilih|klik|tekan|aktifkan|unduh|restart)|(?:\bcaranya\s*:|\blangkah\s+\d|\bklik\s+menu\s+.+\s+lalu\b)/i;
+const PERSONAL_EXPERIENCE_RE =
+  /\b(?:saya|aku|gue|gw|saldo|gagal|error|terpotong|kenapa|kesal|kecewa|lemot|bug|crash|otp)\b/i;
+
+export function isTutorialOrPromoContent(quote: string): boolean {
+  const clean = (quote || '').trim();
+  if (!clean) return false;
+  if (TUTORIAL_OR_PROMO_RE.test(clean)) return true;
+  if (INSTRUCTION_STEP_RE.test(clean) && !PERSONAL_EXPERIENCE_RE.test(clean)) {
+    return true;
+  }
+  return false;
+}
 
 export function normalizeCloudVendor(raw?: string | null): CloudAiVendor {
   const s = (raw || '').toLowerCase();
@@ -142,6 +160,9 @@ function classifyQuadrantHeuristic(
   input: Pick<EmpathyClassificationInput, 'quote' | 'status'>
 ): EmpathyQuadrant {
   const quote = (input.quote || '').trim();
+  if (INSTRUCTION_STEP_RE.test(quote) && !PERSONAL_EXPERIENCE_RE.test(quote)) {
+    return 'Says';
+  }
   if (input.status === FindingStatusEnum.workaround || STRONG_WORKAROUND_RE.test(quote)) {
     return 'Does';
   }
@@ -171,17 +192,45 @@ export class AiOrchestratorService {
     saved: WorkspaceSetting | null,
     override?: Partial<TestLlmRequestDto> & {
       mode?: AiProviderMode;
+      providerMode?: AiExecutionOverrideMode;
       cloudVendor?: CloudAiVendor;
       baseUrl?: string;
       model?: string;
       maxQuotesPerRun?: number;
       includeRawFindings?: boolean;
       rawApiKey?: string;
+      rawLocalApiKey?: string;
     }
   ): ResolvedAiExecutionConfig {
     let mode = normalizeAiProviderMode(override?.mode ?? saved?.aiProviderMode);
     if (!override?.mode && !saved?.aiProviderMode) {
       mode = 'local_heuristic';
+    }
+
+    if (override?.providerMode === 'local') {
+      const savedOllamaUrl = (saved?.ollamaBaseUrl || '').trim();
+      const savedModel = (saved?.llmModelName || '').trim();
+      const hasLocalKey = Boolean(
+        override?.rawLocalApiKey?.trim() || decryptSecret(saved?.localApiKey).trim()
+      );
+      const hasCustomOllamaUrl =
+        Boolean(savedOllamaUrl) &&
+        savedOllamaUrl !== 'http://localhost:11434' &&
+        savedOllamaUrl !== 'http://localhost:11434/v1';
+      const hasLocalModelConfigured =
+        Boolean(savedModel) &&
+        saved?.aiProviderMode !== 'cloud_token' &&
+        !/^(gemini|gpt|claude|anthropic\/|openai\/|google\/)/i.test(savedModel);
+
+      mode =
+        saved?.aiProviderMode === 'local_ollama' ||
+        hasLocalKey ||
+        hasCustomOllamaUrl ||
+        hasLocalModelConfigured
+          ? 'local_ollama'
+          : 'local_heuristic';
+    } else if (override?.providerMode === 'external') {
+      mode = 'cloud_token';
     }
 
     const legacyProvider = override?.llmProvider || saved?.llmProvider || '';
@@ -206,6 +255,10 @@ export class AiOrchestratorService {
       override?.rawApiKey !== undefined
         ? override.rawApiKey
         : decryptSecret(saved?.apiKey);
+    const localApiKey =
+      override?.rawLocalApiKey !== undefined
+        ? override.rawLocalApiKey
+        : decryptSecret(saved?.localApiKey);
 
     let llmProvider: string;
     let baseUrl: string;
@@ -227,7 +280,7 @@ export class AiOrchestratorService {
       model =
         override?.model?.trim() ||
         override?.llmModelName?.trim() ||
-        saved?.llmModelName?.trim() ||
+        (saved?.aiProviderMode === 'cloud_token' ? '' : saved?.llmModelName?.trim()) ||
         'qwen2.5:7b';
     } else {
       llmProvider = cloudVendor;
@@ -239,7 +292,7 @@ export class AiOrchestratorService {
       model =
         override?.model?.trim() ||
         override?.llmModelName?.trim() ||
-        saved?.llmModelName?.trim() ||
+        (saved?.aiProviderMode === 'local_ollama' ? '' : saved?.llmModelName?.trim()) ||
         defaultModelForCloudVendor(cloudVendor);
     }
 
@@ -251,7 +304,7 @@ export class AiOrchestratorService {
 
     const runtimeConfig: LlmRuntimeConfig = {
       llmProvider,
-      apiKey,
+      apiKey: mode === 'local_ollama' ? localApiKey : apiKey,
       llmBaseUrl: baseUrl,
       llmModelName: model,
       ollamaBaseUrl: saved?.ollamaBaseUrl || 'http://localhost:11434/v1',
@@ -266,6 +319,7 @@ export class AiOrchestratorService {
       model,
       baseUrl,
       apiKey,
+      localApiKey,
       maxQuotesPerRun,
       includeRawFindings,
       runtimeConfig,
@@ -274,7 +328,7 @@ export class AiOrchestratorService {
 
   async testConnection(
     saved: WorkspaceSetting | null,
-    override?: TestLlmRequestDto & { rawApiKey?: string }
+    override?: TestLlmRequestDto & { rawApiKey?: string; rawLocalApiKey?: string }
   ): Promise<TestLlmResponseDto> {
     if (!override?.mode && override?.llmProvider) {
       // Backward compatibility for callers calling /settings/test-llm directly
