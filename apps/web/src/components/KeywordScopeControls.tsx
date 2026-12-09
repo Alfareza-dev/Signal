@@ -1,12 +1,14 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
+  BadgeCheck,
   Check,
   ChevronDown,
   Globe,
   Link2,
+  Loader2,
   MessageSquareQuote,
   Plus,
   SlidersHorizontal,
@@ -16,8 +18,10 @@ import {
   KeywordScopeTargetAccount,
   KeywordScopeType,
   MonitoredAccount,
+  MonitoredAccountSearchCandidate,
   SourcePlatform,
 } from '@signal/shared';
+import { API_BASE_URL, apiFetch, DATA_MODE } from '@/lib/apiClient';
 import { SourceIcon } from './SourceBadge';
 
 export interface KeywordScopeDraft {
@@ -53,6 +57,140 @@ const ACCOUNT_CONTENT_PLATFORMS: SourcePlatform[] = [
   'Threads',
 ];
 
+const PLATFORM_SEARCH_KEY: Record<string, string> = {
+  'Play Store': 'playstore',
+  TikTok: 'tiktok',
+  'X / Twitter': 'twitter',
+  Instagram: 'instagram',
+  Threads: 'threads',
+};
+
+const RESERVED_SOCIAL_SEGMENTS = new Set([
+  'p',
+  'reel',
+  'reels',
+  'stories',
+  'story',
+  'explore',
+  'accounts',
+  'direct',
+  'search',
+  'home',
+  'i',
+  'intent',
+  'hashtag',
+  'tag',
+  'tags',
+  'discover',
+  'share',
+  'video',
+  'music',
+  'login',
+  'signup',
+  'setting',
+  'settings',
+  'notifications',
+  'messages',
+  'web',
+]);
+
+const AVATAR_TONES = [
+  'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]',
+  'bg-[#EFE9DA] text-[#5E4B27] border-[#DFD7C5]',
+  'bg-[#E7F2EC] text-[#1E6B47] border-[#C6E0D1]',
+  'bg-[#F7EFE0] text-[#8A5A00] border-[#E5D3B3]',
+];
+
+function getInitials(label: string): string {
+  const clean = label.replace(/^@+/, '').trim();
+  if (!clean) return '?';
+  const parts = clean.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
+}
+
+function resolveAvatarSrc(avatarUrl?: string): string | undefined {
+  if (!avatarUrl) return undefined;
+  if (avatarUrl.startsWith('/config/avatar-proxy')) {
+    return `${API_BASE_URL}${avatarUrl}`;
+  }
+  return avatarUrl;
+}
+
+function isValidPlayStorePackageId(value: string): boolean {
+  return /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(value.trim());
+}
+
+function extractPlayStoreIdClient(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/play\.google\.com/i.test(trimmed) || /[?&]id=/i.test(trimmed)) {
+    try {
+      const url = new URL(
+        /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+      );
+      const id = url.searchParams.get('id')?.trim();
+      if (id && isValidPlayStorePackageId(id)) {
+        return id;
+      }
+    } catch {
+      const m = trimmed.match(
+        /[?&]id=([a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)+)/
+      );
+      if (m?.[1]) return m[1];
+    }
+  }
+  return null;
+}
+
+function normalizeSocialHandleClient(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const looksLikeUrl =
+    /^https?:\/\//i.test(trimmed) ||
+    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com)\//i.test(
+      trimmed
+    );
+
+  if (looksLikeUrl) {
+    try {
+      const url = new URL(
+        /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+      );
+      const segments = url.pathname
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const seg of segments) {
+        const clean = seg.replace(/^@+/, '').replace(/[^a-zA-Z0-9._-]/g, '');
+        if (!clean || RESERVED_SOCIAL_SEGMENTS.has(clean.toLowerCase())) {
+          continue;
+        }
+        return `@${clean}`;
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  const stripped = trimmed
+    .replace(/^@+/, '')
+    .replace(/\s+/g, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  return stripped ? `@${stripped}` : '';
+}
+
 function normalizeIdentifierForPlatform(
   raw: string,
   platform: SourcePlatform
@@ -61,34 +199,12 @@ function normalizeIdentifierForPlatform(
   if (!trimmed) return '';
 
   if (platform === 'Play Store') {
-    try {
-      if (trimmed.includes('play.google.com')) {
-        const u = new URL(trimmed);
-        const id = u.searchParams.get('id');
-        if (id) return id.trim();
-      }
-    } catch {
-      // Ignore malformed URL
-    }
+    const extracted = extractPlayStoreIdClient(trimmed);
+    if (extracted) return extracted;
     return trimmed.replace(/^@+/, '');
   }
 
-  try {
-    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
-      const u = new URL(trimmed);
-      const seg = u.pathname
-        .split('/')
-        .map((s) => s.trim())
-        .filter(Boolean)[0];
-      if (seg) {
-        return `@${seg.replace(/^@+/, '')}`;
-      }
-    }
-  } catch {
-    // Ignore malformed URL
-  }
-  const clean = trimmed.replace(/^@+/, '');
-  return clean ? `@${clean}` : '';
+  return normalizeSocialHandleClient(trimmed);
 }
 
 function inferPlatformFromInput(
@@ -96,13 +212,20 @@ function inferPlatformFromInput(
   fallbackPlatform: SourcePlatform
 ): SourcePlatform {
   const lower = raw.trim().toLowerCase();
-  if (lower.includes('play.google.com') || /^[a-z][a-z0-9_]*(\.[a-z0-9_]+){1,}$/i.test(raw.trim())) {
+  if (
+    lower.includes('play.google.com') ||
+    isValidPlayStorePackageId(raw.trim())
+  ) {
     return 'Play Store';
   }
   if (lower.includes('tiktok.com')) return 'TikTok';
   if (lower.includes('instagram.com')) return 'Instagram';
-  if (lower.includes('threads.net') || lower.includes('threads.com')) return 'Threads';
-  if (lower.includes('x.com') || lower.includes('twitter.com')) return 'X / Twitter';
+  if (lower.includes('threads.net') || lower.includes('threads.com')) {
+    return 'Threads';
+  }
+  if (lower.includes('x.com') || lower.includes('twitter.com')) {
+    return 'X / Twitter';
+  }
   return fallbackPlatform;
 }
 
@@ -123,33 +246,90 @@ function parseCommaWords(raw: string): string[] {
 interface KeywordScopeSelectorProps {
   value: KeywordScopeDraft;
   onChange: (next: KeywordScopeDraft) => void;
+  onEnsureChannelSelected?: (platform: SourcePlatform) => void;
   monitoredAccounts?: MonitoredAccount[];
   selectedSources?: SourcePlatform[];
   disabled?: boolean;
 }
 
-function MonitoredAvatar({
-  account,
+function TargetChipAvatar({
+  avatarUrl,
+  label,
+  platform,
 }: {
-  account: Pick<MonitoredAccount, 'platform' | 'avatarUrl' | 'displayName' | 'handle'>;
+  avatarUrl?: string;
+  label: string;
+  platform: SourcePlatform;
 }) {
   const [imgError, setImgError] = useState(false);
-  if (account.avatarUrl && !imgError) {
+  const src = resolveAvatarSrc(avatarUrl);
+  useEffect(() => {
+    setImgError(false);
+  }, [src]);
+
+  if (src && !imgError) {
     return (
+      // eslint-disable-next-line @next/next/no-img-element
       <img
-        src={account.avatarUrl}
-        alt={account.displayName || account.handle}
+        src={src}
+        alt={label}
+        referrerPolicy="no-referrer"
         onError={() => setImgError(true)}
         className="w-4 h-4 rounded-full object-cover shrink-0 border border-[#DFD7C5]"
       />
     );
   }
-  return <SourceIcon source={account.platform} className="w-3.5 h-3.5 shrink-0" />;
+  return <SourceIcon source={platform} className="w-3.5 h-3.5 shrink-0" />;
+}
+
+function CandidateAvatar({
+  avatarUrl,
+  label,
+  isSocial,
+}: {
+  avatarUrl?: string;
+  label: string;
+  isSocial: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+  const resolvedSrc = resolveAvatarSrc(avatarUrl);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [resolvedSrc]);
+
+  const shapeCls = isSocial ? 'rounded-full' : 'rounded-lg';
+
+  if (resolvedSrc && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={resolvedSrc}
+        alt={label}
+        width={32}
+        height={32}
+        referrerPolicy="no-referrer"
+        onError={() => setFailed(true)}
+        className={`w-8 h-8 object-cover border border-[#DFD7C5] bg-[#F4EFE2] shrink-0 ${shapeCls}`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`w-8 h-8 border flex items-center justify-center text-[11px] font-bold shrink-0 ${shapeCls} ${getAvatarTone(
+        label
+      )}`}
+    >
+      {getInitials(label)}
+    </div>
+  );
 }
 
 export function KeywordScopeSelector({
   value,
   onChange,
+  onEnsureChannelSelected,
   monitoredAccounts = [],
   selectedSources = [],
   disabled = false,
@@ -169,6 +349,19 @@ export function KeywordScopeSelector({
   const [quickInput, setQuickInput] = useState('');
   const [quickError, setQuickError] = useState<string | null>(null);
 
+  const [candidates, setCandidates] = useState<MonitoredAccountSearchCandidate[]>(
+    []
+  );
+  const [isSearching, setIsSearching] = useState(false);
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+
+  const comboboxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const skipNextSearchRef = useRef(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
   const platformChoices =
     value.scopeType === 'account_mentions'
       ? SOCIAL_ONLY_PLATFORMS
@@ -177,6 +370,122 @@ export function KeywordScopeSelector({
   const activeQuickPlatform = platformChoices.includes(quickPlatform)
     ? quickPlatform
     : platformChoices[0];
+  const isPlayStore = activeQuickPlatform === 'Play Store';
+  const isSocial = !isPlayStore;
+
+  const directSocialPreview = useMemo(() => {
+    if (!isSocial) return '';
+    return normalizeSocialHandleClient(quickInput);
+  }, [quickInput, isSocial]);
+
+  const showManualSocialOption = Boolean(
+    isSocial &&
+      directSocialPreview &&
+      directSocialPreview.length >= 3 &&
+      !candidates.some(
+        (c) => c.identifier.toLowerCase() === directSocialPreview.toLowerCase()
+      )
+  );
+
+  const totalDropdownOptions =
+    candidates.length + (showManualSocialOption ? 1 : 0);
+
+  useEffect(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        comboboxRef.current &&
+        !comboboxRef.current.contains(event.target as Node)
+      ) {
+        setIsDropdownOpen(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, []);
+
+  useEffect(() => {
+    if (value.scopeType === 'global') {
+      searchAbortRef.current?.abort();
+      setCandidates([]);
+      setIsSearching(false);
+      setHasSearched(false);
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+      return;
+    }
+
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+
+    const trimmed = quickInput.trim();
+    const effectiveLength = isSocial
+      ? normalizeSocialHandleClient(trimmed).replace(/^@/, '').length
+      : (extractPlayStoreIdClient(trimmed) || trimmed).length;
+
+    if (effectiveLength < 2) {
+      searchAbortRef.current?.abort();
+      setCandidates([]);
+      setIsSearching(false);
+      setHasSearched(false);
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+
+      setIsSearching(true);
+      setIsDropdownOpen(true);
+      setHighlightedIndex(-1);
+
+      try {
+        if (DATA_MODE === 'api') {
+          const platformKey =
+            PLATFORM_SEARCH_KEY[activeQuickPlatform] || activeQuickPlatform;
+          const res = await apiFetch<MonitoredAccountSearchCandidate[]>(
+            `/config/monitored-accounts/search?platform=${encodeURIComponent(
+              platformKey
+            )}&q=${encodeURIComponent(trimmed)}`,
+            { signal: controller.signal }
+          );
+          if (!controller.signal.aborted) {
+            setCandidates(Array.isArray(res) ? res : []);
+            setHasSearched(true);
+          }
+        } else {
+          if (!controller.signal.aborted) {
+            setCandidates([]);
+            setHasSearched(true);
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setCandidates([]);
+          setHasSearched(true);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeQuickPlatform, isSocial, quickInput, value.scopeType]);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, []);
 
   const availableMonitored = useMemo(() => {
     return monitoredAccounts.filter((acc) => {
@@ -198,6 +507,8 @@ export function KeywordScopeSelector({
   const handleScopeChange = (nextScope: KeywordScopeType) => {
     if (disabled || nextScope === value.scopeType) return;
     setQuickError(null);
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
     const filteredTargets =
       nextScope === 'account_mentions'
         ? value.targetAccounts.filter((t) =>
@@ -229,6 +540,10 @@ export function KeywordScopeSelector({
         ),
       });
     } else {
+      const trimmedDisplay = acc.displayName?.trim();
+      const hasDistinctDisplay =
+        Boolean(trimmedDisplay) &&
+        trimmedDisplay!.toLowerCase() !== normalizedId.toLowerCase();
       onChange({
         ...value,
         targetAccounts: [
@@ -236,11 +551,65 @@ export function KeywordScopeSelector({
           {
             platform: acc.platform,
             identifier: normalizedId,
-            displayName: acc.displayName || undefined,
+            ...(hasDistinctDisplay ? { displayName: trimmedDisplay } : {}),
+            ...(acc.avatarUrl ? { avatarUrl: acc.avatarUrl } : {}),
           },
         ],
       });
+      onEnsureChannelSelected?.(acc.platform);
     }
+  };
+
+  const handleAddTargetItem = (candidate: {
+    platform: SourcePlatform;
+    identifier: string;
+    displayName?: string;
+    avatarUrl?: string;
+  }) => {
+    if (disabled) return;
+    const normalizedId = normalizeIdentifierForPlatform(
+      candidate.identifier,
+      candidate.platform
+    );
+    if (!normalizedId) return;
+
+    if (isTargetSelected(candidate.platform, normalizedId)) {
+      setQuickError(
+        `${normalizedId} pada ${candidate.platform} sudah masuk daftar target.`
+      );
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+      return;
+    }
+
+    const trimmedDisplay = candidate.displayName?.trim();
+    const hasDistinctDisplay =
+      Boolean(trimmedDisplay) &&
+      trimmedDisplay!.toLowerCase() !== normalizedId.toLowerCase();
+
+    skipNextSearchRef.current = true;
+    searchAbortRef.current?.abort();
+    setQuickError(null);
+    setQuickInput('');
+    setCandidates([]);
+    setHasSearched(false);
+    setIsSearching(false);
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
+
+    onChange({
+      ...value,
+      targetAccounts: [
+        ...value.targetAccounts,
+        {
+          platform: candidate.platform,
+          identifier: normalizedId,
+          ...(hasDistinctDisplay ? { displayName: trimmedDisplay } : {}),
+          ...(candidate.avatarUrl ? { avatarUrl: candidate.avatarUrl } : {}),
+        },
+      ],
+    });
+    onEnsureChannelSelected?.(candidate.platform);
   };
 
   const handleAddInlineTarget = () => {
@@ -260,28 +629,72 @@ export function KeywordScopeSelector({
 
     if (
       targetPlatform === 'Play Store' &&
-      !/^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(identifier)
+      !isValidPlayStorePackageId(identifier)
     ) {
       setQuickError(
-        'Masukkan Package ID Play Store lengkap (contoh: com.gojek.app) atau tempel URL Play Store.'
+        'Pilih aplikasi dari daftar hasil pencarian atau masukkan Package ID lengkap (contoh: com.gojek.app).'
+      );
+      inputRef.current?.focus();
+      return;
+    }
+
+    handleAddTargetItem({
+      platform: targetPlatform,
+      identifier,
+    });
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown' && totalDropdownOptions > 0) {
+      e.preventDefault();
+      if (!isDropdownOpen) {
+        setIsDropdownOpen(true);
+        setHighlightedIndex(0);
+      } else {
+        setHighlightedIndex((prev) => (prev + 1) % totalDropdownOptions);
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowUp' && totalDropdownOptions > 0 && isDropdownOpen) {
+      e.preventDefault();
+      setHighlightedIndex((prev) =>
+        prev <= 0 ? totalDropdownOptions - 1 : prev - 1
       );
       return;
     }
 
-    setQuickError(null);
-    if (!isTargetSelected(targetPlatform, identifier)) {
-      onChange({
-        ...value,
-        targetAccounts: [
-          ...value.targetAccounts,
-          {
-            platform: targetPlatform,
-            identifier,
-          },
-        ],
-      });
+    if (e.key === 'Escape' && isDropdownOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+      return;
     }
-    setQuickInput('');
+
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (isDropdownOpen && highlightedIndex >= 0) {
+        if (highlightedIndex < candidates.length) {
+          const picked = candidates[highlightedIndex];
+          handleAddTargetItem({
+            platform: activeQuickPlatform,
+            identifier: picked.identifier,
+            displayName: picked.displayName,
+            avatarUrl: picked.avatarUrl,
+          });
+          return;
+        }
+        if (showManualSocialOption && directSocialPreview) {
+          handleAddTargetItem({
+            platform: activeQuickPlatform,
+            identifier: directSocialPreview,
+          });
+          return;
+        }
+      }
+      handleAddInlineTarget();
+    }
   };
 
   const handleRemoveTarget = (target: KeywordScopeTargetAccount) => {
@@ -383,6 +796,10 @@ export function KeywordScopeSelector({
                     acc.platform
                   );
                   const selected = isTargetSelected(acc.platform, normalizedId);
+                  const trimmedDisplay = acc.displayName?.trim() || '';
+                  const hasDistinctDisplay =
+                    Boolean(trimmedDisplay) &&
+                    trimmedDisplay.toLowerCase() !== normalizedId.toLowerCase();
                   return (
                     <button
                       key={acc.id}
@@ -395,11 +812,15 @@ export function KeywordScopeSelector({
                           : 'border-[#DFD7C5] bg-[#F4EFE2]/70 text-[#121224] hover:border-[#BDB29E]'
                       }`}
                     >
-                      <MonitoredAvatar account={acc} />
+                      <TargetChipAvatar
+                        avatarUrl={acc.avatarUrl}
+                        label={hasDistinctDisplay ? trimmedDisplay : normalizedId}
+                        platform={acc.platform}
+                      />
                       <span className="truncate max-w-[140px]">
-                        {acc.displayName || normalizedId}
+                        {hasDistinctDisplay ? trimmedDisplay : normalizedId}
                       </span>
-                      {acc.displayName && (
+                      {hasDistinctDisplay && (
                         <span className="text-[10.5px] opacity-70 truncate max-w-[96px]">
                           {normalizedId}
                         </span>
@@ -414,15 +835,21 @@ export function KeywordScopeSelector({
             </div>
           )}
 
-          {/* Inline add @username or packageId */}
+          {/* Inline add @username or packageId with live autocomplete */}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <div className="relative shrink-0">
               <select
                 value={activeQuickPlatform}
                 disabled={disabled}
                 onChange={(e) => {
+                  searchAbortRef.current?.abort();
                   setQuickError(null);
                   setQuickPlatform(e.target.value as SourcePlatform);
+                  setCandidates([]);
+                  setHasSearched(false);
+                  setIsSearching(false);
+                  setIsDropdownOpen(false);
+                  setHighlightedIndex(-1);
                 }}
                 aria-label="Platform target"
                 className="appearance-none h-9 pl-2.5 pr-7 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-[11.5px] font-medium text-[#121224] focus:border-[#1D28F2] focus:outline-none cursor-pointer"
@@ -439,27 +866,201 @@ export function KeywordScopeSelector({
               />
             </div>
 
-            <input
-              type="text"
-              value={quickInput}
-              disabled={disabled}
-              onChange={(e) => {
-                setQuickError(null);
-                setQuickInput(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && quickInput.trim()) {
-                  e.preventDefault();
-                  handleAddInlineTarget();
+            <div className="relative flex-1 min-w-[180px]" ref={comboboxRef}>
+              <input
+                ref={inputRef}
+                type="text"
+                role="combobox"
+                aria-expanded={isDropdownOpen}
+                aria-autocomplete="list"
+                aria-controls="scope-target-candidate-listbox"
+                value={quickInput}
+                disabled={disabled}
+                onFocus={() => {
+                  if (
+                    candidates.length > 0 ||
+                    showManualSocialOption ||
+                    isSearching
+                  ) {
+                    setIsDropdownOpen(true);
+                  }
+                }}
+                onChange={(e) => {
+                  skipNextSearchRef.current = false;
+                  setQuickError(null);
+                  setQuickInput(e.target.value);
+                }}
+                onKeyDown={handleInputKeyDown}
+                placeholder={
+                  isPlayStore
+                    ? 'Ketik nama aplikasi atau com.gojek.app...'
+                    : 'Ketik @username atau tempel link profil...'
                 }
-              }}
-              placeholder={
-                activeQuickPlatform === 'Play Store'
-                  ? 'com.gojek.app atau tautan Play Store...'
-                  : '@username atau tautan profil...'
-              }
-              className="flex-1 min-w-[160px] h-9 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] px-3 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:outline-none"
-            />
+                className="w-full h-9 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] pl-3 pr-8 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:outline-none"
+              />
+              {isSearching && (
+                <Loader2
+                  aria-hidden="true"
+                  className="w-3.5 h-3.5 animate-spin text-[#1D28F2] absolute right-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                />
+              )}
+
+              {isDropdownOpen &&
+                (isSearching ||
+                  candidates.length > 0 ||
+                  showManualSocialOption ||
+                  hasSearched) && (
+                  <div
+                    id="scope-target-candidate-listbox"
+                    role="listbox"
+                    className="absolute left-0 top-full z-30 w-full mt-1.5 rounded-xl border border-[#D5CBB8] bg-[#FCFBF7] shadow-lg overflow-hidden"
+                  >
+                    {isSearching &&
+                      candidates.length === 0 &&
+                      !showManualSocialOption && (
+                        <div className="px-3.5 py-3 flex items-center gap-2 text-xs text-[#6B645C]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D28F2]" />
+                          <span>
+                            {isPlayStore
+                              ? 'Mencari aplikasi di Play Store...'
+                              : `Mencari profil ${activeQuickPlatform}...`}
+                          </span>
+                        </div>
+                      )}
+
+                    {candidates.length > 0 && (
+                      <div className="max-h-64 overflow-y-auto divide-y divide-[#EFE9DA]">
+                        {candidates.map((cand, idx) => {
+                          const highlighted = highlightedIndex === idx;
+                          const trimmedDisplay = cand.displayName?.trim() || '';
+                          const hasDistinctDisplay =
+                            Boolean(trimmedDisplay) &&
+                            trimmedDisplay.toLowerCase() !==
+                              cand.identifier.trim().toLowerCase();
+                          const primaryName = hasDistinctDisplay
+                            ? trimmedDisplay
+                            : cand.identifier;
+
+                          return (
+                            <button
+                              key={`${cand.identifier}-${idx}`}
+                              type="button"
+                              role="option"
+                              aria-selected={highlighted}
+                              disabled={disabled}
+                              onMouseEnter={() => setHighlightedIndex(idx)}
+                              onClick={() =>
+                                handleAddTargetItem({
+                                  platform: activeQuickPlatform,
+                                  identifier: cand.identifier,
+                                  displayName: hasDistinctDisplay
+                                    ? trimmedDisplay
+                                    : undefined,
+                                  avatarUrl: cand.avatarUrl,
+                                })
+                              }
+                              className={`w-full px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer disabled:opacity-60 ${
+                                highlighted
+                                  ? 'bg-[#EEF0FF]/80'
+                                  : 'hover:bg-[#F4EFE2]/70'
+                              }`}
+                            >
+                              <CandidateAvatar
+                                avatarUrl={cand.avatarUrl}
+                                label={primaryName}
+                                isSocial={isSocial}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-semibold text-xs text-[#121224] truncate">
+                                    {primaryName}
+                                  </span>
+                                  {cand.verified && (
+                                    <BadgeCheck
+                                      aria-hidden="true"
+                                      className="w-3.5 h-3.5 text-[#1D28F2] shrink-0"
+                                    />
+                                  )}
+                                </div>
+                                <p className="text-[11px] text-[#6B645C] truncate">
+                                  {hasDistinctDisplay ? (
+                                    <>
+                                      <span className="font-mono">
+                                        {cand.identifier}
+                                      </span>
+                                      {cand.subtitle
+                                        ? ` · ${cand.subtitle}`
+                                        : ''}
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="font-mono">
+                                        {cand.identifier}
+                                      </span>
+                                      {cand.subtitle
+                                        ? ` · ${cand.subtitle}`
+                                        : ` · ${activeQuickPlatform}`}
+                                    </>
+                                  )}
+                                </p>
+                              </div>
+                              <span className="text-xs font-semibold text-[#1D28F2] shrink-0">
+                                + Tambah
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {!isSearching &&
+                      hasSearched &&
+                      candidates.length === 0 &&
+                      isPlayStore && (
+                        <div className="px-3.5 py-2.5 text-xs text-[#6B645C]">
+                          Aplikasi tidak ditemukan di hasil pencarian. Ketik Package ID lengkap (contoh: com.gojek.app).
+                        </div>
+                      )}
+
+                    {showManualSocialOption && (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={highlightedIndex === candidates.length}
+                        disabled={disabled}
+                        onMouseEnter={() =>
+                          setHighlightedIndex(candidates.length)
+                        }
+                        onClick={() =>
+                          handleAddTargetItem({
+                            platform: activeQuickPlatform,
+                            identifier: directSocialPreview,
+                          })
+                        }
+                        className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-xs transition-colors cursor-pointer disabled:opacity-60 ${
+                          candidates.length > 0
+                            ? 'border-t border-[#DFD7C5]'
+                            : ''
+                        } ${
+                          highlightedIndex === candidates.length
+                            ? 'bg-[#EEF0FF]/80'
+                            : 'bg-[#EFE9DA]/45 hover:bg-[#EFE9DA]/80'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-2 min-w-0 text-[#1D28F2] font-semibold">
+                          <Plus className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate">
+                            Tambahkan{' '}
+                            <span className="font-mono">
+                              &quot;{directSocialPreview}&quot;
+                            </span>
+                          </span>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+            </div>
 
             <button
               type="button"
@@ -478,24 +1079,38 @@ export function KeywordScopeSelector({
 
           {value.targetAccounts.length > 0 && (
             <div className="flex flex-wrap gap-1.5 pt-1 border-t border-[#EFE9DA]">
-              {value.targetAccounts.map((t) => (
-                <span
-                  key={`${t.platform}:${t.identifier}`}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11.5px] font-medium text-[#121224]"
-                >
-                  <SourceIcon source={t.platform} className="w-3.5 h-3.5 shrink-0" />
-                  <span>{t.displayName ? `${t.displayName} (${t.identifier})` : t.identifier}</span>
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() => handleRemoveTarget(t)}
-                    aria-label={`Hapus target ${t.identifier}`}
-                    className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
+              {value.targetAccounts.map((t) => {
+                const trimmedDisplay = t.displayName?.trim() || '';
+                const hasDistinctDisplay =
+                  Boolean(trimmedDisplay) &&
+                  trimmedDisplay.toLowerCase() !== t.identifier.toLowerCase();
+                return (
+                  <span
+                    key={`${t.platform}:${t.identifier}`}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11.5px] font-medium text-[#121224]"
                   >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
+                    <TargetChipAvatar
+                      avatarUrl={t.avatarUrl}
+                      label={hasDistinctDisplay ? trimmedDisplay : t.identifier}
+                      platform={t.platform}
+                    />
+                    <span>
+                      {hasDistinctDisplay
+                        ? `${trimmedDisplay} (${t.identifier})`
+                        : t.identifier}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => handleRemoveTarget(t)}
+                      aria-label={`Hapus target ${t.identifier}`}
+                      className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                );
+              })}
             </div>
           )}
         </div>

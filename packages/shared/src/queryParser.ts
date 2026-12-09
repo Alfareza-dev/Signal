@@ -425,6 +425,9 @@ export function normalizeKeywordScopeConfig(
           ...(typeof item.displayName === 'string' && item.displayName.trim()
             ? { displayName: item.displayName.trim() }
             : {}),
+          ...(typeof item.avatarUrl === 'string' && item.avatarUrl.trim()
+            ? { avatarUrl: item.avatarUrl.trim() }
+            : {}),
         }))
         .filter((item) => item.identifier.length > 0)
     : [];

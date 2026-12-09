@@ -455,6 +455,11 @@ export function NewProjectModal({
                 setSubmitError(null);
                 setScopeDraft(next);
               }}
+              onEnsureChannelSelected={(platform) => {
+                setSelectedSources((prev) =>
+                  prev.includes(platform) ? prev : [...prev, platform]
+                );
+              }}
               monitoredAccounts={monitoredAccounts}
               selectedSources={effectiveSelectedSources}
               disabled={isSubmitting}

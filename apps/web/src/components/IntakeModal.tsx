@@ -585,6 +585,11 @@ export function IntakeModal({
                   setSourceTab('all');
                 }
               }}
+              onEnsureChannelSelected={(platform) => {
+                setSelectedChannels((prev) =>
+                  prev.includes(platform) ? prev : [...prev, platform]
+                );
+              }}
               monitoredAccounts={monitoredAccounts}
               selectedSources={effectiveSelectedChannels}
               disabled={isLoading}

@@ -141,6 +141,7 @@ export interface KeywordScopeTargetAccount {
   platform: SourcePlatform;
   identifier: string;
   displayName?: string;
+  avatarUrl?: string;
 }
 
 export interface KeywordScopeConfig {
