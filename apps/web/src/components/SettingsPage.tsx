@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Cpu,
   Database,
   Download,
@@ -36,10 +37,12 @@ import {
   SocialPlatformKey,
   SocialScraperAccountDto,
   SocialTestSessionResponseDto,
+  SourcePlatform,
   TestLlmResponseDto,
   WorkspaceSettings,
 } from '@/types/problemhub';
 import { ConnectSocialAccountModal } from './ConnectSocialAccountModal';
+import { SourceIcon } from './SourceBadge';
 import { Dialog } from '@/components/ui';
 
 interface SettingsPageProps {
@@ -502,7 +505,7 @@ export function SettingsPage({
               Pengaturan Workspace
             </h1>
             <p className="text-xs text-[#5B5A6E]">
-              Kelola mode AI, kuota token, sumber data, dan format laporan.
+              Kelola koneksi AI, sumber data, dan format laporan.
             </p>
           </div>
 
@@ -580,12 +583,6 @@ export function SettingsPage({
               );
             })}
           </nav>
-
-          <div className="flex items-center px-3 py-1.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] shrink-0">
-            <span className="font-semibold text-[#121224]">
-              {draft.strictZeroAI ? 'Mode Lokal' : 'AI Eksternal Aktif'}
-            </span>
-          </div>
         </div>
 
         {/* Main Settings Cards Container */}
@@ -685,31 +682,37 @@ export function SettingsPage({
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
                           Provider LLM
                         </label>
-                        <select
-                          value={draft.llmProvider}
-                          onChange={(e) => {
-                            setPingResult({ status: 'idle' });
-                            setAvailableModels([]);
-                            setModelsStatus({ state: 'idle' });
-                            setManualModelMode(false);
-                            setDraft((p) => ({
-                              ...p,
-                              llmProvider: e.target
-                                .value as WorkspaceSettings['llmProvider'],
-                            }));
-                          }}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        >
-                          <option value="claude">
-                            Claude (Anthropic API)
-                          </option>
-                          <option value="openrouter">
-                            OpenRouter (Multi-Model Gateway)
-                          </option>
-                          <option value="custom-openai">
-                            Custom Provider (OpenAI-Compatible)
-                          </option>
-                        </select>
+                        <div className="relative">
+                          <select
+                            value={draft.llmProvider}
+                            onChange={(e) => {
+                              setPingResult({ status: 'idle' });
+                              setAvailableModels([]);
+                              setModelsStatus({ state: 'idle' });
+                              setManualModelMode(false);
+                              setDraft((p) => ({
+                                ...p,
+                                llmProvider: e.target
+                                  .value as WorkspaceSettings['llmProvider'],
+                              }));
+                            }}
+                            className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                          >
+                            <option value="claude">
+                              Claude (Anthropic API)
+                            </option>
+                            <option value="openrouter">
+                              OpenRouter (Multi-Model Gateway)
+                            </option>
+                            <option value="custom-openai">
+                              Custom Provider (OpenAI-Compatible)
+                            </option>
+                          </select>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                          />
+                        </div>
                       </div>
 
                       <div>
@@ -731,18 +734,19 @@ export function SettingsPage({
                         </div>
                         <div className="flex gap-2">
                           {availableModels.length > 0 && !manualModelMode ? (
-                            <select
-                              value={draft.llmModelName || ''}
-                              onChange={(e) => {
-                                setPingResult({ status: 'idle' });
-                                setDraft((p) => ({
-                                  ...p,
-                                  llmModelName: e.target.value,
-                                }));
-                              }}
-                              aria-label="Pilih Model ID"
-                              className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
-                            >
+                            <div className="relative flex-1 min-w-0">
+                              <select
+                                value={draft.llmModelName || ''}
+                                onChange={(e) => {
+                                  setPingResult({ status: 'idle' });
+                                  setDraft((p) => ({
+                                    ...p,
+                                    llmModelName: e.target.value,
+                                  }));
+                                }}
+                                aria-label="Pilih Model ID"
+                                className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                              >
                               <option value="">
                                 -- Pilih Model ({availableModels.length} tersedia) --
                               </option>
@@ -764,7 +768,12 @@ export function SettingsPage({
                                     : ''}
                                 </option>
                               ))}
-                            </select>
+                              </select>
+                              <ChevronDown
+                                aria-hidden="true"
+                                className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                              />
+                            </div>
                           ) : (
                             <input
                               type="text"
@@ -940,11 +949,11 @@ export function SettingsPage({
                     )}
 
                     {/* Row 3: Bahasa Output & Standar Sitasi Otomatis */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#DFD7C5] items-end">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Bahasa Output Sintesis
-                        </label>
+                    <div className="pt-2 border-t border-[#DFD7C5] max-w-md">
+                      <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                        Bahasa Output Sintesis
+                      </label>
+                      <div className="relative">
                         <select
                           value={draft.synthesisLanguage}
                           onChange={(e) =>
@@ -953,16 +962,19 @@ export function SettingsPage({
                               synthesisLanguage: e.target.value as 'id' | 'en',
                             }))
                           }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                          className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
                         >
                           <option value="id">Bahasa Indonesia</option>
                           <option value="en">English</option>
                         </select>
+                        <ChevronDown
+                          aria-hidden="true"
+                          className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                        />
                       </div>
-
-                      <div className="px-3.5 py-2.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] text-[11.5px] text-[#5B5A6E] leading-snug">
+                      <p className="text-[11px] text-[#5B5A6E] mt-1.5">
                         Setiap hasil sintesis otomatis ditautkan ke bukti kutipan (<code className="font-mono text-[#121224]">FND-xxx</code>).
-                      </div>
+                      </p>
                     </div>
                   </section>
                 </>
@@ -990,18 +1002,21 @@ export function SettingsPage({
                           {
                             key: 'playStore',
                             label: 'Google Play Store',
+                            source: 'Play Store' as SourcePlatform,
                             route: 'Publik',
                             ready: true,
                           },
                           {
                             key: 'openAlex',
                             label: 'Jurnal Ilmiah OpenAlex',
+                            source: 'Jurnal (OpenAlex)' as SourcePlatform,
                             route: 'Publik',
                             ready: true,
                           },
                           {
                             key: 'twitter',
                             label: 'X / Twitter',
+                            source: 'X / Twitter' as SourcePlatform,
                             route: draft.sessionCookies?.twitter
                               ? 'Terhubung'
                               : 'Perlu Login',
@@ -1010,6 +1025,7 @@ export function SettingsPage({
                           {
                             key: 'instagram',
                             label: 'Instagram',
+                            source: 'Instagram' as SourcePlatform,
                             route: draft.sessionCookies?.instagram
                               ? 'Terhubung'
                               : 'Perlu Login',
@@ -1018,6 +1034,7 @@ export function SettingsPage({
                           {
                             key: 'tiktok',
                             label: 'TikTok',
+                            source: 'TikTok' as SourcePlatform,
                             route: draft.sessionCookies?.tiktok
                               ? 'Terhubung'
                               : 'Perlu Login',
@@ -1026,6 +1043,7 @@ export function SettingsPage({
                           {
                             key: 'threads',
                             label: 'Threads',
+                            source: 'Threads' as SourcePlatform,
                             route: draft.sessionCookies?.threads
                               ? 'Terhubung'
                               : 'Perlu Login',
@@ -1039,19 +1057,24 @@ export function SettingsPage({
                             key={src.key}
                             className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2]"
                           >
-                            <div>
-                              <p className="text-xs font-bold text-[#121224]">
-                                {src.label}
-                              </p>
-                              <span
-                                className={`inline-block mt-1 font-mono text-[10px] px-2 py-0.5 rounded-md border ${
-                                  src.ready
-                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                    : 'bg-[#FBF8F0] border-[#DFD7C5] text-[#5B5A6E]'
-                                }`}
-                              >
-                                {src.route}
-                              </span>
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-8 h-8 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] flex items-center justify-center shrink-0">
+                                <SourceIcon source={src.source} className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs font-bold text-[#121224] truncate">
+                                  {src.label}
+                                </p>
+                                <span
+                                  className={`inline-block mt-1 font-mono text-[10px] px-2 py-0.5 rounded-md border ${
+                                    src.ready
+                                      ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                      : 'bg-[#FBF8F0] border-[#DFD7C5] text-[#5B5A6E]'
+                                  }`}
+                                >
+                                  {src.route}
+                                </span>
+                              </div>
                             </div>
                             <button
                               type="button"
@@ -1092,46 +1115,48 @@ export function SettingsPage({
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                         {(
                           [
                             {
                               key: 'twitter' as SocialPlatformKey,
                               label: 'X / Twitter',
-                              subtitle: 'Sesi pencarian & mention publik x.com',
+                              source: 'X / Twitter' as SourcePlatform,
                             },
                             {
                               key: 'instagram' as SocialPlatformKey,
                               label: 'Instagram',
-                              subtitle: 'Sesi komentar & eksplorasi topik IG',
+                              source: 'Instagram' as SourcePlatform,
                             },
                             {
                               key: 'tiktok' as SocialPlatformKey,
                               label: 'TikTok',
-                              subtitle: 'Sesi pencarian ulasan & komentar video',
+                              source: 'TikTok' as SourcePlatform,
                             },
                             {
                               key: 'threads' as SocialPlatformKey,
                               label: 'Threads',
-                              subtitle: 'Sesi utas diskusi publik threads.net',
+                              source: 'Threads' as SourcePlatform,
                             },
                           ] as const
                         ).map((card) => {
                           const platformAccounts = socialAccounts.filter(
                             (acc) => acc.platform === card.key
                           );
-                          const activeAccountsCount = platformAccounts.filter(
-                            (acc) =>
-                              acc.active &&
-                              acc.status === 'active' &&
-                              acc.hasSession
-                          ).length;
+                          const activeAccountLabels = platformAccounts
+                            .filter(
+                              (acc) =>
+                                acc.active &&
+                                acc.status === 'active' &&
+                                acc.hasSession
+                            )
+                            .map((acc) => acc.label);
                           const hasLegacySession = Boolean(
                             draft.sessionCookies?.[card.key]?.trim()
                           );
                           const hasAnyActive =
                             platformAccounts.length > 0
-                              ? activeAccountsCount > 0
+                              ? activeAccountLabels.length > 0
                               : hasLegacySession;
                           const loadingState = socialActionLoading[card.key];
                           const feedbackState = socialCardStatus[card.key];
@@ -1174,16 +1199,25 @@ export function SettingsPage({
                           return (
                             <div
                               key={card.key}
-                              className="h-full p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_8px_rgba(18,18,36,0.04)] flex flex-col justify-between gap-3.5"
+                              className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_8px_rgba(18,18,36,0.04)] flex flex-col gap-3.5"
                             >
-                              <div className="flex items-start justify-between gap-2.5 min-h-[38px]">
-                                <div>
-                                  <p className="text-xs font-bold text-[#121224]">
-                                    {card.label}
-                                  </p>
-                                  <p className="text-[11px] text-[#5B5A6E] mt-0.5">
-                                    {card.subtitle}
-                                  </p>
+                              <div className="flex items-center justify-between gap-2.5">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <div className="w-8 h-8 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5] flex items-center justify-center shrink-0">
+                                    <SourceIcon source={card.source} className="w-4 h-4" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="text-xs font-bold text-[#121224] truncate">
+                                      {card.label}
+                                    </p>
+                                    <p className="text-xs text-[#6B645C] truncate">
+                                      {activeAccountLabels.length > 0
+                                        ? activeAccountLabels.join(', ')
+                                        : hasLegacySession
+                                        ? 'Akun utama terhubung'
+                                        : 'Belum terhubung'}
+                                    </p>
+                                  </div>
                                 </div>
 
                                 {hasAnyActive ? (
@@ -1218,7 +1252,7 @@ export function SettingsPage({
 
                                 {DATA_MODE === 'api' &&
                                 platformAccounts.length > 0 ? (
-                                  <div className="flex-1 flex flex-col justify-between space-y-2">
+                                  <div className="space-y-2.5">
                                     <div className="space-y-2">
                                   {platformAccounts.map((acc) => {
                                     const badge = statusMeta(acc);
@@ -1250,70 +1284,6 @@ export function SettingsPage({
                                               </p>
                                             )}
                                           </div>
-
-                                          <button
-                                            type="button"
-                                            disabled={Boolean(rowLoading)}
-                                            onClick={async () => {
-                                              setSocialActionLoading((p) => ({
-                                                ...p,
-                                                [acc.id]: 'toggling',
-                                              }));
-                                              try {
-                                                const nextActive = !acc.active;
-                                                const updated =
-                                                  await apiFetch<SocialScraperAccountDto>(
-                                                    `/settings/social-accounts/${acc.id}`,
-                                                    {
-                                                      method: 'PATCH',
-                                                      body: JSON.stringify({
-                                                        active: nextActive,
-                                                      }),
-                                                    }
-                                                  );
-                                                setSocialAccounts((prev) =>
-                                                  prev.map((row) =>
-                                                    row.id === acc.id
-                                                      ? updated
-                                                      : row
-                                                  )
-                                                );
-                                                const latest =
-                                                  await apiFetch<WorkspaceSettings>(
-                                                    '/settings'
-                                                  ).catch(() => null);
-                                                if (latest) {
-                                                  setDraft(latest);
-                                                  onSyncSavedSettings?.(latest);
-                                                }
-                                              } catch (err) {
-                                                setSocialCardStatus((prev) => ({
-                                                  ...prev,
-                                                  [card.key]: {
-                                                    ok: false,
-                                                    message:
-                                                      err instanceof Error
-                                                        ? err.message
-                                                        : 'Gagal memperbarui status akun.',
-                                                  },
-                                                }));
-                                              } finally {
-                                                setSocialActionLoading((p) => ({
-                                                  ...p,
-                                                  [acc.id]: null,
-                                                }));
-                                              }
-                                            }}
-                                            className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold cursor-pointer transition-colors disabled:opacity-50 shrink-0 ${
-                                              acc.active
-                                                ? 'bg-[#1D28F2]/10 border-[#1D28F2]/30 text-[#1D28F2]'
-                                                : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#5B5A6E]'
-                                            }`}
-                                          >
-                                            {acc.active
-                                              ? 'Diaktifkan'
-                                              : 'Dijeda'}
-                                          </button>
                                         </div>
 
                                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1418,6 +1388,68 @@ export function SettingsPage({
                                             onClick={async () => {
                                               setSocialActionLoading((p) => ({
                                                 ...p,
+                                                [acc.id]: 'toggling',
+                                              }));
+                                              try {
+                                                const nextActive = !acc.active;
+                                                const updated =
+                                                  await apiFetch<SocialScraperAccountDto>(
+                                                    `/settings/social-accounts/${acc.id}`,
+                                                    {
+                                                      method: 'PATCH',
+                                                      body: JSON.stringify({
+                                                        active: nextActive,
+                                                      }),
+                                                    }
+                                                  );
+                                                setSocialAccounts((prev) =>
+                                                  prev.map((row) =>
+                                                    row.id === acc.id
+                                                      ? updated
+                                                      : row
+                                                  )
+                                                );
+                                                const latest =
+                                                  await apiFetch<WorkspaceSettings>(
+                                                    '/settings'
+                                                  ).catch(() => null);
+                                                if (latest) {
+                                                  setDraft(latest);
+                                                  onSyncSavedSettings?.(latest);
+                                                }
+                                              } catch (err) {
+                                                setSocialCardStatus((prev) => ({
+                                                  ...prev,
+                                                  [card.key]: {
+                                                    ok: false,
+                                                    message:
+                                                      err instanceof Error
+                                                        ? err.message
+                                                        : 'Gagal memperbarui status akun.',
+                                                  },
+                                                }));
+                                              } finally {
+                                                setSocialActionLoading((p) => ({
+                                                  ...p,
+                                                  [acc.id]: null,
+                                                }));
+                                              }
+                                            }}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#5B5A6E] cursor-pointer disabled:opacity-50"
+                                          >
+                                            <span>
+                                              {acc.active
+                                                ? 'Nonaktifkan'
+                                                : 'Aktifkan'}
+                                            </span>
+                                          </button>
+
+                                          <button
+                                            type="button"
+                                            disabled={Boolean(rowLoading)}
+                                            onClick={async () => {
+                                              setSocialActionLoading((p) => ({
+                                                ...p,
                                                 [acc.id]: 'disconnecting',
                                               }));
                                               setSocialCardStatus((prev) => ({
@@ -1476,7 +1508,7 @@ export function SettingsPage({
                                   })}
 
                                     </div>
-                                    <div className="pt-2.5 mt-auto border-t border-[#E8E0CE] flex items-center justify-between gap-2">
+                                    <div className="pt-2.5 border-t border-[#E8E0CE] flex items-center justify-between gap-2">
                                       <button
                                         type="button"
                                         onClick={() => {
@@ -1496,7 +1528,7 @@ export function SettingsPage({
                                     </div>
                                   </div>
                                 ) : (
-                                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E8E0CE]">
+                                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E8E0CE]">
                                   {hasLegacySession ? (
                                     <>
                                       <button
@@ -1685,10 +1717,10 @@ export function SettingsPage({
                         })}
                       </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-3 border-t border-[#DFD7C5]">
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-3 border-t border-[#DFD7C5]">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Batas Kutipan per Penarikan
+                          Target Kutipan per Sumber
                         </label>
                         <input
                           type="number"
@@ -1710,7 +1742,7 @@ export function SettingsPage({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Jeda Antar Permintaan (ms)
+                          Jeda Permintaan (ms)
                         </label>
                         <input
                           type="number"
@@ -1728,11 +1760,14 @@ export function SettingsPage({
                           }
                           className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
+                        <p className="text-[11px] text-[#6B645C] mt-1">
+                          Jeda antar halaman agar tidak dibatasi platform.
+                        </p>
                       </div>
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Maksimal Retry
+                          Batas Coba Ulang
                         </label>
                         <input
                           type="number"
@@ -1753,7 +1788,7 @@ export function SettingsPage({
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-end">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
                           Server Proxy (Opsional)
@@ -1774,7 +1809,7 @@ export function SettingsPage({
 
                       <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                         <span className="text-xs font-semibold text-[#121224]">
-                          Rotasi User-Agent Otomatis
+                          Acak Identitas Browser Otomatis
                         </span>
                         <input
                           type="checkbox"
@@ -1790,31 +1825,37 @@ export function SettingsPage({
                       </label>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-[#DFD7C5]">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-[#DFD7C5]">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Zona Waktu Scheduler Default
+                          Zona Waktu Jadwal
                         </label>
-                        <select
-                          value={draft.schedulerTimezone}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              schedulerTimezone: e.target.value,
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        >
-                          <option value="Asia/Jakarta">Asia/Jakarta (WIB)</option>
-                          <option value="Asia/Makassar">Asia/Makassar (WITA)</option>
-                          <option value="Asia/Jayapura">Asia/Jayapura (WIT)</option>
-                          <option value="UTC">UTC</option>
-                        </select>
+                        <div className="relative">
+                          <select
+                            value={draft.schedulerTimezone}
+                            onChange={(e) =>
+                              setDraft((p) => ({
+                                ...p,
+                                schedulerTimezone: e.target.value,
+                              }))
+                            }
+                            className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                          >
+                            <option value="Asia/Jakarta">Asia/Jakarta (WIB)</option>
+                            <option value="Asia/Makassar">Asia/Makassar (WITA)</option>
+                            <option value="Asia/Jayapura">Asia/Jayapura (WIT)</option>
+                            <option value="UTC">UTC</option>
+                          </select>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                          />
+                        </div>
                       </div>
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Jam Penarikan Terjadwal Default
+                          Jam Penarikan Harian
                         </label>
                         <input
                           type="time"
@@ -1917,19 +1958,25 @@ export function SettingsPage({
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
                           Ukuran Kertas Laporan PDF
                         </label>
-                        <select
-                          value={draft.pdfPaperSize}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              pdfPaperSize: e.target.value as 'A4' | 'Letter',
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        >
-                          <option value="A4">A4 (210 × 297 mm)</option>
-                          <option value="Letter">Letter (8.5 × 11 in)</option>
-                        </select>
+                        <div className="relative">
+                          <select
+                            value={draft.pdfPaperSize}
+                            onChange={(e) =>
+                              setDraft((p) => ({
+                                ...p,
+                                pdfPaperSize: e.target.value as 'A4' | 'Letter',
+                              }))
+                            }
+                            className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                          >
+                            <option value="A4">A4 (210 × 297 mm)</option>
+                            <option value="Letter">Letter (8.5 × 11 in)</option>
+                          </select>
+                          <ChevronDown
+                            aria-hidden="true"
+                            className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                          />
+                        </div>
                       </div>
                     </div>
                   </div>
