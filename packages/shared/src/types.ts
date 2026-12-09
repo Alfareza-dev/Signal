@@ -51,6 +51,14 @@ export interface MonitoredAccount {
   lastChecked: string;
 }
 
+export interface MonitoredAccountSearchCandidate {
+  identifier: string;
+  displayName: string;
+  subtitle: string;
+  avatarUrl?: string;
+  verified: boolean;
+}
+
 export interface FarmingSchedule {
   enabled: boolean;
   date: string;

@@ -107,6 +107,14 @@ export class ConfigController {
     return this.configService.updateThresholds(dto);
   }
 
+  @Get(['config/monitored-accounts/search', 'monitored-accounts/search'])
+  searchMonitoredAccounts(
+    @Query('platform') platform?: string,
+    @Query('q') q?: string
+  ) {
+    return this.configService.searchMonitoredAccountCandidates(platform, q);
+  }
+
   @Get('monitored-accounts')
   listMonitoredAccounts() {
     return this.configService.listMonitoredAccounts();

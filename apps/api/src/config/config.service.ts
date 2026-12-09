@@ -11,6 +11,7 @@ import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   ListLlmModelsResponseDto,
+  MonitoredAccountSearchCandidate,
   SocialAccountStatus,
   SocialConnectResponseDto,
   SocialPlatformKey,
@@ -28,6 +29,15 @@ import {
 } from '../common/secret-crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
+import {
+  extractPlayStorePackageId,
+  extractSocialHandlesFromFindings,
+  getPlatformDisplayName,
+  normalizeSearchablePlatform,
+  normalizeSocialQuery,
+  searchPlayStoreCandidates,
+  searchSocialSessionCandidates,
+} from './monitored-account-search.util';
 import {
   CreateAccountDto,
   CreateSocialAccountSlotDto,
@@ -1138,15 +1148,131 @@ export class ConfigService implements OnModuleInit {
     });
   }
 
+  async searchMonitoredAccountCandidates(
+    platformInput: string | undefined,
+    rawQuery: string | undefined
+  ): Promise<MonitoredAccountSearchCandidate[]> {
+    const platform = normalizeSearchablePlatform(platformInput);
+    if (!platform) {
+      throw new BadRequestException(
+        `Platform "${platformInput || ''}" tidak didukung untuk pencarian.`
+      );
+    }
+
+    const trimmed = (rawQuery || '').trim();
+    if (!trimmed) return [];
+
+    if (platform === 'playstore') {
+      return searchPlayStoreCandidates(trimmed);
+    }
+
+    const { searchTerm, cleanHandle } = normalizeSocialQuery(trimmed);
+    if (searchTerm.length < 2 && cleanHandle.length < 2) {
+      return [];
+    }
+
+    const sourceDisplay = getPlatformDisplayName(platform);
+    const activeSocialAccount = await this.prisma.socialScraperAccount.findFirst(
+      {
+        where: {
+          platform,
+          active: true,
+          status: 'active',
+          NOT: { sessionEnc: '' },
+        },
+        orderBy: [{ lastUsedAt: 'desc' }, { createdAt: 'asc' }],
+      }
+    );
+
+    let rawCookie = activeSocialAccount?.sessionEnc
+      ? decryptSecret(activeSocialAccount.sessionEnc)
+      : '';
+
+    if (!rawCookie) {
+      const settings = await this.prisma.workspaceSetting.findUnique({
+        where: { id: 'default' },
+        select: { sessionCookies: true },
+      });
+      const cookiesObj =
+        settings?.sessionCookies && typeof settings.sessionCookies === 'object'
+          ? (settings.sessionCookies as Record<string, string | undefined>)
+          : {};
+      rawCookie = cookiesObj[platform]
+        ? decryptSecret(cookiesObj[platform])
+        : '';
+    }
+
+    const needle = cleanHandle || searchTerm;
+    const [sessionRes, findingRows] = await Promise.all([
+      rawCookie
+        ? searchSocialSessionCandidates(
+            platform,
+            searchTerm,
+            cleanHandle,
+            rawCookie
+          ).catch(() => [])
+        : Promise.resolve([]),
+      this.prisma.finding
+        .findMany({
+          where: {
+            source: sourceDisplay,
+            OR: [
+              { author: { contains: searchTerm, mode: 'insensitive' } },
+              {
+                mentionedAccount: {
+                  contains: needle,
+                  mode: 'insensitive',
+                },
+              },
+              { quote: { contains: `@${needle}`, mode: 'insensitive' } },
+            ],
+          },
+          select: {
+            author: true,
+            mentionedAccount: true,
+            quote: true,
+            isVerified: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 60,
+        })
+        .catch(() => []),
+    ]);
+
+    const findingCandidates = extractSocialHandlesFromFindings(
+      findingRows,
+      searchTerm,
+      cleanHandle
+    );
+
+    const merged: MonitoredAccountSearchCandidate[] = [];
+    const seen = new Set<string>();
+    for (const candidate of [...sessionRes, ...findingCandidates]) {
+      const key = candidate.identifier.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(candidate);
+      if (merged.length >= 8) break;
+    }
+
+    return merged;
+  }
+
   async createMonitoredAccount(dto: CreateAccountDto) {
     const raw = dto.handle.trim();
     const isSocialHandle =
       dto.platform !== 'Play Store' && dto.platform !== 'Jurnal (OpenAlex)';
-    const normalizedHandle = isSocialHandle
-      ? raw.startsWith('@')
-        ? raw
-        : `@${raw}`
-      : raw.replace(/^@+/, '');
+    let normalizedHandle = raw.replace(/^@+/, '');
+    if (dto.platform === 'Play Store') {
+      normalizedHandle = extractPlayStorePackageId(raw) || normalizedHandle;
+    } else if (isSocialHandle) {
+      const parsed = normalizeSocialQuery(raw);
+      const token = (parsed.cleanHandle || raw.replace(/^@+/, '')).replace(
+        /\s+/g,
+        ''
+      );
+      normalizedHandle = token.startsWith('@') ? token : `@${token}`;
+    }
 
     const created = await this.prisma.monitoredAccount.create({
       data: {

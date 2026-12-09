@@ -1,24 +1,27 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   AtSign,
+  BadgeCheck,
   ChevronDown,
+  Loader2,
   Plus,
   Radio,
   Search,
   Trash2,
 } from 'lucide-react';
-import { Finding, MonitoredAccount, SourcePlatform } from '@/types/problemhub';
+import { apiFetch, DATA_MODE } from '@/lib/apiClient';
+import {
+  Finding,
+  MonitoredAccount,
+  MonitoredAccountSearchCandidate,
+  SourcePlatform,
+} from '@/types/problemhub';
 import { SourceIcon } from './SourceBadge';
 
-const PRESET_CATEGORIES = [
-  'Produk Sendiri',
-  'Kompetitor',
-  'Akun Support Resmi',
-  'Topik Industri',
-];
+type MentionCategory = 'Produk Sendiri' | 'Kompetitor';
 
 interface MonitoredAccountsViewProps {
   accounts: MonitoredAccount[];
@@ -43,6 +46,43 @@ const PLATFORMS: SourcePlatform[] = [
   'Threads',
 ];
 
+const PLATFORM_SEARCH_KEY: Record<string, string> = {
+  'Play Store': 'playstore',
+  TikTok: 'tiktok',
+  'X / Twitter': 'twitter',
+  Instagram: 'instagram',
+  Threads: 'threads',
+};
+
+const RESERVED_SOCIAL_SEGMENTS = new Set([
+  'p',
+  'reel',
+  'reels',
+  'stories',
+  'story',
+  'explore',
+  'accounts',
+  'direct',
+  'search',
+  'home',
+  'i',
+  'intent',
+  'hashtag',
+  'tag',
+  'tags',
+  'discover',
+  'share',
+  'video',
+  'music',
+  'login',
+  'signup',
+  'setting',
+  'settings',
+  'notifications',
+  'messages',
+  'web',
+]);
+
 function isCompetitorCategory(category: string): boolean {
   return category.toLowerCase().includes('kompetitor');
 }
@@ -50,6 +90,104 @@ function isCompetitorCategory(category: string): boolean {
 function isOwnProductCategory(category: string): boolean {
   const lower = category.toLowerCase();
   return lower.includes('produk sendiri') || lower.includes('support');
+}
+
+function extractPlayStoreIdClient(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/play\.google\.com/i.test(trimmed) || /[?&]id=/i.test(trimmed)) {
+    try {
+      const url = new URL(
+        /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+      );
+      const id = url.searchParams.get('id')?.trim();
+      if (id && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(id)) {
+        return id;
+      }
+    } catch {
+      const m = trimmed.match(
+        /[?&]id=([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/
+      );
+      if (m?.[1]) return m[1];
+    }
+  }
+  return null;
+}
+
+function normalizeSocialHandleClient(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+
+  const looksLikeUrl =
+    /^https?:\/\//i.test(trimmed) ||
+    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com)\//i.test(
+      trimmed
+    );
+
+  if (looksLikeUrl) {
+    try {
+      const url = new URL(
+        /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+      );
+      const segments = url.pathname
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const seg of segments) {
+        const clean = seg.replace(/^@+/, '').replace(/[^a-zA-Z0-9._-]/g, '');
+        if (!clean || RESERVED_SOCIAL_SEGMENTS.has(clean.toLowerCase())) {
+          continue;
+        }
+        return `@${clean}`;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const stripped = trimmed
+    .replace(/^@+/, '')
+    .replace(/\s+/g, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  return stripped ? `@${stripped}` : '';
+}
+
+function CandidateAvatar({
+  avatarUrl,
+  platform,
+  isSocial,
+}: {
+  avatarUrl?: string;
+  platform: SourcePlatform;
+  isSocial: boolean;
+}) {
+  const [failed, setFailed] = useState(false);
+
+  if (avatarUrl && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={avatarUrl}
+        alt=""
+        width={28}
+        height={28}
+        onError={() => setFailed(true)}
+        className={`w-7 h-7 object-cover border border-[#DFD7C5] bg-[#F4EFE2] shrink-0 ${
+          isSocial ? 'rounded-full' : 'rounded-lg'
+        }`}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={`w-7 h-7 bg-[#F4EFE2] border border-[#DFD7C5] flex items-center justify-center shrink-0 ${
+        isSocial ? 'rounded-full' : 'rounded-lg'
+      }`}
+    >
+      <SourceIcon source={platform} className="w-3.5 h-3.5" />
+    </div>
+  );
 }
 
 export function MonitoredAccountsView({
@@ -64,9 +202,7 @@ export function MonitoredAccountsView({
 }: MonitoredAccountsViewProps) {
   const [handle, setHandle] = useState('');
   const [platform, setPlatform] = useState<SourcePlatform>('Play Store');
-  const [category, setCategory] = useState('Produk Sendiri');
-  const [isCustomCategory, setIsCustomCategory] = useState(false);
-  const [customCategory, setCustomCategory] = useState('');
+  const [category, setCategory] = useState<MentionCategory>('Produk Sendiri');
   const [categoryFilter, setCategoryFilter] = useState<
     'all' | 'own' | 'competitor'
   >('all');
@@ -76,14 +212,162 @@ export function MonitoredAccountsView({
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  const availableCategories = useMemo(() => {
-    const set = new Set<string>(PRESET_CATEGORIES);
-    for (const acc of accounts) {
-      const cat = (acc.category || '').trim();
-      if (cat) set.add(cat);
+  // Live autocomplete state
+  const [candidates, setCandidates] = useState<MonitoredAccountSearchCandidate[]>(
+    []
+  );
+  const [isSearching, setIsSearching] = useState(false);
+  const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [hasSearched, setHasSearched] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+
+  const comboboxRef = useRef<HTMLDivElement>(null);
+  const skipNextSearchRef = useRef(false);
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  const isPlayStore = platform === 'Play Store';
+  const isSocial = !isPlayStore && platform !== 'Jurnal (OpenAlex)';
+
+  const directSocialPreview = useMemo(() => {
+    if (!isSocial) return '';
+    return normalizeSocialHandleClient(handle);
+  }, [handle, isSocial]);
+
+  const showDirectUseOption = useMemo(() => {
+    if (!isSocial || !directSocialPreview || directSocialPreview.length < 3) {
+      return false;
     }
-    return Array.from(set);
-  }, [accounts]);
+    return !candidates.some(
+      (c) => c.identifier.toLowerCase() === directSocialPreview.toLowerCase()
+    );
+  }, [candidates, directSocialPreview, isSocial]);
+
+  const totalDropdownOptions =
+    candidates.length + (showDirectUseOption ? 1 : 0);
+
+  // Close dropdown on click outside
+  useEffect(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      if (
+        comboboxRef.current &&
+        !comboboxRef.current.contains(event.target as Node)
+      ) {
+        setIsDropdownOpen(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    return () => document.removeEventListener('mousedown', onPointerDown);
+  }, []);
+
+  // Debounced live autocomplete search (350ms)
+  useEffect(() => {
+    if (skipNextSearchRef.current) {
+      skipNextSearchRef.current = false;
+      return;
+    }
+
+    const trimmed = handle.trim();
+    const effectiveLength = isSocial
+      ? normalizeSocialHandleClient(trimmed).replace(/^@/, '').length
+      : (extractPlayStoreIdClient(trimmed) || trimmed).length;
+
+    if (effectiveLength < 2) {
+      searchAbortRef.current?.abort();
+      setCandidates([]);
+      setIsSearching(false);
+      setHasSearched(false);
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+      return;
+    }
+
+    const timer = setTimeout(async () => {
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+
+      setIsSearching(true);
+      setIsDropdownOpen(true);
+      setHighlightedIndex(-1);
+
+      try {
+        if (DATA_MODE === 'api') {
+          const platformKey = PLATFORM_SEARCH_KEY[platform] || platform;
+          const res = await apiFetch<MonitoredAccountSearchCandidate[]>(
+            `/config/monitored-accounts/search?platform=${encodeURIComponent(
+              platformKey
+            )}&q=${encodeURIComponent(trimmed)}`,
+            { signal: controller.signal }
+          );
+          if (!controller.signal.aborted) {
+            setCandidates(Array.isArray(res) ? res : []);
+            setHasSearched(true);
+          }
+        } else {
+          // Local / demo mode candidate fallback from activeFindings
+          const qLower = trimmed.replace(/^@+/, '').toLowerCase();
+          const localMap = new Map<string, MonitoredAccountSearchCandidate>();
+          for (const f of activeFindings) {
+            if (f.source !== platform) continue;
+            if (isPlayStore) {
+              const id = extractPlayStoreIdClient(f.referenceUrl);
+              if (
+                id &&
+                (id.toLowerCase().includes(qLower) ||
+                  f.keywordLabel.toLowerCase().includes(qLower))
+              ) {
+                localMap.set(id.toLowerCase(), {
+                  identifier: id,
+                  displayName: id,
+                  subtitle: 'Google Play Store',
+                  verified: false,
+                });
+              }
+            } else {
+              const candidateHandle = normalizeSocialHandleClient(
+                f.mentionedAccount || f.author
+              );
+              if (
+                candidateHandle &&
+                candidateHandle.toLowerCase().includes(qLower)
+              ) {
+                localMap.set(candidateHandle.toLowerCase(), {
+                  identifier: candidateHandle,
+                  displayName: f.author || candidateHandle,
+                  subtitle: 'Ditemukan di hasil riset',
+                  verified: Boolean(f.isVerified),
+                });
+              }
+            }
+          }
+          if (!controller.signal.aborted) {
+            setCandidates(Array.from(localMap.values()).slice(0, 6));
+            setHasSearched(true);
+          }
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setCandidates([]);
+          setHasSearched(true);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsSearching(false);
+        }
+      }
+    }, 350);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [activeFindings, handle, isPlayStore, isSocial, platform]);
+
+  useEffect(() => {
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, []);
 
   const summaryCounts = useMemo(() => {
     let ownCount = 0;
@@ -139,19 +423,31 @@ export function MonitoredAccountsView({
     ).length;
   };
 
+  const selectCandidateIdentifier = (identifier: string) => {
+    skipNextSearchRef.current = true;
+    searchAbortRef.current?.abort();
+    setHandle(identifier);
+    setIsDropdownOpen(false);
+    setIsSearching(false);
+    setHighlightedIndex(-1);
+  };
+
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const raw = handle.trim();
     if (!raw) return;
 
-    const resolvedCategory = isCustomCategory
-      ? customCategory.trim() || 'Kategori Lainnya'
-      : category.trim() || 'Produk Sendiri';
+    const resolvedCategory = category;
+    let normalizedHandle = raw.replace(/^@+/, '');
+    if (isPlayStore) {
+      normalizedHandle = extractPlayStoreIdClient(raw) || normalizedHandle;
+    } else if (isSocial) {
+      normalizedHandle =
+        normalizeSocialHandleClient(raw) || `@${raw.replace(/^@+/, '')}`;
+    }
 
-    const normalizedHandle =
-      platform === 'Play Store' || platform === 'Jurnal (OpenAlex)'
-        ? raw.replace(/^@+/, '')
-        : `@${raw.replace(/^@+/, '')}`;
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
 
     if (onAddAccountApi) {
       setIsSubmitting(true);
@@ -162,12 +458,10 @@ export function MonitoredAccountsView({
           platform,
           category: resolvedCategory,
         });
+        skipNextSearchRef.current = true;
         setHandle('');
-        if (isCustomCategory) {
-          setCategory(resolvedCategory);
-          setCustomCategory('');
-          setIsCustomCategory(false);
-        }
+        setCandidates([]);
+        setHasSearched(false);
       } catch (err) {
         setActionError(
           err instanceof Error
@@ -189,11 +483,41 @@ export function MonitoredAccountsView({
       lastChecked: new Date().toISOString().slice(0, 10),
     };
     onUpdateAccounts([newAcc, ...accounts]);
+    skipNextSearchRef.current = true;
     setHandle('');
-    if (isCustomCategory) {
-      setCategory(resolvedCategory);
-      setCustomCategory('');
-      setIsCustomCategory(false);
+    setCandidates([]);
+    setHasSearched(false);
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      if (isDropdownOpen) {
+        e.preventDefault();
+        setIsDropdownOpen(false);
+        setHighlightedIndex(-1);
+      }
+      return;
+    }
+
+    if (!isDropdownOpen || totalDropdownOptions === 0) return;
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIndex((prev) =>
+        prev < totalDropdownOptions - 1 ? prev + 1 : 0
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) =>
+        prev > 0 ? prev - 1 : totalDropdownOptions - 1
+      );
+    } else if (e.key === 'Enter' && highlightedIndex >= 0) {
+      e.preventDefault();
+      if (highlightedIndex < candidates.length) {
+        selectCandidateIdentifier(candidates[highlightedIndex].identifier);
+      } else if (showDirectUseOption && directSocialPreview) {
+        selectCandidateIdentifier(directSocialPreview);
+      }
     }
   };
 
@@ -236,7 +560,7 @@ export function MonitoredAccountsView({
             Tambah Akun atau Aplikasi
           </h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-[175px_1fr_195px_auto] gap-3 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-[165px_1fr_235px_auto] gap-3 items-end">
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#121224]">
                 Platform
@@ -244,7 +568,16 @@ export function MonitoredAccountsView({
               <div className="relative">
                 <select
                   value={platform}
-                  onChange={(e) => setPlatform(e.target.value as SourcePlatform)}
+                  onChange={(e) => {
+                    const nextPlatform = e.target.value as SourcePlatform;
+                    searchAbortRef.current?.abort();
+                    setPlatform(nextPlatform);
+                    setCandidates([]);
+                    setHasSearched(false);
+                    setIsDropdownOpen(false);
+                    setIsSearching(false);
+                    setHighlightedIndex(-1);
+                  }}
                   className="w-full appearance-none h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-3 pr-9 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
                 >
                   {PLATFORMS.map((p) => (
@@ -260,81 +593,222 @@ export function MonitoredAccountsView({
               </div>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="space-y-1.5 relative" ref={comboboxRef}>
               <label className="block text-xs font-semibold text-[#121224]">
-                {platform === 'Play Store'
-                  ? 'Package ID Aplikasi'
+                {isPlayStore
+                  ? 'Aplikasi / Package ID'
                   : 'Username / Handle'}
               </label>
-              <input
-                type="text"
-                required
-                value={handle}
-                onChange={(e) => setHandle(e.target.value)}
-                placeholder={
-                  platform === 'Play Store'
-                    ? 'contoh: id.dana atau com.gojek.app'
-                    : 'contoh: @username'
-                }
-                className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-[#121224]">
-                  Kategori
-                </label>
-                {isCustomCategory && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCustomCategory(false);
-                      setCustomCategory('');
-                    }}
-                    className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
-                  >
-                    Pilih preset
-                  </button>
-                )}
-              </div>
-              {isCustomCategory ? (
+              <div className="relative">
                 <input
                   type="text"
                   required
-                  value={customCategory}
-                  onChange={(e) => setCustomCategory(e.target.value)}
-                  placeholder="Contoh: Regulator / Mitra"
-                  autoFocus
-                  className="w-full h-10 bg-[#FCFBF7] border border-[#1D28F2] ring-2 ring-[#1D28F2]/15 rounded-xl px-3 text-xs text-[#121224] placeholder:text-[#6B645C] focus:outline-none"
+                  role="combobox"
+                  aria-expanded={isDropdownOpen}
+                  aria-autocomplete="list"
+                  aria-controls="mention-candidate-listbox"
+                  value={handle}
+                  onFocus={() => {
+                    if (
+                      candidates.length > 0 ||
+                      showDirectUseOption ||
+                      isSearching
+                    ) {
+                      setIsDropdownOpen(true);
+                    }
+                  }}
+                  onChange={(e) => {
+                    skipNextSearchRef.current = false;
+                    setHandle(e.target.value);
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder={
+                    isPlayStore
+                      ? 'Cari nama aplikasi atau package ID...'
+                      : 'Cari @username atau tempel URL profil...'
+                  }
+                  className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-3.5 pr-9 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                 />
-              ) : (
-                <div className="relative">
-                  <select
-                    value={category}
-                    onChange={(e) => {
-                      if (e.target.value === '__custom__') {
-                        setIsCustomCategory(true);
-                        setCustomCategory('');
-                      } else {
-                        setCategory(e.target.value);
-                      }
-                    }}
-                    className="w-full appearance-none h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-3 pr-9 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
-                  >
-                    {availableCategories.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {cat}
-                      </option>
-                    ))}
-                    <option value="__custom__">+ Kategori lain...</option>
-                  </select>
-                  <ChevronDown
+                {isSearching && (
+                  <Loader2
                     aria-hidden="true"
-                    className="w-4 h-4 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                    className="w-3.5 h-3.5 animate-spin text-[#1D28F2] absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"
                   />
-                </div>
-              )}
+                )}
+              </div>
+
+              {isDropdownOpen &&
+                (isSearching ||
+                  candidates.length > 0 ||
+                  showDirectUseOption ||
+                  hasSearched) && (
+                  <div
+                    id="mention-candidate-listbox"
+                    role="listbox"
+                    className="absolute left-0 right-0 top-[calc(100%+6px)] z-30 rounded-xl bg-[#FCFBF7] border border-[#D5CBB8] shadow-[0_10px_28px_rgba(18,18,36,0.12)] overflow-hidden"
+                  >
+                    {isSearching &&
+                      candidates.length === 0 &&
+                      !showDirectUseOption && (
+                        <div className="px-3.5 py-3 flex items-center gap-2 text-xs text-[#6B645C]">
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D28F2]" />
+                          <span>
+                            {isPlayStore
+                              ? 'Mencari aplikasi di Play Store...'
+                              : `Mencari akun ${platform}...`}
+                          </span>
+                        </div>
+                      )}
+
+                    {candidates.length > 0 && (
+                      <div className="max-h-64 overflow-y-auto divide-y divide-[#EFE9DA]">
+                        {candidates.map((cand, idx) => {
+                          const highlighted = highlightedIndex === idx;
+                          return (
+                            <button
+                              key={`${cand.identifier}-${idx}`}
+                              type="button"
+                              role="option"
+                              aria-selected={highlighted}
+                              onMouseEnter={() => setHighlightedIndex(idx)}
+                              onClick={() =>
+                                selectCandidateIdentifier(cand.identifier)
+                              }
+                              className={`w-full px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
+                                highlighted
+                                  ? 'bg-[#EEF0FF]/80'
+                                  : 'hover:bg-[#F4EFE2]/70'
+                              }`}
+                            >
+                              <CandidateAvatar
+                                avatarUrl={cand.avatarUrl}
+                                platform={platform}
+                                isSocial={isSocial}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="text-xs font-semibold text-[#121224] truncate">
+                                    {cand.displayName}
+                                  </span>
+                                  {cand.verified && (
+                                    <BadgeCheck
+                                      aria-hidden="true"
+                                      className="w-3.5 h-3.5 text-[#1D28F2] shrink-0"
+                                    />
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1.5 text-[11px] text-[#5B5A6E] min-w-0">
+                                  {isPlayStore ? (
+                                    <>
+                                      <span className="truncate">
+                                        {cand.subtitle}
+                                      </span>
+                                      <span className="text-[#B8AF9C]">·</span>
+                                      <span className="font-mono text-[10.5px] text-[#6B645C] truncate">
+                                        {cand.identifier}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <span className="font-mono text-[11px] text-[#1D28F2] truncate">
+                                        {cand.identifier}
+                                      </span>
+                                      {cand.subtitle && (
+                                        <>
+                                          <span className="text-[#B8AF9C]">
+                                            ·
+                                          </span>
+                                          <span className="truncate text-[#6B645C]">
+                                            {cand.subtitle}
+                                          </span>
+                                        </>
+                                      )}
+                                    </>
+                                  )}
+                                </div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {!isSearching &&
+                      hasSearched &&
+                      candidates.length === 0 &&
+                      isPlayStore && (
+                        <div className="px-3.5 py-3 text-xs text-[#6B645C]">
+                          Tidak ditemukan aplikasi yang cocok. Ketik package ID secara manual jika sudah diketahui.
+                        </div>
+                      )}
+
+                    {showDirectUseOption && (
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={highlightedIndex === candidates.length}
+                        onMouseEnter={() =>
+                          setHighlightedIndex(candidates.length)
+                        }
+                        onClick={() =>
+                          selectCandidateIdentifier(directSocialPreview)
+                        }
+                        className={`w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs transition-colors cursor-pointer ${
+                          candidates.length > 0
+                            ? 'border-t border-[#DFD7C5]'
+                            : ''
+                        } ${
+                          highlightedIndex === candidates.length
+                            ? 'bg-[#EEF0FF]/80'
+                            : 'bg-[#EFE9DA]/45 hover:bg-[#EFE9DA]/80'
+                        }`}
+                      >
+                        <AtSign className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
+                        <span className="text-[#121224] font-medium truncate">
+                          Gunakan{' '}
+                          <span className="font-mono font-semibold text-[#1D28F2]">
+                            &quot;{directSocialPreview}&quot;
+                          </span>
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-semibold text-[#121224]">
+                Kategori
+              </label>
+              <div
+                role="radiogroup"
+                aria-label="Kategori"
+                className="h-10 p-1 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] grid grid-cols-2 gap-1"
+              >
+                {(['Produk Sendiri', 'Kompetitor'] as const).map((cat) => {
+                  const active = category === cat;
+                  const activeCls =
+                    cat === 'Produk Sendiri'
+                      ? 'bg-[#1D28F2] text-white shadow-xs'
+                      : 'bg-[#121224] text-white shadow-xs';
+                  return (
+                    <button
+                      key={cat}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setCategory(cat)}
+                      className={`px-2.5 h-full rounded-[9px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        active
+                          ? activeCls
+                          : 'text-[#5B5A6E] hover:text-[#121224]'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
 
             <button
@@ -457,10 +931,14 @@ export function MonitoredAccountsView({
             <div className="p-4 space-y-2">
               {filteredAccounts.map((acc) => {
                 const matchCount = countMatchesForAccount(acc);
-                const isComp = isCompetitorCategory(acc.category || '');
+                const accCategory = acc.category || 'Produk Sendiri';
+                const isComp = isCompetitorCategory(accCategory);
+                const isOwn = isOwnProductCategory(accCategory);
                 const badgeCls = isComp
                   ? 'bg-[#F7EFE0] text-[#8A5A00] border-[#E5D3B3]'
-                  : 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]';
+                  : isOwn
+                  ? 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]'
+                  : 'bg-[#EFE9DA] text-[#5B5A6E] border-[#DFD7C5]';
 
                 return (
                   <div
@@ -504,7 +982,7 @@ export function MonitoredAccountsView({
                       <span
                         className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCls}`}
                       >
-                        {acc.category}
+                        {accCategory}
                       </span>
 
                       <div className="flex items-center gap-1.5">

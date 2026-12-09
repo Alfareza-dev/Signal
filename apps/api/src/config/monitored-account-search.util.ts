@@ -1,0 +1,532 @@
+import gplay from 'google-play-scraper';
+import {
+  MonitoredAccountSearchCandidate,
+  SocialPlatformKey,
+  SourcePlatform,
+} from '@signal/shared';
+
+export type SearchablePlatformKey = 'playstore' | SocialPlatformKey;
+
+const PLATFORM_DISPLAY_NAMES: Record<SearchablePlatformKey, SourcePlatform> = {
+  playstore: 'Play Store',
+  tiktok: 'TikTok',
+  twitter: 'X / Twitter',
+  instagram: 'Instagram',
+  threads: 'Threads',
+};
+
+const RESERVED_SOCIAL_SEGMENTS = new Set([
+  'p',
+  'reel',
+  'reels',
+  'stories',
+  'story',
+  'explore',
+  'accounts',
+  'direct',
+  'search',
+  'home',
+  'i',
+  'intent',
+  'hashtag',
+  'tag',
+  'tags',
+  'discover',
+  'share',
+  'video',
+  'music',
+  'login',
+  'signup',
+  'setting',
+  'settings',
+  'notifications',
+  'messages',
+  'web',
+]);
+
+const DEFAULT_USER_AGENT =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+export function normalizeSearchablePlatform(
+  rawPlatform: string | undefined
+): SearchablePlatformKey | null {
+  const clean = (rawPlatform || '').trim().toLowerCase();
+  if (
+    clean === 'playstore' ||
+    clean === 'play store' ||
+    clean === 'google play' ||
+    clean === 'google play store'
+  ) {
+    return 'playstore';
+  }
+  if (clean === 'tiktok') return 'tiktok';
+  if (clean === 'twitter' || clean === 'x' || clean === 'x / twitter') {
+    return 'twitter';
+  }
+  if (clean === 'instagram') return 'instagram';
+  if (clean === 'threads') return 'threads';
+  return null;
+}
+
+export function getPlatformDisplayName(
+  platform: SearchablePlatformKey
+): SourcePlatform {
+  return PLATFORM_DISPLAY_NAMES[platform];
+}
+
+export function extractPlayStorePackageId(rawInput: string): string | null {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return null;
+
+  if (
+    /play\.google\.com/i.test(trimmed) ||
+    /[?&]id=/i.test(trimmed) ||
+    /^https?:\/\//i.test(trimmed)
+  ) {
+    try {
+      const url = new URL(
+        /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`
+      );
+      const idParam = url.searchParams.get('id')?.trim();
+      if (idParam && /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(idParam)) {
+        return idParam;
+      }
+    } catch {
+      const match = trimmed.match(/[?&]id=([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/);
+      if (match?.[1]) return match[1];
+    }
+  }
+
+  return null;
+}
+
+function isLikelyPackageId(value: string): boolean {
+  return /^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/.test(value.trim());
+}
+
+async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('timeout')), ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+export async function searchPlayStoreCandidates(
+  rawQuery: string
+): Promise<MonitoredAccountSearchCandidate[]> {
+  const trimmed = rawQuery.trim();
+  if (!trimmed) return [];
+
+  const extractedId = extractPlayStorePackageId(trimmed);
+  const query = extractedId || trimmed;
+  if (query.length < 2) return [];
+
+  const results: MonitoredAccountSearchCandidate[] = [];
+  const seen = new Set<string>();
+  const pushCandidate = (candidate: MonitoredAccountSearchCandidate) => {
+    const key = candidate.identifier.toLowerCase();
+    if (!candidate.identifier || seen.has(key)) return;
+    seen.add(key);
+    results.push(candidate);
+  };
+
+  const lookLikePkg = Boolean(extractedId) || isLikelyPackageId(query);
+
+  const [exactAppRes, searchListRes] = await Promise.allSettled([
+    lookLikePkg
+      ? withTimeout(gplay.app({ appId: query, lang: 'id', country: 'id' }), 3500)
+      : Promise.resolve(null),
+    withTimeout(
+      gplay.search({ term: query, num: 6, lang: 'id', country: 'id' }),
+      3500
+    ),
+  ]);
+
+  if (exactAppRes.status === 'fulfilled' && exactAppRes.value?.appId) {
+    const app = exactAppRes.value;
+    pushCandidate({
+      identifier: app.appId,
+      displayName: app.title || app.appId,
+      subtitle: app.developer || 'Google Play Store',
+      avatarUrl: app.icon || undefined,
+      verified: true,
+    });
+  }
+
+  if (
+    searchListRes.status === 'fulfilled' &&
+    Array.isArray(searchListRes.value)
+  ) {
+    for (const app of searchListRes.value) {
+      if (results.length >= 6) break;
+      if (!app?.appId) continue;
+      pushCandidate({
+        identifier: app.appId,
+        displayName: app.title || app.appId,
+        subtitle: app.developer || 'Google Play Store',
+        avatarUrl: app.icon || undefined,
+        verified: true,
+      });
+    }
+  }
+
+  if (extractedId && results.length === 0) {
+    pushCandidate({
+      identifier: extractedId,
+      displayName: extractedId,
+      subtitle: 'Google Play Store',
+      verified: false,
+    });
+  }
+
+  return results.slice(0, 6);
+}
+
+export function normalizeSocialQuery(rawInput: string): {
+  searchTerm: string;
+  cleanHandle: string;
+} {
+  const collapsed = rawInput.trim().replace(/\s+/g, ' ');
+  if (!collapsed) return { searchTerm: '', cleanHandle: '' };
+
+  const looksLikeUrl =
+    /^https?:\/\//i.test(collapsed) ||
+    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com)\//i.test(
+      collapsed
+    );
+
+  if (looksLikeUrl) {
+    try {
+      const parsed = new URL(
+        /^https?:\/\//i.test(collapsed) ? collapsed : `https://${collapsed}`
+      );
+      const segments = parsed.pathname
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      for (const seg of segments) {
+        const cleanSeg = seg.replace(/^@+/, '').replace(/[^a-zA-Z0-9._-]/g, '');
+        if (!cleanSeg) continue;
+        if (RESERVED_SOCIAL_SEGMENTS.has(cleanSeg.toLowerCase())) continue;
+        return {
+          searchTerm: cleanSeg,
+          cleanHandle: cleanSeg,
+        };
+      }
+    } catch {
+      // fall back to text parsing
+    }
+  }
+
+  const noAt = collapsed.replace(/^@+/, '').trim();
+  const cleanHandle = noAt.replace(/\s+/g, '').replace(/[^a-zA-Z0-9._-]/g, '');
+  return {
+    searchTerm: noAt,
+    cleanHandle,
+  };
+}
+
+function cleanSocialHandle(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const cleaned = raw
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  if (cleaned.length < 2 || cleaned.length > 40) return null;
+  if (RESERVED_SOCIAL_SEGMENTS.has(cleaned.toLowerCase())) return null;
+  return cleaned;
+}
+
+export async function searchSocialSessionCandidates(
+  platform: SocialPlatformKey,
+  searchTerm: string,
+  cleanHandle: string,
+  rawCookie: string
+): Promise<MonitoredAccountSearchCandidate[]> {
+  if (!rawCookie.trim()) return [];
+  const query = cleanHandle || searchTerm;
+  if (query.length < 2) return [];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  const candidates: MonitoredAccountSearchCandidate[] = [];
+  const seen = new Set<string>();
+
+  const push = (item: MonitoredAccountSearchCandidate) => {
+    const key = item.identifier.toLowerCase();
+    if (!item.identifier || seen.has(key)) return;
+    seen.add(key);
+    candidates.push(item);
+  };
+
+  try {
+    if (platform === 'instagram') {
+      const res = await fetch(
+        `https://www.instagram.com/api/v1/web/search/topsearch/?context=user&query=${encodeURIComponent(
+          searchTerm
+        )}`,
+        {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            Cookie: rawCookie,
+            'X-IG-App-ID': '936619743392459',
+            Referer: 'https://www.instagram.com/',
+            'User-Agent': DEFAULT_USER_AGENT,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          users?: Array<{
+            user?: {
+              username?: string;
+              full_name?: string;
+              profile_pic_url?: string;
+              is_verified?: boolean;
+            };
+          }>;
+        } | null;
+        for (const entry of json?.users || []) {
+          if (candidates.length >= 6) break;
+          const handle = cleanSocialHandle(entry?.user?.username);
+          if (!handle) continue;
+          push({
+            identifier: `@${handle}`,
+            displayName: entry.user?.full_name?.trim() || `@${handle}`,
+            subtitle: 'Instagram',
+            avatarUrl: entry.user?.profile_pic_url || undefined,
+            verified: Boolean(entry.user?.is_verified),
+          });
+        }
+      }
+      return candidates;
+    }
+
+    if (platform === 'twitter') {
+      const ct0Match = rawCookie.match(/(?:^|;\s*)ct0=([^;\s]+)/i);
+      const headers: Record<string, string> = {
+        Cookie: rawCookie,
+        Authorization:
+          'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA',
+        'x-twitter-auth-type': 'OAuth2Session',
+        'x-twitter-active-user': 'yes',
+        'User-Agent': DEFAULT_USER_AGENT,
+        Accept: 'application/json',
+      };
+      if (ct0Match?.[1]) {
+        headers['x-csrf-token'] = ct0Match[1];
+      }
+      const res = await fetch(
+        `https://x.com/i/api/1.1/search/typeahead.json?q=${encodeURIComponent(
+          searchTerm
+        )}&src=search_box&result_type=users`,
+        {
+          method: 'GET',
+          signal: controller.signal,
+          headers,
+        }
+      );
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          users?: Array<{
+            screen_name?: string;
+            name?: string;
+            profile_image_url_https?: string;
+            verified?: boolean;
+            ext_is_blue_verified?: boolean;
+          }>;
+        } | null;
+        for (const u of json?.users || []) {
+          if (candidates.length >= 6) break;
+          const handle = cleanSocialHandle(u.screen_name);
+          if (!handle) continue;
+          push({
+            identifier: `@${handle}`,
+            displayName: u.name?.trim() || `@${handle}`,
+            subtitle: 'X / Twitter',
+            avatarUrl: u.profile_image_url_https || undefined,
+            verified: Boolean(u.verified || u.ext_is_blue_verified),
+          });
+        }
+      }
+      return candidates;
+    }
+
+    if (platform === 'tiktok') {
+      const res = await fetch(
+        `https://www.tiktok.com/api/search/user/full/?keyword=${encodeURIComponent(
+          searchTerm
+        )}&count=6`,
+        {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            Cookie: rawCookie,
+            Referer: 'https://www.tiktok.com/',
+            'User-Agent': DEFAULT_USER_AGENT,
+            Accept: 'application/json',
+          },
+        }
+      );
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          user_list?: Array<{
+            user_info?: {
+              unique_id?: string;
+              nickname?: string;
+              verification_type?: number;
+              avatar_thumb?: { url_list?: string[] };
+            };
+          }>;
+        } | null;
+        for (const entry of json?.user_list || []) {
+          if (candidates.length >= 6) break;
+          const info = entry?.user_info;
+          const handle = cleanSocialHandle(info?.unique_id);
+          if (!handle) continue;
+          push({
+            identifier: `@${handle}`,
+            displayName: info?.nickname?.trim() || `@${handle}`,
+            subtitle: 'TikTok',
+            avatarUrl: info?.avatar_thumb?.url_list?.[0] || undefined,
+            verified: Number(info?.verification_type || 0) > 0,
+          });
+        }
+      }
+      return candidates;
+    }
+
+    if (platform === 'threads' && cleanHandle.length >= 2) {
+      const res = await fetch(
+        `https://www.threads.net/@${encodeURIComponent(cleanHandle)}`,
+        {
+          method: 'GET',
+          redirect: 'manual',
+          signal: controller.signal,
+          headers: {
+            Cookie: rawCookie,
+            'User-Agent': DEFAULT_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+          },
+        }
+      );
+      if (res.status >= 200 && res.status < 300) {
+        const html = (await res.text().catch(() => '')).slice(0, 40000);
+        if (
+          html &&
+          !html.toLowerCase().includes('"require_login":true') &&
+          html.toLowerCase().includes(cleanHandle.toLowerCase())
+        ) {
+          const titleMatch = html.match(
+            /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i
+          );
+          const imageMatch = html.match(
+            /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i
+          );
+          const rawTitle = titleMatch?.[1]
+            ?.replace(/\(@[^)]+\).*/, '')
+            .replace(/\s+•\s+Threads.*/i, '')
+            .trim();
+          push({
+            identifier: `@${cleanHandle}`,
+            displayName: rawTitle || `@${cleanHandle}`,
+            subtitle: 'Threads',
+            avatarUrl: imageMatch?.[1] || undefined,
+            verified: true,
+          });
+        }
+      }
+      return candidates;
+    }
+  } catch {
+    // Aborted on 3s timeout or blocked by platform: gracefully fall back to empty list
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return candidates;
+}
+
+export function extractSocialHandlesFromFindings(
+  rows: Array<{
+    author: string;
+    mentionedAccount: string | null;
+    quote: string;
+    isVerified: boolean;
+  }>,
+  searchTerm: string,
+  cleanHandle: string
+): MonitoredAccountSearchCandidate[] {
+  const termLower = searchTerm.toLowerCase();
+  const handleLower = cleanHandle.toLowerCase();
+  const candidates: MonitoredAccountSearchCandidate[] = [];
+  const seen = new Set<string>();
+
+  const matchesQuery = (candidate: string, display: string): boolean => {
+    const c = candidate.toLowerCase();
+    const d = display.toLowerCase();
+    if (handleLower && c.includes(handleLower)) return true;
+    if (termLower && (c.includes(termLower) || d.includes(termLower))) return true;
+    return false;
+  };
+
+  const pushHandle = (
+    rawHandle: string | null | undefined,
+    displayName: string | undefined,
+    verified: boolean
+  ) => {
+    const clean = cleanSocialHandle(rawHandle);
+    if (!clean) return;
+    const resolvedDisplay = (displayName || '').trim() || `@${clean}`;
+    if (!matchesQuery(clean, resolvedDisplay)) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push({
+      identifier: `@${clean}`,
+      displayName: resolvedDisplay,
+      subtitle: 'Ditemukan di hasil riset',
+      verified,
+    });
+  };
+
+  for (const row of rows) {
+    if (candidates.length >= 8) break;
+
+    if (row.mentionedAccount) {
+      pushHandle(row.mentionedAccount, row.mentionedAccount, row.isVerified);
+    }
+
+    const author = (row.author || '').trim();
+    if (author) {
+      const explicitAt = author.match(/@([a-zA-Z0-9_.]{2,35})/);
+      if (explicitAt?.[1]) {
+        const cleanName = author
+          .replace(/\(@[a-zA-Z0-9_.]{2,35}\)/, '')
+          .trim();
+        pushHandle(explicitAt[1], cleanName || `@${explicitAt[1]}`, row.isVerified);
+      } else if (/^[a-zA-Z0-9_.]{2,35}$/.test(author)) {
+        pushHandle(author, `@${author}`, row.isVerified);
+      }
+    }
+
+    const quoteMatches = row.quote.matchAll(/@([a-zA-Z0-9_.]{2,35})/g);
+    for (const m of quoteMatches) {
+      if (candidates.length >= 8) break;
+      if (m[1]) {
+        pushHandle(m[1], `@${m[1]}`, false);
+      }
+    }
+  }
+
+  return candidates;
+}
