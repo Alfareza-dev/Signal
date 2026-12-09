@@ -388,16 +388,12 @@ export function AISynthesisTab({
         </div>
       )}
 
-      {/* Part 1: Local Clustering (0% AI) */}
+      {/* Part 1: Pengelompokan Topik Lokal */}
       <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] overflow-hidden">
         <div className="px-5 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h3 className="text-sm font-bold text-[#121224]">
-              1. Local Clustering (0% AI ·{' '}
-              {settings.localClusteringModel === 'minilm-l12-v2'
-                ? 'MiniLM-L12-v2'
-                : 'TF-IDF Fast'}
-              )
+              1. Pengelompokan Topik Lokal
             </h3>
             <p className="text-xs text-[#5B5A6E]">
               Kelompokkan {eligibleCount} temuan ({clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Hanya Valid'}) dengan ambang{' '}
@@ -933,7 +929,7 @@ export function AISynthesisTab({
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-semibold">
-                  Mode Lokal Penuh (0 Token) aktif: ekstraksi AI otomatis dinonaktifkan.
+                  Mode Lokal Penuh aktif: ekstraksi AI otomatis dinonaktifkan.
                 </p>
                 <p className="text-[11px] opacity-85 mt-0.5">
                   Anda tetap dapat menyusun poin prioritas secara manual di tab berikutnya.

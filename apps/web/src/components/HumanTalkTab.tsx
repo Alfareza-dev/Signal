@@ -1286,7 +1286,7 @@ export function HumanTalkTab({
                 <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
                   <span>
                     {settings.strictZeroAI
-                      ? 'Mode Lokal Penuh (0 Token) aktif: hanya + Catatan (0 token) yang tersedia.'
+                      ? 'Mode Lokal Penuh aktif: hanya + Catatan yang tersedia.'
                       : 'Kuota token bulanan 100%: chat AI diblokir.'}
                   </span>
                   <button

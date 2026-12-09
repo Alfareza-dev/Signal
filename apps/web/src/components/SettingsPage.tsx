@@ -13,7 +13,6 @@ import {
   FileText,
   Gauge,
   Globe,
-  Info,
   KeyRound,
   Link2,
   Loader2,
@@ -171,6 +170,12 @@ export function SettingsPage({
   }, [initialSection]);
   const [showApiKey, setShowApiKey] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+  const [isClearCacheConfirmOpen, setIsClearCacheConfirmOpen] = useState(false);
+  const [pendingImportBackup, setPendingImportBackup] = useState<{
+    fileName: string;
+    projects: Project[];
+    settings: WorkspaceSettings;
+  } | null>(null);
   const [socialConnectTarget, setSocialConnectTarget] = useState<{
     platform: SocialPlatformKey;
     accountId?: string;
@@ -437,19 +442,10 @@ export function SettingsPage({
         ...(parsed.settings as Partial<WorkspaceSettings>),
       };
 
-      const confirmed = window.confirm(
-        `Pulihkan backup "${file.name}" (${incomingProjects.length} project)? Data dan pengaturan workspace aktif saat ini akan ditimpa.`
-      );
-      if (!confirmed) return;
-
-      setDraft(mergedSettings);
-      onImportBackup?.({
+      setPendingImportBackup({
+        fileName: file.name,
         projects: incomingProjects,
         settings: mergedSettings,
-      });
-      setImportFeedback({
-        type: 'success',
-        message: `Berhasil memulihkan ${incomingProjects.length} project & konfigurasi dari "${file.name}".`,
       });
     } catch {
       setImportFeedback({
@@ -533,38 +529,36 @@ export function SettingsPage({
       <div className="sticky top-0 z-20 bg-[#EFE9DA]/95 backdrop-blur border-b border-[#DFD7C5]">
         <div className="max-w-6xl mx-auto px-6 py-4 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1">
-            <div className="flex items-center gap-2.5">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#121224]">
-                <Sliders className="w-3 h-3 text-[#1D28F2]" />
-                Konfigurasi Sistem
-              </span>
-              {isDirty && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#FDF6E7] border border-[#E6C685] text-[#5C3B09] text-[11px] font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#B47814]" />
-                  Perubahan belum disimpan
-                </span>
-              )}
-            </div>
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#121224]">
+              <Sliders className="w-3 h-3 text-[#1D28F2]" />
+              Konfigurasi Sistem
+            </span>
             <h1 className="disp text-xl font-bold tracking-tight text-[#121224]">
               Pengaturan Workspace
             </h1>
             <p className="text-xs text-[#5B5A6E]">
-              Kelola koneksi model AI, batas token, sumber data, dan format laporan.
+              Kelola mode AI, kuota token, sumber data, dan format laporan.
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
             {isDirty && (
-              <button
-                type="button"
-                onClick={() => {
-                  setDraft(settings);
-                  setPingResult({ status: 'idle' });
-                }}
-                className="px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
-              >
-                Batalkan
-              </button>
+              <>
+                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6E7] border border-[#E6C685] text-[#5C3B09] text-[11px] font-semibold">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#B47814]" />
+                  Perubahan belum disimpan
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDraft(settings);
+                    setPingResult({ status: 'idle' });
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+                >
+                  Batalkan
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -591,7 +585,7 @@ export function SettingsPage({
       {/* Spacious Single-Column + Top Horizontal Tab Layout */}
       <div className="max-w-5xl mx-auto px-6 py-6 pb-28 space-y-5">
         {/* Horizontal Tab Navigation + Inline Status Pill */}
-        <div className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+        <div className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <nav
             aria-label="Kategori Pengaturan"
             className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0"
@@ -631,12 +625,12 @@ export function SettingsPage({
           </nav>
 
           <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] shrink-0">
-            <span className="font-mono font-bold text-[#121224]">
-              {draft.strictZeroAI ? '0% AI Aktif' : 'Hybrid AI'}
+            <span className="font-semibold text-[#121224]">
+              {draft.strictZeroAI ? 'Mode Lokal' : 'AI Eksternal Aktif'}
             </span>
             <span className="text-[#5B5A6E]">·</span>
-            <span className="font-mono font-bold text-[#1A1AFF] tabular-nums">
-              {tokenUsagePct}% ({totalTokensUsed.toLocaleString('id-ID')} token)
+            <span className="font-mono font-semibold text-[#1D28F2] tabular-nums">
+              Kuota {tokenUsagePct}%
             </span>
           </div>
         </div>
@@ -657,8 +651,8 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'ai-engine' && (
                 <>
-                  {/* Mode Lokal Penuh (0 Token) */}
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                  {/* Mode Lokal Penuh */}
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div className="flex items-start justify-between gap-4">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
@@ -670,7 +664,7 @@ export function SettingsPage({
                             }`}
                           />
                           <h2 className="text-sm font-bold text-[#121224]">
-                            Mode Lokal Penuh (0 Token)
+                            Mode Lokal Penuh
                           </h2>
                         </div>
                         <p className="text-xs text-[#5B5A6E] leading-relaxed">
@@ -705,7 +699,7 @@ export function SettingsPage({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
                         <p className="font-bold text-emerald-800 mb-1">
-                          Tetap Berjalan 100% Lokal:
+                          Tetap Berjalan Lokal:
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
                           Penarikan data, Threshold, Empathy Map, pengelompokan topik lokal, Human Talk, &amp; MoSCoW.
@@ -722,61 +716,14 @@ export function SettingsPage({
                     </div>
                   </section>
 
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224]">
-                        Pengelompokan Semantik Lokal (0 Token)
+                        Pengelompokan Topik Lokal
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Kelompokkan keluhan serupa secara otomatis di komputer Anda tanpa biaya token.
+                        Atur tingkat kemiripan kutipan saat dikelompokkan otomatis menjadi topik masalah.
                       </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Metode Pengelompokan Lokal
-                        </label>
-                        <select
-                          value={draft.localClusteringModel}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              localClusteringModel: e.target
-                                .value as WorkspaceSettings['localClusteringModel'],
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        >
-                          <option value="minilm-l12-v2">
-                            Model Semantik Multibahasa (Akurasi Tinggi)
-                          </option>
-                          <option value="tfidf-fast">
-                            Pemrosesan Teks Cepat (Ringan · Tanpa Unduh Model)
-                          </option>
-                        </select>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Kapasitas Pemrosesan Lokal
-                        </label>
-                        <select
-                          value={draft.clusteringConcurrency}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              clusteringConcurrency: Number(e.target.value) as
-                                | 1
-                                | 2,
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        >
-                          <option value={1}>1 Proses Paralel (Hemat Memori)</option>
-                          <option value={2}>2 Proses Paralel (Lebih Cepat)</option>
-                        </select>
-                      </div>
                     </div>
 
                     <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
@@ -809,19 +756,19 @@ export function SettingsPage({
                       />
                       <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[#5B5A6E]">
                         <span>0.40 (Lebih menyatu)</span>
-                        <span>Rekomendasi: 0.52 (0.40 – 0.75) · Mengatur seberapa ketat keluhan digabung ke topik yang sama.</span>
+                        <span>Rekomendasi: 0.52 (0.40 – 0.75)</span>
                         <span>0.75 (Sangat spesifik)</span>
                       </div>
                     </div>
                   </section>
 
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
                     <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224]">
                         Koneksi Model AI Eksternal
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Hubungkan penyedia model AI (Claude, OpenRouter, Groq, DeepSeek, atau Ollama lokal) untuk sintesis otomatis dan diskusi Human Talk.
+                        Hubungkan penyedia model AI untuk menyusun ringkasan sintesis dan diskusi Human Talk.
                       </p>
                     </div>
 
@@ -983,10 +930,10 @@ export function SettingsPage({
                         />
                         <p className="text-[11px] text-[#5B5A6E] mt-1">
                           {draft.llmProvider === 'claude'
-                            ? 'Kosongkan untuk memakai endpoint resmi Anthropic.'
+                            ? 'Kosongkan untuk memakai endpoint resmi Anthropic (atau isi URL dasar hingga /v1).'
                             : draft.llmProvider === 'openrouter'
-                            ? 'Kosongkan untuk memakai endpoint resmi OpenRouter.'
-                            : 'Gunakan URL dasar hingga /v1 (tanpa /chat/completions).'}
+                            ? 'Kosongkan untuk memakai endpoint resmi OpenRouter (atau isi URL dasar hingga /v1).'
+                            : 'Gunakan URL dasar hingga /v1 tanpa /chat/completions (contoh: OpenAI, Groq, DeepSeek, atau Ollama lokal).'}
                         </p>
                       </div>
 
@@ -1049,20 +996,6 @@ export function SettingsPage({
                       </div>
                     </div>
 
-                    {/* Panduan Cara Cari Endpoint & Key */}
-                    <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11.5px] text-[#5B5A6E] space-y-1">
-                      <p className="font-semibold text-[#121224] flex items-center gap-1.5">
-                        <Info className="w-3.5 h-3.5 text-[#1D28F2]" />
-                        <span>Cara Mengisi Endpoint &amp; API Key</span>
-                      </p>
-                      <p className="leading-relaxed">
-                        Salin URL dasar yang kompatibel dengan format OpenAI hingga akhiran{' '}
-                        <code className="font-mono text-[#121224]">/v1</code>.
-                        <br />
-                        Contoh: OpenAI (<code className="font-mono text-[#121224]">https://api.openai.com/v1</code>), Groq (<code className="font-mono text-[#121224]">https://api.groq.com/openai/v1</code>), atau Ollama lokal (<code className="font-mono text-[#121224]">http://localhost:11434/v1</code>).
-                      </p>
-                    </div>
-
                     {/* Ping Result Feedback */}
                     {pingResult.status === 'ok' && (
                       <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
@@ -1121,7 +1054,7 @@ export function SettingsPage({
                       </div>
 
                       <div className="px-3.5 py-2.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] text-[11.5px] text-[#5B5A6E] leading-snug">
-                        Setiap hasil sintesis otomatis ditautkan dan divalidasi terhadap bukti kutipan (<code className="font-mono text-[#121224]">FND-xxx</code>) dengan setelan kestabilan optimal (<code className="font-mono text-[#121224]">0.2</code>).
+                        Setiap hasil sintesis otomatis ditautkan ke bukti kutipan (<code className="font-mono text-[#121224]">FND-xxx</code>).
                       </div>
                     </div>
                   </section>
@@ -1133,21 +1066,21 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'quota-cache' && (
                 <>
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
                     <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
-                        <Gauge className="w-4 h-4 text-[#1A1AFF]" />
-                        <span>Kuota Token Bulanan</span>
+                        <Gauge className="w-4 h-4 text-[#1D28F2]" />
+                        <span>Batas Pemakaian Token</span>
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Kendalikan pemakaian token bulanan dan jumlah kutipan tiap analisis AI.
+                        Atur kuota token bulanan serta batas kutipan untuk setiap analisis AI.
                       </p>
                     </div>
 
                     <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2.5">
                       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                         <span className="font-semibold text-[#121224]">
-                          Pemakaian Token Bulan Berjalan
+                          Pemakaian Bulan Ini
                         </span>
                         <span className="font-mono font-bold tabular-nums text-[#121224]">
                           {totalTokensUsed.toLocaleString('id-ID')} /{' '}
@@ -1155,14 +1088,14 @@ export function SettingsPage({
                           {tokenUsagePct}%)
                         </span>
                       </div>
-                      <div className="w-full h-2.5 rounded-full bg-zinc-200 overflow-hidden">
+                      <div className="w-full h-2.5 rounded-full bg-[#DFD7C5] overflow-hidden">
                         <div
                           className={`h-full transition-all ${
                             isOverQuota
                               ? 'bg-rose-600'
                               : isWarningQuota
                               ? 'bg-amber-500'
-                              : 'bg-[#1A1AFF]'
+                              : 'bg-[#1D28F2]'
                           }`}
                           style={{ width: `${tokenUsagePct}%` }}
                         />
@@ -1171,8 +1104,8 @@ export function SettingsPage({
                         {isOverQuota
                           ? `Kuota bulanan mencapai 100%. ${
                               draft.blockOnQuotaFull
-                                ? 'Ekstraksi AI otomatis dikunci.'
-                                : 'Pemblokiran otomatis nonaktif.'
+                                ? 'Analisis AI eksternal dikunci otomatis.'
+                                : 'Pembatasan otomatis nonaktif.'
                             }`
                           : isWarningQuota
                           ? `Pemakaian telah melewati ambang peringatan ${draft.quotaWarningPct}%.`
@@ -1183,7 +1116,7 @@ export function SettingsPage({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Hard Cap Token Bulanan
+                          Batas Token Bulanan
                         </label>
                         <input
                           type="number"
@@ -1227,7 +1160,7 @@ export function SettingsPage({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Maksimal Kutipan per Pemanggilan AI
+                          Maksimal Kutipan per Analisis
                         </label>
                         <input
                           type="number"
@@ -1249,7 +1182,7 @@ export function SettingsPage({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Max Output Tokens per Respons
+                          Batas Panjang Respons AI (Token)
                         </label>
                         <input
                           type="number"
@@ -1274,10 +1207,10 @@ export function SettingsPage({
                     <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                       <div>
                         <p className="text-xs font-semibold text-[#121224]">
-                          Blokir Otomatis saat Kuota Mencapai 100%
+                          Hentikan Otomatis saat Kuota Penuh
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
-                          Menonaktifkan tombol ekstraksi AI ketika pemakaian menyentuh Hard Cap bulanan.
+                          Mengunci analisis AI eksternal ketika pemakaian menyentuh batas bulanan.
                         </p>
                       </div>
                       <input
@@ -1289,19 +1222,19 @@ export function SettingsPage({
                             blockOnQuotaFull: e.target.checked,
                           }))
                         }
-                        className="accent-[#1A1AFF] w-4 h-4 shrink-0"
+                        className="accent-[#1D28F2] w-4 h-4 shrink-0"
                       />
                     </label>
                   </section>
 
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3">
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
                       <div>
                         <h3 className="text-sm font-bold text-[#121224]">
-                          Deduplikasi &amp; Cache Hasil Sintesis
+                          Riwayat Hasil Sementara
                         </h3>
                         <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Menyimpan hasil sintesis agar klaster kutipan yang identik tidak memakan token ulang.
+                          Gunakan ulang ringkasan topik yang sama agar tidak menguras kuota berulang kali.
                         </p>
                       </div>
                       <button
@@ -1315,11 +1248,11 @@ export function SettingsPage({
                           }))
                         }
                         className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                          draft.enableCache ? 'bg-[#1A1AFF]' : 'bg-zinc-300'
+                          draft.enableCache ? 'bg-[#1D28F2]' : 'bg-[#D5CBB8]'
                         }`}
                       >
                         <span
-                          className={`inline-block h-5 w-5 rounded-full bg-[#FBF8F0] shadow transform transition-transform ${
+                          className={`inline-block h-5 w-5 rounded-full bg-[#FCFBF7] shadow transform transition-transform ${
                             draft.enableCache
                               ? 'translate-x-5'
                               : 'translate-x-0'
@@ -1331,7 +1264,7 @@ export function SettingsPage({
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Retensi Cache (TTL)
+                          Masa Simpan Riwayat
                         </label>
                         <select
                           value={draft.cacheTtl}
@@ -1352,10 +1285,10 @@ export function SettingsPage({
 
                       <div className="p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
                         <p className="text-[11px] text-[#5B5A6E]">
-                          Penghematan Cache
+                          Estimasi Penghematan
                         </p>
                         <p className="text-xs font-bold font-mono text-[#121224] tabular-nums mt-0.5">
-                          {draft.cacheHits}x hit · ~
+                          {draft.cacheHits}x digunakan ulang · ~
                           {estimatedSavedTokens.toLocaleString('id-ID')} token
                         </p>
                       </div>
@@ -1363,14 +1296,11 @@ export function SettingsPage({
                       <div className="flex sm:justify-end">
                         <button
                           type="button"
-                          onClick={() => {
-                            setDraft((p) => ({ ...p, cacheHits: 0 }));
-                            onClearAICache();
-                          }}
+                          onClick={() => setIsClearCacheConfirmOpen(true)}
                           className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-rose-50 border border-[#DFD7C5] text-xs font-semibold text-rose-700 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                          <span>Bersihkan Cache</span>
+                          <span>Bersihkan Riwayat Sementara</span>
                         </button>
                       </div>
                     </div>
@@ -1383,10 +1313,10 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'scraping-worker' && (
                 <>
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
-                        <Globe className="w-4 h-4 text-[#1A1AFF]" />
+                        <Globe className="w-4 h-4 text-[#1D28F2]" />
                         <span>Sumber Data &amp; Platform</span>
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
@@ -1477,11 +1407,11 @@ export function SettingsPage({
                                 }))
                               }
                               className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                                enabled ? 'bg-[#1A1AFF]' : 'bg-zinc-300'
+                                enabled ? 'bg-[#1D28F2]' : 'bg-[#D5CBB8]'
                               }`}
                             >
                               <span
-                                className={`inline-block h-5 w-5 rounded-full bg-[#FBF8F0] shadow transform transition-transform ${
+                                className={`inline-block h-5 w-5 rounded-full bg-[#FCFBF7] shadow transform transition-transform ${
                                   enabled ? 'translate-x-5' : 'translate-x-0'
                                 }`}
                               />
@@ -1492,17 +1422,17 @@ export function SettingsPage({
                     </div>
                   </section>
 
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
-                    <div>
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                    <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h3 className="text-sm font-bold text-[#121224]">
                         Koneksi Akun Media Sosial (Opsional)
                       </h3>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Hubungkan akun media sosial opsional untuk mengambil diskusi dan komentar langsung.
+                        Hubungkan akun media sosial untuk mengambil diskusi dan komentar langsung.
                       </p>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-stretch">
                         {(
                           [
                             {
@@ -1584,11 +1514,11 @@ export function SettingsPage({
                           return (
                             <div
                               key={card.key}
-                              className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_8px_rgba(18,18,36,0.04)] flex flex-col justify-between gap-3.5"
+                              className="h-full p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_8px_rgba(18,18,36,0.04)] flex flex-col justify-between gap-3.5"
                             >
-                              <div className="flex items-start justify-between gap-2.5">
+                              <div className="flex items-start justify-between gap-2.5 min-h-[38px]">
                                 <div>
-                                  <p className="text-xs font-bold text-[#18181B]">
+                                  <p className="text-xs font-bold text-[#121224]">
                                     {card.label}
                                   </p>
                                   <p className="text-[11px] text-[#5B5A6E] mt-0.5">
@@ -1599,13 +1529,11 @@ export function SettingsPage({
                                 {hasAnyActive ? (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-300 text-emerald-800 text-[10.5px] font-bold shrink-0">
                                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
-                                    {platformAccounts.length > 0
-                                      ? `${activeAccountsCount} Aktif`
-                                      : 'Terhubung'}
+                                    Terhubung
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#CFC6B2] text-[#5B5A6E] text-[10.5px] font-semibold shrink-0">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-[#8C857B]" />
                                     Perlu Login
                                   </span>
                                 )}
@@ -1628,9 +1556,10 @@ export function SettingsPage({
                                 </div>
                               )}
 
-                              {DATA_MODE === 'api' &&
-                              platformAccounts.length > 0 ? (
-                                <div className="space-y-2">
+                                {DATA_MODE === 'api' &&
+                                platformAccounts.length > 0 ? (
+                                  <div className="flex-1 flex flex-col justify-between space-y-2">
+                                    <div className="space-y-2">
                                   {platformAccounts.map((acc) => {
                                     const badge = statusMeta(acc);
                                     const rowLoading =
@@ -1886,27 +1815,28 @@ export function SettingsPage({
                                     );
                                   })}
 
-                                  <div className="pt-1 flex items-center justify-between gap-2">
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setSocialCardStatus((prev) => ({
-                                          ...prev,
-                                          [card.key]: null,
-                                        }));
-                                        setSocialConnectTarget({
-                                          platform: card.key,
-                                        });
-                                      }}
-                                      className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EFE9DA] hover:bg-[#E5DEC9] border border-[#DFD7C5] text-[11.5px] font-semibold text-[#121224] transition-colors cursor-pointer"
-                                    >
-                                      <Plus className="w-3.5 h-3.5 text-[#1D28F2]" />
-                                      <span>Tambah Akun Cadangan</span>
-                                    </button>
+                                    </div>
+                                    <div className="pt-2.5 mt-auto border-t border-[#E8E0CE] flex items-center justify-between gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSocialCardStatus((prev) => ({
+                                            ...prev,
+                                            [card.key]: null,
+                                          }));
+                                          setSocialConnectTarget({
+                                            platform: card.key,
+                                          });
+                                        }}
+                                        className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#EFE9DA] hover:bg-[#E5DEC9] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+                                      >
+                                        <Plus className="w-3.5 h-3.5 text-[#1D28F2]" />
+                                        <span>Tambah Akun Cadangan</span>
+                                      </button>
+                                    </div>
                                   </div>
-                                </div>
-                              ) : (
-                                <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E8E0CE]">
+                                ) : (
+                                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-[#E8E0CE]">
                                   {hasLegacySession ? (
                                     <>
                                       <button
@@ -2244,14 +2174,14 @@ export function SettingsPage({
               )}
 
               {activeSection === 'methodology-pdf' && (
-                <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
+                <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
                   <div className="border-b border-[#DFD7C5] pb-3.5">
                     <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
-                      <FileText className="w-4 h-4 text-[#1A1AFF]" />
-                      <span>Metodologi UXR &amp; Preferensi Cetak PDF</span>
+                      <FileText className="w-4 h-4 text-[#1D28F2]" />
+                      <span>Metodologi UXR &amp; Format Laporan PDF</span>
                     </h2>
                     <p className="text-xs text-[#5B5A6E] mt-0.5">
-                      Atur disiplin pengolahan bukti riset pengguna dan komponen yang muncul pada laporan akhir.
+                      Atur penyajian kutipan riset dan bagian yang tercetak di laporan akhir.
                     </p>
                   </div>
 
@@ -2259,10 +2189,10 @@ export function SettingsPage({
                     <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                       <div>
                         <p className="text-xs font-semibold text-[#121224]">
-                          Pisahkan Jurnal Ilmiah (OpenAlex) dari 4 Kuadran Empathy Map
+                          Pisahkan Jurnal Ilmiah dari Empathy Map
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
-                          Menjaga kuadran Empathy Map murni berisi kutipan suara pengguna langsung, sementara jurnal tampil di bagian pendukung.
+                          Jaga 4 kuadran Empathy Map hanya berisi suara pengguna langsung.
                         </p>
                       </div>
                       <input
@@ -2274,17 +2204,17 @@ export function SettingsPage({
                             separateJournalFromEmpathy: e.target.checked,
                           }))
                         }
-                        className="accent-[#1A1AFF] w-4 h-4 shrink-0"
+                        className="accent-[#1D28F2] w-4 h-4 shrink-0"
                       />
                     </label>
 
                     <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                       <div>
                         <p className="text-xs font-semibold text-[#121224]">
-                          Auto-Highlight Kata Kunci Parameter di Kartu Temuan
+                          Sorot Kata Kunci pada Kartu Temuan
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
-                          Menyorot kata pemicu parameter pada teks ulasan di tab Hasil Temuan &amp; Triage Cepat.
+                          Tandai kata kunci pemicu skor langsung pada kutipan di tab Hasil Temuan.
                         </p>
                       </div>
                       <input
@@ -2296,14 +2226,14 @@ export function SettingsPage({
                             autoHighlightKeywords: e.target.checked,
                           }))
                         }
-                        className="accent-[#1A1AFF] w-4 h-4 shrink-0"
+                        className="accent-[#1D28F2] w-4 h-4 shrink-0"
                       />
                     </label>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Target Minimum Akurasi AI di Human Talk (%)
+                          Target Akurasi Human Talk (%)
                         </label>
                         <input
                           type="number"
@@ -2325,7 +2255,7 @@ export function SettingsPage({
 
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Ukuran Kertas Clean Print PDF
+                          Ukuran Kertas Laporan PDF
                         </label>
                         <select
                           value={draft.pdfPaperSize}
@@ -2346,7 +2276,7 @@ export function SettingsPage({
 
                   <div className="pt-3 border-t border-[#DFD7C5] space-y-3">
                     <p className="text-xs font-bold text-[#121224]">
-                      Bagian yang Disertakan pada Clean Print PDF (Tab Resume)
+                      Bagian yang Dicetak pada Laporan Akhir (Tab Resume)
                     </p>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                       {(
@@ -2398,14 +2328,14 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'workspace-data' && (
                 <>
-                  <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div className="border-b border-[#DFD7C5] pb-3.5">
                       <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
-                        <Database className="w-4 h-4 text-[#1A1AFF]" />
-                        <span>Portabilitas &amp; Backup Workspace (.json)</span>
+                        <Database className="w-4 h-4 text-[#1D28F2]" />
+                        <span>Cadangan Data Workspace</span>
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Unduh salinan arsip JSON dari seluruh project dan konfigurasi workspace saat ini.
+                        Unduh salinan data seluruh project serta konfigurasi workspace dalam format JSON.
                       </p>
                     </div>
 
@@ -2433,7 +2363,7 @@ export function SettingsPage({
                           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm cursor-pointer transition-colors"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>Export Backup JSON</span>
+                          <span>Ekspor Cadangan Data</span>
                         </button>
                         {DATA_MODE === 'local' && (
                           <button
@@ -2442,7 +2372,7 @@ export function SettingsPage({
                             className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] text-xs font-semibold cursor-pointer transition-colors"
                           >
                             <Upload className="w-3.5 h-3.5" />
-                            <span>Import Restore JSON</span>
+                            <span>Pulihkan dari JSON</span>
                           </button>
                         )}
                       </div>
@@ -2466,22 +2396,24 @@ export function SettingsPage({
                     )}
                   </section>
 
-                  <section className="bg-[#FCFBF7] rounded-xl border border-rose-200 shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-3">
-                    <div className="flex items-center gap-2 text-rose-700">
+                  <section className="bg-[#FDF6F6] rounded-2xl border border-[#E5B8B8] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-3">
+                    <div className="border-b border-[#E5B8B8]/70 pb-3 flex items-center gap-2 text-[#991B1B]">
                       <ShieldAlert className="w-4 h-4 shrink-0" />
-                      <h3 className="text-sm font-bold">Pemulihan Konfigurasi</h3>
+                      <h3 className="text-sm font-bold">
+                        Zona Berbahaya · Reset Data Workspace
+                      </h3>
                     </div>
                     <p className="text-xs text-[#5B5A6E]">
-                      Kembalikan setelan AI, kuota token, dan format PDF ke awal tanpa menghapus project dan temuan riset Anda.
+                      Kembalikan seluruh setelan AI, batas kuota, sumber data, dan preferensi PDF ke konfigurasi bawaan tanpa menghapus data riset.
                     </p>
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <button
                         type="button"
                         onClick={() => setIsResetConfirmOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-300 text-xs font-semibold text-rose-800 cursor-pointer transition-colors"
+                        className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-rose-100 border border-[#E5B8B8] text-xs font-semibold text-[#991B1B] cursor-pointer transition-colors"
                       >
                         <RotateCcw className="w-3.5 h-3.5" />
-                        <span>Reset Pengaturan ke Standar</span>
+                        <span>Reset Data Workspace</span>
                       </button>
                     </div>
                   </section>
@@ -2602,11 +2534,87 @@ export function SettingsPage({
       />
 
       <Dialog
+        open={isClearCacheConfirmOpen}
+        onClose={() => setIsClearCacheConfirmOpen(false)}
+        maxWidthClass="max-w-md"
+        title="Bersihkan Riwayat Hasil Sementara?"
+        subtitle="Ringkasan sintesis tersimpan akan dihapus sehingga analisis topik berikutnya dihitung ulang."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setIsClearCacheConfirmOpen(false)}
+              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer transition-colors"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setDraft((p) => ({ ...p, cacheHits: 0 }));
+                onClearAICache();
+                setIsClearCacheConfirmOpen(false);
+              }}
+              className="px-4 h-9 rounded-xl bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white cursor-pointer transition-colors"
+            >
+              Ya, Bersihkan
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs text-[#5B5A6E] leading-relaxed">
+          Data temuan, klaster, dan keputusan MoSCoW pada project Anda tidak akan terhapus.
+        </p>
+      </Dialog>
+
+      <Dialog
+        open={pendingImportBackup !== null}
+        onClose={() => setPendingImportBackup(null)}
+        maxWidthClass="max-w-md"
+        title="Pulihkan Cadangan Data?"
+        subtitle={`Memulihkan "${pendingImportBackup?.fileName ?? ''}" (${pendingImportBackup?.projects.length ?? 0} project).`}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPendingImportBackup(null)}
+              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer transition-colors"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!pendingImportBackup) return;
+                setDraft(pendingImportBackup.settings);
+                onImportBackup?.({
+                  projects: pendingImportBackup.projects,
+                  settings: pendingImportBackup.settings,
+                });
+                setImportFeedback({
+                  type: 'success',
+                  message: `Berhasil memulihkan ${pendingImportBackup.projects.length} project & konfigurasi dari "${pendingImportBackup.fileName}".`,
+                });
+                setPendingImportBackup(null);
+              }}
+              className="px-4 h-9 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-xs font-semibold text-white cursor-pointer transition-colors"
+            >
+              Ya, Pulihkan Data
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs text-[#5B5A6E] leading-relaxed">
+          Data project dan pengaturan workspace yang aktif saat ini akan diganti dengan isi file cadangan tersebut.
+        </p>
+      </Dialog>
+
+      <Dialog
         open={isResetConfirmOpen}
         onClose={() => setIsResetConfirmOpen(false)}
         maxWidthClass="max-w-md"
-        title="Reset Pengaturan ke Standar?"
-        subtitle="Seluruh parameter AI, kuota token, dan preferensi PDF akan dikembalikan ke standar awal."
+        title="Reset Data Workspace?"
+        subtitle="Seluruh parameter AI, kuota token, sumber data, dan preferensi PDF dikembalikan ke setelan awal."
         footer={
           <>
             <button
@@ -2631,7 +2639,7 @@ export function SettingsPage({
         }
       >
         <p className="text-xs text-[#5B5A6E] leading-relaxed">
-          Project dan temuan riset Anda tetap aman. Hanya setelan workspace yang kembali ke standar awal.
+          Project dan temuan riset Anda tetap aman. Hanya setelan konfigurasi workspace yang kembali ke standar awal.
         </p>
       </Dialog>
     </div>

@@ -355,7 +355,7 @@ export function generateTabInsights(
           parts: [
             { text: 'Tersedia ' },
             { text: `${cleanFindings.length} temuan Pain/Workaround`, bold: true },
-            { text: '. Jalankan Clustering Lokal (0 token) untuk mengelompokkan pola keluhan.' },
+            { text: '. Jalankan Pengelompokan Lokal untuk mengelompokkan pola keluhan.' },
           ],
           ctaLabel: settings.strictZeroAI
             ? 'Tambah Poin di Human Talk'
