@@ -611,16 +611,106 @@ function extractVerifiedForUsernameFromHtml(
   html: string,
   safeHandle: string
 ): boolean {
+  if (!html) return false;
   const escaped = safeHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const forwardRe = new RegExp(
-    `"username"\\s*:\\s*"${escaped}"[^}]{0,350}"is_verified"\\s*:\\s*true`,
+  const userRe = new RegExp(`"username"\\s*:\\s*"${escaped}"`, 'gi');
+  let match: RegExpExecArray | null;
+  while ((match = userRe.exec(html)) !== null) {
+    const start = Math.max(0, match.index - 600);
+    const end = Math.min(html.length, match.index + 2200);
+    const beforeSlice = html.slice(start, match.index);
+    const afterSlice = html.slice(match.index + match[0].length, end);
+
+    // Ensure we don't cross into a different user object's username
+    const nextUserIdx = afterSlice.search(/"username"\s*:\s*"/i);
+    const boundedAfter =
+      nextUserIdx >= 0 ? afterSlice.slice(0, nextUserIdx) : afterSlice;
+    const prevUserIdx = beforeSlice.search(/"username"\s*:\s*"[^"]+"\s*$/i);
+    const boundedBefore =
+      prevUserIdx >= 0 ? beforeSlice.slice(prevUserIdx) : beforeSlice;
+
+    if (
+      /"is_verified"\s*:\s*true/i.test(boundedAfter) ||
+      /"is_verified"\s*:\s*true/i.test(boundedBefore)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function extractInstagramJsonProfileFromHtml(
+  html: string,
+  safeHandle: string
+): {
+  displayName?: string;
+  avatarUrl?: string;
+  verified: boolean;
+  followersCount?: number;
+  bio?: string;
+} | null {
+  if (!html) return null;
+  const escaped = safeHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const userRe = new RegExp(`"username"\\s*:\\s*"${escaped}"`, 'gi');
+  let match: RegExpExecArray | null;
+  while ((match = userRe.exec(html)) !== null) {
+    const start = Math.max(0, match.index - 600);
+    const end = Math.min(html.length, match.index + 1600);
+    const windowStr = html.slice(start, end);
+    const hasMeta =
+      /"is_verified"\s*:\s*(true|false)/i.test(windowStr) ||
+      /"follower_count"\s*:\s*\d+/i.test(windowStr);
+    if (!hasMeta) continue;
+
+    const fullNameMatch = windowStr.match(/"full_name"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    const bioMatch = windowStr.match(/"biography"\s*:\s*"((?:[^"\\]|\\.)*)"/);
+    const followerMatch = windowStr.match(/"follower_count"\s*:\s*(\d+)/);
+    const picMatch = windowStr.match(
+      /"(?:hd_profile_pic_url_info"[^}]*"url"|profile_pic_url(?:_hd)?)\s*"\s*:\s*"((?:[^"\\]|\\.)*)"/
+    );
+    const decodeJsonString = (val?: string): string | undefined => {
+      if (!val) return undefined;
+      try {
+        return JSON.parse(`"${val}"`) as string;
+      } catch {
+        return val.replace(/\\\//g, '/');
+      }
+    };
+
+    const fullName = decodeJsonString(fullNameMatch?.[1])?.trim();
+    const bio = decodeJsonString(bioMatch?.[1])?.trim();
+    const rawPic = decodeJsonString(picMatch?.[1]);
+    const followersCount = followerMatch?.[1]
+      ? Number(followerMatch[1])
+      : undefined;
+    const verified = /"is_verified"\s*:\s*true/i.test(windowStr);
+
+    return {
+      displayName: fullName || undefined,
+      avatarUrl: sanitizeAvatarUrl(rawPic),
+      verified,
+      followersCount: Number.isFinite(followersCount) ? followersCount : undefined,
+      bio,
+    };
+  }
+  return null;
+}
+
+function extractTwitterVerifiedFromHtml(
+  html: string,
+  safeHandle: string
+): boolean {
+  if (!html) return false;
+  const escaped = safeHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const fwdRe = new RegExp(
+    `"(?:screen_name|username)"\\s*:\\s*"${escaped}"[\\s\\S]{0,600}"(?:is_blue_verified|ext_is_blue_verified|verified)"\\s*:\\s*true`,
     'i'
   );
-  const reverseRe = new RegExp(
-    `"is_verified"\\s*:\\s*true[^}]{0,350}"username"\\s*:\\s*"${escaped}"`,
+  const revRe = new RegExp(
+    `"(?:is_blue_verified|ext_is_blue_verified|verified)"\\s*:\\s*true[\\s\\S]{0,600}"(?:screen_name|username)"\\s*:\\s*"${escaped}"`,
     'i'
   );
-  return forwardRe.test(html) || reverseRe.test(html);
+  return fwdRe.test(html) || revRe.test(html);
 }
 
 function extractTikTokVerifiedFromHtmlFallback(
@@ -983,7 +1073,7 @@ export async function lookupPublicSocialProfileMeta(
       const profileUrl = `https://www.instagram.com/${encodeURIComponent(
         safeHandle
       )}/`;
-      const [webInfoRes, htmlRes] = await Promise.allSettled([
+      const [webInfoRes, htmlRes, mobileHtmlRes] = await Promise.allSettled([
         fetch(
           `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(
             safeHandle
@@ -994,7 +1084,8 @@ export async function lookupPublicSocialProfileMeta(
             headers: {
               ...(rawCookie ? { Cookie: rawCookie } : {}),
               'X-IG-App-ID': '936619743392459',
-              Referer: 'https://www.instagram.com/',
+              'X-Requested-With': 'XMLHttpRequest',
+              Referer: profileUrl,
               'User-Agent': DEFAULT_USER_AGENT,
               Accept: 'application/json',
             },
@@ -1026,6 +1117,15 @@ export async function lookupPublicSocialProfileMeta(
             'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
           },
         }).then(async (r) => (r.ok ? r.text() : '')),
+        fetch(profileUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': TIKTOK_MOBILE_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+          },
+        }).then(async (r) => (r.ok ? r.text() : '')),
       ]);
 
       const u =
@@ -1053,20 +1153,40 @@ export async function lookupPublicSocialProfileMeta(
         };
       }
 
-      const html = htmlRes.status === 'fulfilled' ? htmlRes.value : '';
-      if (!html || html.toLowerCase().includes('"require_login":true')) {
+      const crawlerHtml = htmlRes.status === 'fulfilled' ? htmlRes.value : '';
+      const mobileHtml =
+        mobileHtmlRes.status === 'fulfilled' ? mobileHtmlRes.value : '';
+      const combinedValidHtml =
+        (mobileHtml && !mobileHtml.toLowerCase().includes('"require_login":true')
+          ? mobileHtml
+          : '') ||
+        (crawlerHtml &&
+        !crawlerHtml.toLowerCase().includes('"require_login":true')
+          ? crawlerHtml
+          : '');
+      if (!combinedValidHtml) {
         return null;
       }
 
-      const ogTitle = extractMetaContent(html, 'og:title');
-      const ogDesc = extractMetaContent(html, 'og:description');
-      const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
-      const displayName = cleanProfileOgTitle(
-        ogTitle,
-        safeHandle,
-        'Instagram'
+      const jsonProfile =
+        extractInstagramJsonProfileFromHtml(mobileHtml, safeHandle) ||
+        extractInstagramJsonProfileFromHtml(crawlerHtml, safeHandle);
+      const ogSource = crawlerHtml || mobileHtml;
+      const ogTitle = extractMetaContent(ogSource, 'og:title');
+      const ogDesc = extractMetaContent(ogSource, 'og:description');
+      const ogAvatar = sanitizeAvatarUrl(
+        extractMetaContent(ogSource, 'og:image')
       );
-      const followersCount = parseFollowerFromOgDescription(ogDesc);
+      const ogDisplay = cleanProfileOgTitle(ogTitle, safeHandle, 'Instagram');
+      const ogFollowers = parseFollowerFromOgDescription(ogDesc);
+
+      const displayName = jsonProfile?.displayName || ogDisplay;
+      const avatarUrl = jsonProfile?.avatarUrl || ogAvatar;
+      const followersCount = jsonProfile?.followersCount ?? ogFollowers;
+      const verified =
+        Boolean(jsonProfile?.verified) ||
+        extractVerifiedForUsernameFromHtml(mobileHtml, safeHandle) ||
+        extractVerifiedForUsernameFromHtml(crawlerHtml, safeHandle);
 
       if (!displayName && !avatarUrl) return null;
 
@@ -1076,9 +1196,11 @@ export async function lookupPublicSocialProfileMeta(
         subtitle: buildSocialSubtitle({
           platformName: 'Instagram',
           followersCount,
+          bio: jsonProfile?.bio,
+          verified,
         }),
         avatarUrl,
-        verified: false,
+        verified,
         followerCount:
           typeof followersCount === 'number' ? followersCount : undefined,
         resolved: true,
@@ -1086,9 +1208,11 @@ export async function lookupPublicSocialProfileMeta(
     }
 
     if (platform === 'threads') {
-      const res = await fetch(
-        `https://www.threads.net/@${encodeURIComponent(safeHandle)}`,
-        {
+      const threadsUrl = `https://www.threads.net/@${encodeURIComponent(
+        safeHandle
+      )}`;
+      const [crawlerRes, mobileRes] = await Promise.allSettled([
+        fetch(threadsUrl, {
           method: 'GET',
           signal: controller.signal,
           headers: {
@@ -1097,20 +1221,42 @@ export async function lookupPublicSocialProfileMeta(
             Accept: 'text/html,application/xhtml+xml',
             'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
           },
-        }
-      );
-      if (!res.ok) return null;
-      const html = await res.text().catch(() => '');
-      if (!html || html.toLowerCase().includes('"require_login":true')) {
-        return null;
-      }
+        }).then(async (r) => (r.ok ? r.text() : '')),
+        fetch(threadsUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': TIKTOK_MOBILE_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+          },
+        }).then(async (r) => (r.ok ? r.text() : '')),
+      ]);
 
-      const ogTitle = extractMetaContent(html, 'og:title');
-      const ogDesc = extractMetaContent(html, 'og:description');
-      const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
+      const crawlerHtml =
+        crawlerRes.status === 'fulfilled' ? crawlerRes.value : '';
+      const mobileHtml =
+        mobileRes.status === 'fulfilled' ? mobileRes.value : '';
+      const ogSource =
+        (crawlerHtml &&
+        !crawlerHtml.toLowerCase().includes('"require_login":true')
+          ? crawlerHtml
+          : '') ||
+        (mobileHtml && !mobileHtml.toLowerCase().includes('"require_login":true')
+          ? mobileHtml
+          : '');
+      if (!ogSource) return null;
+
+      const ogTitle = extractMetaContent(ogSource, 'og:title');
+      const ogDesc = extractMetaContent(ogSource, 'og:description');
+      const avatarUrl = sanitizeAvatarUrl(
+        extractMetaContent(ogSource, 'og:image')
+      );
       const displayName = cleanProfileOgTitle(ogTitle, safeHandle, 'Threads');
       const followersCount = parseFollowerFromOgDescription(ogDesc);
-      const verified = extractVerifiedForUsernameFromHtml(html, safeHandle);
+      const verified =
+        extractVerifiedForUsernameFromHtml(mobileHtml, safeHandle) ||
+        extractVerifiedForUsernameFromHtml(crawlerHtml, safeHandle);
 
       if (!displayName && !avatarUrl) return null;
 
@@ -1237,6 +1383,7 @@ export async function lookupPublicSocialProfileMeta(
         'X / Twitter'
       );
       const fCount = parseFollowerFromOgDescription(ogDesc);
+      const verified = extractTwitterVerifiedFromHtml(html, safeHandle);
 
       if (!displayName && !avatarUrl) return null;
 
@@ -1246,9 +1393,10 @@ export async function lookupPublicSocialProfileMeta(
         subtitle: buildSocialSubtitle({
           platformName: 'X / Twitter',
           followersCount: fCount,
+          verified,
         }),
         avatarUrl,
-        verified: false,
+        verified,
         followerCount: typeof fCount === 'number' ? fCount : undefined,
         resolved: true,
       };

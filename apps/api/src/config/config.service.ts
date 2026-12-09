@@ -1421,13 +1421,18 @@ export class ConfigService implements OnModuleInit {
       }
     }
 
-    // Step C: Parallel profile enrichment (1800ms cap per item) for top candidates missing metadata
+    // Step C: Parallel profile enrichment (1800ms cap per item) for top candidates missing metadata or verified status
     const remainingForStepC = OVERALL_BUDGET_MS - (Date.now() - startedAt);
     if (remainingForStepC > 400) {
       const perItemTimeout = Math.min(1800, Math.max(500, remainingForStepC - 150));
       const toEnrich = Array.from(byIdentifier.values())
-        .slice(0, 8)
-        .filter((cand) => !cand.avatarUrl || cand.followerCount === undefined);
+        .slice(0, 6)
+        .filter(
+          (cand) =>
+            !cand.avatarUrl ||
+            cand.followerCount === undefined ||
+            !cand.verified
+        );
       if (toEnrich.length > 0) {
         const enriched = await Promise.allSettled(
           toEnrich.map((cand) =>
