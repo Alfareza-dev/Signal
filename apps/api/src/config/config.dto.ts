@@ -10,14 +10,35 @@ import {
   Max,
   Min,
 } from 'class-validator';
-import { SocialPlatformKey, SourcePlatform } from '@signal/shared';
+import {
+  AiProviderMode,
+  CloudAiVendor,
+  SocialPlatformKey,
+  SourcePlatform,
+} from '@signal/shared';
+
+export class AiConfigInputDto {
+  @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) mode?: AiProviderMode;
+  @IsOptional() @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']) cloudVendor?: CloudAiVendor;
+  @IsOptional() @IsString() apiKey?: string;
+  @IsOptional() @IsBoolean() hasApiKey?: boolean;
+  @IsOptional() @IsString() baseUrl?: string;
+  @IsOptional() @IsString() model?: string;
+  @IsOptional() @IsInt() @Min(10) @Max(500) maxQuotesPerRun?: number;
+  @IsOptional() @IsBoolean() includeRawFindings?: boolean;
+}
 
 export class UpdateSettingsDto {
   @IsOptional() @IsBoolean() strictZeroAI?: boolean;
   @IsOptional() @IsIn(['minilm-l12-v2', 'tfidf-fast']) localClusteringModel?: string;
   @IsOptional() @IsNumber() @Min(0.4) @Max(0.75) clusteringSimilarityThreshold?: number;
   @IsOptional() @IsInt() @Min(1) @Max(2) clusteringConcurrency?: number;
-  @IsOptional() @IsIn(['claude', 'openrouter', 'custom-openai']) llmProvider?: string;
+  @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) aiProviderMode?: AiProviderMode;
+  @IsOptional() @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']) cloudAiVendor?: CloudAiVendor;
+  @IsOptional() @IsInt() @Min(10) @Max(500) aiMaxQuotesPerRun?: number;
+  @IsOptional() @IsBoolean() aiIncludeRawFindings?: boolean;
+  @IsOptional() @IsObject() aiConfig?: AiConfigInputDto;
+  @IsOptional() @IsIn(['claude', 'openrouter', 'custom-openai', 'gemini', 'openai', 'ollama']) llmProvider?: string;
   @IsOptional() @IsString() apiKey?: string;
   @IsOptional() @IsString() llmBaseUrl?: string;
   @IsOptional() @IsString() llmModelName?: string;
@@ -132,6 +153,22 @@ export class UpdateAccountDto {
 
 export class TestLlmDto {
   @IsOptional()
+  @IsIn(['local_heuristic', 'local_ollama', 'cloud_token'])
+  mode?: AiProviderMode;
+
+  @IsOptional()
+  @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom'])
+  cloudVendor?: CloudAiVendor;
+
+  @IsOptional()
+  @IsString()
+  baseUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  model?: string;
+
+  @IsOptional()
   @IsString()
   llmProvider?: string;
 
@@ -161,6 +198,18 @@ export class TestLlmDto {
 }
 
 export class ListLlmModelsDto {
+  @IsOptional()
+  @IsIn(['local_heuristic', 'local_ollama', 'cloud_token'])
+  mode?: AiProviderMode;
+
+  @IsOptional()
+  @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom'])
+  cloudVendor?: CloudAiVendor;
+
+  @IsOptional()
+  @IsString()
+  baseUrl?: string;
+
   @IsOptional()
   @IsString()
   llmProvider?: string;

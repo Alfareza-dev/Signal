@@ -1,5 +1,7 @@
 import {
+  AiProviderMode,
   classifyFindingHeuristic,
+  CloudAiVendor,
   ClusteringScope,
   extractAuthorRating,
   Finding,
@@ -10,6 +12,129 @@ import {
   ThresholdConfig,
   WorkspaceSettings,
 } from '@signal/shared';
+
+export const CLOUD_AI_VENDOR_OPTIONS: {
+  id: CloudAiVendor;
+  label: string;
+  defaultModel: string;
+  defaultBaseUrl: string;
+  keyPlaceholder: string;
+  recommendedModels: string[];
+}[] = [
+  {
+    id: 'gemini',
+    label: 'Google Gemini',
+    defaultModel: 'gemini-2.5-flash',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    keyPlaceholder: 'AIzaSy...',
+    recommendedModels: [
+      'gemini-2.5-flash',
+      'gemini-2.5-pro',
+      'gemini-2.0-flash',
+    ],
+  },
+  {
+    id: 'openai',
+    label: 'OpenAI',
+    defaultModel: 'gpt-4o-mini',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+    keyPlaceholder: 'sk-proj-...',
+    recommendedModels: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o'],
+  },
+  {
+    id: 'anthropic',
+    label: 'Anthropic Claude',
+    defaultModel: 'claude-sonnet-4-20250514',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+    keyPlaceholder: 'sk-ant-api03-...',
+    recommendedModels: [
+      'claude-sonnet-4-20250514',
+      'claude-3-7-sonnet-latest',
+      'claude-3-5-haiku-latest',
+    ],
+  },
+  {
+    id: 'openrouter',
+    label: 'OpenRouter',
+    defaultModel: 'anthropic/claude-3.5-sonnet',
+    defaultBaseUrl: 'https://openrouter.ai/api/v1',
+    keyPlaceholder: 'sk-or-v1-...',
+    recommendedModels: [
+      'anthropic/claude-3.5-sonnet',
+      'google/gemini-2.5-flash',
+      'openai/gpt-4o-mini',
+    ],
+  },
+  {
+    id: 'custom',
+    label: 'Custom Endpoint',
+    defaultModel: 'gpt-4o-mini',
+    defaultBaseUrl: '',
+    keyPlaceholder: 'sk-... atau token API',
+    recommendedModels: ['gpt-4o-mini', 'deepseek-chat', 'llama-3.3-70b-versatile'],
+  },
+];
+
+export function formatFriendlyAiModelName(rawModel?: string): string {
+  const m = (rawModel || '').trim();
+  if (!m) return 'AI';
+  const clean = m.split('/').pop() || m;
+  if (clean === 'gemini-2.5-flash') return 'Gemini 2.5 Flash';
+  if (clean === 'gemini-2.5-pro') return 'Gemini 2.5 Pro';
+  if (clean === 'gemini-2.0-flash') return 'Gemini 2.0 Flash';
+  if (clean === 'gpt-4o-mini') return 'GPT-4o Mini';
+  if (clean === 'gpt-4.1-mini') return 'GPT-4.1 Mini';
+  if (clean === 'gpt-4o') return 'GPT-4o';
+  if (clean.startsWith('claude-sonnet-4')) return 'Claude Sonnet 4';
+  if (clean.startsWith('claude-3-7-sonnet')) return 'Claude 3.7 Sonnet';
+  if (clean.startsWith('claude-3-5-haiku')) return 'Claude 3.5 Haiku';
+  return clean;
+}
+
+export function getActiveAiEngineDisplay(settings?: WorkspaceSettings): {
+  mode: AiProviderMode;
+  shortBadge: string;
+  needsCredentials: boolean;
+} {
+  if (!settings || settings.strictZeroAI) {
+    return { mode: 'local_heuristic', shortBadge: 'AI Lokal', needsCredentials: false };
+  }
+  const mode: AiProviderMode =
+    settings.aiConfig?.mode || settings.aiProviderMode || 'local_heuristic';
+  if (mode === 'local_heuristic') {
+    return { mode, shortBadge: 'AI Lokal', needsCredentials: false };
+  }
+  if (mode === 'local_ollama') {
+    const model =
+      settings.aiConfig?.model || settings.llmModelName?.trim() || 'qwen2.5:7b';
+    const base =
+      settings.aiConfig?.baseUrl || settings.ollamaBaseUrl?.trim() || '';
+    return {
+      mode,
+      shortBadge: `Ollama · ${model}`,
+      needsCredentials: !base,
+    };
+  }
+  const vendor =
+    settings.aiConfig?.cloudVendor || settings.cloudAiVendor || 'gemini';
+  const vendorMeta =
+    CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === vendor) ||
+    CLOUD_AI_VENDOR_OPTIONS[0];
+  const model =
+    settings.aiConfig?.model || settings.llmModelName?.trim() || vendorMeta.defaultModel;
+  const hasKey = Boolean(
+    settings.aiConfig?.hasApiKey || settings.hasApiKey || settings.apiKey?.trim()
+  );
+  const baseUrl =
+    settings.aiConfig?.baseUrl ?? settings.llmBaseUrl ?? vendorMeta.defaultBaseUrl;
+  const needsCredentials =
+    vendor === 'custom' ? !baseUrl?.trim() : !hasKey;
+  return {
+    mode,
+    shortBadge: formatFriendlyAiModelName(model),
+    needsCredentials,
+  };
+}
 
 export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
   enabled: true,
@@ -74,11 +199,26 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   localClusteringModel: 'minilm-l12-v2',
   clusteringSimilarityThreshold: 0.52,
   clusteringConcurrency: 1,
-  llmProvider: 'claude',
+  aiProviderMode: 'local_heuristic',
+  cloudAiVendor: 'gemini',
+  hasApiKey: false,
+  aiMaxQuotesPerRun: 100,
+  aiIncludeRawFindings: true,
+  aiConfig: {
+    mode: 'local_heuristic',
+    cloudVendor: 'gemini',
+    apiKey: '',
+    hasApiKey: false,
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
+    model: 'gemini-2.5-flash',
+    maxQuotesPerRun: 100,
+    includeRawFindings: true,
+  },
+  llmProvider: 'gemini',
   apiKey: '',
   llmBaseUrl: '',
-  llmModelName: '',
-  ollamaBaseUrl: 'http://localhost:11434',
+  llmModelName: 'gemini-2.5-flash',
+  ollamaBaseUrl: 'http://localhost:11434/v1',
   temperature: 0.2,
   synthesisLanguage: 'id',
   strictStructuredJson: true,

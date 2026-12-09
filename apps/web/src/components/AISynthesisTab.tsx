@@ -25,7 +25,10 @@ import {
   RunLocalClusteringRequestDto,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import { buildLocalClusters } from '@/lib/workspaceDefaults';
+import {
+  buildLocalClusters,
+  getActiveAiEngineDisplay,
+} from '@/lib/workspaceDefaults';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { useNotifications } from './NotificationProvider';
 
@@ -113,10 +116,8 @@ export function AISynthesisTab({
 }: AISynthesisTabProps) {
   const { notify } = useNotifications();
   const [synthesisError, setSynthesisError] = useState<string | null>(null);
-  const needsLlmCredentials =
-    !settings.strictZeroAI &&
-    ((settings.llmProvider === 'custom-openai' && !settings.llmBaseUrl?.trim()) ||
-      (settings.llmProvider !== 'custom-openai' && !settings.apiKey?.trim()));
+  const aiEngine = getActiveAiEngineDisplay(settings);
+  const needsLlmCredentials = aiEngine.needsCredentials;
   const [isClustering, setIsClustering] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [progressStep, setProgressStep] = useState<0 | 1 | 2 | 3>(0);
@@ -828,10 +829,15 @@ export function AISynthesisTab({
               size={40}
             />
             <div>
-              <h3 className="text-sm font-bold text-[#121224]">
-                2. Ekstraksi & Sintesis AI Langsung ke Bahan MoSCoW
-              </h3>
-              <p className="text-xs text-[#5B5A6E]">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-bold text-[#121224]">
+                  2. Ekstraksi & Sintesis AI Langsung ke Bahan MoSCoW
+                </h3>
+                <span className="px-2 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] font-mono text-[10.5px] font-semibold text-[#1D28F2]">
+                  {aiEngine.shortBadge}
+                </span>
+              </div>
+              <p className="text-xs text-[#5B5A6E] mt-0.5">
                 Buat ringkasan masalah, Impact Matrix, dan kandidat poin prioritas untuk ditinjau di Human Talk.
               </p>
             </div>

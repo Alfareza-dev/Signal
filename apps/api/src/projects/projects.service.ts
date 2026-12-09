@@ -78,6 +78,10 @@ const ALLOWED_RESTORE_SETTING_KEYS = new Set<keyof UpdateSettingsDto>([
   'localClusteringModel',
   'clusteringSimilarityThreshold',
   'clusteringConcurrency',
+  'aiProviderMode',
+  'cloudAiVendor',
+  'aiMaxQuotesPerRun',
+  'aiIncludeRawFindings',
   'llmProvider',
   'apiKey',
   'llmBaseUrl',
@@ -194,6 +198,12 @@ export class ProjectsService {
           status: fromFindingStatusEnum(f.status),
           labels: Array.isArray(f.labels) ? f.labels : [],
           quadrant: f.empathyQuadrant || undefined,
+          empathySource:
+            f.empathySource === 'ai'
+              ? 'ai'
+              : f.empathySource === 'manual'
+              ? 'manual'
+              : undefined,
           score: f.score ?? 0,
           isMentionCollection: Boolean(f.isMentionCollection),
           interactions: f.interactions ?? 0,

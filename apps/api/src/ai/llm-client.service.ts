@@ -29,7 +29,7 @@ const BLOCKED_METADATA_HOSTS = new Set([
   '100.100.100.200',
 ]);
 
-function assertSafeEndpointUrl(rawUrl: string): string {
+export function assertSafeEndpointUrl(rawUrl: string): string {
   let parsed: URL;
   try {
     parsed = new URL(rawUrl);
@@ -46,6 +46,15 @@ function assertSafeEndpointUrl(rawUrl: string): string {
   return rawUrl.replace(/\/+$/, '');
 }
 
+export function normalizeOllamaOpenAiBase(rawUrl?: string): string {
+  const trimmed = (rawUrl || 'http://localhost:11434/v1').trim().replace(/\/+$/, '');
+  if (!trimmed) return 'http://localhost:11434/v1';
+  if (/\/v1(\/chat\/completions)?$/i.test(trimmed)) {
+    return trimmed.replace(/\/chat\/completions$/i, '');
+  }
+  return `${trimmed}/v1`;
+}
+
 @Injectable()
 export class LlmClientService {
   private readonly logger = new Logger(LlmClientService.name);
@@ -55,21 +64,33 @@ export class LlmClientService {
       return customModelName.trim();
     }
     switch (provider) {
+      case 'gemini':
+        return 'gemini-2.5-flash';
+      case 'openai':
+        return 'gpt-4o-mini';
+      case 'ollama':
+        return 'qwen2.5:7b';
       case 'claude':
+      case 'anthropic':
         return 'claude-sonnet-4-20250514';
       case 'openrouter':
         return 'anthropic/claude-3.5-sonnet';
+      case 'custom':
       case 'custom-openai':
         return 'gpt-4o-mini';
       default:
-        return 'claude-sonnet-4-20250514';
+        return 'gemini-2.5-flash';
     }
   }
 
   canCallProvider(
-    config: Pick<LlmRuntimeConfig, 'llmProvider' | 'apiKey' | 'llmBaseUrl'>
+    config: Pick<LlmRuntimeConfig, 'llmProvider' | 'apiKey' | 'llmBaseUrl' | 'ollamaBaseUrl'>
   ): boolean {
-    if (config.llmProvider === 'custom-openai') {
+    const provider = (config.llmProvider || '').toLowerCase();
+    if (provider === 'ollama') {
+      return Boolean((config.llmBaseUrl || config.ollamaBaseUrl || '').trim());
+    }
+    if (provider === 'custom-openai' || provider === 'custom') {
       return Boolean(config.llmBaseUrl && config.llmBaseUrl.trim().length > 0);
     }
     return Boolean(config.apiKey && config.apiKey.trim().length > 0);
@@ -94,6 +115,15 @@ export class LlmClientService {
           return null;
         }
       }
+      const firstBracket = cleaned.indexOf('[');
+      const lastBracket = cleaned.lastIndexOf(']');
+      if (firstBracket !== -1 && lastBracket > firstBracket) {
+        try {
+          return JSON.parse(cleaned.slice(firstBracket, lastBracket + 1)) as T;
+        } catch {
+          return null;
+        }
+      }
       return null;
     }
   }
@@ -104,13 +134,81 @@ export class LlmClientService {
     config: LlmRuntimeConfig,
     timeoutMs = 60000
   ): Promise<LlmCompletionResult> {
-    const provider = config.llmProvider || 'claude';
+    const provider = (config.llmProvider || 'claude').toLowerCase();
     const model = this.resolveModelName(provider, config.llmModelName);
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      if (provider === 'claude') {
+      if (provider === 'gemini') {
+        const apiKey = config.apiKey?.trim();
+        if (!apiKey) {
+          throw new Error('API Key Google Gemini belum diisi.');
+        }
+
+        const base = assertSafeEndpointUrl(
+          config.llmBaseUrl?.trim() ||
+            'https://generativelanguage.googleapis.com/v1beta'
+        );
+        const cleanModel = model.replace(/^models\//, '');
+        const endpoint = `${base}/models/${encodeURIComponent(cleanModel)}:generateContent`;
+
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            systemInstruction: {
+              parts: [{ text: systemPrompt }],
+            },
+            contents: [
+              {
+                role: 'user',
+                parts: [{ text: userPrompt }],
+              },
+            ],
+            generationConfig: {
+              temperature: config.temperature ?? 0.2,
+              maxOutputTokens: config.maxOutputTokens ?? 1500,
+              ...(config.strictStructuredJson
+                ? { responseMimeType: 'application/json' }
+                : {}),
+            },
+          }),
+        });
+
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string };
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+          usageMetadata?: { totalTokenCount?: number };
+        };
+
+        if (!res.ok) {
+          throw new Error(
+            body.error?.message || `Gemini API HTTP ${res.status}`
+          );
+        }
+
+        const text =
+          body.candidates?.[0]?.content?.parts
+            ?.map((p) => p.text || '')
+            .join('') || '';
+        const tokensUsed =
+          body.usageMetadata?.totalTokenCount ??
+          Math.max(
+            60,
+            Math.ceil(
+              (systemPrompt.length + userPrompt.length + text.length) / 4
+            )
+          );
+
+        return { text, tokensUsed, provider, model: cleanModel };
+      }
+
+      if (provider === 'claude' || provider === 'anthropic') {
         const apiKey = config.apiKey?.trim();
         if (!apiKey) {
           throw new Error('API Key Anthropic Claude belum diisi.');
@@ -171,15 +269,22 @@ export class LlmClientService {
       if (provider === 'openrouter' && !apiKey) {
         throw new Error('API Key OpenRouter belum diisi.');
       }
+      if (provider === 'openai' && !apiKey) {
+        throw new Error('API Key OpenAI belum diisi.');
+      }
 
       const rawBase =
-        provider === 'openrouter'
+        provider === 'ollama'
+          ? normalizeOllamaOpenAiBase(config.llmBaseUrl || config.ollamaBaseUrl)
+          : provider === 'openai'
+          ? config.llmBaseUrl?.trim() || 'https://api.openai.com/v1'
+          : provider === 'openrouter'
           ? config.llmBaseUrl?.trim() || 'https://openrouter.ai/api/v1'
           : config.llmBaseUrl?.trim() || '';
 
       if (!rawBase) {
         throw new Error(
-          'Endpoint Base URL wajib diisi untuk Custom Provider (contoh: https://api.groq.com/openai/v1 atau http://localhost:11434/v1).'
+          'Endpoint Base URL wajib diisi untuk Custom Endpoint (contoh: https://api.groq.com/openai/v1 atau http://localhost:11434/v1).'
         );
       }
 
@@ -200,7 +305,15 @@ export class LlmClientService {
         headers['X-Title'] = 'Signal UXR';
       }
 
-      const buildOpenAiBody = (includeTemp: boolean) =>
+      const shouldForceJsonObject =
+        config.strictStructuredJson &&
+        (provider === 'custom-openai' ||
+          provider === 'custom' ||
+          provider === 'openai' ||
+          provider === 'ollama' ||
+          provider === 'openrouter');
+
+      const buildOpenAiBody = (includeTemp: boolean, includeResponseFormat: boolean) =>
         JSON.stringify({
           model,
           messages: [
@@ -209,7 +322,7 @@ export class LlmClientService {
           ],
           ...(includeTemp ? { temperature: config.temperature ?? 0.2 } : {}),
           max_tokens: config.maxOutputTokens ?? 1500,
-          ...(provider === 'custom-openai' && config.strictStructuredJson
+          ...(includeResponseFormat
             ? { response_format: { type: 'json_object' } }
             : {}),
         });
@@ -218,7 +331,7 @@ export class LlmClientService {
         method: 'POST',
         headers,
         signal: controller.signal,
-        body: buildOpenAiBody(true),
+        body: buildOpenAiBody(true, shouldForceJsonObject),
       });
 
       let body = (await res.json().catch(() => ({}))) as {
@@ -226,6 +339,24 @@ export class LlmClientService {
         choices?: { message?: { content?: string } }[];
         usage?: { total_tokens?: number };
       };
+
+      if (
+        !res.ok &&
+        (res.status === 400 || res.status === 422) &&
+        /response_format|json_object/i.test(body.error?.message || '')
+      ) {
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: buildOpenAiBody(true, false),
+        });
+        body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string };
+          choices?: { message?: { content?: string } }[];
+          usage?: { total_tokens?: number };
+        };
+      }
 
       if (
         !res.ok &&
@@ -239,7 +370,7 @@ export class LlmClientService {
           method: 'POST',
           headers,
           signal: controller.signal,
-          body: buildOpenAiBody(false),
+          body: buildOpenAiBody(false, shouldForceJsonObject),
         });
         body = (await res.json().catch(() => ({}))) as {
           error?: { message?: string };
@@ -283,7 +414,8 @@ export class LlmClientService {
   async completeJson<T>(
     systemPrompt: string,
     userPrompt: string,
-    config: LlmRuntimeConfig
+    config: LlmRuntimeConfig,
+    timeoutMs = 60000
   ): Promise<{
     data: T | null;
     rawText: string;
@@ -291,7 +423,7 @@ export class LlmClientService {
     provider: string;
     model: string;
   }> {
-    const res = await this.complete(systemPrompt, userPrompt, config);
+    const res = await this.complete(systemPrompt, userPrompt, config, timeoutMs);
     const data = this.parseJsonSafely<T>(res.text);
     return {
       data,
@@ -305,7 +437,7 @@ export class LlmClientService {
   async testConnection(
     config: LlmRuntimeConfig
   ): Promise<TestLlmResponseDto> {
-    const provider = config.llmProvider || 'claude';
+    const provider = (config.llmProvider || 'claude').toLowerCase();
     const model = this.resolveModelName(provider, config.llmModelName);
     const started = Date.now();
 
@@ -316,9 +448,11 @@ export class LlmClientService {
         model,
         latencyMs: 0,
         message:
-          provider === 'custom-openai'
-            ? 'Base URL Endpoint wajib diisi untuk Custom Provider.'
-            : 'API Key belum diisi untuk provider yang dipilih.',
+          provider === 'custom-openai' ||
+          provider === 'custom' ||
+          provider === 'ollama'
+            ? 'Base URL Endpoint wajib diisi untuk penyedia ini.'
+            : 'API Key belum diisi untuk penyedia AI yang dipilih.',
       };
     }
 
@@ -328,7 +462,7 @@ export class LlmClientService {
         'Respond with {"ok":true}',
         {
           ...config,
-          maxOutputTokens: 32,
+          maxOutputTokens: 48,
           temperature: 0.2,
           strictStructuredJson: true,
         },
@@ -359,21 +493,32 @@ export class LlmClientService {
   }
 
   async listModels(
-    config: Pick<LlmRuntimeConfig, 'llmProvider' | 'apiKey' | 'llmBaseUrl'>
+    config: Pick<LlmRuntimeConfig, 'llmProvider' | 'apiKey' | 'llmBaseUrl'> & {
+      ollamaBaseUrl?: string;
+    }
   ): Promise<ListLlmModelsResponseDto> {
-    const provider = config.llmProvider || 'claude';
+    const provider = (config.llmProvider || 'claude').toLowerCase();
     const apiKey = config.apiKey?.trim() || '';
 
-    if (provider === 'claude' && !apiKey) {
+    if (
+      (provider === 'claude' ||
+        provider === 'anthropic' ||
+        provider === 'gemini' ||
+        provider === 'openai') &&
+      !apiKey
+    ) {
       return {
         ok: false,
         provider,
         models: [],
-        message: 'Isi API Key Claude terlebih dahulu untuk mengambil daftar model.',
+        message: 'Isi API Key terlebih dahulu untuk mengambil daftar model.',
       };
     }
 
-    if (provider === 'custom-openai' && !config.llmBaseUrl?.trim()) {
+    if (
+      (provider === 'custom-openai' || provider === 'custom') &&
+      !config.llmBaseUrl?.trim()
+    ) {
       return {
         ok: false,
         provider,
@@ -382,11 +527,92 @@ export class LlmClientService {
       };
     }
 
+    if (provider === 'gemini') {
+      const rawGeminiBase =
+        config.llmBaseUrl?.trim() ||
+        'https://generativelanguage.googleapis.com/v1beta';
+      let cleanBase: string;
+      try {
+        cleanBase = assertSafeEndpointUrl(rawGeminiBase);
+      } catch (err) {
+        return {
+          ok: false,
+          provider,
+          models: [],
+          message: err instanceof Error ? err.message : 'Format URL tidak valid.',
+        };
+      }
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        const res = await fetch(`${cleanBase}/models`, {
+          method: 'GET',
+          headers: {
+            Accept: 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          signal: controller.signal,
+        });
+        const body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string };
+          models?: Array<{
+            name?: string;
+            displayName?: string;
+            supportedGenerationMethods?: string[];
+          }>;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            provider,
+            models: [],
+            message:
+              body.error?.message || `Gemini /models mengembalikan HTTP ${res.status}.`,
+          };
+        }
+        const models: LlmModelOptionDto[] = (body.models || [])
+          .filter((m) =>
+            !m.supportedGenerationMethods ||
+            m.supportedGenerationMethods.includes('generateContent')
+          )
+          .map((m) => {
+            const id = (m.name || '').replace(/^models\//, '').trim();
+            return {
+              id,
+              label: m.displayName?.trim() || undefined,
+              ownedBy: 'Google Gemini',
+            };
+          })
+          .filter((m) => Boolean(m.id));
+        return {
+          ok: true,
+          provider,
+          models: models.slice(0, 80),
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          provider,
+          models: [],
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Gagal mengambil daftar model Gemini.',
+        };
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
     const rawBase =
-      provider === 'claude'
+      provider === 'claude' || provider === 'anthropic'
         ? config.llmBaseUrl?.trim() || 'https://api.anthropic.com/v1'
+        : provider === 'openai'
+        ? config.llmBaseUrl?.trim() || 'https://api.openai.com/v1'
         : provider === 'openrouter'
         ? config.llmBaseUrl?.trim() || 'https://openrouter.ai/api/v1'
+        : provider === 'ollama'
+        ? normalizeOllamaOpenAiBase(config.llmBaseUrl || config.ollamaBaseUrl)
         : config.llmBaseUrl?.trim() || '';
 
     let cleanBase: string;
@@ -408,7 +634,7 @@ export class LlmClientService {
     const headers: Record<string, string> = {
       Accept: 'application/json',
     };
-    if (provider === 'claude') {
+    if (provider === 'claude' || provider === 'anthropic') {
       headers['x-api-key'] = apiKey;
       headers['anthropic-version'] = '2023-06-01';
     } else if (apiKey) {
@@ -471,24 +697,22 @@ export class LlmClientService {
           ok: false,
           provider,
           models: [],
-          message: 'Endpoint merespons sukses, tetapi daftar model kosong.',
+          message: 'Daftar model tidak ditemukan pada endpoint ini. Anda tetap bisa mengetik Model ID secara manual.',
         };
       }
 
       return {
         ok: true,
         provider,
-        models,
-        message: `${models.length} model tersedia berhasil dimuat.`,
+        models: models.slice(0, 120),
       };
     } catch (err) {
       const msg =
-        controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')
-          ? 'Batas waktu pengambilan daftar model (12 detik) habis.'
+        err instanceof Error && err.name === 'AbortError'
+          ? 'Permintaan daftar model melewati batas waktu (12 detik).'
           : err instanceof Error
           ? err.message
-          : 'Gagal mengambil daftar model dari endpoint.';
-      this.logger.warn(`LLM listModels failed (${provider}): ${msg}`);
+          : 'Gagal mengambil daftar model.';
       return {
         ok: false,
         provider,

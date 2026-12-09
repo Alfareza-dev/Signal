@@ -22,6 +22,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { Badge, DropdownMenu } from '@/components/ui';
 import {
+  AutoPopulateEmpathyMapResponseDto,
   buildAuthorFrequencyMap,
   calculateFindingScore,
   classifyFindingHeuristic,
@@ -1109,6 +1110,9 @@ export function SignalWorkspaceApp({
       if (updates.labels !== undefined) payload.labels = updates.labels;
       if ('quadrant' in updates) {
         payload.empathyQuadrant = updates.quadrant ?? null;
+        payload.empathySource = updates.quadrant
+          ? updates.empathySource ?? 'manual'
+          : null;
       }
       const targetId = targetFinding?.dbId || findingId;
       void apiFetch(
@@ -2343,10 +2347,112 @@ export function SignalWorkspaceApp({
     showToast(`${targetCluster.findingIds.length} temuan klaster ditandai ${status}`);
   };
 
+  const handleAutoPopulateEmpathyMap = async (): Promise<
+    AutoPopulateEmpathyMapResponseDto | void
+  > => {
+    if (!activeProject || !activeVersion) return;
+
+    if (DATA_MODE === 'local') {
+      const includeRaw =
+        settings.aiConfig?.includeRawFindings ??
+        settings.aiIncludeRawFindings ??
+        true;
+      const limit =
+        settings.aiConfig?.maxQuotesPerRun ?? settings.aiMaxQuotesPerRun ?? 100;
+      const unmapped = activeVersion.findings.filter(
+        (f) =>
+          !f.quadrant &&
+          f.status !== 'Noise / Archived' &&
+          (!settings.separateJournalFromEmpathy ||
+            f.source !== 'Jurnal (OpenAlex)')
+      );
+      const valid = unmapped.filter(
+        (f) =>
+          f.status === 'Pain Point' ||
+          f.status === 'Workaround' ||
+          f.status === 'Positif / Delighter'
+      );
+      const targets = (valid.length > 0 ? valid : includeRaw ? unmapped : []).slice(
+        0,
+        limit
+      );
+      const counts = { says: 0, thinks: 0, feels: 0, does: 0 };
+      const mappedById = new Map<string, Finding['quadrant']>();
+      for (const f of targets) {
+        const lower = f.quote.toLowerCase();
+        const q: Finding['quadrant'] =
+          f.status === 'Workaround' || /(terpaksa|akalin|pindah ke)/i.test(lower)
+            ? 'Does'
+            : /(kesal|kecewa|frustrasi|bingung|cemas|marah|puas)/i.test(lower)
+            ? 'Feels'
+            : /(seharusnya|harusnya|mestinya|berharap|menurut)/i.test(lower)
+            ? 'Thinks'
+            : 'Says';
+        mappedById.set(f.id, q);
+        if (q === 'Says') counts.says += 1;
+        else if (q === 'Thinks') counts.thinks += 1;
+        else if (q === 'Feels') counts.feels += 1;
+        else counts.does += 1;
+      }
+      updateActiveVersion((ver) => ({
+        ...ver,
+        findings: ver.findings.map((f) =>
+          mappedById.has(f.id)
+            ? { ...f, quadrant: mappedById.get(f.id), empathySource: 'ai' }
+            : f
+        ),
+      }));
+      return {
+        versionId: activeVersion.id,
+        mode: 'local_heuristic',
+        model: 'signal-local-heuristic-v1',
+        totalAnalyzed: targets.length,
+        totalAdded: targets.length,
+        counts,
+        message: `${targets.length} kutipan dipetakan otomatis.`,
+      };
+    }
+
+    try {
+      const res = await apiFetch<AutoPopulateEmpathyMapResponseDto>(
+        `/versions/${activeVersion.id}/empathy-map/auto-populate`,
+        {
+          method: 'POST',
+          body: JSON.stringify({}),
+        }
+      );
+      await refreshProjectsFromApi();
+      notify({
+        type: res.totalAdded > 0 ? 'success' : 'info',
+        title:
+          res.totalAdded > 0
+            ? 'Auto-Isi Empathy Map Selesai'
+            : 'Tidak Ada Temuan Baru',
+        source: 'Empathy Map',
+        message: res.message,
+      });
+      return res;
+    } catch (err) {
+      const message = extractApiErrorMessage(
+        err,
+        'Gagal menjalankan Auto-Isi Empathy Map.'
+      );
+      notify({
+        type: 'error',
+        title: 'Auto-Isi Empathy Map Gagal',
+        source: 'Empathy Map',
+        message,
+        actionLabel: 'Cek Pengaturan AI →',
+        actionTarget: 'settings_ai',
+      });
+      throw err;
+    }
+  };
+
   const handleExecuteSynthesis = async (selectedClusterIds: string[]) => {
     if (!activeProject || !activeVersion) return;
     try {
-      await apiFetch(`/versions/${activeVersion.id}/synthesis/extract`, {
+      await apiFetch(`/versions/${activeVersion.id}/synthesis/generate`, {
         method: 'POST',
         body: JSON.stringify({ clusterIds: selectedClusterIds }),
       });
@@ -3158,6 +3264,9 @@ export function SignalWorkspaceApp({
                   setActiveTab('Hasil Temuan');
                 } else if (actionType === 'go_empathy') {
                   setActiveTab('Empathy Map');
+                } else if (actionType === 'auto_populate_empathy') {
+                  setActiveTab('Empathy Map');
+                  void handleAutoPopulateEmpathyMap().catch(() => undefined);
                 } else if (actionType === 'go_ai_synthesis') {
                   setActiveTab('AI Synthesis');
                 } else if (actionType === 'go_human_talk') {
@@ -3503,6 +3612,8 @@ export function SignalWorkspaceApp({
                         separateJournalFromEmpathy={
                           settings.separateJournalFromEmpathy
                         }
+                        settings={settings}
+                        onAutoPopulate={handleAutoPopulateEmpathyMap}
                         onUpdateFinding={handleUpdateFinding}
                         onUpdateStickyNotes={(notes: StickyNote[]) => {
                           updateActiveVersion((ver) => ({

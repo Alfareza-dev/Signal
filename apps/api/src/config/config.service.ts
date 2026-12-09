@@ -22,6 +22,11 @@ import {
   ThresholdConfig,
   WorkspaceSettings,
 } from '@signal/shared';
+import {
+  AiOrchestratorService,
+  normalizeCloudVendor,
+  normalizeMaxQuotesPerRun,
+} from '../ai/ai-orchestrator.service';
 import { LlmClientService } from '../ai/llm-client.service';
 import {
   decryptSecret,
@@ -79,6 +84,15 @@ const PLATFORM_NAMES: Record<SocialPlatformKey, string> = {
 
 function isMaskedValue(val: unknown): boolean {
   return typeof val === 'string' && val.includes('••••');
+}
+
+function formatMaskedApiKey(plainKey: string): string {
+  const trimmed = (plainKey || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.length >= 8) {
+    return `${trimmed.slice(0, 3)}••••${trimmed.slice(-4)}`;
+  }
+  return `••••${trimmed.slice(-2)}`;
 }
 
 function normalizeManualCookie(
@@ -234,6 +248,7 @@ export class ConfigService implements OnModuleInit {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmClient: LlmClientService,
+    private readonly aiOrchestrator: AiOrchestratorService,
     private readonly workerBridge: WorkerBridgeService
   ) {}
 
@@ -495,20 +510,43 @@ export class ConfigService implements OnModuleInit {
     }
 
     const normalizedProvider: WorkspaceSettings['llmProvider'] =
-      row.llmProvider === 'openrouter' || row.llmProvider === 'custom-openai'
+      row.llmProvider === 'openrouter' ||
+      row.llmProvider === 'custom-openai' ||
+      row.llmProvider === 'gemini' ||
+      row.llmProvider === 'openai'
         ? row.llmProvider
         : 'claude';
     const enforceTokenBudget =
       process.env.SIGNAL_ENFORCE_TOKEN_BUDGET === 'true' &&
       Boolean(row.blockOnQuotaFull);
 
+    const plainApiKey = decryptSecret(row.apiKey);
+    const hasApiKey = Boolean(plainApiKey && plainApiKey.trim().length > 0);
+    const maskedApiKey = formatMaskedApiKey(plainApiKey);
+    const resolvedAi = this.aiOrchestrator.resolveConfig(row);
+
     return {
       ...(row as unknown as WorkspaceSettings),
       llmProvider: normalizedProvider,
+      aiProviderMode: resolvedAi.mode,
+      cloudAiVendor: resolvedAi.cloudVendor,
+      hasApiKey,
+      aiMaxQuotesPerRun: resolvedAi.maxQuotesPerRun,
+      aiIncludeRawFindings: resolvedAi.includeRawFindings,
+      aiConfig: {
+        mode: resolvedAi.mode,
+        cloudVendor: resolvedAi.cloudVendor,
+        apiKey: maskedApiKey,
+        hasApiKey,
+        baseUrl: resolvedAi.baseUrl,
+        model: resolvedAi.model,
+        maxQuotesPerRun: resolvedAi.maxQuotesPerRun,
+        includeRawFindings: resolvedAi.includeRawFindings,
+      },
       blockOnQuotaFull: enforceTokenBudget,
       maxQuotesPerCall: row.maxQuotesPerCall ?? 35,
       maxOutputTokens: row.maxOutputTokens ?? 1500,
-      apiKey: row.apiKey && row.apiKey.trim().length > 0 ? MASKED_SECRET : '',
+      apiKey: maskedApiKey,
       sessionCookies: maskedCookies,
       monthlyTokensUsed,
     };
@@ -584,17 +622,67 @@ export class ConfigService implements OnModuleInit {
       sessionCookies: _ignoredCookies,
       enabledSources,
       pdfSections,
+      aiConfig: incomingAiConfig,
+      aiProviderMode: incomingAiMode,
+      cloudAiVendor: incomingCloudVendor,
+      aiMaxQuotesPerRun: incomingMaxQuotesPerRun,
+      aiIncludeRawFindings: incomingIncludeRaw,
       ...restDto
     } = dto;
 
+    const effectiveAiMode = incomingAiConfig?.mode ?? incomingAiMode;
+    const effectiveCloudVendor =
+      incomingAiConfig?.cloudVendor ?? incomingCloudVendor;
+    const effectiveApiKey =
+      incomingAiConfig?.apiKey !== undefined
+        ? incomingAiConfig.apiKey
+        : incomingApiKey;
+    const effectiveMaxQuotes =
+      incomingAiConfig?.maxQuotesPerRun ?? incomingMaxQuotesPerRun;
+    const effectiveIncludeRaw =
+      incomingAiConfig?.includeRawFindings ?? incomingIncludeRaw;
+    const effectiveBaseUrl = incomingAiConfig?.baseUrl;
+    const effectiveModel = incomingAiConfig?.model;
+
+    const mappedLegacyProvider =
+      effectiveCloudVendor !== undefined
+        ? effectiveCloudVendor === 'anthropic'
+          ? 'claude'
+          : effectiveCloudVendor === 'custom'
+          ? 'custom-openai'
+          : effectiveCloudVendor
+        : restDto.llmProvider;
+
     const data: Prisma.WorkspaceSettingUpdateInput = {
       ...restDto,
+      ...(mappedLegacyProvider !== undefined
+        ? { llmProvider: mappedLegacyProvider }
+        : {}),
+      ...(effectiveAiMode !== undefined
+        ? { aiProviderMode: effectiveAiMode, strictZeroAI: false }
+        : {}),
+      ...(effectiveCloudVendor !== undefined
+        ? { cloudAiVendor: effectiveCloudVendor }
+        : {}),
+      ...(effectiveMaxQuotes !== undefined
+        ? { aiMaxQuotesPerRun: normalizeMaxQuotesPerRun(effectiveMaxQuotes) }
+        : {}),
+      ...(effectiveIncludeRaw !== undefined
+        ? { aiIncludeRawFindings: Boolean(effectiveIncludeRaw) }
+        : {}),
+      ...(effectiveBaseUrl !== undefined
+        ? effectiveAiMode === 'local_ollama' ||
+          (!effectiveAiMode && existing.aiProviderMode === 'local_ollama')
+          ? { ollamaBaseUrl: effectiveBaseUrl }
+          : { llmBaseUrl: effectiveBaseUrl }
+        : {}),
+      ...(effectiveModel !== undefined ? { llmModelName: effectiveModel } : {}),
       maxQuotesPerCall: restDto.maxQuotesPerCall ?? existing.maxQuotesPerCall ?? 35,
       maxOutputTokens: restDto.maxOutputTokens ?? existing.maxOutputTokens ?? 1500,
       temperature: 0.2,
       strictStructuredJson: true,
-      ...(incomingApiKey !== undefined && !isMaskedValue(incomingApiKey)
-        ? { apiKey: incomingApiKey ? encryptSecret(incomingApiKey) : '' }
+      ...(effectiveApiKey !== undefined && !isMaskedValue(effectiveApiKey)
+        ? { apiKey: effectiveApiKey ? encryptSecret(effectiveApiKey) : '' }
         : {}),
       ...(mergedCookies !== undefined
         ? { sessionCookies: mergedCookies as Prisma.InputJsonValue }
@@ -1726,19 +1814,17 @@ export class ConfigService implements OnModuleInit {
         ? dto.apiKey
         : decryptSecret(saved?.apiKey);
 
-    return this.llmClient.testConnection({
-      llmProvider: dto.llmProvider || saved?.llmProvider || 'claude',
-      apiKey: resolvedApiKey,
-      llmBaseUrl:
-        dto.llmBaseUrl !== undefined ? dto.llmBaseUrl : saved?.llmBaseUrl || '',
-      llmModelName:
-        dto.llmModelName !== undefined
-          ? dto.llmModelName
-          : saved?.llmModelName || '',
-      ollamaBaseUrl:
-        dto.ollamaBaseUrl || saved?.ollamaBaseUrl || 'http://localhost:11434',
+    return this.aiOrchestrator.testConnection(saved, {
+      mode: dto.mode,
+      cloudVendor: dto.cloudVendor,
+      llmProvider: dto.llmProvider as WorkspaceSettings['llmProvider'] | undefined,
+      rawApiKey: resolvedApiKey,
+      baseUrl: dto.baseUrl,
+      model: dto.model,
+      llmBaseUrl: dto.llmBaseUrl,
+      llmModelName: dto.llmModelName,
+      ollamaBaseUrl: dto.ollamaBaseUrl,
       temperature: 0.2,
-      maxOutputTokens: saved?.maxOutputTokens ?? 1500,
       strictStructuredJson: true,
     });
   }
@@ -1758,11 +1844,29 @@ export class ConfigService implements OnModuleInit {
         ? dto.apiKey
         : decryptSecret(saved?.apiKey);
 
+    const effectiveProvider =
+      dto.mode === 'local_ollama'
+        ? 'ollama'
+        : dto.cloudVendor ||
+          dto.llmProvider ||
+          saved?.cloudAiVendor ||
+          saved?.llmProvider ||
+          'gemini';
+
+    const effectiveBaseUrl =
+      dto.baseUrl !== undefined
+        ? dto.baseUrl
+        : dto.llmBaseUrl !== undefined
+        ? dto.llmBaseUrl
+        : dto.mode === 'local_ollama'
+        ? saved?.ollamaBaseUrl || 'http://localhost:11434/v1'
+        : saved?.llmBaseUrl || '';
+
     return this.llmClient.listModels({
-      llmProvider: dto.llmProvider || saved?.llmProvider || 'claude',
+      llmProvider: effectiveProvider,
       apiKey: resolvedApiKey,
-      llmBaseUrl:
-        dto.llmBaseUrl !== undefined ? dto.llmBaseUrl : saved?.llmBaseUrl || '',
+      llmBaseUrl: effectiveBaseUrl,
+      ollamaBaseUrl: saved?.ollamaBaseUrl || 'http://localhost:11434/v1',
     });
   }
 }

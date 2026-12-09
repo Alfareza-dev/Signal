@@ -10,7 +10,8 @@ import {
   Prisma,
 } from '@prisma/client';
 import { HumanTalkRevision } from '@signal/shared';
-import { LlmClientService, LlmRuntimeConfig } from '../ai/llm-client.service';
+import { AiOrchestratorService } from '../ai/ai-orchestrator.service';
+import { LlmClientService } from '../ai/llm-client.service';
 import { toMoscowCategoryEnum } from '../common/mappers';
 import { decryptSecret } from '../common/secret-crypto';
 import { EventsService } from '../events/events.service';
@@ -35,6 +36,7 @@ export class HumanTalkService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly llmClient: LlmClientService,
+    private readonly aiOrchestrator: AiOrchestratorService,
     private readonly ownership: OwnershipService,
     private readonly events: EventsService
   ) {}
@@ -247,17 +249,7 @@ export class HumanTalkService {
     }
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
-    const provider = settings?.llmProvider || 'claude';
-    const runtimeConfig: LlmRuntimeConfig = {
-      llmProvider: provider,
-      apiKey: decryptSecret(settings?.apiKey),
-      llmBaseUrl: settings?.llmBaseUrl || '',
-      llmModelName: settings?.llmModelName || '',
-      ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
-      temperature: 0.2,
-      maxOutputTokens: settings?.maxOutputTokens ?? 1500,
-      strictStructuredJson: true,
-    };
+    const resolvedConfig = this.aiOrchestrator.resolveConfig(settings);
 
     const evidenceCodes = Array.isArray(point.evidenceIds)
       ? (point.evidenceIds as string[])
@@ -276,10 +268,13 @@ export class HumanTalkService {
     const baseTitle = point.editedTitle || point.title;
     const baseDesc = point.editedDescription || point.description;
 
-    if (!this.llmClient.canCallProvider(runtimeConfig)) {
+    if (
+      resolvedConfig.mode !== 'local_heuristic' &&
+      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
+    ) {
       await this.prisma.discussionMessage.delete({ where: { id: userMsg.id } });
       throw new BadRequestException(
-        'API Key / AI Endpoint belum diatur di Pengaturan Workspace. Gunakan tombol Simpan Catatan (0 token) atau isi kredensial LLM terlebih dahulu.'
+        'API Key / AI Endpoint belum diatur di Pengaturan AI. Gunakan tombol Simpan Catatan atau pilih AI Lokal Bawaan.'
       );
     }
 
@@ -288,45 +283,28 @@ export class HumanTalkService {
     let tokensUsed = 0;
 
     try {
-      const systemPrompt =
-        lang === 'en'
-          ? 'You are Signal AI, a senior UX Research & Product Strategy co-pilot. Write your reply and all revision fields (replyText, title, description, decisionSummary) strictly in natural English grounded only in the provided real evidence quotes and chat history. Respond strictly with JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Set suggestedRevision to null if no revision is needed.'
-          : 'Anda adalah Signal AI, co-pilot riset UX & strategi produk. Tulis seluruh balasan dan bidang revisi (replyText, title, description, decisionSummary) dalam Bahasa Indonesia yang ringkas dan jelas berdasarkan kutipan bukti riil serta riwayat percakapan tanpa mengarang data. Balas ketat dalam format JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Isi suggestedRevision dengan null bila tidak ada usulan perubahan.';
-
       const history = point.discussions.slice(-8).map((d) => ({
         sender: d.sender,
         type: d.messageType,
         text: d.text,
       }));
 
-      const userPrompt = JSON.stringify({
-        language: lang,
+      const replyRes = await this.aiOrchestrator.generateHumanTalkReply({
+        config: resolvedConfig,
+        lang,
         point: {
           title: baseTitle,
           description: baseDesc,
           currentMoscow: point.suggestedMoscow,
           validationStatus: point.validationStatus,
         },
-        evidenceQuotes: evidenceFindings,
+        evidenceFindings,
         chatHistory: history,
         researcherMessage: dto.text.trim(),
       });
-
-      const llmRes =
-        await this.llmClient.completeJson<LlmHumanTalkReplyPayload>(
-          systemPrompt,
-          userPrompt,
-          runtimeConfig
-        );
-
-      if (llmRes.data?.replyText) {
-        replyText = llmRes.data.replyText.trim();
-        suggestedRevision = llmRes.data.suggestedRevision ?? null;
-        tokensUsed = llmRes.tokensUsed;
-      } else if (llmRes.rawText.trim()) {
-        replyText = llmRes.rawText.trim();
-        tokensUsed = llmRes.tokensUsed;
-      }
+      replyText = replyRes.replyText;
+      suggestedRevision = replyRes.suggestedRevision;
+      tokensUsed = replyRes.tokensUsed;
     } catch (err) {
       await this.prisma.discussionMessage.delete({ where: { id: userMsg.id } });
       const msg = err instanceof Error ? err.message : 'Koneksi ke LLM gagal';

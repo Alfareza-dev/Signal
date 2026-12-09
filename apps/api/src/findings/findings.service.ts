@@ -212,6 +212,14 @@ export class FindingsService {
         labels: dto.labels as Prisma.InputJsonValue | undefined,
         empathyQuadrant:
           dto.empathyQuadrant === undefined ? undefined : dto.empathyQuadrant,
+        empathySource:
+          dto.empathyQuadrant === undefined
+            ? dto.empathySource === undefined
+              ? undefined
+              : dto.empathySource
+            : dto.empathyQuadrant === null
+            ? null
+            : dto.empathySource ?? 'manual',
       },
     });
 

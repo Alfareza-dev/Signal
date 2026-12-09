@@ -1,0 +1,637 @@
+import { Injectable, Logger } from '@nestjs/common';
+import { FindingStatusEnum, WorkspaceSetting } from '@prisma/client';
+import {
+  AiProviderMode,
+  CloudAiVendor,
+  EmpathyQuadrant,
+  HumanTalkRevision,
+  TestLlmRequestDto,
+  TestLlmResponseDto,
+} from '@signal/shared';
+import { decryptSecret } from '../common/secret-crypto';
+import {
+  LlmClientService,
+  LlmRuntimeConfig,
+  normalizeOllamaOpenAiBase,
+} from './llm-client.service';
+
+export interface ResolvedAiExecutionConfig {
+  mode: AiProviderMode;
+  cloudVendor: CloudAiVendor;
+  model: string;
+  baseUrl: string;
+  apiKey: string;
+  maxQuotesPerRun: 50 | 100 | 200;
+  includeRawFindings: boolean;
+  runtimeConfig: LlmRuntimeConfig;
+}
+
+export interface EmpathyClassificationInput {
+  id: string;
+  code: string;
+  quote: string;
+  author: string;
+  source: string;
+  status: FindingStatusEnum;
+}
+
+export interface SynthesisClusterContextInput {
+  id: string;
+  theme: string;
+  description: string;
+  findingIds: string[];
+  frequency: number;
+  evidenceQuotes: {
+    id: string;
+    quote: string;
+    source: string;
+    author?: string;
+    status?: FindingStatusEnum;
+    interactions?: number;
+    isDirectTag?: boolean;
+  }[];
+}
+
+export interface SynthesisGeneratedOutput {
+  problemBrief: {
+    problemStatement: string;
+    impactMatrix: {
+      reach: number;
+      severity: number;
+      virality: number;
+    };
+  };
+  points: {
+    title: string;
+    description: string;
+    suggestedMoscow: string;
+    evidenceIds: string[];
+  }[];
+  tokensUsed: number;
+  providerLabel: string;
+  model: string;
+  modeLabel: 'local-heuristic' | 'local-ollama' | 'live-llm';
+}
+
+const STRONG_WORKAROUND_RE =
+  /(terpaksa|akhirnya\s+pakai|akhirnya\s+pindah|akalin|akal-akalan|cara\s+lain|pakai\s+aplikasi\s+lain|pindah\s+ke|manual\s+dulu|ganti\s+ke|uninstall|reinstall|clear\s+cache|hapus\s+data|coba\s+ulang|install\s+ulang|lewat\s+web|pakai\s+browser|hubungi\s+cs|laporkan|screenshot|had\s+to|switched\s+to|work\s*around)/i;
+const FEELS_RE =
+  /(kesal|kecewa|frustrasi|frustasi|bingung|takut|cemas|panik|kesel|marah|jengkel|muak|capek|lelah|khawatir|keberatan|mengecewakan|parah\s+banget|puas|senang|nyaman|terbantu|lega|emosi|nyebelin|annoying|frustrated|disappointed|worried|angry|happy)/i;
+const THINKS_RE =
+  /(kira-kira|pikir|harusnya|seharusnya|mestinya|ekspektasi|berharap|semoga|kenapa\s+ya|kok\s+bisa|asumsi|menurutku|menurut\s+saya|sebaiknya|wajarnya|logikanya|butuh\s+fitur|perlu\s+fitur|should|expected|wish|wonder|why\s+does)/i;
+const ACTION_RE =
+  /(klik|pencet|buka\s+aplikasi|buka\s+lewat|transfer\s+lewat|bayar\s+pakai|daftar\s+ulang|verifikasi\s+ulang|login\s+ulang|masukkan\s+otp|kirim\s+tiket|chat\s+cs)/i;
+
+export function normalizeCloudVendor(raw?: string | null): CloudAiVendor {
+  const s = (raw || '').toLowerCase();
+  if (s === 'openai') return 'openai';
+  if (s === 'anthropic' || s === 'claude') return 'anthropic';
+  if (s === 'openrouter') return 'openrouter';
+  if (s === 'custom' || s === 'custom-openai') return 'custom';
+  return 'gemini';
+}
+
+export function normalizeAiProviderMode(raw?: string | null): AiProviderMode {
+  if (raw === 'local_ollama') return 'local_ollama';
+  if (raw === 'cloud_token') return 'cloud_token';
+  return 'local_heuristic';
+}
+
+export function normalizeMaxQuotesPerRun(val: unknown): 50 | 100 | 200 {
+  const n = Number(val);
+  if (n === 50 || n === 100 || n === 200) return n;
+  if (Number.isFinite(n)) {
+    if (n <= 65) return 50;
+    if (n <= 150) return 100;
+    return 200;
+  }
+  return 100;
+}
+
+export function defaultModelForCloudVendor(vendor: CloudAiVendor): string {
+  switch (vendor) {
+    case 'gemini':
+      return 'gemini-2.5-flash';
+    case 'openai':
+      return 'gpt-4o-mini';
+    case 'anthropic':
+      return 'claude-sonnet-4-20250514';
+    case 'openrouter':
+      return 'anthropic/claude-3.5-sonnet';
+    case 'custom':
+      return 'gpt-4o-mini';
+  }
+}
+
+export function defaultBaseUrlForCloudVendor(vendor: CloudAiVendor): string {
+  switch (vendor) {
+    case 'gemini':
+      return 'https://generativelanguage.googleapis.com/v1beta';
+    case 'openai':
+      return 'https://api.openai.com/v1';
+    case 'anthropic':
+      return 'https://api.anthropic.com/v1';
+    case 'openrouter':
+      return 'https://openrouter.ai/api/v1';
+    case 'custom':
+      return '';
+  }
+}
+
+function classifyQuadrantHeuristic(
+  input: Pick<EmpathyClassificationInput, 'quote' | 'status'>
+): EmpathyQuadrant {
+  const quote = (input.quote || '').trim();
+  if (input.status === FindingStatusEnum.workaround || STRONG_WORKAROUND_RE.test(quote)) {
+    return 'Does';
+  }
+  if (FEELS_RE.test(quote)) {
+    return 'Feels';
+  }
+  if (THINKS_RE.test(quote)) {
+    return 'Thinks';
+  }
+  if (ACTION_RE.test(quote)) {
+    return 'Does';
+  }
+  return 'Says';
+}
+
+function clamp10(n: number, min = 1, max = 10): number {
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+@Injectable()
+export class AiOrchestratorService {
+  private readonly logger = new Logger(AiOrchestratorService.name);
+
+  constructor(private readonly llmClient: LlmClientService) {}
+
+  resolveConfig(
+    saved: WorkspaceSetting | null,
+    override?: Partial<TestLlmRequestDto> & {
+      mode?: AiProviderMode;
+      cloudVendor?: CloudAiVendor;
+      baseUrl?: string;
+      model?: string;
+      maxQuotesPerRun?: number;
+      includeRawFindings?: boolean;
+      rawApiKey?: string;
+    }
+  ): ResolvedAiExecutionConfig {
+    let mode = normalizeAiProviderMode(override?.mode ?? saved?.aiProviderMode);
+    if (!override?.mode && !saved?.aiProviderMode) {
+      mode = 'local_heuristic';
+    }
+
+    const legacyProvider = override?.llmProvider || saved?.llmProvider || '';
+    const inferredVendorFromLegacy =
+      legacyProvider === 'openrouter'
+        ? 'openrouter'
+        : legacyProvider === 'custom-openai'
+        ? 'custom'
+        : legacyProvider === 'openai'
+        ? 'openai'
+        : legacyProvider === 'gemini'
+        ? 'gemini'
+        : legacyProvider === 'claude' || legacyProvider === 'anthropic'
+        ? 'anthropic'
+        : 'gemini';
+
+    const cloudVendor = normalizeCloudVendor(
+      override?.cloudVendor ?? saved?.cloudAiVendor ?? inferredVendorFromLegacy
+    );
+
+    const apiKey =
+      override?.rawApiKey !== undefined
+        ? override.rawApiKey
+        : decryptSecret(saved?.apiKey);
+
+    let llmProvider: string;
+    let baseUrl: string;
+    let model: string;
+
+    if (mode === 'local_heuristic') {
+      llmProvider = 'local_heuristic';
+      baseUrl = '';
+      model = 'signal-local-heuristic-v1';
+    } else if (mode === 'local_ollama') {
+      llmProvider = 'ollama';
+      const rawOllama =
+        override?.baseUrl?.trim() ||
+        override?.ollamaBaseUrl?.trim() ||
+        override?.llmBaseUrl?.trim() ||
+        saved?.ollamaBaseUrl ||
+        'http://localhost:11434/v1';
+      baseUrl = normalizeOllamaOpenAiBase(rawOllama);
+      model =
+        override?.model?.trim() ||
+        override?.llmModelName?.trim() ||
+        saved?.llmModelName?.trim() ||
+        'qwen2.5:7b';
+    } else {
+      llmProvider = cloudVendor;
+      baseUrl =
+        override?.baseUrl?.trim() ||
+        override?.llmBaseUrl?.trim() ||
+        saved?.llmBaseUrl?.trim() ||
+        defaultBaseUrlForCloudVendor(cloudVendor);
+      model =
+        override?.model?.trim() ||
+        override?.llmModelName?.trim() ||
+        saved?.llmModelName?.trim() ||
+        defaultModelForCloudVendor(cloudVendor);
+    }
+
+    const maxQuotesPerRun = normalizeMaxQuotesPerRun(
+      override?.maxQuotesPerRun ?? saved?.aiMaxQuotesPerRun ?? 100
+    );
+    const includeRawFindings =
+      override?.includeRawFindings ?? saved?.aiIncludeRawFindings ?? true;
+
+    const runtimeConfig: LlmRuntimeConfig = {
+      llmProvider,
+      apiKey,
+      llmBaseUrl: baseUrl,
+      llmModelName: model,
+      ollamaBaseUrl: saved?.ollamaBaseUrl || 'http://localhost:11434/v1',
+      temperature: 0.2,
+      maxOutputTokens: saved?.maxOutputTokens ?? 1500,
+      strictStructuredJson: true,
+    };
+
+    return {
+      mode,
+      cloudVendor,
+      model,
+      baseUrl,
+      apiKey,
+      maxQuotesPerRun,
+      includeRawFindings,
+      runtimeConfig,
+    };
+  }
+
+  async testConnection(
+    saved: WorkspaceSetting | null,
+    override?: TestLlmRequestDto & { rawApiKey?: string }
+  ): Promise<TestLlmResponseDto> {
+    if (!override?.mode && override?.llmProvider) {
+      // Backward compatibility for callers calling /settings/test-llm directly
+      const legacyProvider = override.llmProvider;
+      const isLegacyOllama =
+        legacyProvider === 'custom-openai' &&
+        (override.llmBaseUrl || '').includes('11434');
+      const resolved = this.resolveConfig(saved, {
+        ...override,
+        mode: isLegacyOllama ? 'local_ollama' : 'cloud_token',
+        cloudVendor: normalizeCloudVendor(legacyProvider),
+        rawApiKey: override.rawApiKey,
+      });
+      return this.llmClient.testConnection(resolved.runtimeConfig);
+    }
+
+    const resolved = this.resolveConfig(saved, override);
+    if (resolved.mode === 'local_heuristic') {
+      return {
+        ok: true,
+        provider: 'local_heuristic',
+        model: 'signal-local-heuristic-v1',
+        latencyMs: 1,
+        message:
+          'AI Lokal Bawaan aktif dan siap melakukan pemetaan serta sintesis secara otomatis tanpa API Key.',
+      };
+    }
+
+    return this.llmClient.testConnection(resolved.runtimeConfig);
+  }
+
+  async classifyEmpathyQuadrants(
+    items: EmpathyClassificationInput[],
+    config: ResolvedAiExecutionConfig,
+    lang: 'id' | 'en'
+  ): Promise<Map<string, EmpathyQuadrant>> {
+    const result = new Map<string, EmpathyQuadrant>();
+    if (items.length === 0) return result;
+
+    if (config.mode === 'local_heuristic') {
+      for (const item of items) {
+        result.set(item.code, classifyQuadrantHeuristic(item));
+      }
+      return result;
+    }
+
+    if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
+      throw new Error(
+        config.mode === 'local_ollama'
+          ? 'Server URL Ollama belum diisi pada Pengaturan AI.'
+          : 'API Key penyedia AI Cloud belum diisi pada Pengaturan AI.'
+      );
+    }
+
+    const batchSize = 35;
+    const systemPrompt =
+      lang === 'en'
+        ? 'You are Signal UXR Empathy Map Classifier. Map each user quote to exactly one Empathy Map quadrant: "Says" (explicit fact/complaint), "Thinks" (expectation/assumption/why), "Feels" (emotion/frustration/satisfaction), or "Does" (real action/workaround). Respond strictly with valid JSON: {"items":[{"code":"FND-101","quadrant":"Says|Thinks|Feels|Does"}]}.'
+        : 'Anda adalah Signal UXR Empathy Map Classifier. Petakan setiap kutipan pengguna ke tepat satu kuadran Empathy Map: "Says" (keluhan/fakta eksplisit), "Thinks" (harapan/asumsi/ekspektasi), "Feels" (emosi: kesal/cemas/puas), atau "Does" (tindakan nyata/workaround). Balas ketat dengan JSON valid: {"items":[{"code":"FND-101","quadrant":"Says|Thinks|Feels|Does"}]}.';
+
+    for (let i = 0; i < items.length; i += batchSize) {
+      const batch = items.slice(i, i + batchSize);
+      const userPrompt = JSON.stringify({
+        quotes: batch.map((b) => ({
+          code: b.code,
+          status: b.status,
+          quote: b.quote.slice(0, 420),
+        })),
+      });
+
+      const res = await this.llmClient.completeJson<{
+        items?: { code?: string; quadrant?: string }[];
+      }>(systemPrompt, userPrompt, config.runtimeConfig, 55000);
+
+      const mappedItems = Array.isArray(res.data?.items) ? res.data.items : [];
+      for (const row of mappedItems) {
+        const code = (row.code || '').trim();
+        const q = (row.quadrant || '').trim().toLowerCase();
+        if (!code) continue;
+        const normalized: EmpathyQuadrant =
+          q === 'thinks'
+            ? 'Thinks'
+            : q === 'feels'
+            ? 'Feels'
+            : q === 'does'
+            ? 'Does'
+            : 'Says';
+        result.set(code, normalized);
+      }
+
+      // Fill any missing item in batch deterministically so no quote is silently dropped
+      for (const item of batch) {
+        if (!result.has(item.code)) {
+          result.set(item.code, classifyQuadrantHeuristic(item));
+        }
+      }
+    }
+
+    return result;
+  }
+
+  async generateSynthesis(input: {
+    config: ResolvedAiExecutionConfig;
+    lang: 'id' | 'en';
+    objective?: string;
+    extraContext?: string;
+    clustersContext: SynthesisClusterContextInput[];
+    allValidCodes: string[];
+  }): Promise<SynthesisGeneratedOutput> {
+    const { config, lang, objective, extraContext, clustersContext, allValidCodes } = input;
+
+    if (config.mode === 'local_heuristic') {
+      const validCodeSet = new Set(allValidCodes);
+      const allQuotes = clustersContext.flatMap((c) => c.evidenceQuotes);
+      const painCount = allQuotes.filter(
+        (q) => q.status === FindingStatusEnum.pain
+      ).length;
+      const workCount = allQuotes.filter(
+        (q) => q.status === FindingStatusEnum.workaround
+      ).length;
+      const directMentions = allQuotes.filter((q) => q.isDirectTag).length;
+      const totalQuotes = Math.max(1, allQuotes.length);
+
+      const reach = clamp10(Math.round(3 + Math.min(7, totalQuotes / 4)));
+      const severity = clamp10(
+        Math.round(4 + ((painCount + workCount * 0.7) / totalQuotes) * 6)
+      );
+      const virality = clamp10(
+        Math.round(
+          3 +
+            Math.min(5, directMentions) +
+            (clustersContext.length >= 3 ? 2 : 1)
+        )
+      );
+
+      const topThemes = clustersContext
+        .slice(0, 3)
+        .map((c) => c.theme)
+        .join(', ');
+      const problemStatement =
+        lang === 'en'
+          ? `Key user research themes centered on ${topThemes || 'product friction'} based on ${totalQuotes} validated findings across ${clustersContext.length} cluster(s).${objective?.trim() ? ` Focus objective: ${objective.trim()}.` : ''}`
+          : `Ringkasan pola utama menyoroti ${topThemes || 'kendala pengguna'} dari ${totalQuotes} kutipan bukti pada ${clustersContext.length} klaster riset.${objective?.trim() ? ` Fokus riset: ${objective.trim()}.` : ''}`;
+
+      const points = clustersContext.map((c) => {
+        const codes = c.findingIds.filter((id) => validCodeSet.has(id));
+        const themeLower = c.theme.toLowerCase();
+        const cPain = c.evidenceQuotes.filter(
+          (q) => q.status === FindingStatusEnum.pain
+        ).length;
+        const cWork = c.evidenceQuotes.filter(
+          (q) => q.status === FindingStatusEnum.workaround
+        ).length;
+        const cPos = c.evidenceQuotes.filter(
+          (q) => q.status === FindingStatusEnum.positive
+        ).length;
+
+        let suggestedMoscow = 'Should-Have';
+        if (themeLower.startsWith('apresiasi') || (cPos > cPain && cPain === 0)) {
+          suggestedMoscow = 'Could-Have';
+        } else if (cPain >= 2 || c.frequency >= 3) {
+          suggestedMoscow = 'Must-Have';
+        } else if (cWork > 0) {
+          suggestedMoscow = 'Should-Have';
+        }
+
+        const sampleSnippet = c.evidenceQuotes[0]?.quote
+          ? `"${c.evidenceQuotes[0].quote.slice(0, 140)}${c.evidenceQuotes[0].quote.length > 140 ? '…' : ''}"`
+          : '';
+        const description =
+          lang === 'en'
+            ? `${c.description || `Synthesized from ${codes.length || c.frequency} user finding(s).`}${sampleSnippet ? ` Sample evidence: ${sampleSnippet}` : ''}`
+            : `${c.description || `Disintesis dari ${codes.length || c.frequency} kutipan temuan pengguna.`}${sampleSnippet ? ` Contoh bukti: ${sampleSnippet}` : ''}`;
+
+        return {
+          title: c.theme,
+          description: description.trim(),
+          suggestedMoscow,
+          evidenceIds: codes,
+        };
+      });
+
+      return {
+        problemBrief: {
+          problemStatement,
+          impactMatrix: { reach, severity, virality },
+        },
+        points,
+        tokensUsed: 0,
+        providerLabel: 'local_heuristic',
+        model: 'signal-local-heuristic-v1',
+        modeLabel: 'local-heuristic',
+      };
+    }
+
+    if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
+      throw new Error(
+        config.mode === 'local_ollama'
+          ? 'Server URL Ollama belum diisi di Pengaturan > AI Engine.'
+          : 'API Key / Endpoint AI Cloud belum diatur di Pengaturan > AI Engine.'
+      );
+    }
+
+    const systemPrompt =
+      lang === 'en'
+        ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and write all output text (problemStatement, title, description) strictly in clear, natural English. Synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input quotes without fabricating any ID. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
+        : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu tulis seluruh hasil teks (problemStatement, title, description) dalam Bahasa Indonesia yang ringkas dan profesional. Hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menautkan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang ID atau fakta baru. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
+
+    const userPrompt = JSON.stringify({
+      language: lang,
+      objective: objective || '',
+      extraContext: extraContext || '',
+      clusters: clustersContext.map((c) => ({
+        theme: c.theme,
+        frequency: c.frequency,
+        evidenceQuotes: c.evidenceQuotes.map((q) => ({
+          id: q.id,
+          quote: q.quote,
+          source: q.source,
+        })),
+      })),
+    });
+
+    const llmRes = await this.llmClient.completeJson<{
+      problemBrief?: {
+        problemStatement?: string;
+        impactMatrix?: {
+          reach?: number;
+          severity?: number;
+          virality?: number;
+        };
+      };
+      points?: {
+        title?: string;
+        description?: string;
+        suggestedMoscow?: string;
+        evidenceIds?: string[];
+      }[];
+    }>(systemPrompt, userPrompt, config.runtimeConfig, 65000);
+
+    const rawPoints = llmRes.data?.points;
+    if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+      throw new Error(
+        'Respons AI belum sesuai format JSON yang dibutuhkan. Coba ulangi atau periksa pemilihan model.'
+      );
+    }
+
+    return {
+      problemBrief: {
+        problemStatement:
+          llmRes.data?.problemBrief?.problemStatement?.trim() || '',
+        impactMatrix: {
+          reach: Number(llmRes.data?.problemBrief?.impactMatrix?.reach ?? 6),
+          severity: Number(llmRes.data?.problemBrief?.impactMatrix?.severity ?? 7),
+          virality: Number(llmRes.data?.problemBrief?.impactMatrix?.virality ?? 5),
+        },
+      },
+      points: rawPoints.map((pt, idx) => {
+        const fallback = clustersContext[idx % clustersContext.length];
+        return {
+          title: (pt.title || fallback.theme).trim(),
+          description: (pt.description || fallback.description).trim(),
+          suggestedMoscow: pt.suggestedMoscow || 'Should-Have',
+          evidenceIds: Array.isArray(pt.evidenceIds) ? pt.evidenceIds : [],
+        };
+      }),
+      tokensUsed: llmRes.tokensUsed,
+      providerLabel: llmRes.provider,
+      model: llmRes.model,
+      modeLabel:
+        config.mode === 'local_ollama' ? 'local-ollama' : 'live-llm',
+    };
+  }
+
+  async generateHumanTalkReply(input: {
+    config: ResolvedAiExecutionConfig;
+    lang: 'id' | 'en';
+    point: {
+      title: string;
+      description: string;
+      currentMoscow: string;
+      validationStatus: string;
+    };
+    evidenceFindings: {
+      code: string;
+      quote: string;
+      source: string;
+      author: string;
+    }[];
+    chatHistory: { sender: string; type: string; text: string }[];
+    researcherMessage: string;
+  }): Promise<{
+    replyText: string;
+    suggestedRevision: HumanTalkRevision | null;
+    tokensUsed: number;
+  }> {
+    const { config, lang, point, evidenceFindings, chatHistory, researcherMessage } =
+      input;
+
+    if (config.mode === 'local_heuristic') {
+      const evidenceSummary = evidenceFindings
+        .slice(0, 3)
+        .map((e) => `${e.code} (${e.source}): "${e.quote.slice(0, 110)}"`)
+        .join('; ');
+      const replyText =
+        lang === 'en'
+          ? `Based on ${evidenceFindings.length} linked quote(s) for "${point.title}" (${point.currentMoscow}), keep the focus on the core friction shown in the evidence.${evidenceSummary ? ` Key quotes: ${evidenceSummary}.` : ''} You can switch AI Mode to Ollama or Cloud Token in Settings for deeper generative analysis.`
+          : `Berdasarkan ${evidenceFindings.length} kutipan bukti untuk "${point.title}" (${point.currentMoscow}), pertahankan fokus pada friksi utama yang muncul di data.${evidenceSummary ? ` Kutipan kunci: ${evidenceSummary}.` : ''} Untuk analisis generatif lebih mendalam, Anda dapat mengaktifkan AI Lokal (Ollama) atau AI Token di Pengaturan.`;
+      return {
+        replyText,
+        suggestedRevision: null,
+        tokensUsed: 0,
+      };
+    }
+
+    if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
+      throw new Error(
+        config.mode === 'local_ollama'
+          ? 'Server URL Ollama belum diisi di Pengaturan AI.'
+          : 'API Key penyedia AI belum diatur di Pengaturan AI. Gunakan tombol Simpan Catatan atau aktifkan AI Lokal.'
+      );
+    }
+
+    const systemPrompt =
+      lang === 'en'
+        ? 'You are Signal AI, a senior UX Research & Product Strategy co-pilot. Write your reply and all revision fields (replyText, title, description, decisionSummary) strictly in natural English grounded only in the provided real evidence quotes and chat history. Respond strictly with JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Set suggestedRevision to null if no revision is needed.'
+        : 'Anda adalah Signal AI, co-pilot riset UX & strategi produk. Tulis seluruh balasan dan bidang revisi (replyText, title, description, decisionSummary) dalam Bahasa Indonesia yang ringkas dan jelas berdasarkan kutipan bukti riil serta riwayat percakapan tanpa mengarang data. Balas ketat dalam format JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Isi suggestedRevision dengan null bila tidak ada usulan perubahan.';
+
+    const userPrompt = JSON.stringify({
+      language: lang,
+      point,
+      evidenceQuotes: evidenceFindings,
+      chatHistory,
+      researcherMessage,
+    });
+
+    const llmRes = await this.llmClient.completeJson<{
+      replyText?: string;
+      suggestedRevision?: HumanTalkRevision | null;
+    }>(systemPrompt, userPrompt, config.runtimeConfig);
+
+    if (llmRes.data?.replyText) {
+      return {
+        replyText: llmRes.data.replyText.trim(),
+        suggestedRevision: llmRes.data.suggestedRevision ?? null,
+        tokensUsed: llmRes.tokensUsed,
+      };
+    }
+
+    if (llmRes.rawText.trim()) {
+      return {
+        replyText: llmRes.rawText.trim(),
+        suggestedRevision: null,
+        tokensUsed: llmRes.tokensUsed,
+      };
+    }
+
+    throw new Error('Model AI mengembalikan respons kosong. Silakan coba ulangi.');
+  }
+}

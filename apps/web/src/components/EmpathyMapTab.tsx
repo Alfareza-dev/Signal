@@ -6,17 +6,22 @@ import {
   ArrowRight,
   BookOpen,
   Check,
+  Cpu,
+  Loader2,
   Plus,
   Search,
   StickyNote as StickyIcon,
   X,
 } from 'lucide-react';
 import {
+  AutoPopulateEmpathyMapResponseDto,
   EmpathyQuadrant,
   Finding,
   KeywordEntry,
   StickyNote,
+  WorkspaceSettings,
 } from '@/types/problemhub';
+import { getActiveAiEngineDisplay } from '@/lib/workspaceDefaults';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
 import {
@@ -35,6 +40,8 @@ interface EmpathyMapTabProps {
   keywords?: KeywordEntry[];
   stickyNotes: StickyNote[];
   separateJournalFromEmpathy?: boolean;
+  settings?: WorkspaceSettings;
+  onAutoPopulate?: () => Promise<AutoPopulateEmpathyMapResponseDto | void>;
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
   onUpdateStickyNotes: (notes: StickyNote[]) => void;
   onSelectFinding: (finding: Finding) => void;
@@ -110,6 +117,8 @@ export function EmpathyMapTab({
   keywords = [],
   stickyNotes,
   separateJournalFromEmpathy = true,
+  settings,
+  onAutoPopulate,
   onUpdateFinding,
   onUpdateStickyNotes,
   onSelectFinding,
@@ -155,9 +164,65 @@ export function EmpathyMapTab({
   );
 
   const [autoMapMsg, setAutoMapMsg] = useState<string | null>(null);
+  const [autoMapError, setAutoMapError] = useState<string | null>(null);
+  const [isAutoPopulating, setIsAutoPopulating] = useState(false);
 
-  const handleAutoMapToQuadrants = () => {
-    if (unmappedValidFindings.length === 0) return;
+  const aiDisplay = useMemo(
+    () => getActiveAiEngineDisplay(settings),
+    [settings]
+  );
+
+  const unmappedEligibleCount = useMemo(() => {
+    const nonNoiseUnmapped = findings.filter(
+      (f) =>
+        !f.quadrant &&
+        f.status !== 'Noise / Archived' &&
+        (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
+    );
+    const valid = nonNoiseUnmapped.filter((f) => isValidForEmpathy(f));
+    if (valid.length > 0) return valid.length;
+    const includeRaw =
+      settings?.aiConfig?.includeRawFindings ??
+      settings?.aiIncludeRawFindings ??
+      true;
+    return includeRaw ? nonNoiseUnmapped.length : 0;
+  }, [findings, separateJournalFromEmpathy, settings]);
+
+  const handleAutoMapToQuadrants = async () => {
+    if (isAutoPopulating) return;
+    setAutoMapError(null);
+    setAutoMapMsg(null);
+
+    if (onAutoPopulate) {
+      setIsAutoPopulating(true);
+      try {
+        const res = await onAutoPopulate();
+        if (res?.message) {
+          setAutoMapMsg(res.message);
+          setTimeout(() => setAutoMapMsg(null), 5000);
+        }
+      } catch (err) {
+        setAutoMapError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal menjalankan Auto-Isi Empathy Map.'
+        );
+      } finally {
+        setIsAutoPopulating(false);
+      }
+      return;
+    }
+
+    const targets =
+      unmappedValidFindings.length > 0
+        ? unmappedValidFindings
+        : findings.filter(
+            (f) =>
+              !f.quadrant &&
+              f.status !== 'Noise / Archived' &&
+              (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
+          );
+    if (targets.length === 0) return;
 
     const STRONG_WORKAROUND_RE =
       /(terpaksa|akhirnya\s+pakai|akhirnya\s+pindah|akalin|akal-akalan|cara\s+lain|pakai\s+aplikasi\s+lain|pindah\s+ke|manual\s+dulu|ganti\s+ke|uninstall)/i;
@@ -168,7 +233,7 @@ export function EmpathyMapTab({
     const ACTION_RE =
       /(screenshot|instal|hapus|transfer\s+lewat|buka\s+lewat|hubungi\s+cs|laporkan)/i;
 
-    for (const f of unmappedValidFindings) {
+    for (const f of targets.slice(0, 100)) {
       let targetQuad: EmpathyQuadrant = 'Says';
       if (f.status === 'Workaround' || STRONG_WORKAROUND_RE.test(f.quote)) {
         targetQuad = 'Does';
@@ -179,10 +244,10 @@ export function EmpathyMapTab({
       } else if (ACTION_RE.test(f.quote)) {
         targetQuad = 'Does';
       }
-      onUpdateFinding(f.id, { quadrant: targetQuad });
+      onUpdateFinding(f.id, { quadrant: targetQuad, empathySource: 'ai' });
     }
     setAutoMapMsg(
-      `${unmappedValidFindings.length} temuan valid otomatis dipetakan ke kuadran Says, Thinks, Feels, atau Does.`
+      `${Math.min(targets.length, 100)} temuan otomatis dipetakan ke kuadran Says, Thinks, Feels, atau Does.`
     );
     setTimeout(() => setAutoMapMsg(null), 4000);
   };
@@ -274,17 +339,24 @@ export function EmpathyMapTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {unmappedValidFindings.length > 0 && (
-            <Button
-              variant="secondary"
-              onClick={handleAutoMapToQuadrants}
-              leadingIcon={<Plus className="w-3.5 h-3.5" />}
-            >
-              <span>
-                Petakan Otomatis ({unmappedValidFindings.length})
-              </span>
-            </Button>
-          )}
+          <button
+            type="button"
+            disabled={isAutoPopulating || unmappedEligibleCount === 0}
+            onClick={handleAutoMapToQuadrants}
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {isAutoPopulating ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D28F2]" />
+            ) : (
+              <Cpu className="w-3.5 h-3.5 text-[#1D28F2]" />
+            )}
+            <span>
+              {isAutoPopulating ? 'Memetakan…' : 'Auto-Isi dengan AI'}
+            </span>
+            <span className="px-1.5 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] font-mono text-[10px] font-semibold text-[#1D28F2]">
+              {aiDisplay.shortBadge}
+            </span>
+          </button>
           <Button
             variant="primary"
             onClick={onGoToAISynthesis}
@@ -295,10 +367,32 @@ export function EmpathyMapTab({
         </div>
       </div>
 
+      {isAutoPopulating && (
+        <div className="px-4 py-2.5 rounded-xl bg-[#EEF0FF]/75 border border-[#CFD6FF] text-xs font-medium text-[#1D28F2] flex items-center gap-2.5">
+          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+          <span>
+            Menganalisis {Math.min(unmappedEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan {aiDisplay.shortBadge}…
+          </span>
+        </div>
+      )}
+
       {autoMapMsg && (
         <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-medium text-emerald-900 flex items-center gap-2">
           <Check className="w-4 h-4 text-emerald-700 shrink-0" />
           <span>{autoMapMsg}</span>
+        </div>
+      )}
+
+      {autoMapError && (
+        <div className="px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 flex items-center justify-between gap-2">
+          <span>{autoMapError}</span>
+          <button
+            type="button"
+            onClick={() => setAutoMapError(null)}
+            className="text-rose-700 hover:text-rose-900 cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
 
@@ -384,23 +478,55 @@ export function EmpathyMapTab({
                       className="group p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] cursor-pointer transition-colors duration-150 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
                           <span className="text-[10.5px] font-mono font-bold text-[#5B5A6E]">
                             {f.id}
                           </span>
                           <SourceBadge source={f.source} />
+                          {f.empathySource === 'ai' && (
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] font-mono text-[10px] font-semibold text-[#1D28F2]">
+                              Draf AI
+                            </span>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onUpdateFinding(f.id, { quadrant: undefined });
-                          }}
-                          title={`Keluarkan dari ${q.key}`}
-                          className="opacity-60 group-hover:opacity-100 text-[#5B5A6E] hover:text-rose-600 transition-opacity cursor-pointer"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <select
+                            aria-label={`Pindahkan ${f.id} ke kuadran`}
+                            value={f.quadrant || q.key}
+                            onClick={(e) => e.stopPropagation()}
+                            onChange={(e) => {
+                              e.stopPropagation();
+                              const nextQuad = e.target.value as EmpathyQuadrant;
+                              if (nextQuad !== f.quadrant) {
+                                onUpdateFinding(f.id, {
+                                  quadrant: nextQuad,
+                                  empathySource: 'manual',
+                                });
+                              }
+                            }}
+                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity bg-[#FCFBF7] border border-[#DFD7C5] rounded-md px-1.5 py-0.5 text-[10px] font-medium text-[#5B5A6E] cursor-pointer"
+                          >
+                            {QUADRANTS.map((opt) => (
+                              <option key={opt.key} value={opt.key}>
+                                {opt.key}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onUpdateFinding(f.id, {
+                                quadrant: undefined,
+                                empathySource: undefined,
+                              });
+                            }}
+                            title={`Keluarkan dari ${q.key}`}
+                            className="opacity-60 group-hover:opacity-100 text-[#5B5A6E] hover:text-rose-600 transition-opacity cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                       <p className="text-xs text-[#121224] leading-relaxed">
                         “{f.quote}”
@@ -414,11 +540,22 @@ export function EmpathyMapTab({
                 </AnimatePresence>
 
                 {cards.length === 0 && stickies.length === 0 && (
-                  <div className="py-7 px-4 flex flex-col items-center text-center gap-2">
+                  <div className="py-7 px-4 flex flex-col items-center text-center gap-2.5">
                     <DotMatrixPenguin mode="outline" size={40} />
                     <p className="text-xs text-[#5B5A6E] max-w-[240px]">
-                      Belum ada kutipan di kuadran ini. Klik Tambah untuk mengisi.
+                      Belum ada kutipan di kuadran ini. Klik Tambah atau gunakan Auto-Isi dengan AI.
                     </p>
+                    {unmappedEligibleCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={isAutoPopulating}
+                        onClick={handleAutoMapToQuadrants}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EEF0FF] hover:bg-[#E1E5FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Cpu className="w-3 h-3" />
+                        <span>Auto-Isi dengan AI ({unmappedEligibleCount})</span>
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

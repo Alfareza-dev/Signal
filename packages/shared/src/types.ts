@@ -196,6 +196,7 @@ export interface Finding {
   status: FindingStatus;
   labels: string[];
   quadrant?: EmpathyQuadrant;
+  empathySource?: 'ai' | 'manual';
   interactions?: number;
   likes?: number;
   shares?: number;
@@ -356,12 +357,41 @@ export interface FinalReport {
   tokensUsed: number;
 }
 
+export type AiProviderMode =
+  | 'local_heuristic'
+  | 'local_ollama'
+  | 'cloud_token';
+
+export type CloudAiVendor =
+  | 'gemini'
+  | 'openai'
+  | 'anthropic'
+  | 'openrouter'
+  | 'custom';
+
+export interface AiConfig {
+  mode: AiProviderMode;
+  cloudVendor: CloudAiVendor;
+  apiKey: string;
+  hasApiKey: boolean;
+  baseUrl?: string;
+  model?: string;
+  maxQuotesPerRun: 50 | 100 | 200;
+  includeRawFindings: boolean;
+}
+
 export interface WorkspaceSettings {
   strictZeroAI: boolean;
   localClusteringModel: 'minilm-l12-v2' | 'tfidf-fast';
   clusteringSimilarityThreshold: number;
   clusteringConcurrency: 1 | 2;
-  llmProvider: 'claude' | 'openrouter' | 'custom-openai';
+  aiProviderMode?: AiProviderMode;
+  cloudAiVendor?: CloudAiVendor;
+  hasApiKey?: boolean;
+  aiMaxQuotesPerRun?: 50 | 100 | 200;
+  aiIncludeRawFindings?: boolean;
+  aiConfig?: AiConfig;
+  llmProvider: 'claude' | 'openrouter' | 'custom-openai' | 'gemini' | 'openai';
   apiKey: string;
   llmBaseUrl?: string;
   llmModelName?: string;
@@ -608,8 +638,12 @@ export interface UpdateMonitoredAccountDto {
 }
 
 export interface TestLlmRequestDto {
+  mode?: AiProviderMode;
+  cloudVendor?: CloudAiVendor;
   llmProvider?: WorkspaceSettings['llmProvider'];
   apiKey?: string;
+  baseUrl?: string;
+  model?: string;
   llmBaseUrl?: string;
   llmModelName?: string;
   ollamaBaseUrl?: string;
@@ -625,6 +659,26 @@ export interface TestLlmResponseDto {
   message: string;
 }
 
+export interface AutoPopulateEmpathyMapRequestDto {
+  maxQuotesPerRun?: 50 | 100 | 200;
+  includeRawFindings?: boolean;
+}
+
+export interface AutoPopulateEmpathyMapResponseDto {
+  versionId: string;
+  mode: AiProviderMode;
+  model: string;
+  totalAnalyzed: number;
+  totalAdded: number;
+  counts: {
+    says: number;
+    thinks: number;
+    feels: number;
+    does: number;
+  };
+  message: string;
+}
+
 export interface LlmModelOptionDto {
   id: string;
   label?: string;
@@ -632,8 +686,11 @@ export interface LlmModelOptionDto {
 }
 
 export interface ListLlmModelsRequestDto {
+  mode?: AiProviderMode;
+  cloudVendor?: CloudAiVendor;
   llmProvider?: WorkspaceSettings['llmProvider'];
   apiKey?: string;
+  baseUrl?: string;
   llmBaseUrl?: string;
 }
 

@@ -102,6 +102,10 @@ export class UpdateFindingDto {
   @IsOptional()
   @IsIn(VALID_EMPATHY_QUADRANTS)
   empathyQuadrant?: string | null;
+
+  @IsOptional()
+  @IsIn(['ai', 'manual'])
+  empathySource?: 'ai' | 'manual' | null;
 }
 
 export class BulkUpdateFindingsStatusDto {

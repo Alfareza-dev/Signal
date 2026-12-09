@@ -30,9 +30,14 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { DEFAULT_SETTINGS } from '@/lib/workspaceDefaults';
+import {
+  CLOUD_AI_VENDOR_OPTIONS,
+  DEFAULT_SETTINGS,
+} from '@/lib/workspaceDefaults';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
 import {
+  AiProviderMode,
+  CloudAiVendor,
   ListLlmModelsResponseDto,
   LlmModelOptionDto,
   Project,
@@ -99,17 +104,64 @@ const SECTIONS: {
   },
 ];
 
-const DEFAULT_MODEL_HINTS: Record<WorkspaceSettings['llmProvider'], string> = {
+const DEFAULT_MODEL_HINTS: Record<string, string> = {
+  gemini: 'gemini-2.5-flash',
+  openai: 'gpt-4o-mini',
   claude: 'claude-sonnet-4-20250514',
   openrouter: 'anthropic/claude-3.5-sonnet',
   'custom-openai': 'gpt-4o-mini atau deepseek-chat',
 };
 
-const DEFAULT_ENDPOINT_HINTS: Record<WorkspaceSettings['llmProvider'], string> = {
-  claude: 'https://api.anthropic.com/v1',
-  openrouter: 'https://openrouter.ai/api/v1',
-  'custom-openai': 'https://api.groq.com/openai/v1 atau http://localhost:11434/v1',
-};
+function getVendorMeta(vendor: CloudAiVendor) {
+  return (
+    CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === vendor) ||
+    CLOUD_AI_VENDOR_OPTIONS[0]
+  );
+}
+
+function hydrateAiDraft(s: WorkspaceSettings): WorkspaceSettings {
+  const mode: AiProviderMode =
+    s.aiConfig?.mode || s.aiProviderMode || 'local_heuristic';
+  const cloudVendor: CloudAiVendor =
+    s.aiConfig?.cloudVendor || s.cloudAiVendor || 'gemini';
+  const vendorMeta = getVendorMeta(cloudVendor);
+  const maxQuotesPerRun =
+    s.aiConfig?.maxQuotesPerRun || s.aiMaxQuotesPerRun || 100;
+  const includeRawFindings =
+    s.aiConfig?.includeRawFindings ?? s.aiIncludeRawFindings ?? true;
+  const hasApiKey = Boolean(
+    s.aiConfig?.hasApiKey ?? s.hasApiKey ?? (s.apiKey && s.apiKey.trim())
+  );
+  const baseUrl =
+    mode === 'local_ollama'
+      ? s.aiConfig?.baseUrl || s.ollamaBaseUrl || 'http://localhost:11434/v1'
+      : s.aiConfig?.baseUrl ?? s.llmBaseUrl ?? vendorMeta.defaultBaseUrl;
+  const model =
+    mode === 'local_ollama'
+      ? s.aiConfig?.model || s.llmModelName || 'qwen2.5:7b'
+      : mode === 'cloud_token'
+      ? s.aiConfig?.model || s.llmModelName || vendorMeta.defaultModel
+      : 'signal-local-heuristic-v1';
+
+  return {
+    ...s,
+    aiProviderMode: mode,
+    cloudAiVendor: cloudVendor,
+    hasApiKey,
+    aiMaxQuotesPerRun: maxQuotesPerRun,
+    aiIncludeRawFindings: includeRawFindings,
+    aiConfig: {
+      mode,
+      cloudVendor,
+      apiKey: s.apiKey || '',
+      hasApiKey,
+      baseUrl,
+      model,
+      maxQuotesPerRun,
+      includeRawFindings,
+    },
+  };
+}
 
 function AccountRowActionMenu({
   disabled,
@@ -243,7 +295,9 @@ export function SettingsPage({
   onSyncSavedSettings,
   onImportBackup,
 }: SettingsPageProps) {
-  const [draft, setDraft] = useState<WorkspaceSettings>(settings);
+  const [draft, setDraft] = useState<WorkspaceSettings>(() =>
+    hydrateAiDraft(settings)
+  );
   const prevSettingsRef = useRef<WorkspaceSettings>(settings);
 
   useEffect(() => {
@@ -258,7 +312,7 @@ export function SettingsPage({
     if (onlySessionChanged) {
       setDraft((curr) => ({ ...curr, sessionCookies: nextCookies }));
     } else {
-      setDraft(settings);
+      setDraft(hydrateAiDraft(settings));
     }
   }, [settings]);
 
@@ -326,6 +380,7 @@ export function SettingsPage({
     message?: string;
   }>({ state: 'idle' });
   const [manualModelMode, setManualModelMode] = useState(false);
+  const [showCustomCloudUrl, setShowCustomCloudUrl] = useState(false);
   const [importFeedback, setImportFeedback] = useState<{
     type: 'success' | 'error';
     message: string;
@@ -333,10 +388,119 @@ export function SettingsPage({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
 
-  const isDirty = useMemo(
-    () => JSON.stringify(draft) !== JSON.stringify(settings),
-    [draft, settings]
+  const normalizedOriginal = useMemo(
+    () => hydrateAiDraft(settings),
+    [settings]
   );
+
+  const isDirty = useMemo(
+    () => JSON.stringify(draft) !== JSON.stringify(normalizedOriginal),
+    [draft, normalizedOriginal]
+  );
+
+  const activeAiMode: AiProviderMode =
+    draft.aiConfig?.mode || draft.aiProviderMode || 'local_heuristic';
+  const activeCloudVendor: CloudAiVendor =
+    draft.aiConfig?.cloudVendor || draft.cloudAiVendor || 'gemini';
+  const activeVendorMeta = getVendorMeta(activeCloudVendor);
+  const activeMaxQuotes =
+    draft.aiConfig?.maxQuotesPerRun || draft.aiMaxQuotesPerRun || 100;
+  const activeIncludeRaw =
+    draft.aiConfig?.includeRawFindings ?? draft.aiIncludeRawFindings ?? true;
+  const activeHasStoredKey = Boolean(
+    draft.hasApiKey || draft.aiConfig?.hasApiKey || settings.hasApiKey
+  );
+
+  const updateAiField = (
+    patch: Partial<{
+      mode: AiProviderMode;
+      cloudVendor: CloudAiVendor;
+      apiKey: string;
+      baseUrl: string;
+      model: string;
+      maxQuotesPerRun: 50 | 100 | 200;
+      includeRawFindings: boolean;
+    }>
+  ) => {
+    setPingResult({ status: 'idle' });
+    setDraft((prev) => {
+      const nextMode = patch.mode ?? prev.aiProviderMode ?? 'local_heuristic';
+      const nextVendor = patch.cloudVendor ?? prev.cloudAiVendor ?? 'gemini';
+      const vendorMeta = getVendorMeta(nextVendor);
+
+      let nextModel =
+        patch.model !== undefined
+          ? patch.model
+          : prev.aiConfig?.model ?? prev.llmModelName ?? '';
+      let nextBaseUrl =
+        patch.baseUrl !== undefined
+          ? patch.baseUrl
+          : prev.aiConfig?.baseUrl ?? '';
+
+      if (patch.cloudVendor && patch.cloudVendor !== prev.cloudAiVendor) {
+        nextModel = vendorMeta.defaultModel;
+        nextBaseUrl = vendorMeta.defaultBaseUrl;
+      } else if (patch.mode && patch.mode !== prev.aiProviderMode) {
+        if (patch.mode === 'local_ollama') {
+          nextBaseUrl = prev.ollamaBaseUrl || 'http://localhost:11434/v1';
+          nextModel =
+            prev.llmModelName && !prev.llmModelName.includes('gemini') && !prev.llmModelName.includes('gpt') && !prev.llmModelName.includes('claude')
+              ? prev.llmModelName
+              : 'qwen2.5:7b';
+        } else if (patch.mode === 'cloud_token') {
+          nextBaseUrl = prev.llmBaseUrl || vendorMeta.defaultBaseUrl;
+          nextModel =
+            prev.llmModelName && prev.llmModelName !== 'qwen2.5:7b'
+              ? prev.llmModelName
+              : vendorMeta.defaultModel;
+        }
+      }
+
+      const nextApiKey = patch.apiKey !== undefined ? patch.apiKey : prev.apiKey;
+      const nextHasKey =
+        patch.apiKey !== undefined
+          ? Boolean(patch.apiKey.trim())
+          : Boolean(prev.hasApiKey || prev.aiConfig?.hasApiKey);
+      const nextMaxQuotes = patch.maxQuotesPerRun ?? prev.aiMaxQuotesPerRun ?? 100;
+      const nextIncludeRaw =
+        patch.includeRawFindings ?? prev.aiIncludeRawFindings ?? true;
+
+      const legacyProvider: WorkspaceSettings['llmProvider'] =
+        nextVendor === 'anthropic'
+          ? 'claude'
+          : nextVendor === 'custom'
+          ? 'custom-openai'
+          : nextVendor;
+
+      return {
+        ...prev,
+        strictZeroAI: false,
+        aiProviderMode: nextMode,
+        cloudAiVendor: nextVendor,
+        hasApiKey: nextHasKey,
+        aiMaxQuotesPerRun: nextMaxQuotes,
+        aiIncludeRawFindings: nextIncludeRaw,
+        apiKey: nextApiKey,
+        llmProvider: legacyProvider,
+        llmModelName: nextModel,
+        ...(nextMode === 'local_ollama'
+          ? { ollamaBaseUrl: nextBaseUrl }
+          : nextMode === 'cloud_token'
+          ? { llmBaseUrl: nextBaseUrl }
+          : {}),
+        aiConfig: {
+          mode: nextMode,
+          cloudVendor: nextVendor,
+          apiKey: nextApiKey,
+          hasApiKey: nextHasKey,
+          baseUrl: nextBaseUrl,
+          model: nextModel,
+          maxQuotesPerRun: nextMaxQuotes,
+          includeRawFindings: nextIncludeRaw,
+        },
+      };
+    });
+  };
 
   useEffect(() => {
     if (!isDirty || typeof window === 'undefined') return;
@@ -365,40 +529,58 @@ export function SettingsPage({
   const handleTestConnection = async () => {
     setPingResult({ status: 'testing' });
 
-    if (
-      draft.llmProvider === 'custom-openai' &&
-      (!draft.llmBaseUrl || !draft.llmBaseUrl.trim())
-    ) {
+    const currentBaseUrl =
+      activeAiMode === 'local_ollama'
+        ? draft.aiConfig?.baseUrl || draft.ollamaBaseUrl || 'http://localhost:11434/v1'
+        : draft.aiConfig?.baseUrl ?? draft.llmBaseUrl ?? activeVendorMeta.defaultBaseUrl;
+    const currentModel =
+      activeAiMode === 'local_ollama'
+        ? draft.aiConfig?.model || draft.llmModelName || 'qwen2.5:7b'
+        : activeAiMode === 'cloud_token'
+        ? draft.aiConfig?.model || draft.llmModelName || activeVendorMeta.defaultModel
+        : 'signal-local-heuristic-v1';
+
+    if (activeAiMode === 'local_ollama' && !currentBaseUrl.trim()) {
       setPingResult({
         status: 'error',
         latencyMs: 0,
-        message:
-          'Endpoint Base URL wajib diisi untuk Custom Provider (misal https://api.groq.com/openai/v1 atau http://localhost:11434/v1).',
+        message: 'Server URL Ollama wajib diisi (contoh: http://localhost:11434/v1).',
       });
       return;
     }
 
-    if (
-      draft.llmProvider !== 'custom-openai' &&
-      (!draft.apiKey || !draft.apiKey.trim())
-    ) {
-      setPingResult({
-        status: 'error',
-        latencyMs: 0,
-        message: 'API Key belum diisi untuk provider yang dipilih.',
-      });
-      return;
+    if (activeAiMode === 'cloud_token') {
+      if (activeCloudVendor === 'custom' && !currentBaseUrl.trim()) {
+        setPingResult({
+          status: 'error',
+          latencyMs: 0,
+          message: 'Endpoint Base URL wajib diisi untuk Custom Endpoint.',
+        });
+        return;
+      }
+      if (
+        activeCloudVendor !== 'custom' &&
+        !draft.apiKey?.trim() &&
+        !activeHasStoredKey
+      ) {
+        setPingResult({
+          status: 'error',
+          latencyMs: 0,
+          message: `API Key ${activeVendorMeta.label} belum diisi.`,
+        });
+        return;
+      }
     }
 
     try {
-      const res = await apiFetch<TestLlmResponseDto>('/settings/test-llm', {
+      const res = await apiFetch<TestLlmResponseDto>('/config/ai/test', {
         method: 'POST',
         body: JSON.stringify({
-          llmProvider: draft.llmProvider,
+          mode: activeAiMode,
+          cloudVendor: activeCloudVendor,
           apiKey: draft.apiKey,
-          ollamaBaseUrl: draft.ollamaBaseUrl,
-          llmBaseUrl: draft.llmBaseUrl || '',
-          llmModelName: draft.llmModelName || '',
+          baseUrl: currentBaseUrl,
+          model: currentModel,
           temperature: 0.2,
           strictStructuredJson: true,
         }),
@@ -414,7 +596,9 @@ export function SettingsPage({
         setPingResult({
           status: 'local-fallback',
           message:
-            'Mode lokal aktif (server @signal/api belum berjalan). Aktifkan @signal/api & NEXT_PUBLIC_DATA_MODE=api untuk uji koneksi nyata.',
+            activeAiMode === 'local_heuristic'
+              ? 'AI Lokal Bawaan siap berjalan otomatis pada mode lokal.'
+              : 'Mode luring aktif. Jalankan server API Signal untuk menguji koneksi ke Ollama / Cloud AI.',
         });
       } else {
         setPingResult({
@@ -422,33 +606,46 @@ export function SettingsPage({
           message:
             err instanceof Error
               ? err.message
-              : 'Gagal menghubungi endpoint /api/v1/settings/test-llm.',
+              : 'Gagal menghubungi endpoint /api/v1/config/ai/test.',
         });
       }
     }
   };
 
   const handleFetchModels = async () => {
-    if (
-      draft.llmProvider === 'custom-openai' &&
-      (!draft.llmBaseUrl || !draft.llmBaseUrl.trim())
-    ) {
+    const currentBaseUrl =
+      activeAiMode === 'local_ollama'
+        ? draft.aiConfig?.baseUrl || draft.ollamaBaseUrl || 'http://localhost:11434/v1'
+        : draft.aiConfig?.baseUrl ?? draft.llmBaseUrl ?? activeVendorMeta.defaultBaseUrl;
+
+    if (activeAiMode === 'local_ollama' && !currentBaseUrl.trim()) {
       setModelsStatus({
         state: 'error',
-        message: 'Isi Endpoint Base URL terlebih dahulu untuk mengambil daftar model.',
+        message: 'Isi Server URL Ollama terlebih dahulu.',
       });
       return;
     }
 
-    if (
-      draft.llmProvider === 'claude' &&
-      (!draft.apiKey || !draft.apiKey.trim())
-    ) {
-      setModelsStatus({
-        state: 'error',
-        message: 'Isi API Key Claude terlebih dahulu untuk mengambil daftar model.',
-      });
-      return;
+    if (activeAiMode === 'cloud_token') {
+      if (activeCloudVendor === 'custom' && !currentBaseUrl.trim()) {
+        setModelsStatus({
+          state: 'error',
+          message: 'Isi Endpoint Base URL terlebih dahulu untuk mengambil daftar model.',
+        });
+        return;
+      }
+      if (
+        activeCloudVendor !== 'custom' &&
+        activeCloudVendor !== 'openrouter' &&
+        !draft.apiKey?.trim() &&
+        !activeHasStoredKey
+      ) {
+        setModelsStatus({
+          state: 'error',
+          message: `Isi API Key ${activeVendorMeta.label} terlebih dahulu.`,
+        });
+        return;
+      }
     }
 
     setModelsStatus({ state: 'loading' });
@@ -458,9 +655,10 @@ export function SettingsPage({
         {
           method: 'POST',
           body: JSON.stringify({
-            llmProvider: draft.llmProvider,
+            mode: activeAiMode,
+            cloudVendor: activeCloudVendor,
             apiKey: draft.apiKey,
-            llmBaseUrl: draft.llmBaseUrl || '',
+            baseUrl: currentBaseUrl,
           }),
         }
       );
@@ -484,7 +682,7 @@ export function SettingsPage({
         state: 'error',
         message:
           DATA_MODE === 'local'
-            ? 'Mode luring aktif. Jalankan server API Signal untuk mengambil daftar model langsung dari provider.'
+            ? 'Mode luring aktif. Jalankan server API Signal untuk mengambil daftar model.'
             : err instanceof Error
             ? err.message
             : 'Gagal mengambil daftar model dari server.',
@@ -586,17 +784,16 @@ export function SettingsPage({
   const dirtySections = useMemo<Record<SettingsSectionId, boolean>>(() => {
     return {
       'ai-engine':
-        draft.strictZeroAI !== settings.strictZeroAI ||
-        draft.localClusteringModel !== settings.localClusteringModel ||
-        draft.clusteringSimilarityThreshold !==
-          settings.clusteringSimilarityThreshold ||
-        draft.clusteringConcurrency !== settings.clusteringConcurrency ||
-        draft.llmProvider !== settings.llmProvider ||
-        draft.apiKey !== settings.apiKey ||
-        draft.ollamaBaseUrl !== settings.ollamaBaseUrl ||
-        (draft.llmBaseUrl || '') !== (settings.llmBaseUrl || '') ||
-        (draft.llmModelName || '') !== (settings.llmModelName || '') ||
-        draft.synthesisLanguage !== settings.synthesisLanguage,
+        draft.strictZeroAI !== normalizedOriginal.strictZeroAI ||
+        draft.aiProviderMode !== normalizedOriginal.aiProviderMode ||
+        draft.cloudAiVendor !== normalizedOriginal.cloudAiVendor ||
+        draft.aiMaxQuotesPerRun !== normalizedOriginal.aiMaxQuotesPerRun ||
+        draft.aiIncludeRawFindings !== normalizedOriginal.aiIncludeRawFindings ||
+        draft.apiKey !== normalizedOriginal.apiKey ||
+        draft.ollamaBaseUrl !== normalizedOriginal.ollamaBaseUrl ||
+        (draft.llmBaseUrl || '') !== (normalizedOriginal.llmBaseUrl || '') ||
+        (draft.llmModelName || '') !== (normalizedOriginal.llmModelName || '') ||
+        draft.synthesisLanguage !== normalizedOriginal.synthesisLanguage,
       'scraping-worker':
         JSON.stringify(draft.enabledSources) !==
           JSON.stringify(settings.enabledSources) ||
@@ -743,135 +940,151 @@ export function SettingsPage({
               {/* SECTION 1: AI ENGINE & MODEL ROUTING                      */}
               {/* ========================================================= */}
               {activeSection === 'ai-engine' && (
-                <>
-                  {/* Mode Lokal Penuh */}
-                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="space-y-1">
-                        <div className="flex items-center gap-2">
-                          <ShieldCheck
-                            className={`w-4 h-4 ${
-                              draft.strictZeroAI
-                                ? 'text-emerald-600'
-                                : 'text-[#1D28F2]'
-                            }`}
-                          />
-                          <h2 className="text-sm font-bold text-[#121224]">
-                            Mode Lokal Penuh
-                          </h2>
-                        </div>
-                        <p className="text-xs text-[#5B5A6E] leading-relaxed">
-                          Nonaktifkan pengiriman data ke layanan AI eksternal untuk menjaga kerahasiaan riset atau saat bekerja tanpa API Key.
-                        </p>
-                      </div>
+                <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-6">
+                  <div className="border-b border-[#DFD7C5] pb-3.5">
+                    <h2 className="text-sm font-bold text-[#121224]">
+                      Mesin AI &amp; Analisis Otomatis
+                    </h2>
+                    <p className="text-xs text-[#5B5A6E] mt-0.5">
+                      Pilih mesin AI untuk Auto-Isi Empathy Map, AI Synthesis, dan diskusi Human Talk.
+                    </p>
+                  </div>
 
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.strictZeroAI}
-                        onClick={() =>
-                          setDraft((p) => ({
-                            ...p,
-                            strictZeroAI: !p.strictZeroAI,
-                          }))
-                        }
-                        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                          draft.strictZeroAI ? 'bg-emerald-600' : 'bg-[#D5CBB8]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-5 w-5 rounded-full bg-[#FCFBF7] shadow transform transition-transform ${
-                            draft.strictZeroAI
-                              ? 'translate-x-5'
-                              : 'translate-x-0'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                      <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
-                        <p className="font-bold text-emerald-800 mb-1">
-                          Tetap Berjalan Lokal:
-                        </p>
-                        <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
-                          Penarikan data, Threshold, Empathy Map, pengelompokan topik lokal, Human Talk, &amp; MoSCoW.
-                        </p>
-                      </div>
-                      <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
-                        <p className="font-bold text-rose-800 mb-1">
-                          Dinonaktifkan Saat Aktif:
-                        </p>
-                        <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
-                          Ekstraksi otomatis Problem Brief, saran kandidat MoSCoW, &amp; asisten chat di Human Talk.
-                        </p>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
-                    <div className="border-b border-[#DFD7C5] pb-3.5">
-                      <h2 className="text-sm font-bold text-[#121224]">
-                        Koneksi Model AI Eksternal
-                      </h2>
-                      <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Hubungkan penyedia model AI untuk menyusun ringkasan sintesis dan diskusi Human Talk.
-                      </p>
-                    </div>
-
-                    {/* Row 1: Provider & Model ID */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Provider LLM
-                        </label>
-                        <div className="relative">
-                          <select
-                            value={draft.llmProvider}
-                            onChange={(e) => {
-                              setPingResult({ status: 'idle' });
+                  {/* 1. Pemilih 3 Mode Mesin AI */}
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-[#121224]">
+                      Mode Mesin AI
+                    </label>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {(
+                        [
+                          {
+                            id: 'local_heuristic' as AiProviderMode,
+                            title: 'AI Lokal Bawaan',
+                            badge: 'Gratis · Tanpa Token',
+                            badgeCls:
+                              'bg-emerald-50 border-emerald-200 text-emerald-800',
+                            desc: 'Klasifikasi aturan bahasa Indonesia secara instan tanpa API Key.',
+                          },
+                          {
+                            id: 'local_ollama' as AiProviderMode,
+                            title: 'AI Lokal (Ollama)',
+                            badge: 'Self-Hosted',
+                            badgeCls:
+                              'bg-[#F4EFE2] border-[#DFD7C5] text-[#4A4754]',
+                            desc: 'Jalankan model open-source di perangkat atau server sendiri.',
+                          },
+                          {
+                            id: 'cloud_token' as AiProviderMode,
+                            title: 'AI Token (Cloud API)',
+                            badge: 'Akurasi Tertinggi',
+                            badgeCls:
+                              'bg-[#EEF0FF] border-[#CFD6FF] text-[#1D28F2]',
+                            desc: 'Gunakan Gemini, OpenAI, Claude, OpenRouter, atau endpoint kustom.',
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = activeAiMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
                               setAvailableModels([]);
                               setModelsStatus({ state: 'idle' });
                               setManualModelMode(false);
-                              setDraft((p) => ({
-                                ...p,
-                                llmProvider: e.target
-                                  .value as WorkspaceSettings['llmProvider'],
-                              }));
+                              updateAiField({ mode: opt.id });
                             }}
-                            className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                            className={`text-left p-4 rounded-xl border transition-all cursor-pointer space-y-2 ${
+                              selected
+                                ? 'border-[#1D28F2] bg-[#EEF0FF]/70 ring-2 ring-[#1D28F2]/15'
+                                : 'border-[#DFD7C5] bg-[#F4EFE2]/60 hover:bg-[#F4EFE2]'
+                            }`}
                           >
-                            <option value="claude">
-                              Claude (Anthropic API)
-                            </option>
-                            <option value="openrouter">
-                              OpenRouter (Multi-Model Gateway)
-                            </option>
-                            <option value="custom-openai">
-                              Custom Provider (OpenAI-Compatible)
-                            </option>
-                          </select>
-                          <ChevronDown
-                            aria-hidden="true"
-                            className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
-                          />
-                        </div>
+                            <div className="flex items-start justify-between gap-2">
+                              <span className="text-xs font-bold text-[#121224]">
+                                {opt.title}
+                              </span>
+                              <span
+                                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
+                                  selected
+                                    ? 'border-[#1D28F2] bg-[#1D28F2]'
+                                    : 'border-[#B9B2A2] bg-[#FCFBF7]'
+                                }`}
+                              >
+                                {selected && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-white" />
+                                )}
+                              </span>
+                            </div>
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-md border text-[10.5px] font-semibold ${opt.badgeCls}`}
+                            >
+                              {opt.badge}
+                            </span>
+                            <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
+                              {opt.desc}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* 2. Form Konfigurasi Dinamis Sesuai Mode */}
+                  {activeAiMode === 'local_heuristic' && (
+                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] flex items-start gap-3">
+                      <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                      <div className="space-y-1 text-xs">
+                        <p className="font-semibold text-[#121224]">
+                          Berjalan langsung di server tanpa API Key eksternal
+                        </p>
+                        <p className="text-[#5B5A6E] leading-relaxed">
+                          Pemetaan Empathy Map dan ekstraksi sintesis menggunakan mesin klasifikasi frasa, emosi, dan aksi lokal. Seluruh data riset tetap tersimpan di workspace Anda.
+                        </p>
+                      </div>
+                    </div>
+                  )}
+
+                  {activeAiMode === 'local_ollama' && (
+                    <div className="p-4 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5] grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <div>
+                        <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
+                          <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" />
+                          <span>Server URL Ollama</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={
+                            draft.aiConfig?.baseUrl ??
+                            draft.ollamaBaseUrl ??
+                            'http://localhost:11434/v1'
+                          }
+                          onChange={(e) => {
+                            setAvailableModels([]);
+                            setModelsStatus({ state: 'idle' });
+                            updateAiField({ baseUrl: e.target.value });
+                          }}
+                          placeholder="http://localhost:11434/v1"
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                        />
+                        <p className="text-[11px] text-[#5B5A6E] mt-1">
+                          Endpoint OpenAI-compatible Ollama lokal atau VPS.
+                        </p>
                       </div>
 
                       <div>
                         <div className="flex items-center justify-between gap-2 mb-1.5">
                           <label className="block text-xs font-semibold text-[#121224]">
-                            Model ID
+                            Nama Model
                           </label>
                           {availableModels.length > 0 && (
                             <button
                               type="button"
                               onClick={() => setManualModelMode((v) => !v)}
-                              className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer shrink-0"
+                              className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
                             >
-                              {manualModelMode
-                                ? 'Pilih dari daftar'
-                                : 'Ketik manual'}
+                              {manualModelMode ? 'Pilih dari daftar' : 'Ketik manual'}
                             </button>
                           )}
                         </div>
@@ -879,38 +1092,21 @@ export function SettingsPage({
                           {availableModels.length > 0 && !manualModelMode ? (
                             <div className="relative flex-1 min-w-0">
                               <select
-                                value={draft.llmModelName || ''}
-                                onChange={(e) => {
-                                  setPingResult({ status: 'idle' });
-                                  setDraft((p) => ({
-                                    ...p,
-                                    llmModelName: e.target.value,
-                                  }));
-                                }}
-                                aria-label="Pilih Model ID"
+                                value={
+                                  draft.aiConfig?.model ??
+                                  draft.llmModelName ??
+                                  'qwen2.5:7b'
+                                }
+                                onChange={(e) =>
+                                  updateAiField({ model: e.target.value })
+                                }
                                 className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
                               >
-                              <option value="">
-                                -- Pilih Model ({availableModels.length} tersedia) --
-                              </option>
-                              {draft.llmModelName &&
-                                !availableModels.some(
-                                  (m) => m.id === draft.llmModelName
-                                ) && (
-                                  <option value={draft.llmModelName}>
-                                    {draft.llmModelName} (tersimpan saat ini)
+                                {availableModels.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.id}
                                   </option>
-                                )}
-                              {availableModels.map((m) => (
-                                <option key={m.id} value={m.id}>
-                                  {m.id}
-                                  {m.ownedBy
-                                    ? ` · ${m.ownedBy}`
-                                    : m.label
-                                    ? ` — ${m.label}`
-                                    : ''}
-                                </option>
-                              ))}
+                                ))}
                               </select>
                               <ChevronDown
                                 aria-hidden="true"
@@ -920,15 +1116,15 @@ export function SettingsPage({
                           ) : (
                             <input
                               type="text"
-                              value={draft.llmModelName || ''}
-                              onChange={(e) => {
-                                setPingResult({ status: 'idle' });
-                                setDraft((p) => ({
-                                  ...p,
-                                  llmModelName: e.target.value,
-                                }));
-                              }}
-                              placeholder={`Default: ${DEFAULT_MODEL_HINTS[draft.llmProvider]}`}
+                              value={
+                                draft.aiConfig?.model ??
+                                draft.llmModelName ??
+                                'qwen2.5:7b'
+                              }
+                              onChange={(e) =>
+                                updateAiField({ model: e.target.value })
+                              }
+                              placeholder="qwen2.5:7b"
                               className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                             />
                           )}
@@ -936,7 +1132,6 @@ export function SettingsPage({
                             type="button"
                             onClick={handleFetchModels}
                             disabled={modelsStatus.state === 'loading'}
-                            title="Ambil daftar Model ID yang tersedia dari endpoint provider"
                             className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] shrink-0 cursor-pointer transition-colors disabled:opacity-60"
                           >
                             <RefreshCw
@@ -946,80 +1141,191 @@ export function SettingsPage({
                                   : ''
                               }`}
                             />
-                            <span>
-                              {modelsStatus.state === 'loading'
-                                ? 'Memuat...'
-                                : availableModels.length > 0
-                                ? 'Muat Ulang'
-                                : 'Ambil Daftar'}
-                            </span>
+                            <span>Muat Model</span>
                           </button>
                         </div>
-                        {modelsStatus.state !== 'idle' &&
-                          modelsStatus.message && (
-                            <p
-                              className={`text-[11px] font-medium mt-1 ${
-                                modelsStatus.state === 'error'
-                                  ? 'text-rose-700'
-                                  : 'text-emerald-700'
-                              }`}
-                            >
-                              {modelsStatus.message}
-                            </p>
-                          )}
+                        {modelsStatus.state !== 'idle' && modelsStatus.message && (
+                          <p
+                            className={`text-[11px] font-medium mt-1 ${
+                              modelsStatus.state === 'error'
+                                ? 'text-rose-700'
+                                : 'text-emerald-700'
+                            }`}
+                          >
+                            {modelsStatus.message}
+                          </p>
+                        )}
                       </div>
                     </div>
+                  )}
 
-                    {/* Row 2: AI Endpoint URL & API Key */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
-                          <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" />
-                          <span>
-                            Base URL Endpoint{' '}
-                            <span className="text-rose-600">*</span>
-                          </span>
-                        </label>
-                        <input
-                          type="text"
-                          value={activeEndpointValue}
-                          onChange={(e) => handleEndpointChange(e.target.value)}
-                          placeholder={DEFAULT_ENDPOINT_HINTS[draft.llmProvider]}
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
-                        <p className="text-[11px] text-[#5B5A6E] mt-1">
-                          {draft.llmProvider === 'claude'
-                            ? 'Kosongkan untuk memakai endpoint resmi Anthropic (atau isi URL dasar hingga /v1).'
-                            : draft.llmProvider === 'openrouter'
-                            ? 'Kosongkan untuk memakai endpoint resmi OpenRouter (atau isi URL dasar hingga /v1).'
-                            : 'Gunakan URL dasar hingga /v1 tanpa /chat/completions (contoh: OpenAI, Groq, DeepSeek, atau Ollama lokal).'}
-                        </p>
+                  {activeAiMode === 'cloud_token' && (
+                    <div className="p-4 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5] space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                          <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                            Penyedia AI
+                          </label>
+                          <div className="relative">
+                            <select
+                              value={activeCloudVendor}
+                              onChange={(e) => {
+                                setAvailableModels([]);
+                                setModelsStatus({ state: 'idle' });
+                                setManualModelMode(false);
+                                updateAiField({
+                                  cloudVendor: e.target.value as CloudAiVendor,
+                                });
+                              }}
+                              className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                            >
+                              {CLOUD_AI_VENDOR_OPTIONS.map((v) => (
+                                <option key={v.id} value={v.id}>
+                                  {v.label}
+                                </option>
+                              ))}
+                            </select>
+                            <ChevronDown
+                              aria-hidden="true"
+                              className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                            />
+                          </div>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <label className="block text-xs font-semibold text-[#121224]">
+                              Model
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setManualModelMode((v) => !v)}
+                              className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                            >
+                              {manualModelMode ? 'Pilih rekomendasi' : 'Ketik manual'}
+                            </button>
+                          </div>
+                          <div className="flex gap-2">
+                            {!manualModelMode ? (
+                              <div className="relative flex-1 min-w-0">
+                                <select
+                                  value={
+                                    draft.aiConfig?.model ??
+                                    draft.llmModelName ??
+                                    activeVendorMeta.defaultModel
+                                  }
+                                  onChange={(e) =>
+                                    updateAiField({ model: e.target.value })
+                                  }
+                                  className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                                >
+                                  {(availableModels.length > 0
+                                    ? availableModels.map((m) => m.id)
+                                    : activeVendorMeta.recommendedModels
+                                  ).map((modelId) => (
+                                    <option key={modelId} value={modelId}>
+                                      {modelId}
+                                    </option>
+                                  ))}
+                                  {(draft.aiConfig?.model || draft.llmModelName) &&
+                                    !(
+                                      availableModels.length > 0
+                                        ? availableModels.map((m) => m.id)
+                                        : activeVendorMeta.recommendedModels
+                                    ).includes(
+                                      draft.aiConfig?.model ||
+                                        draft.llmModelName ||
+                                        ''
+                                    ) && (
+                                      <option
+                                        value={
+                                          draft.aiConfig?.model ||
+                                          draft.llmModelName ||
+                                          ''
+                                        }
+                                      >
+                                        {draft.aiConfig?.model ||
+                                          draft.llmModelName}
+                                      </option>
+                                    )}
+                                </select>
+                                <ChevronDown
+                                  aria-hidden="true"
+                                  className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                                />
+                              </div>
+                            ) : (
+                              <input
+                                type="text"
+                                value={
+                                  draft.aiConfig?.model ??
+                                  draft.llmModelName ??
+                                  activeVendorMeta.defaultModel
+                                }
+                                onChange={(e) =>
+                                  updateAiField({ model: e.target.value })
+                                }
+                                placeholder={
+                                  DEFAULT_MODEL_HINTS[activeCloudVendor] ||
+                                  activeVendorMeta.defaultModel
+                                }
+                                className="flex-1 min-w-0 px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={handleFetchModels}
+                              disabled={modelsStatus.state === 'loading'}
+                              title="Muat daftar model langsung dari penyedia"
+                              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+                            >
+                              <RefreshCw
+                                className={`w-3.5 h-3.5 text-[#5B5A6E] ${
+                                  modelsStatus.state === 'loading'
+                                    ? 'animate-spin text-[#1D28F2]'
+                                    : ''
+                                }`}
+                              />
+                              <span className="hidden sm:inline">Muat</span>
+                            </button>
+                          </div>
+                          {modelsStatus.state !== 'idle' &&
+                            modelsStatus.message && (
+                              <p
+                                className={`text-[11px] font-medium mt-1 ${
+                                  modelsStatus.state === 'error'
+                                    ? 'text-rose-700'
+                                    : 'text-emerald-700'
+                                }`}
+                              >
+                                {modelsStatus.message}
+                              </p>
+                            )}
+                        </div>
                       </div>
 
-                      <div>
-                        <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
-                          <KeyRound className="w-3.5 h-3.5 text-[#5B5A6E]" />
-                          <span>API Key</span>
-                        </label>
-                        <div className="flex gap-2">
-                          <div className="relative flex-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+                        <div>
+                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                            <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224]">
+                              <KeyRound className="w-3.5 h-3.5 text-[#5B5A6E]" />
+                              <span>API Key</span>
+                            </label>
+                            {activeHasStoredKey && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10.5px] font-semibold text-emerald-800">
+                                <CheckCircle2 className="w-3 h-3" />
+                                Tersimpan
+                              </span>
+                            )}
+                          </div>
+                          <div className="relative">
                             <input
                               type={showApiKey ? 'text' : 'password'}
                               value={draft.apiKey}
-                              onChange={(e) => {
-                                setPingResult({ status: 'idle' });
-                                setDraft((p) => ({
-                                  ...p,
-                                  apiKey: e.target.value,
-                                }));
-                              }}
-                              placeholder={
-                                draft.llmProvider === 'claude'
-                                  ? 'sk-ant-api03-...'
-                                  : draft.llmProvider === 'openrouter'
-                                  ? 'sk-or-v1-...'
-                                  : 'sk-... atau token gateway'
+                              onChange={(e) =>
+                                updateAiField({ apiKey: e.target.value })
                               }
+                              placeholder={activeVendorMeta.keyPlaceholder}
                               className="w-full px-3.5 py-2.5 pr-9 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                             />
                             <button
@@ -1035,64 +1341,124 @@ export function SettingsPage({
                               )}
                             </button>
                           </div>
-                          <button
-                            type="button"
-                            onClick={handleTestConnection}
-                            disabled={pingResult.status === 'testing'}
-                            className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors disabled:opacity-60"
-                          >
-                            <Wifi className="w-3.5 h-3.5" />
-                            <span>
-                              {pingResult.status === 'testing'
-                                ? 'Menguji...'
-                                : 'Test Koneksi'}
-                            </span>
-                          </button>
+                          <p className="text-[11px] text-[#5B5A6E] mt-1">
+                            Terenkripsi di server. Biarkan apa adanya jika tidak ingin mengubah kunci.
+                          </p>
                         </div>
-                        <p className="text-[11px] text-[#5B5A6E] mt-1">
-                          Kosongkan jika memakai server lokal tanpa autentikasi. Kunci dienkripsi setelah disimpan.
-                        </p>
+
+                        {activeCloudVendor === 'custom' || showCustomCloudUrl ? (
+                          <div>
+                            <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
+                              <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" />
+                              <span>
+                                Endpoint Base URL{' '}
+                                {activeCloudVendor === 'custom' && (
+                                  <span className="text-rose-600">*</span>
+                                )}
+                              </span>
+                            </label>
+                            <input
+                              type="text"
+                              value={
+                                draft.aiConfig?.baseUrl ??
+                                draft.llmBaseUrl ??
+                                activeVendorMeta.defaultBaseUrl
+                              }
+                              onChange={(e) =>
+                                updateAiField({ baseUrl: e.target.value })
+                              }
+                              placeholder={
+                                activeVendorMeta.defaultBaseUrl ||
+                                'https://api.groq.com/openai/v1'
+                              }
+                              className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                            />
+                            <p className="text-[11px] text-[#5B5A6E] mt-1">
+                              URL dasar hingga /v1 (OpenAI-compatible).
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="pt-6">
+                            <button
+                              type="button"
+                              onClick={() => setShowCustomCloudUrl(true)}
+                              className="text-[11.5px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                            >
+                              + Atur Endpoint Base URL Kustom (Opsional)
+                            </button>
+                            <p className="text-[11px] text-[#5B5A6E] mt-1">
+                              Default memakai endpoint resmi {activeVendorMeta.label}.
+                            </p>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* 3. Kontrol Sumber & Batas Analisis */}
+                  <div className="pt-4 border-t border-[#DFD7C5] grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div>
+                      <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                        Sumber Data Analisis
+                      </label>
+                      <div className="grid grid-cols-1 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateAiField({ includeRawFindings: false })
+                          }
+                          className={`px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer ${
+                            !activeIncludeRaw
+                              ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2] font-semibold'
+                              : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#4A4754] hover:bg-[#F4EFE2]'
+                          }`}
+                        >
+                          Temuan Valid saja
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateAiField({ includeRawFindings: true })
+                          }
+                          className={`px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer ${
+                            activeIncludeRaw
+                              ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2] font-semibold'
+                              : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#4A4754] hover:bg-[#F4EFE2]'
+                          }`}
+                        >
+                          Valid + Raw jika Valid kosong
+                        </button>
                       </div>
                     </div>
 
-                    {/* Ping Result Feedback */}
-                    {pingResult.status === 'ok' && (
-                      <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                        <span className="inline-flex items-center gap-2 font-medium">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>Terhubung · {pingResult.message}</span>
-                        </span>
-                        {pingResult.latencyMs !== undefined && (
-                          <span className="font-mono font-bold">
-                            {pingResult.latencyMs} ms
-                          </span>
-                        )}
+                    <div>
+                      <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                        Batas Kutipan per Proses
+                      </label>
+                      <div className="inline-flex rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] p-1 gap-1">
+                        {([50, 100, 200] as const).map((limitVal) => (
+                          <button
+                            key={limitVal}
+                            type="button"
+                            onClick={() =>
+                              updateAiField({ maxQuotesPerRun: limitVal })
+                            }
+                            className={`px-3.5 py-1.5 rounded-lg font-mono text-xs font-semibold transition-colors cursor-pointer ${
+                              activeMaxQuotes === limitVal
+                                ? 'bg-[#1D28F2] text-white'
+                                : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#EFE9DA]'
+                            }`}
+                          >
+                            {limitVal}
+                          </button>
+                        ))}
                       </div>
-                    )}
+                      <p className="text-[11px] text-[#5B5A6E] mt-1.5">
+                        Maksimal kutipan yang diproses dalam satu klik analisis.
+                      </p>
+                    </div>
 
-                    {pingResult.status === 'error' && (
-                      <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
-                        <span className="inline-flex items-center gap-2 font-medium">
-                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                          <span>Gagal · {pingResult.message}</span>
-                        </span>
-                        {Boolean(pingResult.latencyMs) && (
-                          <span className="font-mono font-bold shrink-0">
-                            {pingResult.latencyMs} ms
-                          </span>
-                        )}
-                      </div>
-                    )}
-
-                    {pingResult.status === 'local-fallback' && (
-                      <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                        <span>{pingResult.message}</span>
-                      </div>
-                    )}
-
-                    {/* Row 3: Bahasa Output & Standar Sitasi Otomatis */}
-                    <div className="pt-2 border-t border-[#DFD7C5] max-w-md">
+                    <div>
                       <label className="block text-xs font-semibold text-[#121224] mb-1.5">
                         Bahasa Output Sintesis
                       </label>
@@ -1116,11 +1482,83 @@ export function SettingsPage({
                         />
                       </div>
                       <p className="text-[11px] text-[#5B5A6E] mt-1.5">
-                        Setiap hasil sintesis otomatis ditautkan ke bukti kutipan (<code className="font-mono text-[#121224]">FND-xxx</code>).
+                        Sitasi <code className="font-mono text-[#121224]">FND-xxx</code> ditautkan otomatis.
                       </p>
                     </div>
-                  </section>
-                </>
+                  </div>
+
+                  {/* Feedback Hasil Uji Koneksi */}
+                  {pingResult.status === 'ok' && (
+                    <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>Terhubung · {pingResult.message}</span>
+                      </span>
+                      {pingResult.latencyMs !== undefined && (
+                        <span className="font-mono font-bold">
+                          {pingResult.latencyMs} ms
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {pingResult.status === 'error' && (
+                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                      <span className="inline-flex items-center gap-2 font-medium">
+                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                        <span>Gagal · {pingResult.message}</span>
+                      </span>
+                      {Boolean(pingResult.latencyMs) && (
+                        <span className="font-mono font-bold shrink-0">
+                          {pingResult.latencyMs} ms
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {pingResult.status === 'local-fallback' && (
+                    <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>{pingResult.message}</span>
+                    </div>
+                  )}
+
+                  {/* 4. Baris Aksi & Uji Koneksi */}
+                  <div className="pt-4 border-t border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={handleTestConnection}
+                      disabled={pingResult.status === 'testing'}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
+                      <span>
+                        {pingResult.status === 'testing'
+                          ? 'Menguji Koneksi...'
+                          : 'Uji Koneksi AI'}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => onSaveSettings(draft)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60"
+                    >
+                      {isSaving ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          <span>Menyimpan...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Save className="w-3.5 h-3.5" />
+                          <span>Simpan Pengaturan AI</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </section>
               )}
 
               {/* ========================================================= */}

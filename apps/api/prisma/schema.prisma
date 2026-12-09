@@ -53,6 +53,10 @@ model WorkspaceSetting {
   localClusteringModel          String   @default("minilm-l12-v2")
   clusteringSimilarityThreshold Float    @default(0.52)
   clusteringConcurrency         Int      @default(1)
+  aiProviderMode                String   @default("local_heuristic")
+  cloudAiVendor                 String   @default("gemini")
+  aiMaxQuotesPerRun             Int      @default(100)
+  aiIncludeRawFindings          Boolean  @default(true)
   llmProvider                   String   @default("claude")
   apiKey                        String   @default("")
   llmBaseUrl                    String   @default("")
@@ -232,6 +236,7 @@ model Finding {
   status              FindingStatusEnum @default(raw)
   labels              Json
   empathyQuadrant     String?
+  empathySource       String?
   isMentionCollection Boolean           @default(false)
   interactions        Int               @default(0)
   likes               Int               @default(0)

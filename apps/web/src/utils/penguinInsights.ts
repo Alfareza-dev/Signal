@@ -18,6 +18,7 @@ export type PenguinActionType =
   | 'go_findings_raw'
   | 'go_findings_keyword'
   | 'go_empathy'
+  | 'auto_populate_empathy'
   | 'go_ai_synthesis'
   | 'go_human_talk'
   | 'go_moscow'
@@ -317,9 +318,9 @@ export function generateTabInsights(
         parts:
           densest.count === 0
             ? [
-                { text: 'Keempat kuadran masih kosong. Klik ' },
-                { text: 'Tambah', bold: true },
-                { text: ' pada kuadran mana pun untuk mengambil kutipan dari Hasil Temuan.' },
+                { text: 'Keempat kuadran masih kosong. Gunakan ' },
+                { text: 'Auto-Isi dengan AI', bold: true },
+                { text: ' atau Tambah manual untuk mulai memetakan suara pengguna.' },
               ]
             : [
                 { text: 'Kuadran ' },
@@ -328,8 +329,14 @@ export function generateTabInsights(
                 { text: `${densest.q} (${densest.count})`, bold: true },
                 { text: '. Pastikan empati tidak bias ke satu sudut pandang.' },
               ],
-        ctaLabel: 'Lanjut ke AI Synthesis',
-        actionType: 'go_ai_synthesis',
+        ctaLabel:
+          densest.count === 0
+            ? 'Auto-Isi dari Hasil Temuan'
+            : academicCount > 0 && settings.separateJournalFromEmpathy
+            ? 'Lihat Validasi Jurnal'
+            : 'Lanjut ke AI Synthesis',
+        actionType:
+          densest.count === 0 ? 'auto_populate_empathy' : 'go_ai_synthesis',
       },
       {
         id: 'emp-academic',

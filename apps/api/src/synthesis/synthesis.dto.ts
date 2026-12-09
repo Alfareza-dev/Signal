@@ -3,6 +3,7 @@ import {
   IsArray,
   IsBoolean,
   IsIn,
+  IsInt,
   IsNumber,
   IsOptional,
   IsString,
@@ -10,6 +11,19 @@ import {
   Min,
 } from 'class-validator';
 import { ClusteringScope } from '@signal/shared';
+
+export class AutoPopulateEmpathyMapDto {
+  @IsOptional()
+  @Type(() => Number)
+  @IsInt()
+  @Min(10)
+  @Max(500)
+  maxQuotesPerRun?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  includeRawFindings?: boolean;
+}
 
 export class RunLocalClusteringDto {
   @IsOptional()

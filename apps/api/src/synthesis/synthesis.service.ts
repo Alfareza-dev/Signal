@@ -7,11 +7,13 @@ import {
 } from '@nestjs/common';
 import { FindingStatusEnum, Prisma } from '@prisma/client';
 import {
+  AutoPopulateEmpathyMapResponseDto,
   classifyFindingHeuristic,
   ClusteringScope,
 } from '@signal/shared';
 import { createHash } from 'crypto';
-import { LlmClientService, LlmRuntimeConfig } from '../ai/llm-client.service';
+import { AiOrchestratorService } from '../ai/ai-orchestrator.service';
+import { LlmClientService } from '../ai/llm-client.service';
 import {
   toFindingStatusEnum,
   toMoscowCategoryEnum,
@@ -22,6 +24,7 @@ import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
+  AutoPopulateEmpathyMapDto,
   CreateManualClusterDto,
   ExtractSynthesisDto,
   RunLocalClusteringDto,
@@ -73,6 +76,7 @@ export class SynthesisService {
     private readonly prisma: PrismaService,
     private readonly workerBridge: WorkerBridgeService,
     private readonly llmClient: LlmClientService,
+    private readonly aiOrchestrator: AiOrchestratorService,
     private readonly ownership: OwnershipService,
     private readonly events: EventsService
   ) {}
@@ -403,23 +407,23 @@ export class SynthesisService {
     }
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
-    const provider = settings?.llmProvider || 'claude';
-    const modelName = settings?.llmModelName || '';
+    const resolvedConfig = this.aiOrchestrator.resolveConfig(settings);
+    const provider =
+      resolvedConfig.mode === 'local_heuristic'
+        ? 'local_heuristic'
+        : resolvedConfig.mode === 'local_ollama'
+        ? 'ollama'
+        : resolvedConfig.cloudVendor;
+    const modelName = resolvedConfig.model;
 
-    const runtimeConfig: LlmRuntimeConfig = {
-      llmProvider: provider,
-      apiKey: decryptSecret(settings?.apiKey),
-      llmBaseUrl: settings?.llmBaseUrl || '',
-      llmModelName: modelName,
-      ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
-      temperature: 0.2,
-      maxOutputTokens: settings?.maxOutputTokens ?? 1500,
-      strictStructuredJson: true,
-    };
-
-    if (!this.llmClient.canCallProvider(runtimeConfig)) {
+    if (
+      resolvedConfig.mode !== 'local_heuristic' &&
+      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
+    ) {
       throw new BadRequestException(
-        'Provider AI belum memiliki kredensial aktif. Buka Pengaturan Workspace > AI Engine & Routing untuk mengisi API Key atau Endpoint URL.'
+        resolvedConfig.mode === 'local_ollama'
+          ? 'Server URL Ollama belum diisi. Buka Pengaturan > AI Engine untuk melengkapi konfigurasi.'
+          : 'Provider AI belum memiliki kredensial aktif. Buka Pengaturan > AI Engine untuk mengisi API Key atau pilih AI Lokal Bawaan.'
       );
     }
 
@@ -439,6 +443,7 @@ export class SynthesisService {
           objective: dto.objective || '',
           extraContext: dto.extraContext || '',
           lang,
+          aiMode: resolvedConfig.mode,
           provider,
           modelName,
         })
@@ -500,7 +505,10 @@ export class SynthesisService {
       }
     }
 
-    const maxQuotes = settings?.maxQuotesPerCall ?? 35;
+    const maxQuotes = Math.min(
+      resolvedConfig.maxQuotesPerRun,
+      settings?.maxQuotesPerCall ? Math.max(settings.maxQuotesPerCall, resolvedConfig.maxQuotesPerRun) : resolvedConfig.maxQuotesPerRun
+    );
     const findingByCode = new Map(version.findings.map((f) => [f.code, f]));
 
     let quoteBudget = maxQuotes;
@@ -508,7 +516,15 @@ export class SynthesisService {
       const codes = Array.isArray(c.findingIds)
         ? (c.findingIds as string[])
         : [];
-      const quotes: { id: string; quote: string; source: string }[] = [];
+      const quotes: {
+        id: string;
+        quote: string;
+        source: string;
+        author?: string;
+        status?: FindingStatusEnum;
+        interactions?: number;
+        isDirectTag?: boolean;
+      }[] = [];
       for (const code of codes) {
         if (quoteBudget <= 0) break;
         const found = findingByCode.get(code);
@@ -517,62 +533,54 @@ export class SynthesisService {
             id: found.code,
             quote: found.quote,
             source: found.source,
+            author: found.author,
+            status: found.status,
+            interactions: found.interactions,
+            isDirectTag: found.isDirectTag,
           });
           quoteBudget -= 1;
         }
       }
       return {
+        id: c.id,
         theme: c.theme,
+        description: c.description,
+        findingIds: codes,
         frequency: c.frequency,
         evidenceQuotes: quotes,
       };
     });
 
-    const systemPrompt =
-      lang === 'en'
-        ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and write all output text (problemStatement, title, description) strictly in clear, natural English. Synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input quotes without fabricating any ID. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
-        : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu tulis seluruh hasil teks (problemStatement, title, description) dalam Bahasa Indonesia yang ringkas dan profesional. Hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menautkan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang ID atau fakta baru. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
+    const allValidCodesList = Array.from(
+      new Set(
+        selectedClusters.flatMap((c) =>
+          Array.isArray(c.findingIds) ? (c.findingIds as string[]) : []
+        )
+      )
+    );
+    const allValidCodes = new Set(allValidCodesList);
 
-    const userPrompt = JSON.stringify({
-      language: lang,
-      objective: dto.objective || '',
-      extraContext: dto.extraContext || '',
-      clusters: clustersContext,
-    });
-
-    let llmRes: {
-      data: LlmExtractedPointsPayload | null;
-      tokensUsed: number;
-      rawText: string;
-    };
+    let synthOut: Awaited<
+      ReturnType<AiOrchestratorService['generateSynthesis']>
+    >;
     try {
-      llmRes = await this.llmClient.completeJson<LlmExtractedPointsPayload>(
-        systemPrompt,
-        userPrompt,
-        runtimeConfig
-      );
+      synthOut = await this.aiOrchestrator.generateSynthesis({
+        config: resolvedConfig,
+        lang,
+        objective: dto.objective,
+        extraContext: dto.extraContext,
+        clustersContext,
+        allValidCodes: allValidCodesList,
+      });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Koneksi ke LLM gagal';
-      this.logger.warn(`LLM synthesis call failed: ${msg}`);
+      const msg = err instanceof Error ? err.message : 'Koneksi ke AI gagal';
+      this.logger.warn(`AI synthesis call failed (${provider}): ${msg}`);
       throw new BadRequestException(
         `Gagal menjalankan sintesis AI (${provider}): ${msg}`
       );
     }
 
-    const rawPoints = llmRes.data?.points;
-    if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
-      throw new BadRequestException(
-        'Respons AI belum sesuai format yang dibutuhkan. Coba ulangi atau pilih model AI lain di Pengaturan.'
-      );
-    }
-
-    const allValidCodes = new Set(
-      selectedClusters.flatMap((c) =>
-        Array.isArray(c.findingIds) ? (c.findingIds as string[]) : []
-      )
-    );
-
-    const generatedPoints = rawPoints.map((pt, idx) => {
+    const generatedPoints = synthOut.points.map((pt, idx) => {
       const fallbackCluster = selectedClusters[idx % selectedClusters.length];
       const clusterCodes = Array.isArray(fallbackCluster.findingIds)
         ? (fallbackCluster.findingIds as string[])
@@ -593,28 +601,22 @@ export class SynthesisService {
       };
     });
 
-    const reach = clampScore(llmRes.data?.problemBrief?.impactMatrix?.reach, 6);
-    const severity = clampScore(
-      llmRes.data?.problemBrief?.impactMatrix?.severity,
-      7
-    );
-    const virality = clampScore(
-      llmRes.data?.problemBrief?.impactMatrix?.virality,
-      5
-    );
+    const reach = clampScore(synthOut.problemBrief.impactMatrix.reach, 6);
+    const severity = clampScore(synthOut.problemBrief.impactMatrix.severity, 7);
+    const virality = clampScore(synthOut.problemBrief.impactMatrix.virality, 5);
     const impactScore = Number(((reach + severity + virality) / 3).toFixed(1));
     const impactLevel =
       impactScore >= 7.5 ? 'High' : impactScore >= 5 ? 'Medium' : 'Low';
 
     const briefObject = {
       problemStatement:
-        llmRes.data?.problemBrief?.problemStatement?.trim() ||
+        synthOut.problemBrief.problemStatement?.trim() ||
         generatedPoints.map((p) => p.title).join('; '),
       impactScore,
       impactLevel,
       impactMatrix: { reach, severity, virality },
       evidenceIds: Array.from(allValidCodes).slice(0, 12),
-      tokensUsed: llmRes.tokensUsed,
+      tokensUsed: synthOut.tokensUsed,
       cached: false,
     };
 
@@ -633,15 +635,16 @@ export class SynthesisService {
     });
 
     const responsePayload = {
-      provider,
-      mode: 'live-llm',
+      provider: synthOut.providerLabel,
+      model: synthOut.model,
+      mode: synthOut.modeLabel,
       cached: false,
-      tokensUsed: llmRes.tokensUsed,
+      tokensUsed: synthOut.tokensUsed,
       brief: briefObject,
       points: createdPoints,
     };
 
-    if (settings?.enableCache) {
+    if (settings?.enableCache && synthOut.modeLabel !== 'local-heuristic') {
       const ttlDays =
         settings.cacheTtl === '7d' ? 7 : settings.cacheTtl === '30d' ? 30 : 365;
       const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
@@ -649,13 +652,13 @@ export class SynthesisService {
         where: { cacheKey },
         update: {
           payload: responsePayload as unknown as Prisma.InputJsonValue,
-          tokensSaved: llmRes.tokensUsed,
+          tokensSaved: synthOut.tokensUsed,
           expiresAt,
         },
         create: {
           cacheKey,
           payload: responsePayload as unknown as Prisma.InputJsonValue,
-          tokensSaved: llmRes.tokensUsed,
+          tokensSaved: synthOut.tokensUsed,
           expiresAt,
         },
       });
@@ -669,6 +672,156 @@ export class SynthesisService {
     });
 
     return responsePayload;
+  }
+
+  async autoPopulateEmpathyMap(
+    versionId: string,
+    userId: string,
+    dto?: AutoPopulateEmpathyMapDto
+  ): Promise<AutoPopulateEmpathyMapResponseDto> {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
+    const [version, settings] = await Promise.all([
+      this.prisma.researchVersion.findUnique({
+        where: { id: versionId },
+        include: {
+          findings: {
+            orderBy: [{ score: 'desc' }, { createdAt: 'desc' }],
+          },
+        },
+      }),
+      this.prisma.workspaceSetting.findUnique({
+        where: { id: 'default' },
+      }),
+    ]);
+
+    if (!version) {
+      throw new NotFoundException(`Versi ${versionId} tidak ditemukan.`);
+    }
+
+    const resolvedConfig = this.aiOrchestrator.resolveConfig(settings, {
+      maxQuotesPerRun: dto?.maxQuotesPerRun,
+      includeRawFindings: dto?.includeRawFindings,
+    });
+    const separateJournal = settings?.separateJournalFromEmpathy ?? true;
+    const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
+
+    const unmappedNonNoise = version.findings.filter(
+      (f) =>
+        !f.empathyQuadrant &&
+        f.status !== FindingStatusEnum.noise &&
+        (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
+    );
+
+    const validUnmapped = unmappedNonNoise.filter(
+      (f) =>
+        f.status === FindingStatusEnum.pain ||
+        f.status === FindingStatusEnum.workaround ||
+        f.status === FindingStatusEnum.positive
+    );
+
+    const hasAnyValid = version.findings.some(
+      (f) =>
+        (f.status === FindingStatusEnum.pain ||
+          f.status === FindingStatusEnum.workaround ||
+          f.status === FindingStatusEnum.positive) &&
+        (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
+    );
+
+    const rawUnmapped = unmappedNonNoise.filter(
+      (f) => f.status === FindingStatusEnum.raw
+    );
+
+    let candidates = validUnmapped;
+    if (
+      candidates.length === 0 &&
+      resolvedConfig.includeRawFindings &&
+      !hasAnyValid
+    ) {
+      candidates = rawUnmapped;
+    } else if (
+      candidates.length === 0 &&
+      resolvedConfig.includeRawFindings &&
+      rawUnmapped.length > 0
+    ) {
+      candidates = rawUnmapped;
+    }
+
+    const toProcess = candidates.slice(0, resolvedConfig.maxQuotesPerRun);
+
+    if (toProcess.length === 0) {
+      return {
+        versionId,
+        mode: resolvedConfig.mode,
+        model: resolvedConfig.model,
+        totalAnalyzed: 0,
+        totalAdded: 0,
+        counts: { says: 0, thinks: 0, feels: 0, does: 0 },
+        message:
+          validUnmapped.length === 0 && !resolvedConfig.includeRawFindings
+            ? 'Tidak ada temuan Valid baru untuk dipetakan. Triage temuan terlebih dahulu atau izinkan Raw di Pengaturan AI.'
+            : 'Semua temuan aktif sudah berada pada kuadran Empathy Map.',
+      };
+    }
+
+    let quadrantMap: Map<string, 'Says' | 'Thinks' | 'Feels' | 'Does'>;
+    try {
+      quadrantMap = await this.aiOrchestrator.classifyEmpathyQuadrants(
+        toProcess.map((f) => ({
+          id: f.id,
+          code: f.code,
+          quote: f.quote,
+          author: f.author,
+          source: f.source,
+          status: f.status,
+        })),
+        resolvedConfig,
+        lang
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal menjalankan AI.';
+      throw new BadRequestException(`Auto-Isi Empathy Map gagal: ${msg}`);
+    }
+
+    const counts = { says: 0, thinks: 0, feels: 0, does: 0 };
+    const updates: Prisma.PrismaPromise<unknown>[] = [];
+
+    for (const f of toProcess) {
+      const quad = quadrantMap.get(f.code) || 'Says';
+      if (quad === 'Says') counts.says += 1;
+      else if (quad === 'Thinks') counts.thinks += 1;
+      else if (quad === 'Feels') counts.feels += 1;
+      else counts.does += 1;
+
+      updates.push(
+        this.prisma.finding.update({
+          where: { id: f.id },
+          data: {
+            empathyQuadrant: quad,
+            empathySource: 'ai',
+          },
+        })
+      );
+    }
+
+    if (updates.length > 0) {
+      await this.prisma.$transaction(updates);
+      await this.events.emitWorkspaceEvent({
+        type: 'finding-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId,
+      });
+    }
+
+    return {
+      versionId,
+      mode: resolvedConfig.mode,
+      model: resolvedConfig.model,
+      totalAnalyzed: toProcess.length,
+      totalAdded: updates.length,
+      counts,
+      message: `${updates.length} kutipan dipetakan otomatis (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does}).`,
+    };
   }
 
   private async persistExtractedPoints(

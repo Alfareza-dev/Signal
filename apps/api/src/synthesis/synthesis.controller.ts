@@ -14,6 +14,7 @@ import {
   requireActorId,
 } from '../prisma/ownership.service';
 import {
+  AutoPopulateEmpathyMapDto,
   ClusterBulkTriageDto,
   CreateManualClusterDto,
   ExtractSynthesisDto,
@@ -87,6 +88,32 @@ export class SynthesisController {
     @Body() dto: ExtractSynthesisDto
   ) {
     return this.synthesisService.extractAndSynthesize(
+      versionId,
+      requireActorId(req),
+      dto
+    );
+  }
+
+  @Post('versions/:versionId/synthesis/generate')
+  generateSynthesis(
+    @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ExtractSynthesisDto
+  ) {
+    return this.synthesisService.extractAndSynthesize(
+      versionId,
+      requireActorId(req),
+      dto
+    );
+  }
+
+  @Post('versions/:versionId/empathy-map/auto-populate')
+  autoPopulateEmpathyMap(
+    @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto?: AutoPopulateEmpathyMapDto
+  ) {
+    return this.synthesisService.autoPopulateEmpathyMap(
       versionId,
       requireActorId(req),
       dto
