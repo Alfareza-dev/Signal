@@ -32,6 +32,7 @@ interface SidebarProps {
   isSyncing?: boolean;
   isDesktopCollapsed?: boolean;
   isMobileOpen?: boolean;
+  onToggleCollapse?: () => void;
   onCloseMobile?: () => void;
   onSidebarSearchChange: (val: string) => void;
   onSelectProject: (id: string) => void;
@@ -52,6 +53,7 @@ export function Sidebar({
   isSyncing = false,
   isDesktopCollapsed = false,
   isMobileOpen = false,
+  onToggleCollapse,
   onCloseMobile,
   onSidebarSearchChange,
   onSelectProject,
@@ -86,11 +88,8 @@ export function Sidebar({
     .slice(0, 2)
     .toUpperCase();
 
-  const sidebarContent = (
-    <nav
-      aria-label="Navigasi workspace"
-      className="w-[272px] shrink-0 bg-[#EFE9DA] border-r border-[#DFD7C5] flex flex-col h-full select-none overflow-hidden print:hidden"
-    >
+  const expandedBody = (
+    <>
       <div className="px-3.5 py-3.5 border-b border-[#DFD7C5] flex items-center justify-between gap-2">
         <button
           type="button"
@@ -120,7 +119,7 @@ export function Sidebar({
             type="button"
             onClick={onCloseMobile}
             aria-label="Tutup menu navigasi"
-            className="lg:hidden p-2 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] cursor-pointer"
+            className="md:hidden p-2 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -230,7 +229,7 @@ export function Sidebar({
                     }
                     title={`Hapus ${project.name}`}
                     aria-label={`Hapus project ${project.name}`}
-                    className={`mr-1.5 p-1.5 rounded-lg opacity-70 lg:opacity-0 lg:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0 ${
+                    className={`mr-1.5 p-1.5 rounded-lg opacity-70 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer shrink-0 ${
                       isActive
                         ? 'text-[#FBF8F0]/85 hover:text-[#FBF8F0]'
                         : 'text-[#5B5A6E] hover:text-rose-700'
@@ -418,25 +417,49 @@ export function Sidebar({
           </button>
         </div>
       </div>
-    </nav>
+    </>
   );
 
   return (
     <>
-      {!isDesktopCollapsed && (
-        <div className="hidden lg:flex h-full shrink-0 print:hidden">
-          {sidebarContent}
-        </div>
-      )}
+      <nav
+        aria-label="Navigasi workspace"
+        className={`hidden md:flex flex-col h-full shrink-0 transition-all duration-200 bg-[#EFE9DA] border-r border-[#DFD7C5] select-none overflow-hidden print:hidden ${
+          isDesktopCollapsed ? 'w-[64px] items-center py-4' : 'w-[252px]'
+        }`}
+      >
+        {isDesktopCollapsed ? (
+          <button
+            type="button"
+            onClick={onToggleCollapse}
+            title="Buka Sidebar"
+            aria-label="Buka Sidebar"
+            className="hover:bg-[#E6DEC8]/70 rounded-xl p-2 transition-colors cursor-pointer flex items-center justify-center"
+          >
+            <DotMatrixPenguin
+              mode={isSyncing ? 'morphing' : 'filled'}
+              size={24}
+              className="shrink-0"
+            />
+          </button>
+        ) : (
+          expandedBody
+        )}
+      </nav>
 
       {isMobileOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden print:hidden">
+        <div className="fixed inset-0 z-50 flex md:hidden print:hidden">
           <div
             onClick={onCloseMobile}
             aria-hidden="true"
             className="fixed inset-0 bg-[#121224]/35 backdrop-blur-[1px]"
           />
-          <div className="relative z-10 flex h-full">{sidebarContent}</div>
+          <nav
+            aria-label="Navigasi workspace"
+            className="relative z-10 flex flex-col w-[252px] shrink-0 h-full bg-[#EFE9DA] border-r border-[#DFD7C5] select-none overflow-hidden print:hidden"
+          >
+            {expandedBody}
+          </nav>
         </div>
       )}
 

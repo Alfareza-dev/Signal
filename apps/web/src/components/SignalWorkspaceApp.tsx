@@ -111,6 +111,7 @@ const STORAGE_KEY_AUTH = 'signal_uxr_auth_v2';
 const STORAGE_KEY_SETTINGS = 'signal_uxr_settings_v1';
 const STORAGE_KEY_THRESHOLD = 'signal_uxr_threshold_v1';
 const STORAGE_KEY_ACCOUNTS = 'signal_uxr_accounts_v1';
+const STORAGE_KEY_SIDEBAR_COLLAPSED = 'signal_uxr_sidebar_collapsed_v1';
 
 const TABS: ActiveTab[] = [
   'Keyword',
@@ -579,6 +580,10 @@ export function SignalWorkspaceApp({
   // Hydrate auth (and local-mode storage only when DATA_MODE === 'local')
   useEffect(() => {
     try {
+      const savedCollapsed = localStorage.getItem(STORAGE_KEY_SIDEBAR_COLLAPSED);
+      if (savedCollapsed !== null) {
+        setIsSidebarCollapsed(savedCollapsed === 'true');
+      }
       const hasSessionJwt = Boolean(sessionStorage.getItem(STORAGE_KEY_JWT));
       const savedAuth = hasSessionJwt
         ? sessionStorage.getItem(STORAGE_KEY_AUTH) ||
@@ -694,6 +699,18 @@ export function SignalWorkspaceApp({
       setIsHydrated(true);
     }
   }, [parsedInitialRoute.projectSlug]);
+
+  useEffect(() => {
+    if (!isHydrated) return;
+    try {
+      localStorage.setItem(
+        STORAGE_KEY_SIDEBAR_COLLAPSED,
+        String(isSidebarCollapsed)
+      );
+    } catch {
+      // Ignore malformed browser storage
+    }
+  }, [isHydrated, isSidebarCollapsed]);
 
   // Persist auth metadata (and local-only workspace state in local mode)
   useEffect(() => {
@@ -2657,6 +2674,7 @@ export function SignalWorkspaceApp({
             isSyncing={hasRunningKeywords}
             isDesktopCollapsed={isSidebarCollapsed}
             isMobileOpen={isMobileSidebarOpen}
+            onToggleCollapse={() => setIsSidebarCollapsed((v) => !v)}
             onCloseMobile={() => setIsMobileSidebarOpen(false)}
             onSidebarSearchChange={setSidebarSearch}
             onSelectProject={handleSelectProject}
@@ -2680,13 +2698,14 @@ export function SignalWorkspaceApp({
                     onClick={() => {
                       if (
                         typeof window !== 'undefined' &&
-                        window.innerWidth < 1024
+                        window.innerWidth < 768
                       ) {
                         setIsMobileSidebarOpen((v) => !v);
                       } else {
                         setIsSidebarCollapsed((v) => !v);
                       }
                     }}
+                    title={isSidebarCollapsed ? 'Buka Sidebar' : 'Sembunyikan Sidebar'}
                     aria-label="Buka atau tutup bilah navigasi"
                     aria-expanded={!isSidebarCollapsed || isMobileSidebarOpen}
                     className="p-2 -ml-1.5 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer shrink-0"
