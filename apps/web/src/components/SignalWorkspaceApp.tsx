@@ -3128,7 +3128,7 @@ export function SignalWorkspaceApp({
             </header>
           )}
 
-          {activeAdminView === null && activeVersion && (
+          {activeAdminView === null && !isCreatingProject && activeVersion && (
             <PenguinAnalystBar
               activeTab={activeTab}
               version={activeVersion}
@@ -3322,6 +3322,32 @@ export function SignalWorkspaceApp({
                     monitoredAccounts={monitoredAccounts}
                     onBack={() => setIsCreatingProject(false)}
                     onCreateProject={handleCreateProject}
+                    onRefreshConfig={async (
+                      platformKey,
+                      cookieMarker,
+                      updatedSettings
+                    ) => {
+                      if (updatedSettings) {
+                        setSettings(updatedSettings);
+                      } else {
+                        setSettings((prev) => ({
+                          ...prev,
+                          sessionCookies: {
+                            ...(prev.sessionCookies || {}),
+                            [platformKey]: cookieMarker,
+                          },
+                        }));
+                      }
+                      if (DATA_MODE === 'api') {
+                        const freshSettings = await apiFetch<WorkspaceSettings>(
+                          '/settings'
+                        ).catch(() => null);
+                        if (freshSettings) setSettings(freshSettings);
+                        void queryClient.invalidateQueries({
+                          queryKey: ['workspace'],
+                        });
+                      }
+                    }}
                   />
                 ) : !activeProject || !activeVersion ? (
                   <div className="h-full overflow-y-auto p-6 flex items-center justify-center">

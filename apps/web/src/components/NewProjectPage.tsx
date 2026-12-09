@@ -2,11 +2,13 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
   ChevronRight,
   Plus,
+  RotateCcw,
   X,
 } from 'lucide-react';
 import {
@@ -14,6 +16,7 @@ import {
   KeywordScopeTargetAccount,
   KeywordScopeType,
   MonitoredAccount,
+  SocialPlatformKey,
 } from '@signal/shared';
 import { SourcePlatform, WorkspaceSettings } from '@/types/problemhub';
 import {
@@ -23,6 +26,7 @@ import {
   KeywordScopeSelector,
   resolveScopeSubmission,
 } from './KeywordScopeControls';
+import { ConnectSocialAccountModal } from './ConnectSocialAccountModal';
 import { SourceIcon } from './SourceBadge';
 
 export interface CreateProjectWizardPayload {
@@ -46,6 +50,11 @@ interface NewProjectPageProps {
   monitoredAccounts?: MonitoredAccount[];
   onBack: () => void;
   onCreateProject: (payload: CreateProjectWizardPayload) => void | Promise<void>;
+  onRefreshConfig?: (
+    platformKey: SocialPlatformKey,
+    cookieMarker: string,
+    updatedSettings?: WorkspaceSettings
+  ) => void | Promise<void>;
 }
 
 const SOURCE_OPTIONS: Array<{ value: SourcePlatform; label: string }> = [
@@ -57,7 +66,37 @@ const SOURCE_OPTIONS: Array<{ value: SourcePlatform; label: string }> = [
   { value: 'Jurnal (OpenAlex)', label: 'Jurnal (OpenAlex)' },
 ];
 
+const SOURCE_TO_SOCIAL_KEY: Partial<Record<SourcePlatform, SocialPlatformKey>> =
+  {
+    TikTok: 'tiktok',
+    Instagram: 'instagram',
+    'X / Twitter': 'twitter',
+    Threads: 'threads',
+  };
+
+const SOCIAL_KEY_TO_SOURCE: Record<SocialPlatformKey, SourcePlatform> = {
+  tiktok: 'TikTok',
+  instagram: 'Instagram',
+  twitter: 'X / Twitter',
+  threads: 'Threads',
+};
+
 const TARGET_PRESETS = [25, 50, 100] as const;
+const NEW_PROJECT_DRAFT_STORAGE_KEY = 'signal:new-project-draft:v1';
+
+interface StoredNewProjectDraft {
+  step: 1 | 2;
+  name: string;
+  description: string;
+  scopeConfig: KeywordScopeDraft;
+  keywords: string[];
+  keywordDraft?: string;
+  selectedChannels: SourcePlatform[];
+  autoSync: boolean;
+  syncLimitMode: 'preset' | 'custom';
+  targetPerChannel: number;
+  customSyncLimit: string;
+}
 
 function parseCommaKeywords(raw: string): string[] {
   return raw
@@ -85,6 +124,7 @@ export function NewProjectPage({
   monitoredAccounts = [],
   onBack,
   onCreateProject,
+  onRefreshConfig,
 }: NewProjectPageProps) {
   const defaultReadySources = useMemo<SourcePlatform[]>(() => {
     const ready = SOURCE_OPTIONS.filter((opt) => {
@@ -115,6 +155,11 @@ export function NewProjectPage({
   const [isCustomTarget, setIsCustomTarget] = useState(false);
   const [customTargetInput, setCustomTargetInput] = useState('75');
 
+  const [hasSavedDraft, setHasSavedDraft] = useState(false);
+  const [connectPlatform, setConnectPlatform] =
+    useState<SocialPlatformKey | null>(null);
+  const hasHydratedDraftRef = useRef(false);
+
   const clampCustomTarget = (raw: string): number => {
     const parsed = Number.parseInt(raw, 10);
     if (!Number.isFinite(parsed)) return targetPerChannel;
@@ -130,6 +175,168 @@ export function NewProjectPage({
 
   const nameInputRef = useRef<HTMLInputElement>(null);
   const keywordInputRef = useRef<HTMLInputElement>(null);
+
+  // Restore saved wizard draft once on mount
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      const raw = localStorage.getItem(NEW_PROJECT_DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<StoredNewProjectDraft>;
+        if (parsed && typeof parsed === 'object') {
+          if (parsed.step === 1 || parsed.step === 2) setStep(parsed.step);
+          if (typeof parsed.name === 'string') setName(parsed.name);
+          if (typeof parsed.description === 'string') {
+            setDescription(parsed.description);
+          }
+          if (parsed.scopeConfig && typeof parsed.scopeConfig === 'object') {
+            setScopeDraft({
+              scopeType: parsed.scopeConfig.scopeType || 'global',
+              targetAccounts: Array.isArray(parsed.scopeConfig.targetAccounts)
+                ? parsed.scopeConfig.targetAccounts
+                : [],
+              postUrls: Array.isArray(parsed.scopeConfig.postUrls)
+                ? parsed.scopeConfig.postUrls
+                : [],
+              maxRating:
+                typeof parsed.scopeConfig.maxRating === 'number'
+                  ? parsed.scopeConfig.maxRating
+                  : null,
+              dateRangeDays:
+                parsed.scopeConfig.dateRangeDays === 7 ||
+                parsed.scopeConfig.dateRangeDays === 30 ||
+                parsed.scopeConfig.dateRangeDays === 90
+                  ? parsed.scopeConfig.dateRangeDays
+                  : null,
+              excludeKeywords: Array.isArray(parsed.scopeConfig.excludeKeywords)
+                ? parsed.scopeConfig.excludeKeywords
+                : [],
+            });
+          }
+          if (Array.isArray(parsed.keywords)) {
+            setInitialKeywords(
+              parsed.keywords.filter((k): k is string => typeof k === 'string')
+            );
+          }
+          if (typeof parsed.keywordDraft === 'string') {
+            setKeywordDraft(parsed.keywordDraft);
+          }
+          if (
+            Array.isArray(parsed.selectedChannels) &&
+            parsed.selectedChannels.length > 0
+          ) {
+            setSelectedSources(parsed.selectedChannels);
+          }
+          if (typeof parsed.autoSync === 'boolean') {
+            setAutoSync(parsed.autoSync);
+          }
+          if (parsed.syncLimitMode === 'custom') {
+            setIsCustomTarget(true);
+            const rawCustom =
+              typeof parsed.customSyncLimit === 'string'
+                ? parsed.customSyncLimit
+                : String(parsed.targetPerChannel || 75);
+            setCustomTargetInput(rawCustom);
+            const num = Number.parseInt(rawCustom, 10);
+            if (Number.isFinite(num)) {
+              setTargetPerChannel(Math.min(500, Math.max(5, num)));
+            }
+          } else if (typeof parsed.targetPerChannel === 'number') {
+            setIsCustomTarget(false);
+            setTargetPerChannel(parsed.targetPerChannel);
+          }
+          setHasSavedDraft(true);
+        }
+      }
+    } catch {
+      // Ignore malformed draft
+    } finally {
+      hasHydratedDraftRef.current = true;
+    }
+  }, []);
+
+  // Debounced auto-save draft (300ms)
+  useEffect(() => {
+    if (!hasHydratedDraftRef.current || typeof window === 'undefined') return;
+    const isMeaningful =
+      step === 2 ||
+      name.trim().length > 0 ||
+      description.trim().length > 0 ||
+      initialKeywords.length > 0 ||
+      keywordDraft.trim().length > 0 ||
+      scopeDraft.scopeType !== 'global' ||
+      scopeDraft.targetAccounts.length > 0 ||
+      scopeDraft.postUrls.length > 0 ||
+      scopeDraft.excludeKeywords.length > 0 ||
+      scopeDraft.maxRating !== null ||
+      scopeDraft.dateRangeDays !== null;
+
+    const timer = window.setTimeout(() => {
+      try {
+        if (!isMeaningful) {
+          localStorage.removeItem(NEW_PROJECT_DRAFT_STORAGE_KEY);
+          setHasSavedDraft(false);
+          return;
+        }
+        const payload: StoredNewProjectDraft = {
+          step,
+          name,
+          description,
+          scopeConfig: scopeDraft,
+          keywords: initialKeywords,
+          keywordDraft,
+          selectedChannels: selectedSources,
+          autoSync,
+          syncLimitMode: isCustomTarget ? 'custom' : 'preset',
+          targetPerChannel,
+          customSyncLimit: customTargetInput,
+        };
+        localStorage.setItem(
+          NEW_PROJECT_DRAFT_STORAGE_KEY,
+          JSON.stringify(payload)
+        );
+        setHasSavedDraft(true);
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 300);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    step,
+    name,
+    description,
+    scopeDraft,
+    initialKeywords,
+    keywordDraft,
+    selectedSources,
+    autoSync,
+    isCustomTarget,
+    targetPerChannel,
+    customTargetInput,
+  ]);
+
+  const handleResetDraft = () => {
+    try {
+      localStorage.removeItem(NEW_PROJECT_DRAFT_STORAGE_KEY);
+    } catch {
+      // ignore
+    }
+    setStep(1);
+    setName('');
+    setDescription('');
+    setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
+    setInitialKeywords([]);
+    setKeywordDraft('');
+    setSelectedSources(defaultReadySources);
+    setAutoSync(true);
+    setIsCustomTarget(false);
+    setTargetPerChannel(25);
+    setCustomTargetInput('75');
+    setSubmitError(null);
+    setHasSavedDraft(false);
+    window.setTimeout(() => nameInputRef.current?.focus(), 30);
+  };
 
   useEffect(() => {
     const id = window.setTimeout(() => {
@@ -284,6 +491,11 @@ export function NewProjectPage({
         keywordFilter:
           finalKeywords.length > 0 ? finalKeywords.join(', ') : '',
       });
+      try {
+        localStorage.removeItem(NEW_PROJECT_DRAFT_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : 'Gagal membuat project baru.'
@@ -327,57 +539,76 @@ export function NewProjectPage({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Left Column: 2-Step Wizard Form */}
           <div className="lg:col-span-8 rounded-2xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
-            {/* 2-Step Indicator */}
-            <div className="px-5 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-center gap-2 text-xs">
-              <button
-                type="button"
-                disabled={isSubmitting}
-                onClick={() => {
-                  if (step === 2) {
+            {/* 2-Step Indicator + Auto-save draft status */}
+            <div className="px-5 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA] flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => {
+                    if (step === 2) {
+                      setSubmitError(null);
+                      setStep(1);
+                    }
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+                    step === 1
+                      ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                      : 'text-[#121224] hover:bg-[#EAE5D6] cursor-pointer'
+                  }`}
+                >
+                  {step === 2 && (
+                    <Check
+                      className="w-3.5 h-3.5 text-emerald-700"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <span>1. Identitas Project</span>
+                </button>
+
+                <ChevronRight
+                  className="w-3.5 h-3.5 text-[#8C857B] shrink-0"
+                  aria-hidden="true"
+                />
+
+                <button
+                  type="button"
+                  disabled={isSubmitting || step === 2}
+                  onClick={() => {
+                    if (!name.trim()) {
+                      setSubmitError('Nama project wajib diisi.');
+                      nameInputRef.current?.focus();
+                      return;
+                    }
                     setSubmitError(null);
-                    setStep(1);
-                  }
-                }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition-colors ${
-                  step === 1
-                    ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
-                    : 'text-[#121224] hover:bg-[#EAE5D6] cursor-pointer'
-                }`}
-              >
-                {step === 2 && (
-                  <Check
-                    className="w-3.5 h-3.5 text-emerald-700"
-                    aria-hidden="true"
-                  />
-                )}
-                <span>1. Identitas Project</span>
-              </button>
+                    setStep(2);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+                    step === 2
+                      ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                      : 'text-[#6B645C] hover:text-[#121224] cursor-pointer'
+                  }`}
+                >
+                  <span>2. Keyword &amp; Sumber Data</span>
+                </button>
+              </div>
 
-              <ChevronRight
-                className="w-3.5 h-3.5 text-[#8C857B] shrink-0"
-                aria-hidden="true"
-              />
-
-              <button
-                type="button"
-                disabled={isSubmitting || step === 2}
-                onClick={() => {
-                  if (!name.trim()) {
-                    setSubmitError('Nama project wajib diisi.');
-                    nameInputRef.current?.focus();
-                    return;
-                  }
-                  setSubmitError(null);
-                  setStep(2);
-                }}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition-colors ${
-                  step === 2
-                    ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
-                    : 'text-[#6B645C] hover:text-[#121224] cursor-pointer'
-                }`}
-              >
-                <span>2. Keyword &amp; Sumber Data</span>
-              </button>
+              {hasSavedDraft && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-[#5B5A6E]">
+                    Draft tersimpan otomatis
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={handleResetDraft}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[11px] font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>Reset Draft</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {step === 1 ? (
@@ -566,12 +797,21 @@ export function NewProjectPage({
                     {visibleSourceOptions.map((opt) => {
                       const selected = effectiveSelectedSources.includes(opt.value);
                       const readiness = getChannelReadiness(opt.value, settings);
+                      const socialKey = SOURCE_TO_SOCIAL_KEY[opt.value];
                       return (
-                        <button
+                        <div
                           key={opt.value}
-                          type="button"
+                          role="button"
+                          tabIndex={0}
+                          aria-pressed={selected}
                           onClick={() => toggleSource(opt.value)}
-                          className={`w-full min-h-[54px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleSource(opt.value);
+                            }
+                          }}
+                          className={`w-full min-h-[58px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#1D28F2]/20 ${
                             selected
                               ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2] font-medium'
                               : 'border-[#DFD7C5] bg-[#F4EFE2]/45 text-[#4A463F] hover:border-[#BDB29E]'
@@ -587,9 +827,23 @@ export function NewProjectPage({
                                 {opt.label}
                               </span>
                               {!readiness.ready && (
-                                <span className="block text-[10.5px] text-[#8A5A00] mt-0.5 font-normal">
-                                  {readiness.badgeLabel}
-                                </span>
+                                <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                  <span className="text-[10.5px] text-[#8A5A00] font-normal">
+                                    {readiness.badgeLabel}
+                                  </span>
+                                  {socialKey && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setConnectPlatform(socialKey);
+                                      }}
+                                      className="text-[10.5px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                                    >
+                                      Hubungkan →
+                                    </button>
+                                  )}
+                                </div>
                               )}
                             </div>
                           </div>
@@ -604,10 +858,44 @@ export function NewProjectPage({
                           >
                             {selected && <Check className="w-2.5 h-2.5" />}
                           </span>
-                        </button>
+                        </div>
                       );
                     })}
                   </div>
+
+                  {(() => {
+                    const selectedNeedsLogin = visibleSourceOptions.filter(
+                      (opt) =>
+                        effectiveSelectedSources.includes(opt.value) &&
+                        Boolean(SOURCE_TO_SOCIAL_KEY[opt.value]) &&
+                        !getChannelReadiness(opt.value, settings).ready
+                    );
+                    if (selectedNeedsLogin.length === 0) return null;
+                    const firstSocialKey =
+                      SOURCE_TO_SOCIAL_KEY[selectedNeedsLogin[0].value] || null;
+                    return (
+                      <div className="rounded-xl border border-[#E6C685] bg-[#FDF6E7] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C3B09]">
+                        <span className="inline-flex items-center gap-2 min-w-0 flex-1">
+                          <AlertTriangle
+                            className="w-4 h-4 text-[#B47814] shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            Kanal bertanda Perlu Login akan dilewati saat penarikan otomatis kecuali dihubungkan terlebih dahulu.
+                          </span>
+                        </span>
+                        {firstSocialKey && (
+                          <button
+                            type="button"
+                            onClick={() => setConnectPlatform(firstSocialKey)}
+                            className="px-2.5 py-1 rounded-lg bg-[#FCFBF7] border border-[#D5CBB8] hover:border-[#1D28F2] text-[11px] font-semibold text-[#1D28F2] transition-colors cursor-pointer shrink-0"
+                          >
+                            Hubungkan Sekarang
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* Filter Lanjutan (Closed by Default) */}
@@ -938,6 +1226,22 @@ export function NewProjectPage({
           </aside>
         </div>
       </div>
+
+      <ConnectSocialAccountModal
+        isOpen={connectPlatform !== null}
+        platform={connectPlatform}
+        onClose={() => setConnectPlatform(null)}
+        onConnected={async (platformKey, cookieMarker, updatedSettings) => {
+          await onRefreshConfig?.(platformKey, cookieMarker, updatedSettings);
+          const mappedSource = SOCIAL_KEY_TO_SOURCE[platformKey];
+          if (mappedSource) {
+            setSelectedSources((prev) =>
+              prev.includes(mappedSource) ? prev : [...prev, mappedSource]
+            );
+          }
+          setConnectPlatform(null);
+        }}
+      />
     </div>
   );
 }
