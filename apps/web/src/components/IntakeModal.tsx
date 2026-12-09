@@ -586,6 +586,12 @@ export function IntakeModal({
                 }
               }}
               onEnsureChannelSelected={(platform) => {
+                if (
+                  sourceTab === 'openalex' &&
+                  platform !== 'Jurnal (OpenAlex)'
+                ) {
+                  setSourceTab('all');
+                }
                 setSelectedChannels((prev) =>
                   prev.includes(platform) ? prev : [...prev, platform]
                 );

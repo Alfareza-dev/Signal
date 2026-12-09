@@ -31,6 +31,7 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
+  buildPublicHandleVariants,
   cleanSocialHandle,
   extractPlayStorePackageId,
   extractSocialHandlesFromFindings,
@@ -42,6 +43,7 @@ import {
   normalizeSocialQuery,
   resolveStableAvatarUrl,
   searchPlayStoreCandidates,
+  searchPublicWebSocialHandles,
   searchSocialSessionCandidates,
 } from './monitored-account-search.util';
 import {
@@ -1231,10 +1233,13 @@ export class ConfigService implements OnModuleInit {
         : '';
     }
 
+    const startedAt = Date.now();
+    const OVERALL_BUDGET_MS = 4500;
     const needle = cleanHandle || searchTerm;
     const shouldLookupHandle =
       cleanHandle.length >= 2 && cleanHandle.length <= 35;
 
+    // Step A: Platform session search + exact handle lookup + workspace DB matches
     const [
       sessionRes,
       publicMetaRes,
@@ -1254,7 +1259,8 @@ export class ConfigService implements OnModuleInit {
         ? lookupPublicSocialProfileMeta(
             platform,
             cleanHandle,
-            rawCookie || undefined
+            rawCookie || undefined,
+            2500
           ).catch(() => null)
         : Promise.resolve(null),
       this.prisma.monitoredAccount
@@ -1375,7 +1381,68 @@ export class ConfigService implements OnModuleInit {
     for (const candidate of connectedCandidates) addCandidate(candidate);
     for (const candidate of findingCandidates) addCandidate(candidate);
 
+    // Step B: Public web search discovery + variant handle probing when fewer than 5 accounts found
+    const remainingAfterStepA = OVERALL_BUDGET_MS - (Date.now() - startedAt);
+    if (byIdentifier.size < 5 && remainingAfterStepA > 600) {
+      const stepBTimer = Math.min(2500, remainingAfterStepA - 200);
+      const variants = buildPublicHandleVariants(
+        searchTerm,
+        cleanHandle,
+        platform
+      ).filter((h) => !byIdentifier.has(`@${h.toLowerCase()}`));
+
+      const [webDiscovered, ...variantMetas] = await Promise.all([
+        searchPublicWebSocialHandles(platform, searchTerm, stepBTimer).catch(
+          () => []
+        ),
+        ...variants
+          .slice(0, 5)
+          .map((h) =>
+            lookupPublicSocialProfileMeta(
+              platform,
+              h,
+              rawCookie || undefined,
+              Math.min(1800, stepBTimer)
+            ).catch(() => null)
+          ),
+      ]);
+
+      for (const candidate of variantMetas) {
+        if (candidate) addCandidate(candidate);
+      }
+      for (const candidate of webDiscovered) {
+        addCandidate(candidate);
+      }
+    }
+
+    // Step C: Parallel profile enrichment (1800ms cap per item) for top candidates missing avatarUrl
+    const remainingForStepC = OVERALL_BUDGET_MS - (Date.now() - startedAt);
+    if (remainingForStepC > 400) {
+      const perItemTimeout = Math.min(1800, Math.max(500, remainingForStepC - 150));
+      const toEnrich = Array.from(byIdentifier.values())
+        .slice(0, 6)
+        .filter((cand) => !cand.avatarUrl);
+      if (toEnrich.length > 0) {
+        const enriched = await Promise.allSettled(
+          toEnrich.map((cand) =>
+            lookupPublicSocialProfileMeta(
+              platform,
+              cand.identifier.replace(/^@+/, ''),
+              rawCookie || undefined,
+              perItemTimeout
+            )
+          )
+        );
+        for (const res of enriched) {
+          if (res.status === 'fulfilled' && res.value) {
+            addCandidate(res.value);
+          }
+        }
+      }
+    }
+
     if (
+      byIdentifier.size < 6 &&
       cleanHandle.length >= 2 &&
       !searchTerm.includes(' ') &&
       !byIdentifier.has(`@${cleanHandle.toLowerCase()}`)

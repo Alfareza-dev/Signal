@@ -52,9 +52,15 @@ const TIKTOK_SSR_USER_AGENT = 'facebookexternalhit/1.1';
 
 const GENERIC_AVATAR_PATTERNS = [
   'static.cdninstagram.com/rsrc.php',
+  '/rsrc.php',
   'tiktok-logo/logo.png',
   'lf16-tiktok-common',
   'abs.twimg.com/x-web/assets/og/default-og',
+  'default_avatar',
+  'musically-maliva-obj/1594805258216454',
+  'default_profile',
+  'anon_user',
+  'default-og',
 ];
 
 const ALLOWED_AVATAR_CDN_DOMAINS = [
@@ -787,13 +793,14 @@ async function lookupTikTokProfileLayered(
 export async function lookupPublicSocialProfileMeta(
   platform: SocialPlatformKey,
   cleanHandle: string,
-  rawCookie?: string
+  rawCookie?: string,
+  timeoutMs = 4000
 ): Promise<MonitoredAccountSearchCandidate | null> {
   const safeHandle = cleanSocialHandle(cleanHandle);
   if (!safeHandle) return null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 4000);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     if (platform === 'tiktok') {
@@ -1310,25 +1317,45 @@ export async function searchSocialSessionCandidates(
     }
 
     if (platform === 'tiktok') {
-      const res = await fetch(
-        `https://www.tiktok.com/api/search/user/full/?keyword=${encodeURIComponent(
-          searchTerm
-        )}&cursor=0&search_source=normal_search`,
-        {
-          method: 'GET',
-          signal: controller.signal,
-          headers: {
-            Cookie: rawCookie,
-            Referer: `https://www.tiktok.com/search/user?q=${encodeURIComponent(
-              searchTerm
-            )}`,
-            'User-Agent': DEFAULT_USER_AGENT,
-            Accept: 'application/json',
-          },
-        }
-      );
-      if (res.ok) {
-        const json = (await res.json().catch(() => null)) as {
+      const [apiRes, ssrSearchRes] = await Promise.allSettled([
+        fetch(
+          `https://www.tiktok.com/api/search/user/full/?keyword=${encodeURIComponent(
+            searchTerm
+          )}&cursor=0&search_source=normal_search`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              Cookie: rawCookie,
+              Referer: `https://www.tiktok.com/search/user?q=${encodeURIComponent(
+                searchTerm
+              )}`,
+              'User-Agent': DEFAULT_USER_AGENT,
+              Accept: 'application/json',
+            },
+          }
+        ),
+        fetch(
+          `https://www.tiktok.com/search/user?q=${encodeURIComponent(
+            searchTerm
+          )}`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              Cookie: rawCookie,
+              Referer: 'https://www.tiktok.com/',
+              'User-Agent': DEFAULT_USER_AGENT,
+              Accept:
+                'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+            },
+          }
+        ),
+      ]);
+
+      if (apiRes.status === 'fulfilled' && apiRes.value.ok) {
+        const json = (await apiRes.value.json().catch(() => null)) as {
           user_list?: Array<{
             user_info?: {
               unique_id?: string;
@@ -1366,6 +1393,121 @@ export async function searchSocialSessionCandidates(
             verified,
             resolved: true,
           });
+        }
+      }
+
+      if (
+        candidates.length < 6 &&
+        ssrSearchRes.status === 'fulfilled' &&
+        ssrSearchRes.value.ok
+      ) {
+        const html = await ssrSearchRes.value.text().catch(() => '');
+        const univMatch = html.match(
+          /<script[^>]*id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i
+        );
+        if (univMatch?.[1]) {
+          try {
+            const parsed = JSON.parse(univMatch[1]) as Record<string, unknown>;
+            const stack: unknown[] = [parsed];
+            let visited = 0;
+            while (
+              stack.length > 0 &&
+              candidates.length < 6 &&
+              visited < 3000
+            ) {
+              const node = stack.pop();
+              visited++;
+              if (!node || typeof node !== 'object') continue;
+              if (Array.isArray(node)) {
+                for (const item of node) stack.push(item);
+                continue;
+              }
+              const obj = node as Record<string, unknown>;
+              const infoObj =
+                obj.user_info && typeof obj.user_info === 'object'
+                  ? (obj.user_info as Record<string, unknown>)
+                  : obj.userInfo && typeof obj.userInfo === 'object'
+                    ? (obj.userInfo as Record<string, unknown>)
+                    : obj;
+              const rawUniqueId =
+                typeof infoObj.uniqueId === 'string'
+                  ? infoObj.uniqueId
+                  : typeof infoObj.unique_id === 'string'
+                    ? infoObj.unique_id
+                    : '';
+              const rawNick =
+                typeof infoObj.nickname === 'string' ? infoObj.nickname : '';
+              if (rawUniqueId && rawNick) {
+                const handle = cleanSocialHandle(rawUniqueId);
+                if (handle) {
+                  const thumbObj =
+                    infoObj.avatar_thumb &&
+                    typeof infoObj.avatar_thumb === 'object'
+                      ? (infoObj.avatar_thumb as { url_list?: string[] })
+                      : null;
+                  const medObj =
+                    infoObj.avatar_medium &&
+                    typeof infoObj.avatar_medium === 'object'
+                      ? (infoObj.avatar_medium as { url_list?: string[] })
+                      : null;
+                  const rawAvatar =
+                    (typeof infoObj.avatarMedium === 'string'
+                      ? infoObj.avatarMedium
+                      : undefined) ||
+                    (typeof infoObj.avatarThumb === 'string'
+                      ? infoObj.avatarThumb
+                      : undefined) ||
+                    medObj?.url_list?.[0] ||
+                    thumbObj?.url_list?.[0];
+                  const followers =
+                    typeof infoObj.followerCount === 'number'
+                      ? infoObj.followerCount
+                      : typeof infoObj.follower_count === 'number'
+                        ? infoObj.follower_count
+                        : typeof (obj.stats as { followerCount?: number } | undefined)
+                              ?.followerCount === 'number'
+                          ? (obj.stats as { followerCount?: number })
+                              .followerCount
+                          : undefined;
+                  const verified =
+                    Boolean(infoObj.verified) ||
+                    Boolean(
+                      typeof infoObj.customVerify === 'string' &&
+                        infoObj.customVerify.trim()
+                    ) ||
+                    Boolean(
+                      typeof infoObj.custom_verify === 'string' &&
+                        infoObj.custom_verify.trim()
+                    ) ||
+                    Number(infoObj.verification_type || 0) > 0;
+                  const bio =
+                    typeof infoObj.signature === 'string'
+                      ? infoObj.signature
+                      : undefined;
+                  push({
+                    identifier: `@${handle}`,
+                    displayName: rawNick.trim() || `@${handle}`,
+                    subtitle: buildSocialSubtitle({
+                      platformName: 'TikTok',
+                      followersCount: followers,
+                      bio,
+                      verified,
+                    }),
+                    avatarUrl: sanitizeAvatarUrl(rawAvatar),
+                    verified,
+                    resolved: true,
+                  });
+                }
+              }
+              for (const val of Object.values(obj)) {
+                if (val && typeof val === 'object') {
+                  stack.push(val);
+                }
+              }
+            }
+          } catch {
+            // Ignore malformed SSR JSON
+          }
         }
       }
       return candidates;
@@ -1484,6 +1626,220 @@ export async function searchSocialSessionCandidates(
   }
 
   return candidates;
+}
+
+const DISCOVERY_NON_PROFILE_PATH_RE =
+  /\/(p|reel|reels|stories|story|explore|status|search|tag|tags|video|hashtag|post|i|intent|accounts|direct|discover|share|music|login|signup|watch|directory|channel|legal|privacy|about|help|support)\b/i;
+
+function decodeDuckDuckGoHref(rawHref: string): string {
+  const cleanHref = decodeHtmlEntities(rawHref).trim();
+  if (!cleanHref) return '';
+  try {
+    const resolved = cleanHref.startsWith('//')
+      ? `https:${cleanHref}`
+      : cleanHref.startsWith('/')
+        ? `https://duckduckgo.com${cleanHref}`
+        : cleanHref;
+    const u = new URL(resolved);
+    const uddg = u.searchParams.get('uddg');
+    if (uddg) return uddg;
+    return resolved;
+  } catch {
+    return cleanHref;
+  }
+}
+
+/**
+ * Discovers real public social handles via lightweight web search index (Step B),
+ * ensuring 5-6 relevant results even when no platform session cookie is connected.
+ */
+export async function searchPublicWebSocialHandles(
+  platform: SocialPlatformKey,
+  searchTerm: string,
+  timeoutMs = 2500
+): Promise<MonitoredAccountSearchCandidate[]> {
+  const cleanQuery = searchTerm.replace(/["<>]/g, '').trim();
+  if (cleanQuery.length < 2) return [];
+
+  const platformName = getPlatformDisplayName(platform);
+  const siteQuery =
+    platform === 'tiktok'
+      ? `site:tiktok.com/@ "${cleanQuery}"`
+      : platform === 'instagram'
+        ? `site:instagram.com "${cleanQuery}"`
+        : platform === 'twitter'
+          ? `site:x.com "${cleanQuery}"`
+          : `site:threads.net/@ "${cleanQuery}"`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const candidates: MonitoredAccountSearchCandidate[] = [];
+  const seen = new Set<string>();
+
+  try {
+    const res = await fetch(
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(siteQuery)}`,
+      {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': DEFAULT_USER_AGENT,
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+        },
+      }
+    );
+    if (!res.ok) return [];
+    const html = await res.text().catch(() => '');
+    if (!html) return [];
+
+    const linkRegex =
+      /<a[^>]*class=["'][^"']*result__a[^"']*["'][^>]*href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+    const fallbackRegex =
+      /<a[^>]*href=["']([^"']*uddg=[^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi;
+
+    const matches = Array.from(html.matchAll(linkRegex));
+    const entries =
+      matches.length > 0 ? matches : Array.from(html.matchAll(fallbackRegex));
+
+    for (const m of entries) {
+      if (candidates.length >= 6) break;
+      const resolvedUrlStr = decodeDuckDuckGoHref(m[1] || '');
+      if (!resolvedUrlStr.startsWith('http')) continue;
+
+      let parsedUrl: URL;
+      try {
+        parsedUrl = new URL(resolvedUrlStr);
+      } catch {
+        continue;
+      }
+
+      const host = parsedUrl.hostname.toLowerCase();
+      const hostMatches =
+        platform === 'tiktok'
+          ? host.endsWith('tiktok.com')
+          : platform === 'instagram'
+            ? host.endsWith('instagram.com')
+            : platform === 'twitter'
+              ? host.endsWith('x.com') || host.endsWith('twitter.com')
+              : host.endsWith('threads.net') || host.endsWith('threads.com');
+      if (!hostMatches) continue;
+
+      if (DISCOVERY_NON_PROFILE_PATH_RE.test(parsedUrl.pathname)) {
+        continue;
+      }
+
+      const segments = parsedUrl.pathname
+        .split('/')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (segments.length === 0) continue;
+
+      const firstSeg = segments[0];
+      if (
+        (platform === 'tiktok' || platform === 'threads') &&
+        !firstSeg.startsWith('@')
+      ) {
+        continue;
+      }
+      if (segments.length > 1) {
+        // Ignore sub-paths under profiles (posts, followers, etc.)
+        continue;
+      }
+
+      const handle = cleanSocialHandle(firstSeg);
+      if (!handle) continue;
+      const key = handle.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+
+      const rawTitle = decodeHtmlEntities(
+        (m[2] || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+      );
+      const cleanedTitle = cleanProfileOgTitle(
+        rawTitle,
+        handle,
+        platformName
+      );
+
+      candidates.push({
+        identifier: `@${handle}`,
+        displayName: cleanedTitle || `@${handle}`,
+        subtitle: platformName,
+        verified: false,
+        resolved: true,
+      });
+    }
+  } catch {
+    // Bounded 2500ms timeout / network issue
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return candidates;
+}
+
+/**
+ * Generates clean, plausible handle variants from a brand/topic query
+ * (e.g. "dana" -> "dana", "dana.id", "dana.indonesia", "dana_id", "danaofficial")
+ * so direct profile metadata lookup can discover real accounts even when
+ * web search indexes are rate-limited or social login cookies are absent.
+ */
+export function buildPublicHandleVariants(
+  searchTerm: string,
+  cleanHandle: string,
+  platform: SocialPlatformKey
+): string[] {
+  const tokens = searchTerm
+    .toLowerCase()
+    .replace(/^@+/, '')
+    .split(/[\s]+/)
+    .map((t) => t.replace(/[^a-z0-9._-]/g, ''))
+    .filter(Boolean);
+
+  const allowDots = platform !== 'twitter';
+  const variants: string[] = [];
+  const seen = new Set<string>();
+  const push = (val: string) => {
+    const clean = val.replace(/^@+/, '');
+    if (clean.length < 2 || clean.length > 35) return;
+    if (!allowDots && clean.includes('.')) return;
+    const key = clean.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    variants.push(clean);
+  };
+
+  if (cleanHandle.length >= 2) {
+    push(cleanHandle);
+  }
+
+  if (tokens.length >= 2) {
+    const joined = tokens.join('');
+    push(joined);
+    if (allowDots) push(tokens.join('.'));
+    push(tokens.join('_'));
+    if (tokens[0].length >= 2) {
+      push(`${tokens[0]}.id`);
+      push(`${tokens[0]}id`);
+      push(`${tokens[0]}_id`);
+    }
+  } else if (tokens.length === 1 && tokens[0].length >= 2) {
+    const base = tokens[0].replace(/\./g, '');
+    push(base);
+    if (allowDots) {
+      push(`${base}.id`);
+      push(`${base}.indonesia`);
+      push(`${base}.official`);
+    }
+    push(`${base}id`);
+    push(`${base}_id`);
+    push(`${base}indonesia`);
+    push(`${base}official`);
+  }
+
+  return variants.slice(0, 6);
 }
 
 export function extractSocialHandlesFromFindings(
