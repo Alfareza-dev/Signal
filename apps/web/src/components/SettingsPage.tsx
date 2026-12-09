@@ -592,8 +592,7 @@ export function SettingsPage({
       'methodology-pdf':
         draft.separateJournalFromEmpathy !==
           settings.separateJournalFromEmpathy ||
-        draft.autoHighlightKeywords !== settings.autoHighlightKeywords ||
-        draft.humanTalkAccuracyTarget !== settings.humanTalkAccuracyTarget,
+        draft.autoHighlightKeywords !== settings.autoHighlightKeywords,
       'workspace-data': false,
     };
   }, [draft, settings]);
@@ -2093,7 +2092,7 @@ export function SettingsPage({
                       <span>Metodologi Riset</span>
                     </h2>
                     <p className="text-xs text-[#5B5A6E] mt-0.5">
-                      Atur penyajian kutipan riset dan ambang validasi poin sebelum masuk ke MoSCoW.
+                      Atur penyajian kutipan riset pada Empathy Map dan Hasil Temuan.
                     </p>
                   </div>
 
@@ -2141,37 +2140,6 @@ export function SettingsPage({
                         className="accent-[#1D28F2] w-4 h-4 shrink-0"
                       />
                     </label>
-
-                    <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-4">
-                      <div>
-                        <label
-                          htmlFor="methodology-accuracy-target"
-                          className="block text-xs font-semibold text-[#121224]"
-                        >
-                          Target Akurasi Validasi (%)
-                        </label>
-                        <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
-                          Ambang minimal akurasi poin di Human Talk sebelum siap dibawa ke MoSCoW.
-                        </p>
-                      </div>
-                      <input
-                        id="methodology-accuracy-target"
-                        type="number"
-                        min={50}
-                        max={100}
-                        value={draft.humanTalkAccuracyTarget}
-                        onChange={(e) =>
-                          setDraft((p) => ({
-                            ...p,
-                            humanTalkAccuracyTarget: Math.min(
-                              100,
-                              Math.max(50, Number(e.target.value) || 80)
-                            ),
-                          }))
-                        }
-                        className="w-24 px-3.5 py-2 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono font-semibold text-right text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                      />
-                    </div>
                   </div>
                 </section>
               )}

@@ -132,7 +132,6 @@ export function HumanTalkTab({
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const chatTextareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const accuracyTarget = settings.humanTalkAccuracyTarget ?? 80;
   const isAIDisabled = settings.strictZeroAI;
 
   const quickPrompts =
@@ -158,17 +157,13 @@ export function HumanTalkTab({
     ? pointCodeById.get(effectiveSelectedId) || 'PT-01'
     : null;
 
-  const accuracyStats = useMemo(() => {
-    const aiPoints = extractedPoints.filter(
-      (p) => p.validationStatus !== 'manual'
-    );
-    const accurateCount = aiPoints.filter(
-      (p) => p.validationStatus === 'accurate'
+  const reviewProgress = useMemo(() => {
+    const total = extractedPoints.length;
+    const decided = extractedPoints.filter(
+      (p) => p.validationStatus !== 'pending'
     ).length;
-    const totalAi = aiPoints.length;
-    const scorePct =
-      totalAi > 0 ? Math.round((accurateCount / totalAi) * 100) : 0;
-    return { totalAi, accurateCount, scorePct };
+    const isComplete = total > 0 && decided === total;
+    return { total, decided, isComplete };
   }, [extractedPoints]);
 
   const getPointDiscussionState = (pt: ExtractedCandidatePoint) => {
@@ -576,16 +571,15 @@ export function HumanTalkTab({
             </h2>
             <Badge
               variant={
-                accuracyStats.scorePct >= accuracyTarget
+                reviewProgress.isComplete
                   ? 'success'
-                  : accuracyStats.scorePct >= Math.max(50, accuracyTarget - 20)
+                  : reviewProgress.decided > 0
                   ? 'warning'
-                  : 'danger'
+                  : 'neutral'
               }
             >
-              Skor Akurasi AI: {accuracyStats.accurateCount}/
-              {accuracyStats.totalAi} Poin ({accuracyStats.scorePct}% · Target{' '}
-              {accuracyTarget}%)
+              Progres Tinjauan: {reviewProgress.decided}/{reviewProgress.total}{' '}
+              Poin Selesai
             </Badge>
           </div>
           <p className="text-xs text-[#5B5A6E]">

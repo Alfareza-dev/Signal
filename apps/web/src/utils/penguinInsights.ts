@@ -411,20 +411,18 @@ export function generateTabInsights(
 
   // 5. TAB HUMAN TALK
   if (activeTab === 'Human Talk') {
-    const aiPoints = extractedPoints.filter(
-      (p) => p.validationStatus !== 'manual'
-    );
     const pendingPoints = extractedPoints.filter(
       (p) => p.validationStatus === 'pending'
     );
-    const accurateCount = aiPoints.filter(
-      (p) => p.validationStatus === 'accurate'
+    const agreedCount = extractedPoints.filter(
+      (p) =>
+        p.validationStatus === 'accurate' ||
+        p.validationStatus === 'edited' ||
+        p.validationStatus === 'manual'
     ).length;
-    const accuracyPct =
-      aiPoints.length > 0
-        ? Math.round((accurateCount / aiPoints.length) * 100)
-        : 0;
-    const openThreads = humanComments.filter((c) => !c.resolved).length;
+    const rejectedCount = extractedPoints.filter(
+      (p) => p.validationStatus === 'rejected'
+    ).length;
     const topPending = [...pendingPoints].sort(
       (a, b) => b.evidenceIds.length - a.evidenceIds.length
     )[0];
@@ -446,54 +444,38 @@ export function generateTabInsights(
       ];
     }
 
-    const targetAccuracy = settings.humanTalkAccuracyTarget ?? 80;
-    const isTargetMet = aiPoints.length === 0 || accuracyPct >= targetAccuracy;
-
     return [
       {
         id: 'ht-progress',
-        mood:
-          pendingPoints.length > 0 || openThreads > 0
-            ? 'curious'
-            : isTargetMet
-            ? 'ready'
-            : 'alert',
+        mood: pendingPoints.length > 0 ? 'curious' : 'ready',
         statusLabel:
           pendingPoints.length > 0
-            ? 'ANALISIS SIGNAL · PROGRES VALIDASI'
-            : isTargetMet
-            ? 'ANALISIS SIGNAL · TARGET AKURASI TERCAPAI'
-            : 'ANALISIS SIGNAL · AKURASI DI BAWAH TARGET',
+            ? 'ANALISIS SIGNAL · PERLU TINJAUAN'
+            : 'ANALISIS SIGNAL · SIAP KE MOSCOW',
         parts:
           pendingPoints.length > 0
             ? [
-                { text: `${pendingPoints.length} poin menunggu keputusan`, bold: true },
-                { text: ` (akurasi ${accuracyPct}% dari target ${targetAccuracy}%).` },
+                { text: `${pendingPoints.length} poin`, bold: true },
+                { text: ' menunggu keputusan.' },
                 ...(topPending
                   ? [
-                      { text: ' Prioritaskan tinjauan pada “' },
+                      { text: ' Tinjau poin prioritas “' },
                       {
-                        text: `${(topPending.editedTitle || topPending.title).trim()}” (${topPending.evidenceIds.length} bukti)`,
+                        text: (topPending.editedTitle || topPending.title).trim(),
                         bold: true,
                       },
-                      { text: '.' },
+                      { text: '” sebelum menyusun MoSCoW.' },
                     ]
-                  : []),
-              ]
-            : !isTargetMet
-            ? [
-                { text: 'Akurasi validasi masih ' },
-                { text: `${accuracyPct}%`, bold: true },
-                { text: ` dari target ` },
-                { text: `${targetAccuracy}%`, bold: true },
-                { text: '. Tinjau ulang poin AI atau perbaiki rumusan sebelum lanjut ke MoSCoW.' },
+                  : [{ text: ' Tinjau poin sebelum menyusun MoSCoW.' }]),
               ]
             : [
-                { text: 'Seluruh poin telah ditinjau (akurasi ' },
-                { text: `${accuracyPct}%`, bold: true },
-                { text: ` · target ${targetAccuracy}%, ` },
-                { text: `${openThreads} catatan terbuka`, bold: true },
-                { text: '). Lanjutkan ke tab MoSCoW.' },
+                { text: 'Seluruh ' },
+                { text: `${extractedPoints.length} poin`, bold: true },
+                {
+                  text: ` telah ditinjau (${agreedCount} disepakati, ${rejectedCount} ditolak). Lanjutkan penyusunan prioritas di `,
+                },
+                { text: 'MoSCoW', bold: true },
+                { text: '.' },
               ],
         ctaLabel: 'Lanjut ke MoSCoW',
         actionType: 'go_moscow',
