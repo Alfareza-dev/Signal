@@ -360,10 +360,16 @@ export class ConfigService implements OnModuleInit {
       row.llmProvider === 'openrouter' || row.llmProvider === 'custom-openai'
         ? row.llmProvider
         : 'claude';
+    const enforceTokenBudget =
+      process.env.SIGNAL_ENFORCE_TOKEN_BUDGET === 'true' &&
+      Boolean(row.blockOnQuotaFull);
 
     return {
       ...(row as unknown as WorkspaceSettings),
       llmProvider: normalizedProvider,
+      blockOnQuotaFull: enforceTokenBudget,
+      maxQuotesPerCall: row.maxQuotesPerCall ?? 35,
+      maxOutputTokens: row.maxOutputTokens ?? 1500,
       apiKey: row.apiKey && row.apiKey.trim().length > 0 ? MASKED_SECRET : '',
       sessionCookies: maskedCookies,
       monthlyTokensUsed,
@@ -380,6 +386,9 @@ export class ConfigService implements OnModuleInit {
       data: {
         id: 'default',
         llmProvider: 'claude',
+        blockOnQuotaFull: false,
+        maxQuotesPerCall: 35,
+        maxOutputTokens: 1500,
         enabledSources: {
           twitter: true,
           instagram: true,
@@ -441,6 +450,8 @@ export class ConfigService implements OnModuleInit {
 
     const data: Prisma.WorkspaceSettingUpdateInput = {
       ...restDto,
+      maxQuotesPerCall: restDto.maxQuotesPerCall ?? existing.maxQuotesPerCall ?? 35,
+      maxOutputTokens: restDto.maxOutputTokens ?? existing.maxOutputTokens ?? 1500,
       temperature: 0.2,
       strictStructuredJson: true,
       ...(incomingApiKey !== undefined && !isMaskedValue(incomingApiKey)

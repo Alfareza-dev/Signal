@@ -379,12 +379,15 @@ export class SynthesisService {
     }, 0);
     const usedTokens = (aggTokens._sum.tokensUsed ?? 0) + synthesisTokensThisMonth;
 
+    const enforceTokenBudget =
+      process.env.SIGNAL_ENFORCE_TOKEN_BUDGET === 'true' &&
+      Boolean(settings?.blockOnQuotaFull);
     if (
-      settings?.blockOnQuotaFull &&
+      enforceTokenBudget &&
       usedTokens >= (settings?.monthlyTokenCap ?? 20000)
     ) {
       throw new BadRequestException(
-        'Kuota token bulanan sudah mencapai batas 100%. Naikkan batas kuota di Pengaturan > Kuota & Cache atau gunakan mode Catatan.'
+        'Kuota token bulanan sudah mencapai batas 100%. Sesuaikan konfigurasi token atau aktifkan Mode Lokal Penuh.'
       );
     }
 

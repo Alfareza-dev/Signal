@@ -84,7 +84,7 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   strictStructuredJson: true,
   monthlyTokenCap: 100000,
   quotaWarningPct: 80,
-  blockOnQuotaFull: true,
+  blockOnQuotaFull: false,
   maxQuotesPerCall: 35,
   maxOutputTokens: 1500,
   enableCache: true,

@@ -362,10 +362,6 @@ export function SignalWorkspaceApp({
         setSettingsSection('scraping-worker');
         setActiveAdminView('settings');
       },
-      settings_quota: () => {
-        setSettingsSection('quota-cache');
-        setActiveAdminView('settings');
-      },
       settings_ai: () => {
         setSettingsSection('ai-engine');
         setActiveAdminView('settings');
@@ -2317,113 +2313,6 @@ export function SignalWorkspaceApp({
     showToast('Backup workspace berhasil dipulihkan dari file JSON');
   };
 
-  const handleClearAICache = async () => {
-    setProjects((prev) =>
-      prev.map((proj) => ({
-        ...proj,
-        versions: proj.versions.map((v) => ({
-          ...v,
-          brief: null,
-          finalReport: null,
-        })),
-      }))
-    );
-    setSettings((prev) => ({ ...prev, cacheHits: 0 }));
-    if (DATA_MODE === 'api') {
-      try {
-        const saved = await apiFetch<WorkspaceSettings>('/settings/ai-cache', {
-          method: 'DELETE',
-        });
-        setSettings(saved);
-      } catch {
-        showToast('Gagal membersihkan cache AI di server');
-        return;
-      }
-    }
-    showToast('Cache AI berhasil dibersihkan');
-  };
-
-  const totalTokensUsed = useMemo(() => {
-    if (
-      DATA_MODE === 'api' &&
-      typeof settings.monthlyTokensUsed === 'number'
-    ) {
-      return settings.monthlyTokensUsed;
-    }
-    return projects.reduce(
-      (sum, p) =>
-        sum +
-        p.versions.reduce((vSum, v) => {
-          const humanTalkTokens = (v.humanComments || []).reduce(
-            (cSum, c) =>
-              cSum +
-              (c.tokensUsed || 0) +
-              c.replies.reduce((rSum, r) => rSum + (r.tokensUsed || 0), 0),
-            0
-          );
-          const actionCommentTokens = (v.actionItems || []).reduce(
-            (aSum, act) =>
-              aSum +
-              act.comments.reduce(
-                (cmSum, c) => cmSum + (c.tokensUsed || 0),
-                0
-              ),
-            0
-          );
-          return (
-            vSum +
-            (v.brief?.tokensUsed || 0) +
-            (v.finalReport?.tokensUsed || 0) +
-            humanTalkTokens +
-            actionCommentTokens
-          );
-        }, 0),
-      0
-    );
-  }, [projects, settings.monthlyTokensUsed]);
-
-  const lastQuotaAlertRef = useRef<'none' | 'warn' | 'full'>('none');
-  useEffect(() => {
-    if (!isAuthenticated || settings.monthlyTokenCap <= 0) return;
-    const pct = Math.round((totalTokensUsed / settings.monthlyTokenCap) * 100);
-    const warnThreshold = settings.quotaWarningPct || 80;
-
-    if (pct >= 100 && lastQuotaAlertRef.current !== 'full') {
-      lastQuotaAlertRef.current = 'full';
-      notify({
-        type: 'error',
-        title: 'Kuota Token AI Tercapai (100%)',
-        source: 'Kuota & Cache',
-        message: `Pemakaian mencapai ${totalTokensUsed.toLocaleString('id-ID')} / ${settings.monthlyTokenCap.toLocaleString('id-ID')} token.${settings.blockOnQuotaFull ? ' Hard cap aktif: fitur AI sementara diblokir.' : ''}`,
-        actionLabel: 'Cek Kuota →',
-        actionTarget: 'settings_quota',
-      });
-    } else if (
-      pct >= warnThreshold &&
-      pct < 100 &&
-      lastQuotaAlertRef.current === 'none'
-    ) {
-      lastQuotaAlertRef.current = 'warn';
-      notify({
-        type: 'warning',
-        title: `Kuota Token AI Mencapai ${pct}%`,
-        source: 'Kuota & Cache',
-        message: `Pemakaian saat ini ${totalTokensUsed.toLocaleString('id-ID')} dari batas ${settings.monthlyTokenCap.toLocaleString('id-ID')} token per bulan.`,
-        actionLabel: 'Cek Kuota →',
-        actionTarget: 'settings_quota',
-      });
-    } else if (pct < warnThreshold) {
-      lastQuotaAlertRef.current = 'none';
-    }
-  }, [
-    isAuthenticated,
-    notify,
-    settings.blockOnQuotaFull,
-    settings.monthlyTokenCap,
-    settings.quotaWarningPct,
-    totalTokensUsed,
-  ]);
-
   const handleCreateProject = async (name: string, description: string) => {
     if (DATA_MODE === 'api') {
       try {
@@ -3139,13 +3028,11 @@ export function SignalWorkspaceApp({
                   <SettingsPage
                     settings={settings}
                     projects={projects}
-                    totalTokensUsed={totalTokensUsed}
                     initialSection={settingsSection}
                     isSaving={saveSettingsMutation.isPending}
                     onSaveSettings={handleSaveSettings}
                     onSyncSavedSettings={setSettings}
                     onImportBackup={handleImportBackup}
-                    onClearAICache={handleClearAICache}
                   />
                 ) : activeAdminView === 'users' && userRole === 'super_admin' ? (
                   <UsersManagementPage currentUserId={userId} />
@@ -3325,7 +3212,6 @@ export function SignalWorkspaceApp({
                         brief={activeVersion.brief}
                         extractedPoints={activeVersion.extractedPoints || []}
                         settings={settings}
-                        totalTokensUsed={totalTokensUsed}
                         onUpdateClusters={handleUpdateClusters}
                         onUpdateBriefAndPoints={(
                           brief: ProblemBrief | null,
@@ -3511,7 +3397,6 @@ export function SignalWorkspaceApp({
                         humanComments={activeVersion.humanComments || []}
                         findings={activeVersion.findings}
                         settings={settings}
-                        totalTokensUsed={totalTokensUsed}
                         onOpenSettings={() => setActiveAdminView('settings')}
                         onUpdateExtractedPoints={(
                           points: ExtractedCandidatePoint[]

@@ -36,7 +36,6 @@ interface AISynthesisTabProps {
   brief: ProblemBrief | null;
   extractedPoints: ExtractedCandidatePoint[];
   settings: WorkspaceSettings;
-  totalTokensUsed: number;
   onUpdateClusters: (clusters: LocalCluster[]) => void;
   onUpdateBriefAndPoints: (
     brief: ProblemBrief | null,
@@ -99,7 +98,6 @@ export function AISynthesisTab({
   brief,
   extractedPoints,
   settings,
-  totalTokensUsed,
   onUpdateClusters,
   onUpdateBriefAndPoints,
   onExecuteLocalClustering,
@@ -119,13 +117,6 @@ export function AISynthesisTab({
     !settings.strictZeroAI &&
     ((settings.llmProvider === 'custom-openai' && !settings.llmBaseUrl?.trim()) ||
       (settings.llmProvider !== 'custom-openai' && !settings.apiKey?.trim()));
-  const tokenUsagePct = Math.min(
-    100,
-    Math.round((totalTokensUsed / Math.max(1, settings.monthlyTokenCap)) * 100)
-  );
-  const isQuotaWarning = tokenUsagePct >= settings.quotaWarningPct;
-  const isQuotaBlocked =
-    settings.blockOnQuotaFull && totalTokensUsed >= settings.monthlyTokenCap;
   const [isClustering, setIsClustering] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [progressStep, setProgressStep] = useState<0 | 1 | 2 | 3>(0);
@@ -370,24 +361,6 @@ export function AISynthesisTab({
           </motion.div>
         )}
       </AnimatePresence>
-      {/* Quota Warning Banner */}
-      {isQuotaWarning && !settings.strictZeroAI && (
-        <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 flex items-center justify-between gap-2 text-xs text-amber-800">
-          <span>
-            Peringatan Kuota: pemakaian token mencapai {tokenUsagePct}% (
-            {totalTokensUsed.toLocaleString('id-ID')} /{' '}
-            {settings.monthlyTokenCap.toLocaleString('id-ID')}).
-          </span>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="underline font-semibold cursor-pointer shrink-0"
-          >
-            Kelola Kuota
-          </button>
-        </div>
-      )}
-
       {/* Part 1: Pengelompokan Topik Lokal */}
       <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] overflow-hidden">
         <div className="px-5 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-3">
@@ -868,7 +841,6 @@ export function AISynthesisTab({
             type="button"
             disabled={
               settings.strictZeroAI ||
-              isQuotaBlocked ||
               isSynthesizing ||
               selectedClusters.length === 0
             }
@@ -952,21 +924,6 @@ export function AISynthesisTab({
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
-            </div>
-          )}
-
-          {!settings.strictZeroAI && isQuotaBlocked && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-center justify-between gap-2">
-              <span>
-                Kuota token bulanan telah mencapai 100% ({totalTokensUsed.toLocaleString('id-ID')} / {settings.monthlyTokenCap.toLocaleString('id-ID')}). Ekstraksi AI diblokir otomatis.
-              </span>
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                className="underline font-bold cursor-pointer shrink-0"
-              >
-                Atur Kuota
-              </button>
             </div>
           )}
 

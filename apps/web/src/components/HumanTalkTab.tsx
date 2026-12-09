@@ -41,7 +41,6 @@ interface HumanTalkTabProps {
   humanComments: HumanTalkComment[];
   findings?: Finding[];
   settings: WorkspaceSettings;
-  totalTokensUsed: number;
   onOpenSettings: () => void;
   onUpdateExtractedPoints: (points: ExtractedCandidatePoint[]) => void;
   onUpdateHumanComments: (comments: HumanTalkComment[]) => void;
@@ -88,7 +87,6 @@ export function HumanTalkTab({
   humanComments,
   findings = [],
   settings,
-  totalTokensUsed,
   onOpenSettings,
   onUpdateExtractedPoints,
   onUpdateHumanComments,
@@ -135,14 +133,7 @@ export function HumanTalkTab({
   const chatTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const accuracyTarget = settings.humanTalkAccuracyTarget ?? 80;
-  const tokenUsagePct = Math.min(
-    100,
-    Math.round((totalTokensUsed / Math.max(1, settings.monthlyTokenCap)) * 100)
-  );
-  const isQuotaWarning = tokenUsagePct >= settings.quotaWarningPct;
-  const isQuotaBlocked =
-    settings.blockOnQuotaFull && totalTokensUsed >= settings.monthlyTokenCap;
-  const isAIDisabled = settings.strictZeroAI || isQuotaBlocked;
+  const isAIDisabled = settings.strictZeroAI;
 
   const quickPrompts =
     settings.synthesisLanguage === 'en' ? QUICK_PROMPTS_EN : QUICK_PROMPTS_ID;
@@ -628,24 +619,6 @@ export function HumanTalkTab({
           </button>
         </div>
       )}
-      {isQuotaWarning && !settings.strictZeroAI && (
-        <div className="px-6 py-2 bg-amber-50 border-b border-amber-200 flex items-center justify-between gap-2 text-xs text-amber-800 shrink-0">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-            Pemakaian token lintas project mencapai {tokenUsagePct}% (
-            {totalTokensUsed.toLocaleString('id-ID')} /{' '}
-            {settings.monthlyTokenCap.toLocaleString('id-ID')}).
-          </span>
-          <button
-            type="button"
-            onClick={onOpenSettings}
-            className="underline font-semibold cursor-pointer shrink-0"
-          >
-            Kelola Kuota
-          </button>
-        </div>
-      )}
-
       {/* 2-Column Layout: Left 5 cols Points | Right 7 cols Two-Way Chat Room */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 px-6 py-5 items-start">
         {/* Left Column: AI Extraction Points */}
@@ -1285,9 +1258,7 @@ export function HumanTalkTab({
               {isAIDisabled && (
                 <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
                   <span>
-                    {settings.strictZeroAI
-                      ? 'Mode Lokal Penuh aktif: hanya + Catatan yang tersedia.'
-                      : 'Kuota token bulanan 100%: chat AI diblokir.'}
+                    Mode Lokal Penuh aktif: hanya + Catatan yang tersedia.
                   </span>
                   <button
                     type="button"

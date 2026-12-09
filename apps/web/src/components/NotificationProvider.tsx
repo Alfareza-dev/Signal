@@ -24,7 +24,6 @@ export type NotificationKind = 'error' | 'warning' | 'success' | 'info';
 export type NotificationFilterTab = 'all' | 'alerts' | 'activity';
 export type NotificationActionTarget =
   | 'settings_channels'
-  | 'settings_quota'
   | 'settings_ai'
   | 'findings'
   | 'users';

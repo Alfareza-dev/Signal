@@ -11,7 +11,6 @@ import {
   Eye,
   EyeOff,
   FileText,
-  Gauge,
   Globe,
   KeyRound,
   Link2,
@@ -46,7 +45,6 @@ import { Dialog } from '@/components/ui';
 interface SettingsPageProps {
   settings: WorkspaceSettings;
   projects: Project[];
-  totalTokensUsed: number;
   initialSection?: SettingsSectionId;
   isSaving?: boolean;
   onSaveSettings: (next: WorkspaceSettings) => void;
@@ -55,12 +53,10 @@ interface SettingsPageProps {
     projects: Project[];
     settings: WorkspaceSettings;
   }) => void;
-  onClearAICache: () => void;
 }
 
 export type SettingsSectionId =
   | 'ai-engine'
-  | 'quota-cache'
   | 'scraping-worker'
   | 'methodology-pdf'
   | 'workspace-data';
@@ -76,12 +72,6 @@ const SECTIONS: {
     label: 'AI Engine',
     desc: 'Mode lokal, pengelompokan & model AI',
     icon: Cpu,
-  },
-  {
-    id: 'quota-cache',
-    label: 'Kuota & Cache',
-    desc: 'Batas token bulanan & retensi',
-    icon: Gauge,
   },
   {
     id: 'scraping-worker',
@@ -118,13 +108,11 @@ const DEFAULT_ENDPOINT_HINTS: Record<WorkspaceSettings['llmProvider'], string> =
 export function SettingsPage({
   settings,
   projects,
-  totalTokensUsed,
   initialSection,
   isSaving = false,
   onSaveSettings,
   onSyncSavedSettings,
   onImportBackup,
-  onClearAICache,
 }: SettingsPageProps) {
   const [draft, setDraft] = useState<WorkspaceSettings>(settings);
   const prevSettingsRef = useRef<WorkspaceSettings>(settings);
@@ -170,7 +158,6 @@ export function SettingsPage({
   }, [initialSection]);
   const [showApiKey, setShowApiKey] = useState(false);
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
-  const [isClearCacheConfirmOpen, setIsClearCacheConfirmOpen] = useState(false);
   const [pendingImportBackup, setPendingImportBackup] = useState<{
     fileName: string;
     projects: Project[];
@@ -225,13 +212,6 @@ export function SettingsPage({
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [isDirty]);
 
-  const tokenUsagePct = Math.min(
-    100,
-    Math.round((totalTokensUsed / Math.max(1, draft.monthlyTokenCap)) * 100)
-  );
-  const isWarningQuota = tokenUsagePct >= draft.quotaWarningPct;
-  const isOverQuota = totalTokensUsed >= draft.monthlyTokenCap;
-
   const totalVersionsCount = useMemo(
     () => projects.reduce((sum, p) => sum + p.versions.length, 0),
     [projects]
@@ -245,8 +225,6 @@ export function SettingsPage({
       return 42;
     }
   }, [projects, draft]);
-
-  const estimatedSavedTokens = draft.cacheHits * 1150;
 
   const handleTestConnection = async () => {
     setPingResult({ status: 'testing' });
@@ -469,14 +447,6 @@ export function SettingsPage({
         (draft.llmBaseUrl || '') !== (settings.llmBaseUrl || '') ||
         (draft.llmModelName || '') !== (settings.llmModelName || '') ||
         draft.synthesisLanguage !== settings.synthesisLanguage,
-      'quota-cache':
-        draft.monthlyTokenCap !== settings.monthlyTokenCap ||
-        draft.quotaWarningPct !== settings.quotaWarningPct ||
-        draft.blockOnQuotaFull !== settings.blockOnQuotaFull ||
-        draft.maxQuotesPerCall !== settings.maxQuotesPerCall ||
-        draft.maxOutputTokens !== settings.maxOutputTokens ||
-        draft.enableCache !== settings.enableCache ||
-        draft.cacheTtl !== settings.cacheTtl,
       'scraping-worker':
         JSON.stringify(draft.enabledSources) !==
           JSON.stringify(settings.enabledSources) ||
@@ -611,13 +581,9 @@ export function SettingsPage({
             })}
           </nav>
 
-          <div className="flex items-center gap-3 px-3 py-1.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] shrink-0">
+          <div className="flex items-center px-3 py-1.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] shrink-0">
             <span className="font-semibold text-[#121224]">
               {draft.strictZeroAI ? 'Mode Lokal' : 'AI Eksternal Aktif'}
-            </span>
-            <span className="text-[#5B5A6E]">·</span>
-            <span className="font-mono font-semibold text-[#1D28F2] tabular-nums">
-              Kuota {tokenUsagePct}%
             </span>
           </div>
         </div>
@@ -1003,254 +969,7 @@ export function SettingsPage({
               )}
 
               {/* ========================================================= */}
-              {/* SECTION 2: KUOTA TOKEN, GUARDRAILS & CACHE                */}
-              {/* ========================================================= */}
-              {activeSection === 'quota-cache' && (
-                <>
-                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
-                    <div className="border-b border-[#DFD7C5] pb-3.5">
-                      <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
-                        <Gauge className="w-4 h-4 text-[#1D28F2]" />
-                        <span>Batas Pemakaian Token</span>
-                      </h2>
-                      <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Atur kuota token bulanan serta batas kutipan untuk setiap analisis AI.
-                      </p>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                        <span className="font-semibold text-[#121224]">
-                          Pemakaian Bulan Ini
-                        </span>
-                        <span className="font-mono font-bold tabular-nums text-[#121224]">
-                          {totalTokensUsed.toLocaleString('id-ID')} /{' '}
-                          {draft.monthlyTokenCap.toLocaleString('id-ID')} token (
-                          {tokenUsagePct}%)
-                        </span>
-                      </div>
-                      <div className="w-full h-2.5 rounded-full bg-[#DFD7C5] overflow-hidden">
-                        <div
-                          className={`h-full transition-all ${
-                            isOverQuota
-                              ? 'bg-rose-600'
-                              : isWarningQuota
-                              ? 'bg-amber-500'
-                              : 'bg-[#1D28F2]'
-                          }`}
-                          style={{ width: `${tokenUsagePct}%` }}
-                        />
-                      </div>
-                      <p className="text-[11.5px] text-[#5B5A6E]">
-                        {isOverQuota
-                          ? `Kuota bulanan mencapai 100%. ${
-                              draft.blockOnQuotaFull
-                                ? 'Analisis AI eksternal dikunci otomatis.'
-                                : 'Pembatasan otomatis nonaktif.'
-                            }`
-                          : isWarningQuota
-                          ? `Pemakaian telah melewati ambang peringatan ${draft.quotaWarningPct}%.`
-                          : 'Pemakaian token berada dalam batas aman.'}
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Batas Token Bulanan
-                        </label>
-                        <input
-                          type="number"
-                          min={1000}
-                          step={1000}
-                          value={draft.monthlyTokenCap}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              monthlyTokenCap: Math.max(
-                                1000,
-                                Number(e.target.value) || 1000
-                              ),
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Ambang Peringatan Kuota (%)
-                        </label>
-                        <input
-                          type="number"
-                          min={10}
-                          max={100}
-                          value={draft.quotaWarningPct}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              quotaWarningPct: Math.min(
-                                100,
-                                Math.max(10, Number(e.target.value) || 80)
-                              ),
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Maksimal Kutipan per Analisis
-                        </label>
-                        <input
-                          type="number"
-                          min={5}
-                          max={100}
-                          value={draft.maxQuotesPerCall}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              maxQuotesPerCall: Math.max(
-                                5,
-                                Number(e.target.value) || 20
-                              ),
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Batas Panjang Respons AI (Token)
-                        </label>
-                        <input
-                          type="number"
-                          min={256}
-                          max={8192}
-                          step={256}
-                          value={draft.maxOutputTokens}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              maxOutputTokens: Math.max(
-                                256,
-                                Number(e.target.value) || 2048
-                              ),
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
-                      </div>
-                    </div>
-
-                    <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
-                      <div>
-                        <p className="text-xs font-semibold text-[#121224]">
-                          Hentikan Otomatis saat Kuota Penuh
-                        </p>
-                        <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
-                          Mengunci analisis AI eksternal ketika pemakaian menyentuh batas bulanan.
-                        </p>
-                      </div>
-                      <input
-                        type="checkbox"
-                        checked={draft.blockOnQuotaFull}
-                        onChange={(e) =>
-                          setDraft((p) => ({
-                            ...p,
-                            blockOnQuotaFull: e.target.checked,
-                          }))
-                        }
-                        className="accent-[#1D28F2] w-4 h-4 shrink-0"
-                      />
-                    </label>
-                  </section>
-
-                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
-                      <div>
-                        <h3 className="text-sm font-bold text-[#121224]">
-                          Riwayat Hasil Sementara
-                        </h3>
-                        <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Gunakan ulang ringkasan topik yang sama agar tidak menguras kuota berulang kali.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={draft.enableCache}
-                        onClick={() =>
-                          setDraft((p) => ({
-                            ...p,
-                            enableCache: !p.enableCache,
-                          }))
-                        }
-                        className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                          draft.enableCache ? 'bg-[#1D28F2]' : 'bg-[#D5CBB8]'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-5 w-5 rounded-full bg-[#FCFBF7] shadow transform transition-transform ${
-                            draft.enableCache
-                              ? 'translate-x-5'
-                              : 'translate-x-0'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 items-end">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Masa Simpan Riwayat
-                        </label>
-                        <select
-                          value={draft.cacheTtl}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              cacheTtl: e.target
-                                .value as WorkspaceSettings['cacheTtl'],
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        >
-                          <option value="permanent">Permanen</option>
-                          <option value="30d">30 Hari</option>
-                          <option value="7d">7 Hari</option>
-                        </select>
-                      </div>
-
-                      <div className="p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
-                        <p className="text-[11px] text-[#5B5A6E]">
-                          Estimasi Penghematan
-                        </p>
-                        <p className="text-xs font-bold font-mono text-[#121224] tabular-nums mt-0.5">
-                          {draft.cacheHits}x digunakan ulang · ~
-                          {estimatedSavedTokens.toLocaleString('id-ID')} token
-                        </p>
-                      </div>
-
-                      <div className="flex sm:justify-end">
-                        <button
-                          type="button"
-                          onClick={() => setIsClearCacheConfirmOpen(true)}
-                          className="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-rose-50 border border-[#DFD7C5] text-xs font-semibold text-rose-700 cursor-pointer transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          <span>Bersihkan Riwayat Sementara</span>
-                        </button>
-                      </div>
-                    </div>
-                  </section>
-                </>
-              )}
-
-              {/* ========================================================= */}
-              {/* SECTION 3: SCRAPING, SUMBER INTAKE & WORKER               */}
+              {/* SECTION 2: SCRAPING, SUMBER INTAKE & WORKER               */}
               {/* ========================================================= */}
               {activeSection === 'scraping-worker' && (
                 <>
@@ -2415,40 +2134,6 @@ export function SettingsPage({
           }));
         }}
       />
-
-      <Dialog
-        open={isClearCacheConfirmOpen}
-        onClose={() => setIsClearCacheConfirmOpen(false)}
-        maxWidthClass="max-w-md"
-        title="Bersihkan Riwayat Hasil Sementara?"
-        subtitle="Ringkasan sintesis tersimpan akan dihapus sehingga analisis topik berikutnya dihitung ulang."
-        footer={
-          <>
-            <button
-              type="button"
-              onClick={() => setIsClearCacheConfirmOpen(false)}
-              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer transition-colors"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDraft((p) => ({ ...p, cacheHits: 0 }));
-                onClearAICache();
-                setIsClearCacheConfirmOpen(false);
-              }}
-              className="px-4 h-9 rounded-xl bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white cursor-pointer transition-colors"
-            >
-              Ya, Bersihkan
-            </button>
-          </>
-        }
-      >
-        <p className="text-xs text-[#5B5A6E] leading-relaxed">
-          Data temuan, klaster, dan keputusan MoSCoW pada project Anda tidak akan terhapus.
-        </p>
-      </Dialog>
 
       <Dialog
         open={pendingImportBackup !== null}

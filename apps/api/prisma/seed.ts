@@ -92,7 +92,7 @@ async function main() {
       strictStructuredJson: true,
       monthlyTokenCap: 20000,
       quotaWarningPct: 80,
-      blockOnQuotaFull: true,
+      blockOnQuotaFull: false,
       maxQuotesPerCall: 35,
       maxOutputTokens: 1500,
       enableCache: true,
