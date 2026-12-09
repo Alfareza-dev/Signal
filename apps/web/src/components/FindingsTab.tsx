@@ -99,6 +99,7 @@ const SOURCE_CHANNEL_OPTIONS: Array<{
   { value: 'Instagram', shortLabel: 'Instagram' },
   { value: 'X / Twitter', shortLabel: 'X' },
   { value: 'Threads', shortLabel: 'Threads' },
+  { value: 'Facebook', shortLabel: 'Facebook' },
   { value: 'Jurnal (OpenAlex)', shortLabel: 'OpenAlex' },
   { value: 'CSV / Manual', shortLabel: 'Manual' },
 ];
@@ -1586,6 +1587,7 @@ export function FindingsTab({
                 <option value="Instagram">Instagram</option>
                 <option value="TikTok">TikTok</option>
                 <option value="Threads">Threads</option>
+                <option value="Facebook">Facebook</option>
                 <option value="Play Store">Play Store</option>
                 <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
               </Select>

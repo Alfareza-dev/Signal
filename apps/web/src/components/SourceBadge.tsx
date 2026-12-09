@@ -72,6 +72,17 @@ export function SourceIcon({
         </svg>
       );
 
+    case 'Facebook':
+      return (
+        <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+          <rect x="2" y="2" width="20" height="20" rx="5.5" fill="#1877F2" />
+          <path
+            d="M13.55 20V13.1H15.85L16.2 10.4H13.55V8.68C13.55 7.9 13.77 7.36 14.9 7.36H16.32V4.95C16.07 4.92 15.23 4.84 14.25 4.84C12.2 4.84 10.8 6.09 10.8 8.4V10.4H8.48V13.1H10.8V20H13.55Z"
+            fill="#FFFFFF"
+          />
+        </svg>
+      );
+
     case 'Play Store':
       return (
         <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
@@ -121,6 +132,7 @@ export function SourceBadge({ source }: { source: SourcePlatform }) {
     Instagram: 'bg-pink-50 text-pink-700 border-pink-200/70',
     TikTok: 'bg-zinc-100 text-zinc-900 border-zinc-300/80',
     Threads: 'bg-stone-100 text-stone-800 border-stone-300/80',
+    Facebook: 'bg-blue-50 text-blue-800 border-blue-200/80',
     'Play Store': 'bg-emerald-50 text-emerald-700 border-emerald-200/70',
     'Jurnal (OpenAlex)': 'bg-red-50 text-red-800 border-red-200/70',
     'CSV / Manual': 'bg-amber-50 text-amber-700 border-amber-200/70',

@@ -238,6 +238,7 @@ export class KeywordsService {
           'Instagram',
           'TikTok',
           'Threads',
+          'Facebook',
           'Play Store',
           'Jurnal (OpenAlex)',
         ]) as Prisma.InputJsonValue,
@@ -423,6 +424,7 @@ export class KeywordsService {
       instagram: true,
       tiktok: true,
       threads: true,
+      facebook: true,
       playStore: true,
       openAlex: true,
     };
@@ -754,6 +756,7 @@ export class KeywordsService {
         Instagram: 'instagram',
         TikTok: 'tiktok',
         Threads: 'threads',
+        Facebook: 'facebook',
       };
       const ckKey = cookieKeyMap[src];
       const hasCookie = ckKey ? Boolean(sessionCookies[ckKey]?.trim()) : false;

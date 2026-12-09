@@ -66,6 +66,7 @@ const VALID_SOCIAL_PLATFORMS = new Set<SocialPlatformKey>([
   'instagram',
   'tiktok',
   'threads',
+  'facebook',
 ]);
 
 const PLATFORM_NAMES: Record<SocialPlatformKey, string> = {
@@ -73,6 +74,7 @@ const PLATFORM_NAMES: Record<SocialPlatformKey, string> = {
   instagram: 'Instagram',
   tiktok: 'TikTok',
   threads: 'Threads',
+  facebook: 'Facebook',
 };
 
 function isMaskedValue(val: unknown): boolean {
@@ -94,6 +96,9 @@ function normalizeManualCookie(
   // Allow user to paste either full cookie header (`auth_token=xxx; ct0=yyy`)
   // or just the bare token value (`xxx`) from DevTools!
   if (!cleaned.includes('=')) {
+    if (platform === 'facebook') {
+      return null;
+    }
     const primaryKey = platform === 'twitter' ? 'auth_token' : 'sessionid';
     return `${primaryKey}=${cleaned}`;
   }
@@ -103,7 +108,14 @@ function normalizeManualCookie(
     return null;
   }
   if (
+    platform === 'facebook' &&
+    (!lower.includes('c_user=') || !lower.includes('xs='))
+  ) {
+    return null;
+  }
+  if (
     platform !== 'twitter' &&
+    platform !== 'facebook' &&
     !lower.includes('sessionid=') &&
     !lower.includes('sid_tt=')
   ) {
@@ -170,6 +182,12 @@ function extractUsernameFromHtml(
     );
     return normalizeDetectedHandle(match?.[1]);
   }
+  if (platform === 'facebook') {
+    const vanityMatch = html.match(/"vanity"\s*:\s*"([a-zA-Z0-9._-]{2,40})"/);
+    if (vanityMatch?.[1]) return normalizeDetectedHandle(vanityMatch[1]);
+    const nameMatch = html.match(/"NAME"\s*:\s*"([^"\\]{2,40})"/);
+    if (nameMatch?.[1]) return nameMatch[1].trim();
+  }
   return undefined;
 }
 
@@ -182,6 +200,7 @@ async function probeUsernameFromCookie(
     instagram: 'https://www.instagram.com/accounts/edit/',
     tiktok: 'https://www.tiktok.com/setting',
     threads: 'https://www.threads.net/settings',
+    facebook: 'https://www.facebook.com/me',
   };
   try {
     const controller = new AbortController();
@@ -513,6 +532,7 @@ export class ConfigService implements OnModuleInit {
           instagram: true,
           tiktok: true,
           threads: true,
+          facebook: true,
           playStore: true,
           openAlex: true,
         },
@@ -890,6 +910,7 @@ export class ConfigService implements OnModuleInit {
       instagram: 'https://www.instagram.com/accounts/edit/',
       tiktok: 'https://www.tiktok.com/setting',
       threads: 'https://www.threads.net/settings',
+      facebook: 'https://www.facebook.com/me',
     };
 
     const markAccountStatus = async (
@@ -1237,6 +1258,7 @@ export class ConfigService implements OnModuleInit {
         'instagram',
         'twitter',
         'threads',
+        'facebook',
       ];
       const settled = await Promise.race([
         Promise.allSettled(

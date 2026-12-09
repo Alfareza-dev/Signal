@@ -96,6 +96,7 @@ const ALL_SCRAPE_SOURCES: SourcePlatform[] = [
   'Instagram',
   'TikTok',
   'Threads',
+  'Facebook',
   'Play Store',
   'Jurnal (OpenAlex)',
 ];
@@ -150,6 +151,7 @@ export function IntakeModal({
     if (src === 'Instagram') return enabledSources.instagram;
     if (src === 'TikTok') return enabledSources.tiktok !== false;
     if (src === 'Threads') return enabledSources.threads !== false;
+    if (src === 'Facebook') return enabledSources.facebook !== false;
     if (src === 'Play Store') return enabledSources.playStore;
     if (src === 'Jurnal (OpenAlex)') return enabledSources.openAlex;
     return false;
@@ -255,7 +257,7 @@ export function IntakeModal({
   const allowedScrapeSources = useMemo<SourcePlatform[] | undefined>(
     () =>
       isMentionScope
-        ? ['X / Twitter', 'Instagram', 'TikTok', 'Threads']
+        ? ['X / Twitter', 'Instagram', 'TikTok', 'Threads', 'Facebook']
         : undefined,
     [isMentionScope]
   );
@@ -545,6 +547,7 @@ export function IntakeModal({
                     'Instagram',
                     'TikTok',
                     'Threads',
+                    'Facebook',
                   ]);
                 } else if (t.id === 'all') {
                   setSelectedChannels(

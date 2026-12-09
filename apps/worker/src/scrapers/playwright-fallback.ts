@@ -17,6 +17,7 @@ const PLATFORM_DOMAINS: Record<SocialPlatformKey, string[]> = {
   instagram: ['.instagram.com'],
   tiktok: ['.tiktok.com'],
   threads: ['.threads.net', '.threads.com', '.instagram.com'],
+  facebook: ['.facebook.com', '.fb.com'],
 };
 
 const PLATFORM_NAMES: Record<SocialPlatformKey, SourcePlatform> = {
@@ -24,6 +25,7 @@ const PLATFORM_NAMES: Record<SocialPlatformKey, SourcePlatform> = {
   instagram: 'Instagram',
   tiktok: 'TikTok',
   threads: 'Threads',
+  facebook: 'Facebook',
 };
 
 type PlaywrightCookieInput = Parameters<BrowserContext['addCookies']>[0][number];
@@ -739,6 +741,75 @@ async function runSingleTermPlatform(
       await page.mouse.wheel(0, 2600);
       await jitterWait(signal);
     }
+    if (platformKey === 'threads') {
+      return {};
+    }
+
+    // Facebook
+    await page.goto(
+      `https://www.facebook.com/search/posts/?q=${encodeURIComponent(term)}`,
+      { waitUntil: 'domcontentloaded', timeout: 15000 }
+    );
+    await waitWithAbort(3200, signal);
+
+    if (/\/(login|checkpoint)/i.test(page.url())) {
+      return {
+        status: 'session_expired',
+        message:
+          'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+      };
+    }
+    if (await detectCaptchaGate(page)) {
+      return {
+        status: 'rate_limited',
+        message:
+          'Facebook meminta verifikasi keamanan di browser. Coba akun lain atau hubungkan ulang.',
+      };
+    }
+
+    let fbStale = 0;
+    while (collector.size < limit && fbStale < 3 && !signal?.aborted) {
+      const before = collector.size;
+      const cards = await page
+        .evaluate(() =>
+          Array.from(document.querySelectorAll('[role="article"]')).map((art) => {
+            const msgEl = art.querySelector('[data-ad-preview="message"], div[dir="auto"]');
+            const authorEl = art.querySelector('h2 a, h3 a, h4 a, strong a');
+            const postLinkEl = art.querySelector(
+              'a[href*="/posts/"], a[href*="permalink.php"], a[href*="/reel/"], a[href*="story_fbid"]'
+            ) as HTMLAnchorElement | null;
+            return {
+              text: (msgEl as HTMLElement | null)?.innerText?.trim() || (art as HTMLElement).innerText?.trim() || '',
+              author: (authorEl as HTMLElement | null)?.innerText?.trim() || '',
+              href: postLinkEl?.getAttribute('href') || '',
+            };
+          })
+        )
+        .catch(() => []);
+
+      for (const c of cards) {
+        if (collector.size >= limit) break;
+        const body = c.text.replace(/\s+/g, ' ').trim();
+        if (!body || body.length < 18) continue;
+        const cleanAuthor = c.author.replace(/\s+/g, ' ').trim() || 'facebook_user';
+        const refUrl = c.href
+          ? c.href.startsWith('http')
+            ? c.href
+            : `https://www.facebook.com${c.href.startsWith('/') ? '' : '/'}${c.href}`
+          : `https://www.facebook.com/search/posts/?q=${encodeURIComponent(term)}`;
+        collector.push({
+          quote: body.slice(0, 650),
+          author: cleanAuthor.startsWith('@') ? cleanAuthor : `@${cleanAuthor}`,
+          source: 'Facebook',
+          referenceUrl: refUrl,
+        });
+      }
+
+      fbStale = collector.size === before ? fbStale + 1 : 0;
+      if (collector.size >= limit) break;
+      await page.mouse.wheel(0, 2600);
+      await jitterWait(signal);
+    }
     return {};
   } finally {
     page.off('response', onResponse);
@@ -1022,6 +1093,13 @@ export function filterPostUrlsForPlatform(
       if (platformKey === 'tiktok') {
         return lower.includes('tiktok.com/');
       }
+      if (platformKey === 'facebook') {
+        return (
+          lower.includes('facebook.com/') ||
+          lower.includes('fb.watch/') ||
+          lower.includes('fb.com/')
+        );
+      }
       return lower.includes('threads.net/') || lower.includes('threads.com/');
     })
     .slice(0, 5);
@@ -1199,6 +1277,33 @@ async function scrapeTargetedPostUrl(
             mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
           });
         }
+      } else if (platformKey === 'facebook') {
+        const fbItems = await page
+          .evaluate(() =>
+            Array.from(document.querySelectorAll('[role="article"]')).map((art) => {
+              const authorEl = art.querySelector('h2 a, h3 a, h4 a, a[role="link"] span[dir="auto"]');
+              const textEl = art.querySelector('[data-ad-preview="message"], div[dir="auto"]');
+              return {
+                author: (authorEl as HTMLElement | null)?.innerText?.trim() || '',
+                text: (textEl as HTMLElement | null)?.innerText?.trim() || (art as HTMLElement).innerText?.trim() || '',
+              };
+            })
+          )
+          .catch(() => []);
+        for (const c of fbItems.slice(0, 20)) {
+          if (collector.size >= limit) break;
+          const body = c.text.replace(/\s+/g, ' ').trim();
+          if (!body || body.length < 10) continue;
+          const handle = (c.author || targetHandle || 'facebook_commenter').replace(/^@+/, '');
+          collector.push({
+            quote: body.slice(0, 650),
+            author: `@${handle}`,
+            source: 'Facebook',
+            referenceUrl: `${targetUrl}#c-${collector.size + 1}`,
+            isDirectTag: Boolean(targetHandle),
+            mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
+          });
+        }
       }
 
       if (collector.size >= limit) break;
@@ -1256,7 +1361,9 @@ export async function runPlaywrightTargetedSocial(
                 ? `https://www.instagram.com/${handle}/`
                 : platformKey === 'threads'
                   ? `https://www.threads.net/@${handle}`
-                  : `https://x.com/${handle}`;
+                  : platformKey === 'facebook'
+                    ? `https://www.facebook.com/${handle}`
+                    : `https://x.com/${handle}`;
 
           const collectedLinks: string[] = [];
           const onProfileResp = async (res: Response) => {
@@ -1334,6 +1441,37 @@ export async function runPlaywrightTargetedSocial(
                 .catch(() => []);
               for (const t of threads) {
                 if (!collectedLinks.includes(t)) collectedLinks.push(t);
+              }
+            } else if (platformKey === 'facebook') {
+              const fbPosts = await page
+                .evaluate(() =>
+                  Array.from(document.querySelectorAll('[role="article"]')).map((art) => {
+                    const linkEl = art.querySelector(
+                      'a[href*="/posts/"], a[href*="permalink.php"], a[href*="/reel/"]'
+                    ) as HTMLAnchorElement | null;
+                    const msgEl = art.querySelector('[data-ad-preview="message"], div[dir="auto"]');
+                    return {
+                      href: linkEl?.href || '',
+                      text: (msgEl as HTMLElement | null)?.innerText?.trim() || '',
+                    };
+                  })
+                )
+                .catch(() => []);
+              for (const post of fbPosts) {
+                if (post.href && !collectedLinks.includes(post.href)) {
+                  collectedLinks.push(post.href);
+                }
+                if (collector.size >= limit || !post.text || post.text.length < 18) {
+                  continue;
+                }
+                collector.push({
+                  quote: post.text.replace(/\s+/g, ' ').trim().slice(0, 650),
+                  author: `@${handle}`,
+                  source: 'Facebook',
+                  referenceUrl: post.href || `https://www.facebook.com/${handle}`,
+                  isDirectTag: true,
+                  mentionedAccount: `@${handle}`,
+                });
               }
             } else if (platformKey === 'twitter') {
               const tweets = await page

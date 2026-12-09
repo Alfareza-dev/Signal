@@ -46,6 +46,7 @@ const SOCIAL_PLATFORMS: SourcePlatform[] = [
   'X / Twitter',
   'Instagram',
   'Threads',
+  'Facebook',
 ];
 
 const PLATFORMS: MentionSearchPlatform[] = [
@@ -55,6 +56,7 @@ const PLATFORMS: MentionSearchPlatform[] = [
   'X / Twitter',
   'Instagram',
   'Threads',
+  'Facebook',
 ];
 
 const PLATFORM_SEARCH_KEY: Record<string, string> = {
@@ -64,6 +66,7 @@ const PLATFORM_SEARCH_KEY: Record<string, string> = {
   'X / Twitter': 'twitter',
   Instagram: 'instagram',
   Threads: 'threads',
+  Facebook: 'facebook',
 };
 
 const RESERVED_SOCIAL_SEGMENTS = new Set([
@@ -152,7 +155,7 @@ function normalizeSocialHandleClient(raw: string): string {
 
   const looksLikeUrl =
     /^https?:\/\//i.test(trimmed) ||
-    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com)\//i.test(
+    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com|facebook\.com|fb\.com|fb\.watch)\//i.test(
       trimmed
     );
 
@@ -777,6 +780,14 @@ export function MonitoredAccountsView({
       }
       if (lower.includes('threads.net') || lower.includes('threads.com')) {
         await submitAccount({ handle: raw, platform: 'Threads' });
+        return;
+      }
+      if (
+        lower.includes('facebook.com') ||
+        lower.includes('fb.com') ||
+        lower.includes('fb.watch')
+      ) {
+        await submitAccount({ handle: raw, platform: 'Facebook' });
         return;
       }
       if (lower.includes('x.com') || lower.includes('twitter.com')) {

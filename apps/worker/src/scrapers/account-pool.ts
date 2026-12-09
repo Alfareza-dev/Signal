@@ -23,6 +23,7 @@ export function mapSourcePlatformToSocialKey(
   if (platform === 'Instagram') return 'instagram';
   if (platform === 'TikTok') return 'tiktok';
   if (platform === 'Threads') return 'threads';
+  if (platform === 'Facebook') return 'facebook';
   return null;
 }
 
@@ -86,6 +87,7 @@ export async function syncWorkspaceSessionCookiesCache(): Promise<void> {
     instagram: '',
     tiktok: '',
     threads: '',
+    facebook: '',
   };
 
   for (const key of Object.keys(nextCookies) as SocialPlatformKey[]) {

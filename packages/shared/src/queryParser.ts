@@ -385,6 +385,14 @@ export function getChannelReadiness(
       ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
       : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
   }
+  if (source === 'Facebook') {
+    if (enabled && enabled.facebook === false) {
+      return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
+    }
+    return cookies.facebook?.trim() || hasApify
+      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
+      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
+  }
 
   return { ready: true, reason: 'free_ready', badgeLabel: 'Tersedia' };
 }

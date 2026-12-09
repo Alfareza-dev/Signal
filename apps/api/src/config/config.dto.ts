@@ -175,7 +175,7 @@ export class ListLlmModelsDto {
 }
 
 export class CreateSocialAccountSlotDto {
-  @IsIn(['twitter', 'instagram', 'tiktok', 'threads'])
+  @IsIn(['twitter', 'instagram', 'tiktok', 'threads', 'facebook'])
   platform!: SocialPlatformKey;
 
   @IsString()
@@ -193,7 +193,7 @@ export class UpdateSocialAccountSlotDto {
 }
 
 export class SocialConnectDto {
-  @IsIn(['twitter', 'instagram', 'tiktok', 'threads'])
+  @IsIn(['twitter', 'instagram', 'tiktok', 'threads', 'facebook'])
   platform!: SocialPlatformKey;
 
   @IsIn(['credentials', 'manual_cookie'])

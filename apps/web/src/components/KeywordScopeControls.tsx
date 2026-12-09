@@ -47,6 +47,7 @@ const SOCIAL_ONLY_PLATFORMS: SourcePlatform[] = [
   'X / Twitter',
   'Instagram',
   'Threads',
+  'Facebook',
 ];
 
 const ACCOUNT_CONTENT_PLATFORMS: SourcePlatform[] = [
@@ -55,6 +56,7 @@ const ACCOUNT_CONTENT_PLATFORMS: SourcePlatform[] = [
   'X / Twitter',
   'Instagram',
   'Threads',
+  'Facebook',
 ];
 
 type QuickSearchPlatform = 'Semua Medsos' | SourcePlatform;
@@ -66,6 +68,7 @@ const PLATFORM_SEARCH_KEY: Record<string, string> = {
   'X / Twitter': 'twitter',
   Instagram: 'instagram',
   Threads: 'threads',
+  Facebook: 'facebook',
 };
 
 const RESERVED_SOCIAL_SEGMENTS = new Set([
@@ -165,7 +168,7 @@ function normalizeSocialHandleClient(raw: string): string {
 
   const looksLikeUrl =
     /^https?:\/\//i.test(trimmed) ||
-    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com)\//i.test(
+    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com|facebook\.com|fb\.com|fb\.watch)\//i.test(
       trimmed
     );
 
@@ -228,6 +231,13 @@ function inferPlatformFromInput(
   if (lower.includes('instagram.com')) return 'Instagram';
   if (lower.includes('threads.net') || lower.includes('threads.com')) {
     return 'Threads';
+  }
+  if (
+    lower.includes('facebook.com') ||
+    lower.includes('fb.com') ||
+    lower.includes('fb.watch')
+  ) {
+    return 'Facebook';
   }
   if (lower.includes('x.com') || lower.includes('twitter.com')) {
     return 'X / Twitter';

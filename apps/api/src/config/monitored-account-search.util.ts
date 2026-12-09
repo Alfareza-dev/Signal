@@ -14,6 +14,7 @@ const PLATFORM_DISPLAY_NAMES: Record<SingleSearchablePlatformKey, SourcePlatform
   twitter: 'X / Twitter',
   instagram: 'Instagram',
   threads: 'Threads',
+  facebook: 'Facebook',
 };
 
 const RESERVED_SOCIAL_SEGMENTS = new Set([
@@ -22,6 +23,7 @@ const RESERVED_SOCIAL_SEGMENTS = new Set([
   'reels',
   'stories',
   'story',
+  'story.php',
   'explore',
   'accounts',
   'direct',
@@ -35,6 +37,16 @@ const RESERVED_SOCIAL_SEGMENTS = new Set([
   'discover',
   'share',
   'video',
+  'videos',
+  'posts',
+  'photos',
+  'photo',
+  'events',
+  'groups',
+  'pages',
+  'public',
+  'permalink.php',
+  'profile.php',
   'music',
   'login',
   'signup',
@@ -43,6 +55,7 @@ const RESERVED_SOCIAL_SEGMENTS = new Set([
   'notifications',
   'messages',
   'web',
+  'watch',
 ]);
 
 const DEFAULT_USER_AGENT =
@@ -74,6 +87,8 @@ const ALLOWED_AVATAR_CDN_DOMAINS = [
   'muscdn.com',
   'cdninstagram.com',
   'fbcdn.net',
+  'fbsbx.com',
+  'lookaside.fbsbx.com',
   'twimg.com',
   'threads.net',
   'googleusercontent.com',
@@ -115,8 +130,11 @@ function getCdnRefererForHost(hostname: string): string | undefined {
   ) {
     return 'https://www.tiktok.com/';
   }
+  if (lower.includes('fbsbx')) {
+    return 'https://www.facebook.com/';
+  }
   if (lower.includes('cdninstagram') || lower.includes('fbcdn')) {
-    return 'https://www.instagram.com/';
+    return 'https://www.facebook.com/';
   }
   if (lower.includes('twimg')) {
     return 'https://x.com/';
@@ -255,7 +273,9 @@ function upgradeTwitterAvatarResolution(rawUrl: string | undefined): string | un
 
 function parseFollowerFromOgDescription(desc: string | undefined): number | null {
   if (!desc) return null;
-  const m = desc.match(/([\d.,]+)\s*([KMB]|Rb|Jt)?\s*(?:Followers|Pengikut)/i);
+  const m = desc.match(
+    /([\d.,]+)\s*([KMB]|Rb|Jt)?\s*(?:Followers|Pengikut|Likes|Suka|orang menyukai)/i
+  );
   if (!m) return null;
   const num = Number.parseFloat(m[1].replace(/,/g, '.'));
   if (!Number.isFinite(num)) return null;
@@ -347,6 +367,9 @@ export function normalizeSearchablePlatform(
   }
   if (clean === 'instagram') return 'instagram';
   if (clean === 'threads') return 'threads';
+  if (clean === 'facebook' || clean === 'fb' || clean === 'meta facebook') {
+    return 'facebook';
+  }
   return null;
 }
 
@@ -488,7 +511,7 @@ export function normalizeSocialQuery(rawInput: string): {
 
   const looksLikeUrl =
     /^https?:\/\//i.test(collapsed) ||
-    /^(?:www\.|m\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com)\//i.test(
+    /^(?:www\.|m\.|mbasic\.|web\.)?(?:instagram\.com|tiktok\.com|x\.com|twitter\.com|threads\.net|threads\.com|facebook\.com|fb\.com)\//i.test(
       collapsed
     );
 
@@ -555,8 +578,12 @@ function isGenericPlatformTitle(
     lower === 'instagram' ||
     lower === 'threads' ||
     lower === 'tiktok' ||
+    lower === 'facebook' ||
     lower === 'tiktok - make your day' ||
-    lower === 'login • instagram'
+    lower === 'login • instagram' ||
+    lower === 'log into facebook' ||
+    lower === 'log in to facebook' ||
+    lower === 'masuk facebook'
   ) {
     return true;
   }
@@ -1414,6 +1441,71 @@ export async function lookupPublicSocialProfileMeta(
         resolved: true,
       };
     }
+
+    if (platform === 'facebook') {
+      const fbUrl = `https://www.facebook.com/${encodeURIComponent(safeHandle)}`;
+      const [crawlerRes, mobileRes] = await Promise.allSettled([
+        fetch(fbUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            ...(rawCookie ? { Cookie: rawCookie } : {}),
+            'User-Agent': METADATA_CRAWLER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+          },
+        }).then(async (r) => (r.ok ? r.text() : '')),
+        fetch(fbUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            ...(rawCookie ? { Cookie: rawCookie } : {}),
+            'User-Agent': TIKTOK_MOBILE_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+          },
+        }).then(async (r) => (r.ok ? r.text() : '')),
+      ]);
+
+      const crawlerHtml =
+        crawlerRes.status === 'fulfilled' ? crawlerRes.value : '';
+      const mobileHtml =
+        mobileRes.status === 'fulfilled' ? mobileRes.value : '';
+      const ogSource = crawlerHtml || mobileHtml;
+      if (!ogSource) return null;
+
+      const ogTitle = extractMetaContent(ogSource, 'og:title');
+      const ogDesc = extractMetaContent(ogSource, 'og:description');
+      const avatarUrl = sanitizeAvatarUrl(
+        extractMetaContent(ogSource, 'og:image')
+      );
+      const displayName = cleanProfileOgTitle(ogTitle, safeHandle, 'Facebook');
+      const followersCount = parseFollowerFromOgDescription(ogDesc);
+      const combinedHtml = `${crawlerHtml}\n${mobileHtml}`;
+      const verified =
+        /"is_verified"\s*:\s*true/i.test(combinedHtml) ||
+        /"verified_badge_type"\s*:\s*"[^"]*verified/i.test(combinedHtml) ||
+        /lencana terverifikasi|verified account|halaman terverifikasi/i.test(
+          combinedHtml
+        );
+
+      if (!displayName && !avatarUrl) return null;
+
+      return {
+        identifier: `@${safeHandle}`,
+        displayName: displayName || `@${safeHandle}`,
+        subtitle: buildSocialSubtitle({
+          platformName: 'Facebook',
+          followersCount,
+          verified,
+        }),
+        avatarUrl,
+        verified,
+        followerCount:
+          typeof followersCount === 'number' ? followersCount : undefined,
+        resolved: true,
+      };
+    }
   } catch {
     // Strict 4.0s timeout / blocked fallback
   } finally {
@@ -1976,6 +2068,93 @@ export async function searchSocialSessionCandidates(
       }
       return Array.from(byKey.values());
     }
+
+    if (platform === 'facebook') {
+      const [desktopSearchRes, mobileSearchRes] = await Promise.allSettled([
+        fetch(
+          `https://www.facebook.com/search/pages/?q=${encodeURIComponent(
+            searchTerm
+          )}`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              Cookie: rawCookie,
+              'User-Agent': DEFAULT_USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml',
+              'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+            },
+          }
+        ),
+        fetch(
+          `https://m.facebook.com/search/top/?q=${encodeURIComponent(
+            searchTerm
+          )}`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              Cookie: rawCookie,
+              'User-Agent': TIKTOK_MOBILE_USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml',
+              'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+            },
+          }
+        ),
+      ]);
+
+      const htmlSources: string[] = [];
+      if (desktopSearchRes.status === 'fulfilled' && desktopSearchRes.value.ok) {
+        const html = await desktopSearchRes.value.text().catch(() => '');
+        if (html) htmlSources.push(html);
+      }
+      if (mobileSearchRes.status === 'fulfilled' && mobileSearchRes.value.ok) {
+        const html = await mobileSearchRes.value.text().catch(() => '');
+        if (html) htmlSources.push(html);
+      }
+
+      for (const html of htmlSources) {
+        const pageMatches = Array.from(
+          html.matchAll(
+            /"url"\s*:\s*"https:\\\/\\\/www\.facebook\.com\\\/([a-zA-Z0-9._-]{2,40})\\\/?"[\s\S]{0,600}?"name"\s*:\s*"((?:[^"\\]|\\.)*)"/gi
+          )
+        );
+        for (const m of pageMatches) {
+          if (byKey.size >= 8) break;
+          const handle = cleanSocialHandle(m[1]);
+          if (!handle) continue;
+          let parsedName = m[2];
+          try {
+            parsedName = JSON.parse(`"${m[2]}"`) as string;
+          } catch {
+            // keep raw
+          }
+          const windowSlice = html.slice(
+            Math.max(0, (m.index ?? 0) - 200),
+            Math.min(html.length, (m.index ?? 0) + 900)
+          );
+          const verified = /"is_verified"\s*:\s*true/i.test(windowSlice);
+          const picMatch = windowSlice.match(
+            /"uri"\s*:\s*"(https:[^"]+(?:fbcdn|fbsbx)[^"]+)"/i
+          );
+          const avatarUrl = sanitizeAvatarUrl(
+            picMatch?.[1]?.replace(/\\\//g, '/')
+          );
+          push({
+            identifier: `@${handle}`,
+            displayName: parsedName?.trim() || `@${handle}`,
+            subtitle: buildSocialSubtitle({
+              platformName: 'Facebook',
+              verified,
+            }),
+            avatarUrl,
+            verified,
+            resolved: true,
+          });
+        }
+      }
+      return Array.from(byKey.values());
+    }
   } catch {
     // Aborted on 4.0s timeout or blocked by platform
   } finally {
@@ -1986,7 +2165,7 @@ export async function searchSocialSessionCandidates(
 }
 
 const DISCOVERY_NON_PROFILE_PATH_RE =
-  /\/(p|reel|reels|stories|story|explore|status|search|tag|tags|video|hashtag|post|i|intent|accounts|direct|discover|share|music|login|signup|watch|directory|channel|legal|privacy|about|help|support)\b/i;
+  /\/(p|reel|reels|stories|story|story\.php|explore|status|search|tag|tags|video|videos|posts|photos|photo|events|groups\/feed|hashtag|post|i|intent|accounts|direct|discover|share|music|login|signup|watch|directory|channel|legal|privacy|about|help|support|permalink\.php)\b/i;
 
 function decodeDuckDuckGoHref(rawHref: string): string {
   const cleanHref = decodeHtmlEntities(rawHref).trim();
@@ -2026,7 +2205,9 @@ export async function searchPublicWebSocialHandles(
         ? `site:instagram.com "${cleanQuery}"`
         : platform === 'twitter'
           ? `site:x.com "${cleanQuery}"`
-          : `site:threads.net/@ "${cleanQuery}"`;
+          : platform === 'facebook'
+            ? `site:facebook.com "${cleanQuery}"`
+            : `site:threads.net/@ "${cleanQuery}"`;
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -2080,7 +2261,9 @@ export async function searchPublicWebSocialHandles(
             ? host.endsWith('instagram.com')
             : platform === 'twitter'
               ? host.endsWith('x.com') || host.endsWith('twitter.com')
-              : host.endsWith('threads.net') || host.endsWith('threads.com');
+              : platform === 'facebook'
+                ? host.endsWith('facebook.com') || host.endsWith('fb.com')
+                : host.endsWith('threads.net') || host.endsWith('threads.com');
       if (!hostMatches) continue;
 
       if (DISCOVERY_NON_PROFILE_PATH_RE.test(parsedUrl.pathname)) {

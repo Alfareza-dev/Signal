@@ -37,6 +37,7 @@ const SIM_PLATFORMS: SourcePlatform[] = [
   'Instagram',
   'TikTok',
   'Threads',
+  'Facebook',
   'Jurnal (OpenAlex)',
 ];
 
@@ -45,6 +46,7 @@ const SOCIAL_SIM_PLATFORMS = new Set<SourcePlatform>([
   'Instagram',
   'TikTok',
   'Threads',
+  'Facebook',
 ]);
 
 const SIM_EXAMPLE_QUOTES: Record<SourcePlatform, string> = {
@@ -57,6 +59,8 @@ const SIM_EXAMPLE_QUOTES: Record<SourcePlatform, string> = {
   Instagram:
     'Min @akun_produk kenapa pembayaran QRIS gagal OTP terus padahal saldo mencukupi?',
   TikTok:
+    'Min @akun_produk kenapa pembayaran QRIS gagal OTP terus padahal saldo mencukupi?',
+  Facebook:
     'Min @akun_produk kenapa pembayaran QRIS gagal OTP terus padahal saldo mencukupi?',
   'Jurnal (OpenAlex)':
     'Analisis hambatan kegagalan transaksi pembayaran digital dan latensi otentikasi OTP pada aplikasi mobile.',

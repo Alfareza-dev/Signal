@@ -592,6 +592,7 @@ export function KeywordTab({
                   <option value="Instagram">Instagram</option>
                   <option value="TikTok">TikTok</option>
                   <option value="Threads">Threads</option>
+                  <option value="Facebook">Facebook</option>
                   <option value="Play Store">Play Store</option>
                   <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
                 </select>

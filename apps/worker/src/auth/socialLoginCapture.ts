@@ -31,6 +31,7 @@ const PLATFORM_LABELS: Record<SocialPlatformKey, string> = {
   instagram: 'Instagram',
   tiktok: 'TikTok',
   threads: 'Threads',
+  facebook: 'Facebook',
 };
 
 function hasPrimaryAuthCookie(
@@ -44,6 +45,9 @@ function hasPrimaryAuthCookie(
   if (platform === 'tiktok') {
     return Boolean(byName.get('sessionid') || byName.get('sid_tt'));
   }
+  if (platform === 'facebook') {
+    return Boolean(byName.get('c_user') && byName.get('xs'));
+  }
   return Boolean(byName.get('sessionid'));
 }
 
@@ -56,6 +60,7 @@ function formatCapturedCookieHeader(
     instagram: ['instagram.com'],
     tiktok: ['tiktok.com'],
     threads: ['threads.net', 'threads.com', 'instagram.com'],
+    facebook: ['facebook.com', 'fb.com'],
   };
 
   const domains = relevantDomains[platform];
@@ -199,6 +204,25 @@ async function extractLoggedInUsername(
         /"(?:uniqueId|unique_id)"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/
       );
       if (jsonMatch?.[1]) return normalizeHandle(jsonMatch[1]);
+    }
+
+    if (platform === 'facebook') {
+      const profileHref = await page
+        .locator('a[href*="/profile.php"], a[aria-label*="Profil"], a[aria-label*="Profile"]')
+        .first()
+        .getAttribute('href', { timeout: 2000 })
+        .catch(() => null);
+      if (profileHref && !profileHref.includes('profile.php')) {
+        const seg = profileHref.replace(/^https?:\/\/[^/]+/, '').split('/').filter(Boolean)[0];
+        const parsed = normalizeHandle(seg);
+        if (parsed) return parsed;
+      }
+
+      const html = await page.content().catch(() => '');
+      const vanityMatch = html.match(/"vanity"\s*:\s*"([a-zA-Z0-9_.]{2,60})"/);
+      if (vanityMatch?.[1]) return normalizeHandle(vanityMatch[1]);
+      const nameMatch = html.match(/"NAME"\s*:\s*"([^"]{2,60})"/);
+      if (nameMatch?.[1]) return nameMatch[1].trim();
     }
   } catch {
     // Non-fatal: fallback to user-provided label/handle
@@ -648,6 +672,115 @@ async function runInstagramOrThreadsLogin(
   return mapAuthFailureResult(platform, authRes, 'sessionid');
 }
 
+async function runFacebookLogin(
+  context: BrowserContext,
+  page: Page,
+  input: SocialLoginCaptureInput
+): Promise<SocialLoginCaptureResult> {
+  await page.goto('https://www.facebook.com/login', {
+    waitUntil: 'domcontentloaded',
+    timeout: 25000,
+  });
+
+  const allowCookiesBtn = page
+    .locator(
+      'button[data-cookiebanner="accept_button"], button:has-text("Allow all cookies"), button:has-text("Izinkan semua cookie")'
+    )
+    .first();
+  if (await allowCookiesBtn.isVisible().catch(() => false)) {
+    await allowCookiesBtn.click().catch(() => undefined);
+    await page.waitForTimeout(500);
+  }
+
+  const userField = page
+    .locator('input#email, input[name="email"], input[type="text"]')
+    .first();
+  await userField.waitFor({ state: 'visible', timeout: 15000 });
+  await userField.fill(input.username.trim());
+
+  const passField = page
+    .locator('input#pass, input[name="pass"], input[type="password"]')
+    .first();
+  await passField.waitFor({ state: 'visible', timeout: 8000 });
+  await passField.fill(input.password);
+
+  const loginBtn = page
+    .locator('button#loginbutton, button[name="login"], button[type="submit"]')
+    .first();
+  if (
+    (await loginBtn.isVisible().catch(() => false)) &&
+    (await loginBtn.isEnabled().catch(() => false))
+  ) {
+    await loginBtn.click().catch(() => passField.press('Enter'));
+  } else {
+    await passField.press('Enter');
+  }
+
+  const authRes = await waitForAuthOutcome(
+    'facebook',
+    context,
+    page,
+    'input#approvals_code, input[name="approvals_code"], input[autocomplete="one-time-code"]',
+    /(wrong credentials|invalid username or password|kata sandi.*salah|incorrect password|the password that you've entered is incorrect)/i
+  );
+
+  if (authRes.outcome === 'otp') {
+    if (input.verificationCode?.trim()) {
+      const otpField = page
+        .locator('input#approvals_code, input[name="approvals_code"], input[autocomplete="one-time-code"]')
+        .first();
+      await otpField.fill(input.verificationCode.trim());
+      await otpField.press('Enter');
+      const afterOtp = await waitForAuthOutcome(
+        'facebook',
+        context,
+        page,
+        'input[name="__none__"]',
+        /(incorrect|salah|invalid)/i,
+        12000
+      );
+      if (afterOtp.outcome === 'authenticated') {
+        const cookieString = formatCapturedCookieHeader(
+          'facebook',
+          await context.cookies()
+        );
+        const detectedUsername = await extractLoggedInUsername('facebook', page);
+        return {
+          status: 'connected',
+          cookieString,
+          detectedUsername,
+          message: 'Sesi Facebook berhasil dihubungkan.',
+        };
+      }
+      return {
+        status: 'error',
+        message: 'Kode verifikasi 2FA Facebook tidak valid atau kedaluwarsa.',
+      };
+    }
+    return {
+      status: 'requires_verification',
+      message:
+        'Facebook meminta kode autentikasi dua faktor (2FA / OTP). Masukkan kode 6 digit Anda untuk melanjutkan.',
+    };
+  }
+
+  if (authRes.outcome === 'authenticated') {
+    const cookieString = formatCapturedCookieHeader(
+      'facebook',
+      await context.cookies()
+    );
+    const detectedUsername = await extractLoggedInUsername('facebook', page);
+    return {
+      status: 'connected',
+      cookieString,
+      detectedUsername,
+      message: 'Sesi Facebook berhasil dihubungkan.',
+    };
+  }
+
+  return mapAuthFailureResult('facebook', authRes, 'c_user dan xs');
+}
+
 async function runTikTokLogin(
   context: BrowserContext,
   page: Page,
@@ -802,6 +935,9 @@ export async function captureSocialSessionCookie(
     if (input.platform === 'tiktok') {
       return await runTikTokLogin(context, page, input);
     }
+    if (input.platform === 'facebook') {
+      return await runFacebookLogin(context, page, input);
+    }
 
     return {
       status: 'error',
@@ -817,7 +953,12 @@ export async function captureSocialSessionCookie(
           .innerText({ timeout: 1200 })
           .catch(() => '')
       : '';
-    const cookieKey = input.platform === 'twitter' ? 'auth_token' : 'sessionid';
+    const cookieKey =
+      input.platform === 'twitter'
+        ? 'auth_token'
+        : input.platform === 'facebook'
+          ? 'c_user dan xs'
+          : 'sessionid';
 
     console.warn(
       `[social-auth] Gagal pada proses login ${label} (url: ${currentUrl || '-'}):`,

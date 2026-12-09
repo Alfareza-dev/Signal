@@ -1192,6 +1192,15 @@ export function SettingsPage({
                               : 'Perlu Login',
                             ready: Boolean(draft.sessionCookies?.threads),
                           },
+                          {
+                            key: 'facebook',
+                            label: 'Facebook',
+                            source: 'Facebook' as SourcePlatform,
+                            route: draft.sessionCookies?.facebook
+                              ? 'Terhubung'
+                              : 'Perlu Login',
+                            ready: Boolean(draft.sessionCookies?.facebook),
+                          },
                         ] as const
                       ).map((src) => {
                         const enabled = draft.enabledSources[src.key] !== false;
@@ -1254,7 +1263,7 @@ export function SettingsPage({
                         Koneksi Akun Media Sosial
                       </h3>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Diperlukan untuk menarik diskusi dan komentar dari X, Instagram, TikTok, dan Threads.
+                        Diperlukan untuk menarik diskusi dan komentar dari X, Instagram, TikTok, Threads, dan Facebook.
                       </p>
                     </div>
 
@@ -1280,6 +1289,11 @@ export function SettingsPage({
                             key: 'threads' as SocialPlatformKey,
                             label: 'Threads',
                             source: 'Threads' as SourcePlatform,
+                          },
+                          {
+                            key: 'facebook' as SocialPlatformKey,
+                            label: 'Facebook',
+                            source: 'Facebook' as SourcePlatform,
                           },
                         ] as const
                       ).map((card) => {

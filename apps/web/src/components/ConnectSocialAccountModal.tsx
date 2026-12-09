@@ -81,6 +81,14 @@ const PLATFORM_META: Record<
     cookieKey: 'sessionid',
     cookiePlaceholder: 'sessionid=123456789%3Aabcdef...',
   },
+  facebook: {
+    name: 'Facebook',
+    domain: 'facebook.com',
+    loginUrl: 'https://www.facebook.com/login',
+    usernameHint: 'Email atau nomor HP akun Facebook',
+    cookieKey: 'c_user dan xs',
+    cookiePlaceholder: 'c_user=100012345...; xs=42%3Aabcdef...',
+  },
 };
 
 export function ConnectSocialAccountModal({

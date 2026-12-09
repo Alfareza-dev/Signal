@@ -328,6 +328,7 @@ export function SignalWorkspaceApp({
         'Instagram',
         'TikTok',
         'Threads',
+        'Facebook',
       ]);
       const unconfiguredSources: KeywordChannelSyncReport['source'][] = [];
       const sessionExpiredSources: KeywordChannelSyncReport['source'][] = [];
@@ -3370,7 +3371,7 @@ export function SignalWorkspaceApp({
                           Belum ada project riset di workspace ini
                         </h1>
                         <p className="text-xs text-[#5B5A6E] leading-relaxed">
-                          Mulai inisiatif baru untuk menarik keluhan pengguna dari Play Store, X, Instagram, TikTok, Threads, jurnal OpenAlex, atau CSV, lalu olah hingga keputusan prioritas MoSCoW.
+                          Mulai inisiatif baru untuk menarik keluhan pengguna dari Play Store, X, Instagram, TikTok, Threads, Facebook, jurnal OpenAlex, atau CSV, lalu olah hingga keputusan prioritas MoSCoW.
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2.5 pt-1">

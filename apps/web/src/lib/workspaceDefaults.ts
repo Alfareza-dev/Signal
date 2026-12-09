@@ -95,6 +95,7 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
     instagram: true,
     tiktok: true,
     threads: true,
+    facebook: true,
     playStore: true,
     openAlex: true,
   },

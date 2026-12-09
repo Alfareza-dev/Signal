@@ -21,6 +21,7 @@ const VALID_SOURCES = [
   'Instagram',
   'TikTok',
   'Threads',
+  'Facebook',
   'Play Store',
   'Jurnal (OpenAlex)',
   'CSV / Manual',
@@ -184,6 +185,7 @@ export class RetryKeywordSourceDto {
     'Instagram',
     'TikTok',
     'Threads',
+    'Facebook',
     'Play Store',
     'Jurnal (OpenAlex)',
   ])

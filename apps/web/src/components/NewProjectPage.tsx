@@ -63,6 +63,7 @@ const SOURCE_OPTIONS: Array<{ value: SourcePlatform; label: string }> = [
   { value: 'X / Twitter', label: 'X / Twitter' },
   { value: 'Instagram', label: 'Instagram' },
   { value: 'Threads', label: 'Threads' },
+  { value: 'Facebook', label: 'Facebook' },
   { value: 'Jurnal (OpenAlex)', label: 'Jurnal (OpenAlex)' },
 ];
 
@@ -72,6 +73,7 @@ const SOURCE_TO_SOCIAL_KEY: Partial<Record<SourcePlatform, SocialPlatformKey>> =
     Instagram: 'instagram',
     'X / Twitter': 'twitter',
     Threads: 'threads',
+    Facebook: 'facebook',
   };
 
 const SOCIAL_KEY_TO_SOURCE: Record<SocialPlatformKey, SourcePlatform> = {
@@ -79,6 +81,7 @@ const SOCIAL_KEY_TO_SOURCE: Record<SocialPlatformKey, SourcePlatform> = {
   instagram: 'Instagram',
   twitter: 'X / Twitter',
   threads: 'Threads',
+  facebook: 'Facebook',
 };
 
 const TARGET_PRESETS = [25, 50, 100] as const;

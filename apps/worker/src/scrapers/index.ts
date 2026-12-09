@@ -36,6 +36,7 @@ import {
   XAdapter,
 } from './social.adapters';
 import { ThreadsAdapter } from './threads.adapter';
+import { FacebookAdapter } from './facebook.adapter';
 import { TikTokAdapter } from './tiktok.adapter';
 import {
   AdapterTimeoutError,
@@ -60,6 +61,7 @@ export const ADAPTERS: SourceAdapter[] = [
   new InstagramAdapter(),
   new TikTokAdapter(),
   new ThreadsAdapter(),
+  new FacebookAdapter(),
   new PlayStoreAdapter(),
   new OpenAlexAdapter(),
 ];
@@ -130,6 +132,7 @@ function isSourceEnabledInSettings(
   if (platform === 'Instagram') return enabledSources.instagram !== false;
   if (platform === 'TikTok') return enabledSources.tiktok !== false;
   if (platform === 'Threads') return enabledSources.threads !== false;
+  if (platform === 'Facebook') return enabledSources.facebook !== false;
   if (platform === 'Play Store') return enabledSources.playStore !== false;
   if (platform === 'Jurnal (OpenAlex)') return enabledSources.openAlex !== false;
   return true;
@@ -159,6 +162,7 @@ export async function runScrapePipeline(
     instagram: true,
     tiktok: true,
     threads: true,
+    facebook: true,
     playStore: true,
     openAlex: true,
   };
@@ -784,6 +788,9 @@ export async function executeKeywordScrape(
         ),
         threads: decryptSecret(
           ((settings?.sessionCookies || {}) as SessionCookiesConfig).threads
+        ),
+        facebook: decryptSecret(
+          ((settings?.sessionCookies || {}) as SessionCookiesConfig).facebook
         ),
       },
       thresholdConfig,

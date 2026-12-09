@@ -16,6 +16,7 @@ export const SCRAPABLE_CHANNELS: SourcePlatform[] = [
   'Instagram',
   'TikTok',
   'Threads',
+  'Facebook',
 ];
 
 interface ChannelSelectorGuardProps {

@@ -95,6 +95,7 @@ export class KeywordsController {
         | 'Instagram'
         | 'TikTok'
         | 'Threads'
+        | 'Facebook'
         | 'Play Store'
         | 'Jurnal (OpenAlex)',
       Boolean(dto.clearRaw)

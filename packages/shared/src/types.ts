@@ -3,6 +3,7 @@ export type SourcePlatform =
   | 'Instagram'
   | 'TikTok'
   | 'Threads'
+  | 'Facebook'
   | 'Play Store'
   | 'Jurnal (OpenAlex)'
   | 'CSV / Manual';
@@ -382,6 +383,7 @@ export interface WorkspaceSettings {
     instagram: boolean;
     tiktok: boolean;
     threads: boolean;
+    facebook?: boolean;
     playStore: boolean;
     openAlex: boolean;
   };
@@ -390,6 +392,7 @@ export interface WorkspaceSettings {
     instagram?: string;
     tiktok?: string;
     threads?: string;
+    facebook?: string;
   };
   maxItemsPerScrape: number;
   requestDelayMs: number;
@@ -641,7 +644,12 @@ export interface ListLlmModelsResponseDto {
   message?: string;
 }
 
-export type SocialPlatformKey = 'twitter' | 'instagram' | 'tiktok' | 'threads';
+export type SocialPlatformKey =
+  | 'twitter'
+  | 'instagram'
+  | 'tiktok'
+  | 'threads'
+  | 'facebook';
 
 export type SocialAccountStatus =
   | 'active'

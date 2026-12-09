@@ -11,6 +11,7 @@ export interface SessionCookiesConfig {
   instagram?: string;
   tiktok?: string;
   threads?: string;
+  facebook?: string;
 }
 
 export interface ScrapeAdapterContext {
@@ -106,6 +107,7 @@ export interface SourceAdapter {
     | 'instagram'
     | 'tiktok'
     | 'threads'
+    | 'facebook'
     | 'playstore';
   readonly platform: SourcePlatform;
   scrape(ctx: ScrapeAdapterContext): Promise<RawScrapedItem[]>;
