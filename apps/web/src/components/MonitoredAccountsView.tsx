@@ -21,8 +21,6 @@ import {
 } from '@/types/problemhub';
 import { SourceIcon } from './SourceBadge';
 
-type MentionCategory = 'Produk Sendiri' | 'Kompetitor';
-
 interface MonitoredAccountsViewProps {
   accounts: MonitoredAccount[];
   activeProjectName?: string;
@@ -33,6 +31,8 @@ interface MonitoredAccountsViewProps {
     handle: string;
     platform: SourcePlatform;
     category: string;
+    displayName?: string;
+    avatarUrl?: string;
   }) => Promise<void>;
   onToggleAccountApi?: (id: string, active: boolean) => Promise<void>;
   onDeleteAccountApi?: (id: string) => Promise<void>;
@@ -83,13 +83,29 @@ const RESERVED_SOCIAL_SEGMENTS = new Set([
   'web',
 ]);
 
-function isCompetitorCategory(category: string): boolean {
-  return category.toLowerCase().includes('kompetitor');
+const AVATAR_TONES = [
+  'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]',
+  'bg-[#EFE9DA] text-[#5E4B27] border-[#DFD7C5]',
+  'bg-[#E7F2EC] text-[#1E6B47] border-[#C6E0D1]',
+  'bg-[#F7EFE0] text-[#8A5A00] border-[#E5D3B3]',
+];
+
+function getInitials(label: string): string {
+  const clean = label.replace(/^@+/, '').trim();
+  if (!clean) return '?';
+  const parts = clean.split(/[\s._-]+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
 }
 
-function isOwnProductCategory(category: string): boolean {
-  const lower = category.toLowerCase();
-  return lower.includes('produk sendiri') || lower.includes('support');
+function getAvatarTone(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
+  }
+  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
 }
 
 function extractPlayStoreIdClient(raw: string): string | null {
@@ -152,40 +168,55 @@ function normalizeSocialHandleClient(raw: string): string {
   return stripped ? `@${stripped}` : '';
 }
 
-function CandidateAvatar({
+function ProfileAvatar({
   avatarUrl,
+  label,
   platform,
   isSocial,
+  showPlatformCornerBadge = false,
 }: {
   avatarUrl?: string;
+  label: string;
   platform: SourcePlatform;
   isSocial: boolean;
+  showPlatformCornerBadge?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
 
-  if (avatarUrl && !failed) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={avatarUrl}
-        alt=""
-        width={28}
-        height={28}
-        onError={() => setFailed(true)}
-        className={`w-7 h-7 object-cover border border-[#DFD7C5] bg-[#F4EFE2] shrink-0 ${
-          isSocial ? 'rounded-full' : 'rounded-lg'
-        }`}
-      />
-    );
-  }
+  useEffect(() => {
+    setFailed(false);
+  }, [avatarUrl]);
+
+  const shapeCls = isSocial ? 'rounded-full' : 'rounded-lg';
 
   return (
-    <div
-      className={`w-7 h-7 bg-[#F4EFE2] border border-[#DFD7C5] flex items-center justify-center shrink-0 ${
-        isSocial ? 'rounded-full' : 'rounded-lg'
-      }`}
-    >
-      <SourceIcon source={platform} className="w-3.5 h-3.5" />
+    <div className="relative w-9 h-9 shrink-0">
+      {avatarUrl && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={avatarUrl}
+          alt={label}
+          width={36}
+          height={36}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className={`w-9 h-9 object-cover border border-[#DFD7C5] bg-[#F4EFE2] ${shapeCls}`}
+        />
+      ) : (
+        <div
+          className={`w-9 h-9 border flex items-center justify-center text-xs font-bold ${shapeCls} ${getAvatarTone(
+            label
+          )}`}
+        >
+          {getInitials(label)}
+        </div>
+      )}
+
+      {showPlatformCornerBadge && (
+        <span className="absolute -bottom-1 -right-1 w-4.5 h-4.5 rounded-full bg-[#FCFBF7] border border-[#DFD7C5] shadow-xs flex items-center justify-center">
+          <SourceIcon source={platform} className="w-2.5 h-2.5" />
+        </span>
+      )}
     </div>
   );
 }
@@ -202,10 +233,11 @@ export function MonitoredAccountsView({
 }: MonitoredAccountsViewProps) {
   const [handle, setHandle] = useState('');
   const [platform, setPlatform] = useState<SourcePlatform>('Play Store');
-  const [category, setCategory] = useState<MentionCategory>('Produk Sendiri');
-  const [categoryFilter, setCategoryFilter] = useState<
-    'all' | 'own' | 'competitor'
-  >('all');
+  const [selectedCandidate, setSelectedCandidate] = useState<{
+    identifier: string;
+    displayName?: string;
+    avatarUrl?: string;
+  } | null>(null);
   const [platformFilter, setPlatformFilter] = useState<string>('All');
   const [searchFilter, setSearchFilter] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -233,17 +265,12 @@ export function MonitoredAccountsView({
     return normalizeSocialHandleClient(handle);
   }, [handle, isSocial]);
 
-  const showDirectUseOption = useMemo(() => {
-    if (!isSocial || !directSocialPreview || directSocialPreview.length < 3) {
-      return false;
-    }
-    return !candidates.some(
-      (c) => c.identifier.toLowerCase() === directSocialPreview.toLowerCase()
-    );
-  }, [candidates, directSocialPreview, isSocial]);
+  const showManualSocialOption = Boolean(
+    isSocial && directSocialPreview && directSocialPreview.length >= 3
+  );
 
   const totalDropdownOptions =
-    candidates.length + (showDirectUseOption ? 1 : 0);
+    candidates.length + (showManualSocialOption ? 1 : 0);
 
   // Close dropdown on click outside
   useEffect(() => {
@@ -305,7 +332,6 @@ export function MonitoredAccountsView({
             setHasSearched(true);
           }
         } else {
-          // Local / demo mode candidate fallback from activeFindings
           const qLower = trimmed.replace(/^@+/, '').toLowerCase();
           const localMap = new Map<string, MonitoredAccountSearchCandidate>();
           for (const f of activeFindings) {
@@ -322,6 +348,7 @@ export function MonitoredAccountsView({
                   displayName: id,
                   subtitle: 'Google Play Store',
                   verified: false,
+                  resolved: false,
                 });
               }
             } else {
@@ -337,6 +364,7 @@ export function MonitoredAccountsView({
                   displayName: f.author || candidateHandle,
                   subtitle: 'Ditemukan di hasil riset',
                   verified: Boolean(f.isVerified),
+                  resolved: false,
                 });
               }
             }
@@ -369,39 +397,25 @@ export function MonitoredAccountsView({
     };
   }, []);
 
-  const summaryCounts = useMemo(() => {
-    let ownCount = 0;
-    let competitorCount = 0;
-    let activeCount = 0;
-    for (const acc of accounts) {
-      if (isCompetitorCategory(acc.category || '')) competitorCount += 1;
-      else if (isOwnProductCategory(acc.category || '')) ownCount += 1;
-      if (acc.active) activeCount += 1;
-    }
-    return { ownCount, competitorCount, activeCount };
-  }, [accounts]);
+  const activeCount = useMemo(
+    () => accounts.filter((acc) => acc.active).length,
+    [accounts]
+  );
 
   const filteredAccounts = useMemo(() => {
     const q = searchFilter.trim().toLowerCase();
     return accounts.filter((acc) => {
-      const accCat = (acc.category || '').trim();
-      if (categoryFilter === 'own' && !isOwnProductCategory(accCat)) {
-        return false;
-      }
-      if (categoryFilter === 'competitor' && !isCompetitorCategory(accCat)) {
-        return false;
-      }
       if (platformFilter !== 'All' && acc.platform !== platformFilter) {
         return false;
       }
       if (!q) return true;
       return (
         acc.handle.toLowerCase().includes(q) ||
-        accCat.toLowerCase().includes(q) ||
+        (acc.displayName || '').toLowerCase().includes(q) ||
         acc.platform.toLowerCase().includes(q)
       );
     });
-  }, [accounts, categoryFilter, platformFilter, searchFilter]);
+  }, [accounts, platformFilter, searchFilter]);
 
   const countMatchesForAccount = (acc: MonitoredAccount): number => {
     const clean = acc.handle.trim().toLowerCase();
@@ -423,10 +437,19 @@ export function MonitoredAccountsView({
     ).length;
   };
 
-  const selectCandidateIdentifier = (identifier: string) => {
+  const selectCandidate = (candidate: {
+    identifier: string;
+    displayName?: string;
+    avatarUrl?: string;
+  }) => {
     skipNextSearchRef.current = true;
     searchAbortRef.current?.abort();
-    setHandle(identifier);
+    setHandle(candidate.identifier);
+    setSelectedCandidate({
+      identifier: candidate.identifier,
+      displayName: candidate.displayName,
+      avatarUrl: candidate.avatarUrl,
+    });
     setIsDropdownOpen(false);
     setIsSearching(false);
     setHighlightedIndex(-1);
@@ -437,7 +460,6 @@ export function MonitoredAccountsView({
     const raw = handle.trim();
     if (!raw) return;
 
-    const resolvedCategory = category;
     let normalizedHandle = raw.replace(/^@+/, '');
     if (isPlayStore) {
       normalizedHandle = extractPlayStoreIdClient(raw) || normalizedHandle;
@@ -446,6 +468,23 @@ export function MonitoredAccountsView({
         normalizeSocialHandleClient(raw) || `@${raw.replace(/^@+/, '')}`;
     }
 
+    const matchedCandidate =
+      selectedCandidate &&
+      selectedCandidate.identifier.toLowerCase() ===
+        normalizedHandle.toLowerCase()
+        ? selectedCandidate
+        : candidates.find(
+            (c) => c.identifier.toLowerCase() === normalizedHandle.toLowerCase()
+          );
+
+    const payload = {
+      handle: normalizedHandle,
+      platform,
+      category: 'own',
+      displayName: matchedCandidate?.displayName,
+      avatarUrl: matchedCandidate?.avatarUrl,
+    };
+
     setIsDropdownOpen(false);
     setHighlightedIndex(-1);
 
@@ -453,13 +492,10 @@ export function MonitoredAccountsView({
       setIsSubmitting(true);
       setActionError(null);
       try {
-        await onAddAccountApi({
-          handle: normalizedHandle,
-          platform,
-          category: resolvedCategory,
-        });
+        await onAddAccountApi(payload);
         skipNextSearchRef.current = true;
         setHandle('');
+        setSelectedCandidate(null);
         setCandidates([]);
         setHasSearched(false);
       } catch (err) {
@@ -478,13 +514,16 @@ export function MonitoredAccountsView({
       id: `acc-${Date.now()}`,
       handle: normalizedHandle,
       platform,
-      category: resolvedCategory,
+      category: 'own',
+      displayName: payload.displayName,
+      avatarUrl: payload.avatarUrl,
       active: true,
       lastChecked: new Date().toISOString().slice(0, 10),
     };
     onUpdateAccounts([newAcc, ...accounts]);
     skipNextSearchRef.current = true;
     setHandle('');
+    setSelectedCandidate(null);
     setCandidates([]);
     setHasSearched(false);
   };
@@ -514,9 +553,14 @@ export function MonitoredAccountsView({
     } else if (e.key === 'Enter' && highlightedIndex >= 0) {
       e.preventDefault();
       if (highlightedIndex < candidates.length) {
-        selectCandidateIdentifier(candidates[highlightedIndex].identifier);
-      } else if (showDirectUseOption && directSocialPreview) {
-        selectCandidateIdentifier(directSocialPreview);
+        const cand = candidates[highlightedIndex];
+        selectCandidate({
+          identifier: cand.identifier,
+          displayName: cand.displayName,
+          avatarUrl: cand.avatarUrl,
+        });
+      } else if (showManualSocialOption && directSocialPreview) {
+        selectCandidate({ identifier: directSocialPreview });
       }
     }
   };
@@ -535,7 +579,7 @@ export function MonitoredAccountsView({
               Deteksi Mention
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Tandai otomatis penyebutan akun atau aplikasi produk sendiri maupun kompetitor pada setiap temuan.
+              Tandai otomatis penyebutan akun atau aplikasi yang relevan pada setiap temuan.
             </p>
           </div>
 
@@ -560,7 +604,7 @@ export function MonitoredAccountsView({
             Tambah Akun atau Aplikasi
           </h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-[165px_1fr_235px_auto] gap-3 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-[175px_1fr_auto] gap-3 items-end">
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#121224]">
                 Platform
@@ -572,6 +616,7 @@ export function MonitoredAccountsView({
                     const nextPlatform = e.target.value as SourcePlatform;
                     searchAbortRef.current?.abort();
                     setPlatform(nextPlatform);
+                    setSelectedCandidate(null);
                     setCandidates([]);
                     setHasSearched(false);
                     setIsDropdownOpen(false);
@@ -595,9 +640,7 @@ export function MonitoredAccountsView({
 
             <div className="space-y-1.5 relative" ref={comboboxRef}>
               <label className="block text-xs font-semibold text-[#121224]">
-                {isPlayStore
-                  ? 'Aplikasi / Package ID'
-                  : 'Username / Handle'}
+                Akun / Aplikasi
               </label>
               <div className="relative">
                 <input
@@ -611,7 +654,7 @@ export function MonitoredAccountsView({
                   onFocus={() => {
                     if (
                       candidates.length > 0 ||
-                      showDirectUseOption ||
+                      showManualSocialOption ||
                       isSearching
                     ) {
                       setIsDropdownOpen(true);
@@ -619,12 +662,13 @@ export function MonitoredAccountsView({
                   }}
                   onChange={(e) => {
                     skipNextSearchRef.current = false;
+                    setSelectedCandidate(null);
                     setHandle(e.target.value);
                   }}
                   onKeyDown={handleInputKeyDown}
                   placeholder={
                     isPlayStore
-                      ? 'Cari nama aplikasi atau package ID...'
+                      ? 'Cari nama aplikasi atau tempel link Play Store...'
                       : 'Cari @username atau tempel URL profil...'
                   }
                   className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-3.5 pr-9 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
@@ -640,7 +684,7 @@ export function MonitoredAccountsView({
               {isDropdownOpen &&
                 (isSearching ||
                   candidates.length > 0 ||
-                  showDirectUseOption ||
+                  showManualSocialOption ||
                   hasSearched) && (
                   <div
                     id="mention-candidate-listbox"
@@ -649,19 +693,19 @@ export function MonitoredAccountsView({
                   >
                     {isSearching &&
                       candidates.length === 0 &&
-                      !showDirectUseOption && (
+                      !showManualSocialOption && (
                         <div className="px-3.5 py-3 flex items-center gap-2 text-xs text-[#6B645C]">
                           <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D28F2]" />
                           <span>
                             {isPlayStore
                               ? 'Mencari aplikasi di Play Store...'
-                              : `Mencari akun ${platform}...`}
+                              : `Mencari profil ${platform}...`}
                           </span>
                         </div>
                       )}
 
                     {candidates.length > 0 && (
-                      <div className="max-h-64 overflow-y-auto divide-y divide-[#EFE9DA]">
+                      <div className="max-h-72 overflow-y-auto divide-y divide-[#EFE9DA]">
                         {candidates.map((cand, idx) => {
                           const highlighted = highlightedIndex === idx;
                           return (
@@ -672,7 +716,11 @@ export function MonitoredAccountsView({
                               aria-selected={highlighted}
                               onMouseEnter={() => setHighlightedIndex(idx)}
                               onClick={() =>
-                                selectCandidateIdentifier(cand.identifier)
+                                selectCandidate({
+                                  identifier: cand.identifier,
+                                  displayName: cand.displayName,
+                                  avatarUrl: cand.avatarUrl,
+                                })
                               }
                               className={`w-full px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer ${
                                 highlighted
@@ -680,15 +728,16 @@ export function MonitoredAccountsView({
                                   : 'hover:bg-[#F4EFE2]/70'
                               }`}
                             >
-                              <CandidateAvatar
+                              <ProfileAvatar
                                 avatarUrl={cand.avatarUrl}
+                                label={cand.displayName || cand.identifier}
                                 platform={platform}
                                 isSocial={isSocial}
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 min-w-0">
-                                  <span className="text-xs font-semibold text-[#121224] truncate">
-                                    {cand.displayName}
+                                  <span className="font-semibold text-sm text-[#121224] truncate">
+                                    {cand.displayName || cand.identifier}
                                   </span>
                                   {cand.verified && (
                                     <BadgeCheck
@@ -697,36 +746,16 @@ export function MonitoredAccountsView({
                                     />
                                   )}
                                 </div>
-                                <div className="flex items-center gap-1.5 text-[11px] text-[#5B5A6E] min-w-0">
-                                  {isPlayStore ? (
-                                    <>
-                                      <span className="truncate">
-                                        {cand.subtitle}
-                                      </span>
-                                      <span className="text-[#B8AF9C]">·</span>
-                                      <span className="font-mono text-[10.5px] text-[#6B645C] truncate">
-                                        {cand.identifier}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <span className="font-mono text-[11px] text-[#1D28F2] truncate">
-                                        {cand.identifier}
-                                      </span>
-                                      {cand.subtitle && (
-                                        <>
-                                          <span className="text-[#B8AF9C]">
-                                            ·
-                                          </span>
-                                          <span className="truncate text-[#6B645C]">
-                                            {cand.subtitle}
-                                          </span>
-                                        </>
-                                      )}
-                                    </>
-                                  )}
-                                </div>
+                                <p className="text-xs text-[#6B645C] truncate">
+                                  <span className="font-mono">
+                                    {cand.identifier}
+                                  </span>
+                                  {cand.subtitle ? ` · ${cand.subtitle}` : ''}
+                                </p>
                               </div>
+                              <span className="text-xs font-medium text-[#1D28F2] shrink-0">
+                                Pilih
+                              </span>
                             </button>
                           );
                         })}
@@ -738,11 +767,11 @@ export function MonitoredAccountsView({
                       candidates.length === 0 &&
                       isPlayStore && (
                         <div className="px-3.5 py-3 text-xs text-[#6B645C]">
-                          Tidak ditemukan aplikasi yang cocok. Ketik package ID secara manual jika sudah diketahui.
+                          Aplikasi tidak ditemukan di hasil pencarian. Ketik package ID secara manual jika sudah diketahui.
                         </div>
                       )}
 
-                    {showDirectUseOption && (
+                    {showManualSocialOption && (
                       <button
                         type="button"
                         role="option"
@@ -751,9 +780,9 @@ export function MonitoredAccountsView({
                           setHighlightedIndex(candidates.length)
                         }
                         onClick={() =>
-                          selectCandidateIdentifier(directSocialPreview)
+                          selectCandidate({ identifier: directSocialPreview })
                         }
-                        className={`w-full px-3.5 py-2.5 flex items-center gap-2.5 text-left text-xs transition-colors cursor-pointer ${
+                        className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-xs transition-colors cursor-pointer ${
                           candidates.length > 0
                             ? 'border-t border-[#DFD7C5]'
                             : ''
@@ -763,52 +792,23 @@ export function MonitoredAccountsView({
                             : 'bg-[#EFE9DA]/45 hover:bg-[#EFE9DA]/80'
                         }`}
                       >
-                        <AtSign className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
-                        <span className="text-[#121224] font-medium truncate">
-                          Gunakan{' '}
-                          <span className="font-mono font-semibold text-[#1D28F2]">
-                            &quot;{directSocialPreview}&quot;
+                        <span className="inline-flex items-center gap-2 min-w-0 text-[#121224] font-medium">
+                          <AtSign className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
+                          <span className="truncate">
+                            Tambahkan{' '}
+                            <span className="font-mono font-semibold text-[#1D28F2]">
+                              &quot;{directSocialPreview}&quot;
+                            </span>{' '}
+                            secara manual
                           </span>
+                        </span>
+                        <span className="text-xs font-medium text-[#1D28F2] shrink-0">
+                          Pilih
                         </span>
                       </button>
                     )}
                   </div>
                 )}
-            </div>
-
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#121224]">
-                Kategori
-              </label>
-              <div
-                role="radiogroup"
-                aria-label="Kategori"
-                className="h-10 p-1 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] grid grid-cols-2 gap-1"
-              >
-                {(['Produk Sendiri', 'Kompetitor'] as const).map((cat) => {
-                  const active = category === cat;
-                  const activeCls =
-                    cat === 'Produk Sendiri'
-                      ? 'bg-[#1D28F2] text-white shadow-xs'
-                      : 'bg-[#121224] text-white shadow-xs';
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setCategory(cat)}
-                      className={`px-2.5 h-full rounded-[9px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                        active
-                          ? activeCls
-                          : 'text-[#5B5A6E] hover:text-[#121224]'
-                      }`}
-                    >
-                      {cat}
-                    </button>
-                  );
-                })}
-              </div>
             </div>
 
             <button
@@ -845,58 +845,28 @@ export function MonitoredAccountsView({
               </h2>
               {accounts.length > 0 && (
                 <span className="font-mono text-[11px] text-[#5B5A6E]">
-                  {summaryCounts.ownCount} Produk Sendiri ·{' '}
-                  {summaryCounts.competitorCount} Kompetitor ·{' '}
-                  {summaryCounts.activeCount} Aktif
+                  {activeCount} Aktif
                 </span>
               )}
             </div>
 
             {accounts.length > 0 && (
               <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
-                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                  <div className="relative w-full sm:w-64">
-                    <Search
-                      aria-hidden="true"
-                      className="w-3.5 h-3.5 text-[#6B645C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-                    />
-                    <input
-                      type="text"
-                      value={searchFilter}
-                      onChange={(e) => setSearchFilter(e.target.value)}
-                      placeholder="Cari username atau package ID..."
-                      className="w-full h-9 pl-8.5 pr-3 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                    />
-                  </div>
-
-                  <div className="inline-flex items-center p-0.5 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
-                    {(
-                      [
-                        { id: 'all', label: 'Semua' },
-                        { id: 'own', label: 'Produk Sendiri' },
-                        { id: 'competitor', label: 'Kompetitor' },
-                      ] as const
-                    ).map((tab) => {
-                      const active = categoryFilter === tab.id;
-                      return (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          onClick={() => setCategoryFilter(tab.id)}
-                          className={`px-3 h-8 rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
-                            active
-                              ? 'bg-[#1D28F2] text-white shadow-xs'
-                              : 'text-[#5B5A6E] hover:text-[#121224]'
-                          }`}
-                        >
-                          {tab.label}
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div className="relative w-full sm:w-80">
+                  <Search
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 text-[#6B645C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  />
+                  <input
+                    type="text"
+                    value={searchFilter}
+                    onChange={(e) => setSearchFilter(e.target.value)}
+                    placeholder="Cari nama, username, atau package ID..."
+                    className="w-full h-9 pl-8.5 pr-3 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                  />
                 </div>
 
-                <div className="relative w-full sm:w-44 shrink-0">
+                <div className="relative w-full sm:w-48 shrink-0">
                   <select
                     value={platformFilter}
                     onChange={(e) => setPlatformFilter(e.target.value)}
@@ -931,14 +901,13 @@ export function MonitoredAccountsView({
             <div className="p-4 space-y-2">
               {filteredAccounts.map((acc) => {
                 const matchCount = countMatchesForAccount(acc);
-                const accCategory = acc.category || 'Produk Sendiri';
-                const isComp = isCompetitorCategory(accCategory);
-                const isOwn = isOwnProductCategory(accCategory);
-                const badgeCls = isComp
-                  ? 'bg-[#F7EFE0] text-[#8A5A00] border-[#E5D3B3]'
-                  : isOwn
-                  ? 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]'
-                  : 'bg-[#EFE9DA] text-[#5B5A6E] border-[#DFD7C5]';
+                const accIsSocial =
+                  acc.platform !== 'Play Store' &&
+                  acc.platform !== 'Jurnal (OpenAlex)';
+                const primaryLabel =
+                  acc.displayName && acc.displayName.trim()
+                    ? acc.displayName.trim()
+                    : acc.handle;
 
                 return (
                   <div
@@ -946,14 +915,22 @@ export function MonitoredAccountsView({
                     className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-[#E6DEC8] bg-[#FCFBF7] px-4 py-3 hover:border-[#D5CBB8] transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-8 h-8 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5] flex items-center justify-center shrink-0">
-                        <SourceIcon source={acc.platform} className="w-4 h-4" />
-                      </div>
+                      <ProfileAvatar
+                        avatarUrl={acc.avatarUrl}
+                        label={primaryLabel}
+                        platform={acc.platform}
+                        isSocial={accIsSocial}
+                        showPlatformCornerBadge
+                      />
                       <div className="min-w-0">
                         <p className="font-semibold text-sm text-[#121224] truncate">
-                          {acc.handle}
+                          {primaryLabel}
                         </p>
-                        <div className="flex items-center gap-2 text-xs text-[#6B645C]">
+                        <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#6B645C]">
+                          <span className="font-mono text-[11.5px] truncate">
+                            {acc.handle}
+                          </span>
+                          <span>·</span>
                           <span>{acc.platform}</span>
                           {onInspectAccountFindings && matchCount > 0 && (
                             <>
@@ -979,12 +956,6 @@ export function MonitoredAccountsView({
                     </div>
 
                     <div className="flex items-center gap-3 shrink-0">
-                      <span
-                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCls}`}
-                      >
-                        {accCategory}
-                      </span>
-
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"

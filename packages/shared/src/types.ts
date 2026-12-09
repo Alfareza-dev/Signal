@@ -47,6 +47,8 @@ export interface MonitoredAccount {
   handle: string;
   platform: SourcePlatform;
   category: string;
+  displayName?: string;
+  avatarUrl?: string;
   active: boolean;
   lastChecked: string;
 }
@@ -57,6 +59,7 @@ export interface MonitoredAccountSearchCandidate {
   subtitle: string;
   avatarUrl?: string;
   verified: boolean;
+  resolved: boolean;
 }
 
 export interface FarmingSchedule {

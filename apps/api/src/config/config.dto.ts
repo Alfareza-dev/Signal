@@ -75,8 +75,17 @@ export class CreateAccountDto {
   @IsString()
   platform!: SourcePlatform;
 
+  @IsOptional()
   @IsString()
-  category!: string;
+  category?: string;
+
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  avatarUrl?: string;
 
   @IsOptional()
   @IsBoolean()
@@ -95,6 +104,14 @@ export class UpdateAccountDto {
   @IsOptional()
   @IsString()
   category?: string;
+
+  @IsOptional()
+  @IsString()
+  displayName?: string;
+
+  @IsOptional()
+  @IsString()
+  avatarUrl?: string;
 
   @IsOptional()
   @IsBoolean()

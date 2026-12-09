@@ -100,6 +100,8 @@ model MonitoredAccount {
   handle      String   @unique
   platform    String
   category    String
+  displayName String?
+  avatarUrl   String?
   active      Boolean  @default(true)
   lastChecked String   @default("")
   createdAt   DateTime @default(now())

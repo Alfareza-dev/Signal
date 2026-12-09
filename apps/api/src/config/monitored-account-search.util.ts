@@ -46,6 +46,43 @@ const RESERVED_SOCIAL_SEGMENTS = new Set([
 
 const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+const METADATA_CRAWLER_USER_AGENT =
+  'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)';
+
+function decodeHtmlEntities(input: string): string {
+  return input
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => {
+      const code = Number.parseInt(hex, 16);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .replace(/&#(\d+);/g, (_, dec) => {
+      const code = Number.parseInt(dec, 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : '';
+    })
+    .trim();
+}
+
+function extractMetaContent(html: string, key: string): string | undefined {
+  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m1 = html.match(
+    new RegExp(
+      `<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']+)["']`,
+      'i'
+    )
+  );
+  if (m1?.[1]) return decodeHtmlEntities(m1[1]);
+  const m2 = html.match(
+    new RegExp(
+      `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${escaped}["']`,
+      'i'
+    )
+  );
+  return m2?.[1] ? decodeHtmlEntities(m2[1]) : undefined;
+}
 
 export function normalizeSearchablePlatform(
   rawPlatform: string | undefined
@@ -92,7 +129,9 @@ export function extractPlayStorePackageId(rawInput: string): string | null {
         return idParam;
       }
     } catch {
-      const match = trimmed.match(/[?&]id=([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/);
+      const match = trimmed.match(
+        /[?&]id=([a-zA-Z][a-zA-Z0-9_]*(?:\.[a-zA-Z0-9_]+)+)/
+      );
       if (match?.[1]) return match[1];
     }
   }
@@ -157,6 +196,7 @@ export async function searchPlayStoreCandidates(
       subtitle: app.developer || 'Google Play Store',
       avatarUrl: app.icon || undefined,
       verified: true,
+      resolved: true,
     });
   }
 
@@ -173,6 +213,7 @@ export async function searchPlayStoreCandidates(
         subtitle: app.developer || 'Google Play Store',
         avatarUrl: app.icon || undefined,
         verified: true,
+        resolved: true,
       });
     }
   }
@@ -183,6 +224,7 @@ export async function searchPlayStoreCandidates(
       displayName: extractedId,
       subtitle: 'Google Play Store',
       verified: false,
+      resolved: false,
     });
   }
 
@@ -233,7 +275,9 @@ export function normalizeSocialQuery(rawInput: string): {
   };
 }
 
-function cleanSocialHandle(raw: string | null | undefined): string | null {
+export function cleanSocialHandle(
+  raw: string | null | undefined
+): string | null {
   if (!raw) return null;
   const cleaned = raw
     .trim()
@@ -242,6 +286,137 @@ function cleanSocialHandle(raw: string | null | undefined): string | null {
   if (cleaned.length < 2 || cleaned.length > 40) return null;
   if (RESERVED_SOCIAL_SEGMENTS.has(cleaned.toLowerCase())) return null;
   return cleaned;
+}
+
+function cleanProfileOgTitle(
+  rawTitle: string | undefined,
+  handle: string,
+  platformName: string
+): string | null {
+  if (!rawTitle) return null;
+  const trimmed = rawTitle.trim();
+  if (!trimmed) return null;
+
+  const lower = trimmed.toLowerCase();
+  if (
+    lower === platformName.toLowerCase() ||
+    lower.includes('login') ||
+    lower.includes('masuk') ||
+    lower.includes('make your day') ||
+    lower.includes('page not found')
+  ) {
+    return null;
+  }
+
+  const stripped = trimmed
+    .replace(new RegExp(`\\(@?${handle}\\)`, 'i'), '')
+    .replace(/\(@[^)]+\)/g, '')
+    .replace(/\s*[•·|]\s*(Instagram|Threads|TikTok|X|Twitter).*$/i, '')
+    .replace(/\s+on\s+(Instagram|Threads|TikTok|X|Twitter).*$/i, '')
+    .trim();
+
+  return stripped || null;
+}
+
+export async function lookupPublicSocialProfileMeta(
+  platform: SocialPlatformKey,
+  cleanHandle: string
+): Promise<MonitoredAccountSearchCandidate | null> {
+  const safeHandle = cleanSocialHandle(cleanHandle);
+  if (!safeHandle) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+
+  try {
+    if (platform === 'instagram' || platform === 'threads') {
+      const profileUrl =
+        platform === 'instagram'
+          ? `https://www.instagram.com/${encodeURIComponent(safeHandle)}/`
+          : `https://www.threads.net/@${encodeURIComponent(safeHandle)}`;
+      const platformLabel = platform === 'instagram' ? 'Instagram' : 'Threads';
+      const res = await fetch(profileUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': METADATA_CRAWLER_USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml',
+        },
+      });
+      if (!res.ok) return null;
+      const html = (await res.text().catch(() => '')).slice(0, 80000);
+      if (!html || html.toLowerCase().includes('"require_login":true')) {
+        return null;
+      }
+
+      const ogTitle = extractMetaContent(html, 'og:title');
+      const ogImage = extractMetaContent(html, 'og:image');
+      const displayName = cleanProfileOgTitle(
+        ogTitle,
+        safeHandle,
+        platformLabel
+      );
+
+      if (!displayName && !ogImage) return null;
+
+      return {
+        identifier: `@${safeHandle}`,
+        displayName: displayName || `@${safeHandle}`,
+        subtitle: platformLabel,
+        avatarUrl: ogImage || undefined,
+        verified: false,
+        resolved: true,
+      };
+    }
+
+    if (platform === 'tiktok') {
+      const res = await fetch(
+        `https://www.tiktok.com/@${encodeURIComponent(safeHandle)}`,
+        {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': DEFAULT_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+          },
+        }
+      );
+      if (!res.ok) return null;
+      const html = (await res.text().catch(() => '')).slice(0, 120000);
+      if (!html) return null;
+
+      const nicknameMatch = html.match(/"nickname"\s*:\s*"([^"]{1,80})"/);
+      const avatarMatch = html.match(
+        /"(?:avatarLarger|avatarMedium|avatarThumb)"\s*:\s*"(https:[^"]+)"/
+      );
+      const ogTitle = extractMetaContent(html, 'og:title');
+      const ogImage = extractMetaContent(html, 'og:image');
+
+      const rawNickname = nicknameMatch?.[1]
+        ? decodeHtmlEntities(nicknameMatch[1].replace(/\\u002F/g, '/'))
+        : cleanProfileOgTitle(ogTitle, safeHandle, 'TikTok');
+      const rawAvatar = avatarMatch?.[1]
+        ? avatarMatch[1].replace(/\\u002F/g, '/')
+        : ogImage;
+
+      if (!rawNickname && !rawAvatar) return null;
+
+      return {
+        identifier: `@${safeHandle}`,
+        displayName: rawNickname || `@${safeHandle}`,
+        subtitle: 'TikTok',
+        avatarUrl: rawAvatar || undefined,
+        verified: false,
+        resolved: true,
+      };
+    }
+  } catch {
+    // Strict 3s timeout / blocked fallback
+  } finally {
+    clearTimeout(timer);
+  }
+
+  return null;
 }
 
 export async function searchSocialSessionCandidates(
@@ -305,6 +480,7 @@ export async function searchSocialSessionCandidates(
             subtitle: 'Instagram',
             avatarUrl: entry.user?.profile_pic_url || undefined,
             verified: Boolean(entry.user?.is_verified),
+            resolved: true,
           });
         }
       }
@@ -355,6 +531,7 @@ export async function searchSocialSessionCandidates(
             subtitle: 'X / Twitter',
             avatarUrl: u.profile_image_url_https || undefined,
             verified: Boolean(u.verified || u.ext_is_blue_verified),
+            resolved: true,
           });
         }
       }
@@ -399,6 +576,7 @@ export async function searchSocialSessionCandidates(
             subtitle: 'TikTok',
             avatarUrl: info?.avatar_thumb?.url_list?.[0] || undefined,
             verified: Number(info?.verification_type || 0) > 0,
+            resolved: true,
           });
         }
       }
@@ -414,41 +592,39 @@ export async function searchSocialSessionCandidates(
           signal: controller.signal,
           headers: {
             Cookie: rawCookie,
-            'User-Agent': DEFAULT_USER_AGENT,
+            'User-Agent': METADATA_CRAWLER_USER_AGENT,
             Accept: 'text/html,application/xhtml+xml',
           },
         }
       );
       if (res.status >= 200 && res.status < 300) {
-        const html = (await res.text().catch(() => '')).slice(0, 40000);
+        const html = (await res.text().catch(() => '')).slice(0, 80000);
         if (
           html &&
           !html.toLowerCase().includes('"require_login":true') &&
           html.toLowerCase().includes(cleanHandle.toLowerCase())
         ) {
-          const titleMatch = html.match(
-            /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i
+          const ogTitle = extractMetaContent(html, 'og:title');
+          const ogImage = extractMetaContent(html, 'og:image');
+          const displayName = cleanProfileOgTitle(
+            ogTitle,
+            cleanHandle,
+            'Threads'
           );
-          const imageMatch = html.match(
-            /<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i
-          );
-          const rawTitle = titleMatch?.[1]
-            ?.replace(/\(@[^)]+\).*/, '')
-            .replace(/\s+•\s+Threads.*/i, '')
-            .trim();
           push({
             identifier: `@${cleanHandle}`,
-            displayName: rawTitle || `@${cleanHandle}`,
+            displayName: displayName || `@${cleanHandle}`,
             subtitle: 'Threads',
-            avatarUrl: imageMatch?.[1] || undefined,
+            avatarUrl: ogImage || undefined,
             verified: true,
+            resolved: true,
           });
         }
       }
       return candidates;
     }
   } catch {
-    // Aborted on 3s timeout or blocked by platform: gracefully fall back to empty list
+    // Aborted on 3s timeout or blocked by platform
   } finally {
     clearTimeout(timer);
   }
@@ -496,6 +672,7 @@ export function extractSocialHandlesFromFindings(
       displayName: resolvedDisplay,
       subtitle: 'Ditemukan di hasil riset',
       verified,
+      resolved: false,
     });
   };
 
@@ -513,7 +690,11 @@ export function extractSocialHandlesFromFindings(
         const cleanName = author
           .replace(/\(@[a-zA-Z0-9_.]{2,35}\)/, '')
           .trim();
-        pushHandle(explicitAt[1], cleanName || `@${explicitAt[1]}`, row.isVerified);
+        pushHandle(
+          explicitAt[1],
+          cleanName || `@${explicitAt[1]}`,
+          row.isVerified
+        );
       } else if (/^[a-zA-Z0-9_.]{2,35}$/.test(author)) {
         pushHandle(author, `@${author}`, row.isVerified);
       }

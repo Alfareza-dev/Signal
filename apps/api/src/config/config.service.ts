@@ -11,6 +11,7 @@ import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   ListLlmModelsResponseDto,
+  MonitoredAccount,
   MonitoredAccountSearchCandidate,
   SocialAccountStatus,
   SocialConnectResponseDto,
@@ -30,9 +31,11 @@ import {
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
+  cleanSocialHandle,
   extractPlayStorePackageId,
   extractSocialHandlesFromFindings,
   getPlatformDisplayName,
+  lookupPublicSocialProfileMeta,
   normalizeSearchablePlatform,
   normalizeSocialQuery,
   searchPlayStoreCandidates,
@@ -1142,10 +1145,33 @@ export class ConfigService implements OnModuleInit {
     return updated;
   }
 
-  async listMonitoredAccounts() {
-    return this.prisma.monitoredAccount.findMany({
+  private toMonitoredAccountDto(row: {
+    id: string;
+    handle: string;
+    platform: string;
+    category: string;
+    displayName: string | null;
+    avatarUrl: string | null;
+    active: boolean;
+    lastChecked: string;
+  }): MonitoredAccount {
+    return {
+      id: row.id,
+      handle: row.handle,
+      platform: row.platform as MonitoredAccount['platform'],
+      category: row.category,
+      displayName: row.displayName ?? undefined,
+      avatarUrl: row.avatarUrl ?? undefined,
+      active: Boolean(row.active),
+      lastChecked: row.lastChecked,
+    };
+  }
+
+  async listMonitoredAccounts(): Promise<MonitoredAccount[]> {
+    const rows = await this.prisma.monitoredAccount.findMany({
       orderBy: { createdAt: 'desc' },
     });
+    return rows.map((row) => this.toMonitoredAccountDto(row));
   }
 
   async searchMonitoredAccountCandidates(
@@ -1203,41 +1229,72 @@ export class ConfigService implements OnModuleInit {
     }
 
     const needle = cleanHandle || searchTerm;
-    const [sessionRes, findingRows] = await Promise.all([
-      rawCookie
-        ? searchSocialSessionCandidates(
-            platform,
-            searchTerm,
-            cleanHandle,
-            rawCookie
-          ).catch(() => [])
-        : Promise.resolve([]),
-      this.prisma.finding
-        .findMany({
-          where: {
-            source: sourceDisplay,
-            OR: [
-              { author: { contains: searchTerm, mode: 'insensitive' } },
-              {
-                mentionedAccount: {
-                  contains: needle,
-                  mode: 'insensitive',
+    const isSingleHandleLookup =
+      cleanHandle.length >= 2 && !searchTerm.includes(' ');
+
+    const [sessionRes, publicMetaRes, connectedAccounts, findingRows] =
+      await Promise.all([
+        rawCookie
+          ? searchSocialSessionCandidates(
+              platform,
+              searchTerm,
+              cleanHandle,
+              rawCookie
+            ).catch(() => [])
+          : Promise.resolve([]),
+        isSingleHandleLookup
+          ? lookupPublicSocialProfileMeta(platform, cleanHandle).catch(
+              () => null
+            )
+          : Promise.resolve(null),
+        this.prisma.socialScraperAccount
+          .findMany({
+            where: { platform },
+            select: { label: true, status: true },
+            orderBy: { createdAt: 'asc' },
+          })
+          .catch(() => []),
+        this.prisma.finding
+          .findMany({
+            where: {
+              source: sourceDisplay,
+              OR: [
+                { author: { contains: searchTerm, mode: 'insensitive' } },
+                {
+                  mentionedAccount: {
+                    contains: needle,
+                    mode: 'insensitive',
+                  },
                 },
-              },
-              { quote: { contains: `@${needle}`, mode: 'insensitive' } },
-            ],
-          },
-          select: {
-            author: true,
-            mentionedAccount: true,
-            quote: true,
-            isVerified: true,
-          },
-          orderBy: { createdAt: 'desc' },
-          take: 60,
-        })
-        .catch(() => []),
-    ]);
+                { quote: { contains: `@${needle}`, mode: 'insensitive' } },
+              ],
+            },
+            select: {
+              author: true,
+              mentionedAccount: true,
+              quote: true,
+              isVerified: true,
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 60,
+          })
+          .catch(() => []),
+      ]);
+
+    const connectedCandidates: MonitoredAccountSearchCandidate[] = [];
+    for (const acc of connectedAccounts) {
+      if (isGenericAccountLabel(acc.label)) continue;
+      const safe = cleanSocialHandle(acc.label);
+      if (!safe) continue;
+      if (!safe.toLowerCase().includes(needle.toLowerCase())) continue;
+      connectedCandidates.push({
+        identifier: `@${safe}`,
+        displayName: `@${safe}`,
+        subtitle: `Akun terhubung di Pengaturan (${sourceDisplay})`,
+        verified: acc.status === 'active',
+        resolved: true,
+      });
+    }
 
     const findingCandidates = extractSocialHandlesFromFindings(
       findingRows,
@@ -1245,17 +1302,34 @@ export class ConfigService implements OnModuleInit {
       cleanHandle
     );
 
-    const merged: MonitoredAccountSearchCandidate[] = [];
-    const seen = new Set<string>();
-    for (const candidate of [...sessionRes, ...findingCandidates]) {
-      const key = candidate.identifier.toLowerCase();
-      if (seen.has(key)) continue;
-      seen.add(key);
-      merged.push(candidate);
-      if (merged.length >= 8) break;
-    }
+    const byIdentifier = new Map<string, MonitoredAccountSearchCandidate>();
+    const addCandidate = (c: MonitoredAccountSearchCandidate) => {
+      const key = c.identifier.toLowerCase();
+      const existing = byIdentifier.get(key);
+      if (!existing) {
+        byIdentifier.set(key, c);
+        return;
+      }
+      // Enrich missing avatarUrl/displayName if newer candidate has richer metadata
+      byIdentifier.set(key, {
+        ...existing,
+        displayName:
+          existing.displayName === existing.identifier &&
+          c.displayName !== c.identifier
+            ? c.displayName
+            : existing.displayName,
+        avatarUrl: existing.avatarUrl || c.avatarUrl,
+        verified: existing.verified || c.verified,
+        resolved: existing.resolved || c.resolved,
+      });
+    };
 
-    return merged;
+    for (const candidate of sessionRes) addCandidate(candidate);
+    if (publicMetaRes) addCandidate(publicMetaRes);
+    for (const candidate of connectedCandidates) addCandidate(candidate);
+    for (const candidate of findingCandidates) addCandidate(candidate);
+
+    return Array.from(byIdentifier.values()).slice(0, 8);
   }
 
   async createMonitoredAccount(dto: CreateAccountDto) {
@@ -1278,13 +1352,15 @@ export class ConfigService implements OnModuleInit {
       data: {
         handle: normalizedHandle,
         platform: dto.platform,
-        category: dto.category,
+        category: (dto.category || '').trim() || 'own',
+        displayName: dto.displayName?.trim() || null,
+        avatarUrl: dto.avatarUrl?.trim() || null,
         active: dto.active ?? true,
         lastChecked: new Date().toISOString().slice(0, 10),
       },
     });
     await this.rescoreAllFindings();
-    return created;
+    return this.toMonitoredAccountDto(created);
   }
 
   async updateMonitoredAccount(id: string, dto: UpdateAccountDto) {
@@ -1301,12 +1377,20 @@ export class ConfigService implements OnModuleInit {
         handle: dto.handle,
         platform: dto.platform,
         category: dto.category,
+        displayName:
+          dto.displayName !== undefined
+            ? dto.displayName.trim() || null
+            : undefined,
+        avatarUrl:
+          dto.avatarUrl !== undefined
+            ? dto.avatarUrl.trim() || null
+            : undefined,
         active: dto.active,
         lastChecked: dto.lastChecked,
       },
     });
     await this.rescoreAllFindings();
-    return updated;
+    return this.toMonitoredAccountDto(updated);
   }
 
   async deleteMonitoredAccount(id: string) {
