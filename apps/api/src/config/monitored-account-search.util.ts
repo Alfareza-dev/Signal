@@ -524,10 +524,16 @@ export function cleanSocialHandle(
 
 function isGenericPlatformTitle(
   rawTitle: string,
-  platformName: string
+  platformName: string,
+  handle = ''
 ): boolean {
   const lower = rawTitle.trim().toLowerCase();
   if (!lower) return true;
+  // Allow literal handle brand names (e.g. "TikTok" for @tiktok, "Instagram" for @instagram)
+  const cleanHandleLower = handle.replace(/^@+/, '').trim().toLowerCase();
+  if (cleanHandleLower && lower === cleanHandleLower) {
+    return false;
+  }
   if (
     lower === platformName.toLowerCase() ||
     lower === 'x' ||
@@ -567,7 +573,9 @@ function cleanProfileOgTitle(
 ): string | null {
   if (!rawTitle) return null;
   const trimmed = decodeHtmlEntities(rawTitle).trim();
-  if (!trimmed || isGenericPlatformTitle(trimmed, platformName)) return null;
+  if (!trimmed || isGenericPlatformTitle(trimmed, platformName, handle)) {
+    return null;
+  }
 
   const stripped = trimmed
     .replace(/\s*[•·|]\s*.*$/u, '')
@@ -576,24 +584,25 @@ function cleanProfileOgTitle(
     .replace(/\s+(?:on|di)\s+(?:Instagram|Threads|TikTok|X|Twitter)\b.*$/i, '')
     .trim();
 
-  if (!stripped || isGenericPlatformTitle(stripped, platformName)) {
+  if (!stripped || isGenericPlatformTitle(stripped, platformName, handle)) {
     return null;
   }
   return stripped;
 }
 
-export function sanitizeCandidateDisplayName(
-  rawName: string | undefined,
-  safeHandle: string,
-  platformName: string
-): string {
-  const handleFallback = `@${safeHandle.replace(/^@+/, '')}`;
-  if (!rawName) return handleFallback;
-  const trimmed = decodeHtmlEntities(rawName).trim();
-  if (!trimmed || isGenericPlatformTitle(trimmed, platformName)) {
-    return handleFallback;
-  }
-  return trimmed;
+function isTikTokUserVerified(u: Record<string, unknown> | undefined | null): boolean {
+  if (!u || typeof u !== 'object') return false;
+  return Boolean(
+    u.verified === true ||
+      u.is_verified === true ||
+      Number(u.verificationType ?? u.verification_type ?? 0) > 0 ||
+      (typeof u.customVerify === 'string' && u.customVerify.trim().length > 0) ||
+      (typeof u.custom_verify === 'string' && u.custom_verify.trim().length > 0) ||
+      (typeof u.enterpriseVerifyReason === 'string' &&
+        u.enterpriseVerifyReason.trim().length > 0) ||
+      (typeof u.enterprise_verify_reason === 'string' &&
+        u.enterprise_verify_reason.trim().length > 0)
+  );
 }
 
 function extractVerifiedForUsernameFromHtml(
@@ -641,6 +650,7 @@ function parseTikTokProfileFromHtml(
                 avatarLarger?: string;
                 avatarThumb?: string;
                 verified?: boolean;
+                is_verified?: boolean;
                 verificationType?: number;
                 customVerify?: string;
                 enterpriseVerifyReason?: string;
@@ -660,11 +670,9 @@ function parseTikTokProfileFromHtml(
         const avatarUrl = sanitizeAvatarUrl(
           user.avatarMedium || user.avatarLarger || user.avatarThumb
         );
-        const verified =
-          user.verified === true ||
-          Number(user.verificationType || 0) > 0 ||
-          Boolean(user.customVerify?.trim()) ||
-          Boolean(user.enterpriseVerifyReason?.trim());
+        const verified = isTikTokUserVerified(
+          user as unknown as Record<string, unknown>
+        );
         if (displayName || avatarUrl) {
           return {
             displayName,
@@ -697,6 +705,7 @@ function parseTikTokProfileFromHtml(
               avatarLarger?: string;
               avatarThumb?: string;
               verified?: boolean;
+              is_verified?: boolean;
               verificationType?: number;
               customVerify?: string;
               enterpriseVerifyReason?: string;
@@ -720,11 +729,9 @@ function parseTikTokProfileFromHtml(
         const avatarUrl = sanitizeAvatarUrl(
           userObj.avatarMedium || userObj.avatarLarger || userObj.avatarThumb
         );
-        const verified =
-          userObj.verified === true ||
-          Number(userObj.verificationType || 0) > 0 ||
-          Boolean(userObj.customVerify?.trim()) ||
-          Boolean(userObj.enterpriseVerifyReason?.trim());
+        const verified = isTikTokUserVerified(
+          userObj as unknown as Record<string, unknown>
+        );
         if (displayName || avatarUrl) {
           return {
             displayName,
@@ -826,7 +833,8 @@ async function lookupTikTokProfileLayered(
     const oembedName = oembedRes.value.author_name?.trim();
     if (
       oembedName &&
-      oembedName.toLowerCase() !== 'tiktok' &&
+      (oembedName.toLowerCase() !== 'tiktok' ||
+        safeHandle.toLowerCase() === 'tiktok') &&
       (!displayName ||
         displayName.toLowerCase() === `@${safeHandle}`.toLowerCase())
     ) {
@@ -837,11 +845,7 @@ async function lookupTikTokProfileLayered(
     }
   }
 
-  const resolvedDisplay = sanitizeCandidateDisplayName(
-    displayName,
-    safeHandle,
-    'TikTok'
-  );
+  const resolvedDisplay = displayName?.trim() || `@${safeHandle}`;
   if (resolvedDisplay === `@${safeHandle}` && !avatarUrl) {
     return null;
   }
@@ -941,11 +945,7 @@ export async function lookupPublicSocialProfileMeta(
         const fCount = u.edge_followed_by?.count;
         return {
           identifier: `@${safeHandle}`,
-          displayName: sanitizeCandidateDisplayName(
-            u.full_name,
-            safeHandle,
-            'Instagram'
-          ),
+          displayName: u.full_name?.trim() || `@${safeHandle}`,
           subtitle: buildSocialSubtitle({
             platformName: 'Instagram',
             followersCount: fCount,
@@ -1109,11 +1109,8 @@ export async function lookupPublicSocialProfileMeta(
               const fCount = firstUser.followers_count;
               return {
                 identifier: `@${firstUser.screen_name}`,
-                displayName: sanitizeCandidateDisplayName(
-                  firstUser.name,
-                  firstUser.screen_name,
-                  'X / Twitter'
-                ),
+                displayName:
+                  firstUser.name?.trim() || `@${firstUser.screen_name}`,
                 subtitle: buildSocialSubtitle({
                   platformName: 'X / Twitter',
                   followersCount: fCount,
@@ -1256,11 +1253,7 @@ export async function searchSocialSessionCandidates(
           const fCount = u?.edge_followed_by?.count;
           push({
             identifier: `@${handle}`,
-            displayName: sanitizeCandidateDisplayName(
-              u?.full_name,
-              handle,
-              'Instagram'
-            ),
+            displayName: u?.full_name?.trim() || `@${handle}`,
             subtitle: buildSocialSubtitle({
               platformName: 'Instagram',
               followersCount: fCount,
@@ -1298,11 +1291,7 @@ export async function searchSocialSessionCandidates(
           const fCount = entry.user?.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: sanitizeCandidateDisplayName(
-              entry.user?.full_name,
-              handle,
-              'Instagram'
-            ),
+            displayName: entry.user?.full_name?.trim() || `@${handle}`,
             subtitle: buildSocialSubtitle({
               platformName: 'Instagram',
               followersCount: fCount,
@@ -1340,11 +1329,7 @@ export async function searchSocialSessionCandidates(
           const fCount = u.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: sanitizeCandidateDisplayName(
-              u.full_name,
-              handle,
-              'Instagram'
-            ),
+            displayName: u.full_name?.trim() || `@${handle}`,
             subtitle: buildSocialSubtitle({
               platformName: 'Instagram',
               followersCount: fCount,
@@ -1392,6 +1377,7 @@ export async function searchSocialSessionCandidates(
             name?: string;
             profile_image_url_https?: string;
             verified?: boolean;
+            is_blue_verified?: boolean;
             ext_is_blue_verified?: boolean;
             followers_count?: number;
             social_context?: { text?: string };
@@ -1402,15 +1388,13 @@ export async function searchSocialSessionCandidates(
           const handle = cleanSocialHandle(u.screen_name);
           if (!handle) continue;
           const verified =
-            u.verified === true || u.ext_is_blue_verified === true;
+            u.verified === true ||
+            u.is_blue_verified === true ||
+            u.ext_is_blue_verified === true;
           const fCount = u.followers_count;
           push({
             identifier: `@${handle}`,
-            displayName: sanitizeCandidateDisplayName(
-              u.name,
-              handle,
-              'X / Twitter'
-            ),
+            displayName: u.name?.trim() || `@${handle}`,
             subtitle: buildSocialSubtitle({
               platformName: 'X / Twitter',
               followersCount: fCount,
@@ -1475,6 +1459,8 @@ export async function searchSocialSessionCandidates(
               nickname?: string;
               signature?: string;
               follower_count?: number;
+              verified?: boolean;
+              is_verified?: boolean;
               verification_type?: number;
               custom_verify?: string;
               enterprise_verify_reason?: string;
@@ -1488,18 +1474,13 @@ export async function searchSocialSessionCandidates(
           const info = entry?.user_info;
           const handle = cleanSocialHandle(info?.unique_id);
           if (!handle) continue;
-          const verified =
-            Number(info?.verification_type || 0) > 0 ||
-            Boolean(info?.custom_verify?.trim()) ||
-            Boolean(info?.enterprise_verify_reason?.trim());
+          const verified = isTikTokUserVerified(
+            info as unknown as Record<string, unknown>
+          );
           const fCount = info?.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: sanitizeCandidateDisplayName(
-              info?.nickname,
-              handle,
-              'TikTok'
-            ),
+            displayName: info?.nickname?.trim() || `@${handle}`,
             subtitle: buildSocialSubtitle({
               platformName: 'TikTok',
               followersCount: fCount,
@@ -1590,36 +1571,14 @@ export async function searchSocialSessionCandidates(
                           ? (obj.stats as { followerCount?: number })
                               .followerCount
                           : undefined;
-                  const verified =
-                    infoObj.verified === true ||
-                    Boolean(
-                      typeof infoObj.customVerify === 'string' &&
-                        infoObj.customVerify.trim()
-                    ) ||
-                    Boolean(
-                      typeof infoObj.custom_verify === 'string' &&
-                        infoObj.custom_verify.trim()
-                    ) ||
-                    Boolean(
-                      typeof infoObj.enterpriseVerifyReason === 'string' &&
-                        infoObj.enterpriseVerifyReason.trim()
-                    ) ||
-                    Boolean(
-                      typeof infoObj.enterprise_verify_reason === 'string' &&
-                        infoObj.enterprise_verify_reason.trim()
-                    ) ||
-                    Number(infoObj.verification_type || infoObj.verificationType || 0) > 0;
+                  const verified = isTikTokUserVerified(infoObj);
                   const bio =
                     typeof infoObj.signature === 'string'
                       ? infoObj.signature
                       : undefined;
                   push({
                     identifier: `@${handle}`,
-                    displayName: sanitizeCandidateDisplayName(
-                      rawNick,
-                      handle,
-                      'TikTok'
-                    ),
+                    displayName: rawNick.trim() || `@${handle}`,
                     subtitle: buildSocialSubtitle({
                       platformName: 'TikTok',
                       followersCount: followers,
@@ -1699,11 +1658,7 @@ export async function searchSocialSessionCandidates(
           const fCount = u.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: sanitizeCandidateDisplayName(
-              u.full_name,
-              handle,
-              'Threads'
-            ),
+            displayName: u.full_name?.trim() || `@${handle}`,
             subtitle: buildSocialSubtitle({
               platformName: 'Threads',
               followersCount: fCount,

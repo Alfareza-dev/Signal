@@ -42,7 +42,6 @@ import {
   normalizeSearchablePlatform,
   normalizeSocialQuery,
   resolveStableAvatarUrl,
-  sanitizeCandidateDisplayName,
   searchPlayStoreCandidates,
   searchPublicWebSocialHandles,
   searchSocialSessionCandidates,
@@ -1324,11 +1323,7 @@ export class ConfigService implements OnModuleInit {
       if (!safe) continue;
       monitoredCandidates.push({
         identifier: `@${safe}`,
-        displayName: sanitizeCandidateDisplayName(
-          acc.displayName ?? undefined,
-          safe,
-          sourceDisplay
-        ),
+        displayName: acc.displayName?.trim() || `@${safe}`,
         subtitle: `Tersimpan di Deteksi Mention · ${sourceDisplay}`,
         avatarUrl: acc.avatarUrl || undefined,
         verified: Boolean(acc.verified),
@@ -1361,15 +1356,10 @@ export class ConfigService implements OnModuleInit {
     const addCandidate = (c: MonitoredAccountSearchCandidate) => {
       const safeId = cleanSocialHandle(c.identifier);
       const normalizedId = safeId ? `@${safeId}` : c.identifier;
-      const sanitizedName = sanitizeCandidateDisplayName(
-        c.displayName,
-        safeId || normalizedId,
-        sourceDisplay
-      );
       const normalizedCandidate: MonitoredAccountSearchCandidate = {
         ...c,
         identifier: normalizedId,
-        displayName: sanitizedName,
+        displayName: c.displayName?.trim() || normalizedId,
       };
       const key = normalizedId.toLowerCase();
       const existing = byIdentifier.get(key);

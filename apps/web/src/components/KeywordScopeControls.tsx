@@ -971,6 +971,7 @@ export function KeywordScopeSelector({
                           </span>
                           <button
                             type="button"
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={() => setVerifiedOnly(false)}
                             className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
                           >
