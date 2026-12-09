@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   FolderKanban,
@@ -67,6 +67,17 @@ export function Sidebar({
     name: string;
     findingsCount: number;
   } | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const shouldFocusSearchRef = useRef(false);
+
+  useEffect(() => {
+    if (!isDesktopCollapsed && shouldFocusSearchRef.current) {
+      shouldFocusSearchRef.current = false;
+      requestAnimationFrame(() => {
+        searchInputRef.current?.focus();
+      });
+    }
+  }, [isDesktopCollapsed]);
 
   useEffect(() => {
     if (!isMobileOpen || !onCloseMobile) return;
@@ -87,6 +98,26 @@ export function Sidebar({
     .join('')
     .slice(0, 2)
     .toUpperCase();
+
+  const configNavItems: Array<{
+    id: Exclude<AdminView, null>;
+    label: string;
+    Icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+  }> = [
+    { id: 'threshold', label: 'Threshold & Parameter', Icon: Sliders },
+    { id: 'accounts', label: 'Target Pantauan', Icon: UserCheck },
+    { id: 'settings', label: 'Pengaturan', Icon: Settings },
+    ...(userRole === 'super_admin'
+      ? [{ id: 'users' as const, label: 'Kelola User', Icon: Users }]
+      : []),
+  ];
+
+  const getProjectFindingsCount = (project: Project) => {
+    const activeVersion =
+      project.versions.find((v) => v.id === project.activeVersionId) ||
+      project.versions[0];
+    return activeVersion?.findings.length ?? 0;
+  };
 
   const expandedBody = (
     <>
@@ -136,6 +167,7 @@ export function Sidebar({
             className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
           />
           <input
+            ref={searchInputRef}
             id="sidebar-project-search"
             type="text"
             value={sidebarSearch}
@@ -425,23 +457,120 @@ export function Sidebar({
       <nav
         aria-label="Navigasi workspace"
         className={`hidden md:flex flex-col h-full shrink-0 transition-all duration-200 bg-[#EFE9DA] border-r border-[#DFD7C5] select-none overflow-hidden print:hidden ${
-          isDesktopCollapsed ? 'w-[64px] items-center py-4' : 'w-[252px]'
+          isDesktopCollapsed
+            ? 'w-[64px] items-center justify-between py-3.5'
+            : 'w-[252px]'
         }`}
       >
         {isDesktopCollapsed ? (
-          <button
-            type="button"
-            onClick={onToggleCollapse}
-            title="Buka Sidebar"
-            aria-label="Buka Sidebar"
-            className="hover:bg-[#E6DEC8]/70 rounded-xl p-2 transition-colors cursor-pointer flex items-center justify-center"
-          >
-            <DotMatrixPenguin
-              mode={isSyncing ? 'morphing' : 'filled'}
-              size={24}
-              className="shrink-0"
-            />
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={onToggleCollapse}
+              title="Buka Sidebar"
+              aria-label="Buka Sidebar"
+              className="rounded-xl p-2 hover:bg-[#E6DEC8]/80 transition-colors cursor-pointer flex items-center justify-center shrink-0"
+            >
+              <DotMatrixPenguin
+                mode={isSyncing ? 'morphing' : 'filled'}
+                size={24}
+                className="shrink-0"
+              />
+            </button>
+
+            <div className="flex-1 w-full flex flex-col items-center gap-1.5 overflow-y-auto px-2 mt-3">
+              <button
+                type="button"
+                onClick={() => {
+                  shouldFocusSearchRef.current = true;
+                  onToggleCollapse?.();
+                }}
+                title="Cari project..."
+                aria-label="Cari project"
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 text-[#4A463F] hover:bg-[#E6DEC8]/80 transition-colors cursor-pointer"
+              >
+                <Search className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              {projects.map((project) => {
+                const isActive =
+                  activeAdminView === null && project.id === activeProjectId;
+                const findingsCount = getProjectFindingsCount(project);
+                return (
+                  <button
+                    key={project.id}
+                    type="button"
+                    onClick={() => {
+                      onSelectAdminView(null);
+                      onSelectProject(project.id);
+                    }}
+                    title={`${project.name} (${findingsCount} temuan)`}
+                    aria-label={project.name}
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#1D28F2] text-white shadow-xs'
+                        : 'text-[#4A463F] hover:bg-[#E6DEC8]/80'
+                    }`}
+                  >
+                    <FolderKanban className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={onOpenNewProjectModal}
+                title="Project Baru"
+                aria-label="Project Baru"
+                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border border-[#D5CBB8] bg-[#FCFBF7]/80 text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+              </button>
+
+              <div
+                className="w-6 h-px bg-[#DFD7C5] my-1.5 shrink-0"
+                aria-hidden="true"
+              />
+
+              {configNavItems.map(({ id, label, Icon }) => {
+                const isActive = activeAdminView === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => onSelectAdminView(id)}
+                    title={label}
+                    aria-label={label}
+                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                      isActive
+                        ? 'bg-[#1D28F2] text-white shadow-xs'
+                        : 'text-[#4A463F] hover:bg-[#E6DEC8]/80'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4" aria-hidden={true} />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-col items-center gap-2 pt-2.5 shrink-0">
+              <div
+                title={`${userName} (${userEmail})`}
+                className="w-8 h-8 rounded-full bg-[#DCE1FF] text-[#1D28F2] text-xs font-semibold flex items-center justify-center shrink-0"
+              >
+                {initials || 'UX'}
+              </div>
+              <button
+                type="button"
+                onClick={onLogout}
+                title="Keluar"
+                aria-label="Keluar dari sesi"
+                className="w-8 h-8 rounded-lg flex items-center justify-center text-[#6B645C] hover:bg-[#E6DEC8]/80 hover:text-[#121224] transition-colors cursor-pointer shrink-0"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          </>
         ) : (
           expandedBody
         )}
