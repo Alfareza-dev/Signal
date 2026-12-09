@@ -5,12 +5,15 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowLeft,
   BookOpen,
+  Check,
   ChevronDown,
   ChevronUp,
+  Copy,
   Download,
   Maximize2,
   Minimize2,
   Printer,
+  SlidersHorizontal,
 } from 'lucide-react';
 import {
   EmpathyQuadrant,
@@ -21,7 +24,7 @@ import {
 import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
-import { Badge, Button } from '@/components/ui';
+import { Badge, Button, DropdownMenu } from '@/components/ui';
 
 interface ResumeTabProps {
   projectName: string;
@@ -77,6 +80,14 @@ export function ResumeTab({
   onGoToMoscow,
 }: ResumeTabProps) {
   const [isAppendixOpen, setIsAppendixOpen] = useState(false);
+  const [exportSections, setExportSections] = useState({
+    keywords: true,
+    empathySummary: true,
+    humanTalkAccuracy: true,
+    researchNotes: true,
+    evidenceQuotes: true,
+  });
+  const [copiedMd, setCopiedMd] = useState(false);
 
   useEffect(() => {
     if (!isReaderMode) return;
@@ -90,7 +101,8 @@ export function ResumeTab({
   const keywords = version.keywords || [];
   const findings = version.findings || [];
   const stickyNotes = version.stickyNotes || [];
-  const pdfSections = settings.pdfSections;
+  const pdfSections = exportSections;
+  const activeExportCount = Object.values(exportSections).filter(Boolean).length;
 
   const validFindings = useMemo(
     () =>
@@ -163,13 +175,30 @@ export function ResumeTab({
     []
   );
 
-  const handleExportMarkdown = () => {
-    const slug = projectName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-|-$/g, '');
+  const buildMarkdownReport = () => {
+    const appendixParts: string[] = [];
+    if (pdfSections.keywords && keywords.length > 0) {
+      appendixParts.push(
+        `### Daftar Keyword (${keywords.length})\n` +
+          keywords
+            .map((kw) => {
+              const count = findings.filter((f) => f.keywordId === kw.id).length;
+              return `- \`${kw.query}\` (${count} data)`;
+            })
+            .join('\n')
+      );
+    }
+    if (pdfSections.evidenceQuotes && validFindings.length > 0) {
+      appendixParts.push(
+        `### Lampiran Bukti Kutipan (${Math.min(12, validFindings.length)}/${validFindings.length})\n` +
+          validFindings
+            .slice(0, 12)
+            .map((f) => `- **${f.id}** (${f.source}): “${f.quote}”`)
+            .join('\n')
+      );
+    }
 
-    const md = [
+    return [
       `# Executive Research Resume: ${projectName} (${version.label})`,
       `Tanggal: ${todayFormatted}`,
       `Deskripsi: ${projectDescription}`,
@@ -177,7 +206,9 @@ export function ResumeTab({
       `## Metrik Kunci`,
       `- Keyword: ${keywords.length}`,
       `- Temuan Valid: ${validFindings.length}`,
-      `- Akurasi Human Talk: ${accurateCount}/${aiPoints.length} (${accuracyPct}%)`,
+      ...(pdfSections.humanTalkAccuracy
+        ? [`- Akurasi Validasi Human Talk: ${accurateCount}/${aiPoints.length} (${accuracyPct}%)`]
+        : []),
       `- Poin Prioritas MoSCoW: ${moscowItems.length}`,
       ``,
       `## 01 · Intisari Masalah`,
@@ -190,23 +221,50 @@ export function ResumeTab({
           .map((i) => `- **${i.title}**${i.notes ? `: ${i.notes}` : ''}`);
         return `### ${col.title}\n${items.join('\n') || '- Belum ada poin'}`;
       }),
-      ``,
-      `## 03 · Intisari Suara Pengguna (Empathy Map)`,
-      ...QUADRANTS.map((q) => {
-        const items = userVoiceFindings
-          .filter((f) => f.quadrant === q.key)
-          .slice(0, 3)
-          .map((f) => `- [${f.id}] "${f.quote}"`);
-        const stickies = stickyNotes
-          .filter((s) => s.quadrant === q.key)
-          .slice(0, 3)
-          .map((s) => `- [Manual] ${s.text}`);
-        return `### ${q.label}\n${[...items, ...stickies].join('\n') || '- Kosong'}`;
-      }),
-      ...(version.researchNotes?.trim()
+      ...(pdfSections.empathySummary
+        ? [
+            ``,
+            `## 03 · Intisari Suara Pengguna (Empathy Map)`,
+            ...QUADRANTS.map((q) => {
+              const items = userVoiceFindings
+                .filter((f) => f.quadrant === q.key)
+                .slice(0, 3)
+                .map((f) => `- [${f.id}] "${f.quote}"`);
+              const stickies = stickyNotes
+                .filter((s) => s.quadrant === q.key)
+                .slice(0, 3)
+                .map((s) => `- [Manual] ${s.text}`);
+              return `### ${q.label}\n${[...items, ...stickies].join('\n') || '- Kosong'}`;
+            }),
+          ]
+        : []),
+      ...(pdfSections.researchNotes && version.researchNotes?.trim()
         ? [``, `## 04 · Catatan & Konteks Riset`, version.researchNotes.trim()]
         : []),
+      ...(appendixParts.length > 0
+        ? [``, `## 05 · Lampiran Data & Bukti`, ...appendixParts]
+        : []),
     ].join('\n');
+  };
+
+  const handleCopyMarkdown = async () => {
+    const md = buildMarkdownReport();
+    try {
+      await navigator.clipboard.writeText(md);
+      setCopiedMd(true);
+      window.setTimeout(() => setCopiedMd(false), 2000);
+    } catch {
+      handleExportMarkdown();
+    }
+  };
+
+  const handleExportMarkdown = () => {
+    const slug = projectName
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    const md = buildMarkdownReport();
 
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -222,9 +280,7 @@ export function ResumeTab({
 
   return (
     <div className="h-full overflow-y-auto bg-[#F4EFE2] print:bg-[#FBF8F0] print:overflow-visible">
-      <style>{`@media print { @page { size: ${
-        settings.pdfPaperSize === 'Letter' ? 'letter' : 'A4'
-      } portrait; margin: 12mm; } }`}</style>
+      <style>{`@media print { @page { size: A4 portrait; margin: 12mm; } }`}</style>
       <motion.div
         layout
         transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
@@ -267,14 +323,124 @@ export function ResumeTab({
             >
               {isReaderMode ? 'Keluar Mode Baca' : 'Mode Baca Penuh'}
             </Button>
+
+            <DropdownMenu
+              align="right"
+              trigger={(open, toggle) => (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={<SlidersHorizontal className="w-3.5 h-3.5" />}
+                  trailingIcon={<ChevronDown className="w-3.5 h-3.5" />}
+                  onClick={toggle}
+                  aria-expanded={open}
+                >
+                  Opsi Ekspor ({activeExportCount}/5)
+                </Button>
+              )}
+            >
+              {(close) => (
+                <div className="w-72 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#DFD7C5]">
+                    <span className="text-xs font-bold text-[#121224]">
+                      Bagian pada Ekspor &amp; PDF
+                    </span>
+                    {activeExportCount < 5 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExportSections({
+                            keywords: true,
+                            empathySummary: true,
+                            humanTalkAccuracy: true,
+                            researchNotes: true,
+                            evidenceQuotes: true,
+                          })
+                        }
+                        className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                      >
+                        Pilih Semua
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {(
+                      [
+                        { key: 'keywords', label: 'Daftar Keyword' },
+                        { key: 'empathySummary', label: 'Ringkasan Empathy Map' },
+                        {
+                          key: 'humanTalkAccuracy',
+                          label: 'Skor Validasi Human Talk',
+                        },
+                        { key: 'researchNotes', label: 'Catatan Riset' },
+                        {
+                          key: 'evidenceQuotes',
+                          label: 'Lampiran Bukti Kutipan (FND-xxx)',
+                        },
+                      ] as const
+                    ).map((item) => (
+                      <label
+                        key={item.key}
+                        className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[#F4EFE2] cursor-pointer text-xs text-[#121224] transition-colors"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={exportSections[item.key]}
+                          onChange={(e) =>
+                            setExportSections((prev) => ({
+                              ...prev,
+                              [item.key]: e.target.checked,
+                            }))
+                          }
+                          className="accent-[#1D28F2] w-3.5 h-3.5 shrink-0"
+                        />
+                        <span>{item.label}</span>
+                      </label>
+                    ))}
+                  </div>
+
+                  <div className="pt-2 border-t border-[#DFD7C5] flex items-center justify-between gap-2 text-[11px] text-[#5B5A6E]">
+                    <span>Format kertas PDF: A4</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        close();
+                        window.print();
+                      }}
+                      className="font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                    >
+                      Cetak PDF →
+                    </button>
+                  </div>
+                </div>
+              )}
+            </DropdownMenu>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              leadingIcon={
+                copiedMd ? (
+                  <Check className="w-3.5 h-3.5 text-emerald-700" />
+                ) : (
+                  <Copy className="w-3.5 h-3.5" />
+                )
+              }
+              onClick={handleCopyMarkdown}
+            >
+              {copiedMd ? 'Tersalin' : 'Salin Markdown'}
+            </Button>
+
             <Button
               variant="secondary"
               size="sm"
               leadingIcon={<Download className="w-3.5 h-3.5" />}
               onClick={handleExportMarkdown}
             >
-              Unduh Ringkasan (.md)
+              Unduh (.md)
             </Button>
+
             <Button
               variant="primary"
               size="sm"
@@ -330,7 +496,7 @@ export function ResumeTab({
               </div>
               <div
                 className={
-                  pdfSections.humanTalkAccuracy ? '' : 'print:hidden'
+                  pdfSections.humanTalkAccuracy ? '' : 'hidden'
                 }
               >
                 <span className="text-[#5B5A6E]">Akurasi Validasi: </span>
@@ -471,7 +637,7 @@ export function ResumeTab({
           {/* 4. 03 · Intisari Suara Pengguna (Empathy Map) */}
           <section
             className={`space-y-3.5 pt-2 border-t border-[#DFD7C5] print-avoid-break ${
-              pdfSections.empathySummary ? '' : 'print:hidden'
+              pdfSections.empathySummary ? '' : 'hidden'
             }`}
           >
             <h2 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E]">
@@ -543,7 +709,9 @@ export function ResumeTab({
           {(version.researchNotes?.trim() || (!isReaderMode && onGoToMoscow)) && (
             <section
               className={`space-y-2.5 pt-2 border-t border-[#DFD7C5] print-avoid-break ${
-                pdfSections.researchNotes && version.researchNotes?.trim()
+                !pdfSections.researchNotes
+                  ? 'hidden'
+                  : version.researchNotes?.trim()
                   ? ''
                   : 'print:hidden'
               }`}
@@ -579,7 +747,7 @@ export function ResumeTab({
             className={`pt-2 border-t border-[#DFD7C5] ${
               pdfSections.keywords || pdfSections.evidenceQuotes
                 ? ''
-                : 'print:hidden'
+                : 'hidden'
             }`}
           >
             <button
@@ -607,7 +775,7 @@ export function ResumeTab({
                   className="overflow-hidden print:hidden"
                 >
                   <div className="space-y-5 pt-3">
-                    {keywords.length > 0 && (
+                    {pdfSections.keywords && keywords.length > 0 && (
                       <div className="space-y-2">
                         <p className="text-xs font-bold text-[#121224]">
                           Daftar Keyword Riset ({keywords.length})
@@ -667,7 +835,7 @@ export function ResumeTab({
                       </div>
                     )}
 
-                    {validFindings.length > 0 && (
+                    {pdfSections.evidenceQuotes && validFindings.length > 0 && (
                       <div className="space-y-2">
                         <p className="text-xs font-bold text-[#121224]">
                           Bukti Kutipan Pengguna ({validFindings.length})
@@ -701,12 +869,8 @@ export function ResumeTab({
               </h2>
 
               {/* Keywords */}
-              {keywords.length > 0 && (
-                <div
-                  className={`space-y-2 ${
-                    pdfSections.keywords ? '' : 'print:hidden'
-                  }`}
-                >
+              {pdfSections.keywords && keywords.length > 0 && (
+                <div className="space-y-2">
                   <p className="text-xs font-bold text-[#121224]">
                     Daftar Keyword Riset ({keywords.length})
                   </p>
@@ -760,12 +924,8 @@ export function ResumeTab({
               )}
 
               {/* Evidence Quotes */}
-              {validFindings.length > 0 && (
-                <div
-                  className={`space-y-2 ${
-                    pdfSections.evidenceQuotes ? '' : 'print:hidden'
-                  }`}
-                >
+              {pdfSections.evidenceQuotes && validFindings.length > 0 && (
+                <div className="space-y-2">
                   <p className="text-xs font-bold text-[#121224]">
                     Bukti Kutipan Pengguna ({validFindings.length})
                   </p>

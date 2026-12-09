@@ -446,20 +446,29 @@ export function generateTabInsights(
       ];
     }
 
+    const targetAccuracy = settings.humanTalkAccuracyTarget ?? 80;
+    const isTargetMet = aiPoints.length === 0 || accuracyPct >= targetAccuracy;
+
     return [
       {
         id: 'ht-progress',
         mood:
-          pendingPoints.length > 0 || openThreads > 0 ? 'curious' : 'ready',
+          pendingPoints.length > 0 || openThreads > 0
+            ? 'curious'
+            : isTargetMet
+            ? 'ready'
+            : 'alert',
         statusLabel:
           pendingPoints.length > 0
             ? 'ANALISIS SIGNAL · PROGRES VALIDASI'
-            : 'ANALISIS SIGNAL · VALIDASI SELESAI',
+            : isTargetMet
+            ? 'ANALISIS SIGNAL · TARGET AKURASI TERCAPAI'
+            : 'ANALISIS SIGNAL · AKURASI DI BAWAH TARGET',
         parts:
           pendingPoints.length > 0
             ? [
                 { text: `${pendingPoints.length} poin menunggu keputusan`, bold: true },
-                { text: ` (akurasi ${accuracyPct}% dari target ${settings.humanTalkAccuracyTarget}%).` },
+                { text: ` (akurasi ${accuracyPct}% dari target ${targetAccuracy}%).` },
                 ...(topPending
                   ? [
                       { text: ' Prioritaskan tinjauan pada “' },
@@ -471,10 +480,18 @@ export function generateTabInsights(
                     ]
                   : []),
               ]
+            : !isTargetMet
+            ? [
+                { text: 'Akurasi validasi masih ' },
+                { text: `${accuracyPct}%`, bold: true },
+                { text: ` dari target ` },
+                { text: `${targetAccuracy}%`, bold: true },
+                { text: '. Tinjau ulang poin AI atau perbaiki rumusan sebelum lanjut ke MoSCoW.' },
+              ]
             : [
                 { text: 'Seluruh poin telah ditinjau (akurasi ' },
                 { text: `${accuracyPct}%`, bold: true },
-                { text: ', ' },
+                { text: ` · target ${targetAccuracy}%, ` },
                 { text: `${openThreads} catatan terbuka`, bold: true },
                 { text: '). Lanjutkan ke tab MoSCoW.' },
               ],

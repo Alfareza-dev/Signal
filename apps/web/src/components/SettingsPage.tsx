@@ -86,8 +86,8 @@ const SECTIONS: {
   },
   {
     id: 'methodology-pdf',
-    label: 'Metodologi & PDF',
-    desc: 'Standar riset & cetak laporan',
+    label: 'Metodologi Riset',
+    desc: 'Aturan penyajian temuan & ambang akurasi',
     icon: FileText,
   },
   {
@@ -593,10 +593,7 @@ export function SettingsPage({
         draft.separateJournalFromEmpathy !==
           settings.separateJournalFromEmpathy ||
         draft.autoHighlightKeywords !== settings.autoHighlightKeywords ||
-        draft.humanTalkAccuracyTarget !== settings.humanTalkAccuracyTarget ||
-        draft.pdfPaperSize !== settings.pdfPaperSize ||
-        JSON.stringify(draft.pdfSections) !==
-          JSON.stringify(settings.pdfSections),
+        draft.humanTalkAccuracyTarget !== settings.humanTalkAccuracyTarget,
       'workspace-data': false,
     };
   }, [draft, settings]);
@@ -632,7 +629,7 @@ export function SettingsPage({
               Pengaturan Workspace
             </h1>
             <p className="text-xs text-[#5B5A6E]">
-              Kelola koneksi AI, sumber data, dan format laporan.
+              Kelola koneksi AI, sumber data, dan aturan metodologi riset.
             </p>
           </div>
 
@@ -2093,10 +2090,10 @@ export function SettingsPage({
                   <div className="border-b border-[#DFD7C5] pb-3.5">
                     <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
                       <FileText className="w-4 h-4 text-[#1D28F2]" />
-                      <span>Metodologi UXR &amp; Format Laporan PDF</span>
+                      <span>Metodologi Riset</span>
                     </h2>
                     <p className="text-xs text-[#5B5A6E] mt-0.5">
-                      Atur penyajian kutipan riset dan bagian yang tercetak di laporan akhir.
+                      Atur penyajian kutipan riset dan ambang validasi poin sebelum masuk ke MoSCoW.
                     </p>
                   </div>
 
@@ -2145,100 +2142,35 @@ export function SettingsPage({
                       />
                     </label>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2">
+                    <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] flex flex-wrap items-center justify-between gap-4">
                       <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Target Akurasi Human Talk (%)
-                        </label>
-                        <input
-                          type="number"
-                          min={50}
-                          max={100}
-                          value={draft.humanTalkAccuracyTarget}
-                          onChange={(e) =>
-                            setDraft((p) => ({
-                              ...p,
-                              humanTalkAccuracyTarget: Math.min(
-                                100,
-                                Math.max(50, Number(e.target.value) || 80)
-                              ),
-                            }))
-                          }
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Ukuran Kertas Laporan PDF
-                        </label>
-                        <div className="relative">
-                          <select
-                            value={draft.pdfPaperSize}
-                            onChange={(e) =>
-                              setDraft((p) => ({
-                                ...p,
-                                pdfPaperSize: e.target.value as 'A4' | 'Letter',
-                              }))
-                            }
-                            className="w-full appearance-none px-3.5 py-2.5 pr-10 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
-                          >
-                            <option value="A4">A4 (210 × 297 mm)</option>
-                            <option value="Letter">Letter (8.5 × 11 in)</option>
-                          </select>
-                          <ChevronDown
-                            aria-hidden="true"
-                            className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-[#DFD7C5] space-y-3">
-                    <p className="text-xs font-bold text-[#121224]">
-                      Bagian yang Dicetak pada Laporan Akhir (Tab Resume)
-                    </p>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {(
-                        [
-                          { key: 'keywords', label: 'Daftar Keyword & Query' },
-                          {
-                            key: 'empathySummary',
-                            label: 'Ringkasan 4 Kuadran Empathy Map',
-                          },
-                          {
-                            key: 'humanTalkAccuracy',
-                            label: 'Skor Validasi Akurasi Human Talk',
-                          },
-                          { key: 'researchNotes', label: 'Catatan Riset Tim' },
-                          {
-                            key: 'evidenceQuotes',
-                            label: 'Lampiran Bukti Kutipan (FND-xxx)',
-                          },
-                        ] as const
-                      ).map((item) => (
                         <label
-                          key={item.key}
-                          className="flex items-center gap-2.5 p-3 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer text-xs font-medium text-[#121224]"
+                          htmlFor="methodology-accuracy-target"
+                          className="block text-xs font-semibold text-[#121224]"
                         >
-                          <input
-                            type="checkbox"
-                            checked={draft.pdfSections[item.key]}
-                            onChange={(e) =>
-                              setDraft((p) => ({
-                                ...p,
-                                pdfSections: {
-                                  ...p.pdfSections,
-                                  [item.key]: e.target.checked,
-                                },
-                              }))
-                            }
-                            className="accent-[#1A1AFF] w-4 h-4 shrink-0"
-                          />
-                          <span>{item.label}</span>
+                          Target Akurasi Validasi (%)
                         </label>
-                      ))}
+                        <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
+                          Ambang minimal akurasi poin di Human Talk sebelum siap dibawa ke MoSCoW.
+                        </p>
+                      </div>
+                      <input
+                        id="methodology-accuracy-target"
+                        type="number"
+                        min={50}
+                        max={100}
+                        value={draft.humanTalkAccuracyTarget}
+                        onChange={(e) =>
+                          setDraft((p) => ({
+                            ...p,
+                            humanTalkAccuracyTarget: Math.min(
+                              100,
+                              Math.max(50, Number(e.target.value) || 80)
+                            ),
+                          }))
+                        }
+                        className="w-24 px-3.5 py-2 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono font-semibold text-right text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                      />
                     </div>
                   </div>
                 </section>
@@ -2440,7 +2372,7 @@ export function SettingsPage({
         onClose={() => setIsResetConfirmOpen(false)}
         maxWidthClass="max-w-md"
         title="Reset Data Workspace?"
-        subtitle="Seluruh parameter AI, sumber data, dan preferensi PDF dikembalikan ke setelan awal."
+        subtitle="Seluruh parameter AI, sumber data, dan aturan metodologi riset dikembalikan ke setelan awal."
         footer={
           <>
             <button
