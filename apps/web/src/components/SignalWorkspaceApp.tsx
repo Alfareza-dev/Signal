@@ -146,13 +146,14 @@ const SLUG_TO_TAB: Record<string, ActiveTab> = {
 
 const ADMIN_TO_SLUG: Record<Exclude<AdminView, null>, string> = {
   threshold: 'threshold',
-  accounts: 'target-pantauan',
+  accounts: 'deteksi-mention',
   settings: 'pengaturan',
   users: 'kelola-user',
 };
 
 const SLUG_TO_ADMIN: Record<string, Exclude<AdminView, null>> = {
   threshold: 'threshold',
+  'deteksi-mention': 'accounts',
   'target-pantauan': 'accounts',
   'akun-pantauan': 'accounts',
   accounts: 'accounts',
@@ -464,7 +465,7 @@ export function SignalWorkspaceApp({
             type: 'warning',
             title: `${priorityMatches.length} Temuan Prioritas / Mention Baru`,
             source: 'Triage & Prioritas',
-            message: `${priorityMatches.length} temuan baru pada "${label}" memenuhi skor threshold atau menyebut target pantauan.`,
+            message: `${priorityMatches.length} temuan baru pada "${label}" memenuhi skor threshold atau menyebut akun Deteksi Mention.`,
             actionLabel: 'Tinjau Temuan →',
             actionTarget: 'findings',
           });
@@ -789,6 +790,7 @@ export function SignalWorkspaceApp({
       window.location.pathname !== nextPath
     ) {
       if (
+        window.location.pathname === '/konfigurasi/target-pantauan' ||
         window.location.pathname === '/konfigurasi/akun-pantauan' ||
         window.location.pathname === '/konfigurasi/accounts'
       ) {
@@ -2685,7 +2687,7 @@ export function SignalWorkspaceApp({
                       {activeAdminView === 'threshold'
                         ? 'Threshold & Parameter'
                         : activeAdminView === 'accounts'
-                        ? 'Target Pantauan'
+                        ? 'Deteksi Mention'
                         : activeAdminView === 'settings'
                         ? 'Pengaturan Workspace'
                         : activeAdminView === 'users'
@@ -3019,15 +3021,15 @@ export function SignalWorkspaceApp({
                               );
                               setMonitoredAccounts((prev) => [created, ...prev]);
                               void refreshProjectsFromApi();
-                              showToast(`Pantauan "${created.handle}" ditambahkan`);
+                              showToast(`Mention "${created.handle}" ditambahkan`);
                             } catch (err) {
                               notify({
                                 type: 'error',
-                                title: 'Gagal Menambah Target Pantauan',
-                                source: 'Target Pantauan',
+                                title: 'Gagal Menambah Deteksi Mention',
+                                source: 'Deteksi Mention',
                                 message: extractApiErrorMessage(
                                   err,
-                                  'Gagal menambahkan target pantauan.'
+                                  'Gagal menambahkan akun atau aplikasi deteksi mention.'
                                 ),
                               });
                               throw err;
@@ -3052,11 +3054,11 @@ export function SignalWorkspaceApp({
                             } catch (err) {
                               notify({
                                 type: 'error',
-                                title: 'Gagal Mengubah Status Pantauan',
-                                source: 'Target Pantauan',
+                                title: 'Gagal Mengubah Status Mention',
+                                source: 'Deteksi Mention',
                                 message: extractApiErrorMessage(
                                   err,
-                                  'Gagal memperbarui status target pantauan.'
+                                  'Gagal memperbarui status deteksi mention.'
                                 ),
                               });
                               throw err;
@@ -3075,15 +3077,15 @@ export function SignalWorkspaceApp({
                                 prev.filter((a) => a.id !== id)
                               );
                               void refreshProjectsFromApi();
-                              showToast('Target pantauan dihapus');
+                              showToast('Akun deteksi mention dihapus');
                             } catch (err) {
                               notify({
                                 type: 'error',
-                                title: 'Gagal Menghapus Target Pantauan',
-                                source: 'Target Pantauan',
+                                title: 'Gagal Menghapus Deteksi Mention',
+                                source: 'Deteksi Mention',
                                 message: extractApiErrorMessage(
                                   err,
-                                  'Gagal menghapus target pantauan.'
+                                  'Gagal menghapus akun deteksi mention.'
                                 ),
                               });
                               throw err;

@@ -130,7 +130,7 @@ export function generateTabInsights(
         { text: `${noiseCount} noise`, bold: true },
         { text: ', dengan ' },
         { text: `${mentionCount} penyebutan`, bold: true },
-        { text: ' target pantauan.' },
+        { text: ' akun Deteksi Mention.' },
       ],
       ctaLabel: 'Buka Hasil Temuan',
       actionType: 'go_findings_keyword',

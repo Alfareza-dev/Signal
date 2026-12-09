@@ -173,7 +173,7 @@ export function ThresholdPage({ config, onUpdateConfig }: ThresholdPageProps) {
                 Auto-Arsip Noise di Bawah Threshold
               </p>
               <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
-                Temuan baru di bawah ambang skor dan tanpa penyebutan target pantauan otomatis masuk ke Noise.
+                Temuan baru di bawah ambang skor dan tanpa penyebutan akun Deteksi Mention otomatis masuk ke Noise.
               </p>
             </div>
             <button

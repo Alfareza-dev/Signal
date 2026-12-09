@@ -53,7 +53,7 @@ export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
     {
       id: 'param-direct-tag',
       type: 'direct_tag',
-      title: 'Sebutan langsung ke target pantauan',
+      title: 'Sebutan langsung ke Deteksi Mention',
       description: 'Menyebut handle resmi produk atau kompetitor yang dipantau.',
       points: 5,
       active: true,

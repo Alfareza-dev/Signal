@@ -3,22 +3,20 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertTriangle,
-  ArrowRight,
   AtSign,
-  CheckCircle2,
+  ChevronDown,
   Plus,
   Radio,
   Search,
-  Tag,
   Trash2,
 } from 'lucide-react';
 import { Finding, MonitoredAccount, SourcePlatform } from '@/types/problemhub';
-import { SourceBadge } from './SourceBadge';
+import { SourceIcon } from './SourceBadge';
 
 const PRESET_CATEGORIES = [
   'Produk Sendiri',
+  'Kompetitor',
   'Akun Support Resmi',
-  'Kompetitor Utama',
   'Topik Industri',
 ];
 
@@ -38,13 +36,21 @@ interface MonitoredAccountsViewProps {
 }
 
 const PLATFORMS: SourcePlatform[] = [
-  'X / Twitter',
   'Play Store',
-  'Instagram',
   'TikTok',
+  'X / Twitter',
+  'Instagram',
   'Threads',
-  'Jurnal (OpenAlex)',
 ];
+
+function isCompetitorCategory(category: string): boolean {
+  return category.toLowerCase().includes('kompetitor');
+}
+
+function isOwnProductCategory(category: string): boolean {
+  const lower = category.toLowerCase();
+  return lower.includes('produk sendiri') || lower.includes('support');
+}
 
 export function MonitoredAccountsView({
   accounts,
@@ -61,7 +67,10 @@ export function MonitoredAccountsView({
   const [category, setCategory] = useState('Produk Sendiri');
   const [isCustomCategory, setIsCustomCategory] = useState(false);
   const [customCategory, setCustomCategory] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<string>('All');
+  const [categoryFilter, setCategoryFilter] = useState<
+    'all' | 'own' | 'competitor'
+  >('all');
+  const [platformFilter, setPlatformFilter] = useState<string>('All');
   const [searchFilter, setSearchFilter] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [busyAccountId, setBusyAccountId] = useState<string | null>(null);
@@ -76,26 +85,29 @@ export function MonitoredAccountsView({
     return Array.from(set);
   }, [accounts]);
 
-  const usedCategoriesWithCount = useMemo(() => {
-    const map = new Map<string, number>();
+  const summaryCounts = useMemo(() => {
+    let ownCount = 0;
+    let competitorCount = 0;
+    let activeCount = 0;
     for (const acc of accounts) {
-      const cat = (acc.category || 'Lainnya').trim() || 'Lainnya';
-      map.set(cat, (map.get(cat) || 0) + 1);
+      if (isCompetitorCategory(acc.category || '')) competitorCount += 1;
+      else if (isOwnProductCategory(acc.category || '')) ownCount += 1;
+      if (acc.active) activeCount += 1;
     }
-    return Array.from(map.entries());
+    return { ownCount, competitorCount, activeCount };
   }, [accounts]);
-
-  const effectiveCategoryFilter =
-    categoryFilter === 'All' ||
-    usedCategoriesWithCount.some(([cat]) => cat === categoryFilter)
-      ? categoryFilter
-      : 'All';
 
   const filteredAccounts = useMemo(() => {
     const q = searchFilter.trim().toLowerCase();
     return accounts.filter((acc) => {
-      const accCat = (acc.category || 'Lainnya').trim() || 'Lainnya';
-      if (effectiveCategoryFilter !== 'All' && accCat !== effectiveCategoryFilter) {
+      const accCat = (acc.category || '').trim();
+      if (categoryFilter === 'own' && !isOwnProductCategory(accCat)) {
+        return false;
+      }
+      if (categoryFilter === 'competitor' && !isCompetitorCategory(accCat)) {
+        return false;
+      }
+      if (platformFilter !== 'All' && acc.platform !== platformFilter) {
         return false;
       }
       if (!q) return true;
@@ -105,7 +117,7 @@ export function MonitoredAccountsView({
         acc.platform.toLowerCase().includes(q)
       );
     });
-  }, [accounts, effectiveCategoryFilter, searchFilter]);
+  }, [accounts, categoryFilter, platformFilter, searchFilter]);
 
   const countMatchesForAccount = (acc: MonitoredAccount): number => {
     const clean = acc.handle.trim().toLowerCase();
@@ -127,13 +139,6 @@ export function MonitoredAccountsView({
     ).length;
   };
 
-  const placeholderByPlatform =
-    platform === 'Play Store'
-      ? 'Contoh: id.dana atau com.gojek.app'
-      : platform === 'Jurnal (OpenAlex)'
-      ? 'Contoh: pengalaman pengguna pembayaran digital'
-      : 'Contoh: @namaproduk';
-
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
     const raw = handle.trim();
@@ -146,9 +151,7 @@ export function MonitoredAccountsView({
     const normalizedHandle =
       platform === 'Play Store' || platform === 'Jurnal (OpenAlex)'
         ? raw.replace(/^@+/, '')
-        : raw.startsWith('@')
-        ? raw
-        : `@${raw}`;
+        : `@${raw.replace(/^@+/, '')}`;
 
     if (onAddAccountApi) {
       setIsSubmitting(true);
@@ -169,7 +172,7 @@ export function MonitoredAccountsView({
         setActionError(
           err instanceof Error
             ? err.message
-            : 'Gagal menambahkan target pantauan. Coba lagi.'
+            : 'Gagal menambahkan akun atau aplikasi deteksi mention.'
         );
       } finally {
         setIsSubmitting(false);
@@ -196,66 +199,71 @@ export function MonitoredAccountsView({
 
   return (
     <div className="h-full overflow-y-auto bg-[#F4EFE2] px-6 py-6">
-      <div className="max-w-5xl mx-auto space-y-6 pb-10">
+      <div className="max-w-5xl mx-auto space-y-5 pb-10">
         {/* Header */}
         <div className="flex flex-wrap items-end justify-between gap-4 pb-4 border-b border-[#DFD7C5]">
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1D28F2]">
-              <Radio className="w-3.5 h-3.5" />
-              <span>DETEKSI MENTION</span>
+              <Radio className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Konfigurasi &gt; Deteksi Mention</span>
             </div>
             <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
-              Target Pantauan
+              Deteksi Mention
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Pantau akun produk atau kompetitor untuk menandai penyebutan langsung pada temuan.
+              Tandai otomatis penyebutan akun atau aplikasi produk sendiri maupun kompetitor pada setiap temuan.
             </p>
           </div>
+
           {onInspectAccountFindings && activeProjectName && (
             <button
               type="button"
               onClick={() => onInspectAccountFindings('', true)}
               className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white shadow-sm text-xs font-semibold cursor-pointer transition-colors"
             >
-              <AtSign className="w-3.5 h-3.5" />
+              <AtSign className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Lihat Mention di {activeProjectName}</span>
             </button>
           )}
         </div>
 
-        {/* Form Tambah Pantauan */}
+        {/* Form Tambah Akun atau Aplikasi */}
         <form
           onSubmit={handleAdd}
-          className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 sm:p-6 space-y-4"
+          className="rounded-2xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4"
         >
-          <h2 className="disp text-base font-bold text-[#121224]">
-            Tambah Target Pantauan
+          <h2 className="disp text-sm font-bold text-[#121224]">
+            Tambah Akun atau Aplikasi
           </h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-[180px_1fr_190px_auto] gap-3 items-end">
+          <div className="grid grid-cols-1 md:grid-cols-[175px_1fr_195px_auto] gap-3 items-end">
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#121224]">
                 Platform
               </label>
-              <select
-                value={platform}
-                onChange={(e) => setPlatform(e.target.value as SourcePlatform)}
-                className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-              >
-                {PLATFORMS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
+              <div className="relative">
+                <select
+                  value={platform}
+                  onChange={(e) => setPlatform(e.target.value as SourcePlatform)}
+                  className="w-full appearance-none h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-3 pr-9 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                >
+                  {PLATFORMS.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="w-4 h-4 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                />
+              </div>
             </div>
 
             <div className="space-y-1.5">
               <label className="block text-xs font-semibold text-[#121224]">
                 {platform === 'Play Store'
-                  ? 'Package ID Play Store'
-                  : platform === 'Jurnal (OpenAlex)'
-                  ? 'Topik Jurnal'
+                  ? 'Package ID Aplikasi'
                   : 'Username / Handle'}
               </label>
               <input
@@ -263,8 +271,12 @@ export function MonitoredAccountsView({
                 required
                 value={handle}
                 onChange={(e) => setHandle(e.target.value)}
-                placeholder={placeholderByPlatform}
-                className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                placeholder={
+                  platform === 'Play Store'
+                    ? 'contoh: id.dana atau com.gojek.app'
+                    : 'contoh: @username'
+                }
+                className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
               />
             </div>
 
@@ -294,37 +306,43 @@ export function MonitoredAccountsView({
                   onChange={(e) => setCustomCategory(e.target.value)}
                   placeholder="Contoh: Regulator / Mitra"
                   autoFocus
-                  className="w-full h-10 bg-[#FCFBF7] border border-[#1D28F2] ring-2 ring-[#1D28F2]/15 rounded-xl px-3 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none"
+                  className="w-full h-10 bg-[#FCFBF7] border border-[#1D28F2] ring-2 ring-[#1D28F2]/15 rounded-xl px-3 text-xs text-[#121224] placeholder:text-[#6B645C] focus:outline-none"
                 />
               ) : (
-                <select
-                  value={category}
-                  onChange={(e) => {
-                    if (e.target.value === '__custom__') {
-                      setIsCustomCategory(true);
-                      setCustomCategory('');
-                    } else {
-                      setCategory(e.target.value);
-                    }
-                  }}
-                  className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                >
-                  {availableCategories.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                  <option value="__custom__">+ Tambah kategori lain...</option>
-                </select>
+                <div className="relative">
+                  <select
+                    value={category}
+                    onChange={(e) => {
+                      if (e.target.value === '__custom__') {
+                        setIsCustomCategory(true);
+                        setCustomCategory('');
+                      } else {
+                        setCategory(e.target.value);
+                      }
+                    }}
+                    className="w-full appearance-none h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-3 pr-9 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
+                  >
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                    <option value="__custom__">+ Kategori lain...</option>
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-4 h-4 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                  />
+                </div>
               )}
             </div>
 
             <button
               type="submit"
               disabled={isSubmitting}
-              className="h-10 px-4 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+              className="h-10 px-4 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 shadow-sm transition-colors cursor-pointer disabled:opacity-60 shrink-0"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               <span>{isSubmitting ? 'Menyimpan...' : 'Tambah'}</span>
             </button>
           </div>
@@ -344,153 +362,201 @@ export function MonitoredAccountsView({
           )}
         </form>
 
-        {/* Daftar Target Aktif */}
-        <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
-          <div className="px-5 py-4 border-b border-[#DFD7C5] space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <h2 className="disp text-sm font-bold text-[#121224]">
-                  Target Dipantau ({filteredAccounts.length}
-                  {effectiveCategoryFilter !== 'All' || searchFilter
-                    ? ` dari ${accounts.length}`
-                    : ''}
-                  )
-                </h2>
-                <span className="font-mono text-[11px] text-[#5B5A6E]">
-                  · {accounts.filter((a) => a.active).length} aktif
-                </span>
-              </div>
-
+        {/* Daftar Mention */}
+        <section className="rounded-2xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
+          <div className="px-6 py-4 border-b border-[#DFD7C5] space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="disp text-sm font-bold text-[#121224]">
+                Daftar Mention ({accounts.length})
+              </h2>
               {accounts.length > 0 && (
-                <div className="relative w-full sm:w-56">
-                  <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={searchFilter}
-                    onChange={(e) => setSearchFilter(e.target.value)}
-                    placeholder="Cari handle atau kategori..."
-                    className="w-full h-8.5 pl-8.5 pr-3 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                  />
-                </div>
+                <span className="font-mono text-[11px] text-[#5B5A6E]">
+                  {summaryCounts.ownCount} Produk Sendiri ·{' '}
+                  {summaryCounts.competitorCount} Kompetitor ·{' '}
+                  {summaryCounts.activeCount} Aktif
+                </span>
               )}
             </div>
 
             {accounts.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1">
-                  <Tag className="w-3 h-3" />
-                  <span>Filter Kategori:</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setCategoryFilter('All')}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                    effectiveCategoryFilter === 'All'
-                      ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
-                      : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5] hover:bg-[#EFE9DA] hover:text-[#121224]'
-                  }`}
-                >
-                  Semua ({accounts.length})
-                </button>
-                {usedCategoriesWithCount.map(([cat, count]) => (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setCategoryFilter(cat)}
-                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border transition-colors cursor-pointer ${
-                      effectiveCategoryFilter === cat
-                        ? 'bg-[#1A1AFF] text-white border-[#1A1AFF]'
-                        : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5] hover:text-[#121224]'
-                    }`}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 pt-0.5">
+                <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                  <div className="relative w-full sm:w-64">
+                    <Search
+                      aria-hidden="true"
+                      className="w-3.5 h-3.5 text-[#6B645C] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    />
+                    <input
+                      type="text"
+                      value={searchFilter}
+                      onChange={(e) => setSearchFilter(e.target.value)}
+                      placeholder="Cari username atau package ID..."
+                      className="w-full h-9 pl-8.5 pr-3 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                    />
+                  </div>
+
+                  <div className="inline-flex items-center p-0.5 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
+                    {(
+                      [
+                        { id: 'all', label: 'Semua' },
+                        { id: 'own', label: 'Produk Sendiri' },
+                        { id: 'competitor', label: 'Kompetitor' },
+                      ] as const
+                    ).map((tab) => {
+                      const active = categoryFilter === tab.id;
+                      return (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setCategoryFilter(tab.id)}
+                          className={`px-3 h-8 rounded-[10px] text-xs font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#1D28F2] text-white shadow-xs'
+                              : 'text-[#5B5A6E] hover:text-[#121224]'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="relative w-full sm:w-44 shrink-0">
+                  <select
+                    value={platformFilter}
+                    onChange={(e) => setPlatformFilter(e.target.value)}
+                    aria-label="Filter Platform"
+                    className="w-full appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl pl-3 pr-9 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
                   >
-                    {cat} ({count})
-                  </button>
-                ))}
+                    <option value="All">Semua Platform</option>
+                    {PLATFORMS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-4 h-4 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                  />
+                </div>
               </div>
             )}
           </div>
 
           {accounts.length === 0 ? (
-            <div className="px-6 py-10 text-center text-xs text-[#5B5A6E]">
-              Belum ada target yang dipantau.
+            <div className="px-6 py-8 text-center text-xs text-[#6B645C]">
+              Belum ada akun atau aplikasi terdaftar. Tambahkan di atas untuk mulai menandai mention pada Hasil Temuan.
             </div>
           ) : filteredAccounts.length === 0 ? (
-            <div className="px-6 py-10 text-center text-xs text-[#5B5A6E]">
-              Tidak ada target yang cocok dengan pencarian Anda.
+            <div className="px-6 py-8 text-center text-xs text-[#6B645C]">
+              Tidak ada akun atau aplikasi yang cocok dengan pencarian Anda.
             </div>
           ) : (
-            <div className="divide-y divide-[#121224]/12">
+            <div className="p-4 space-y-2">
               {filteredAccounts.map((acc) => {
                 const matchCount = countMatchesForAccount(acc);
+                const isComp = isCompetitorCategory(acc.category || '');
+                const badgeCls = isComp
+                  ? 'bg-[#F7EFE0] text-[#8A5A00] border-[#E5D3B3]'
+                  : 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]';
+
                 return (
                   <div
                     key={acc.id}
-                    className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-[#EAE5D6]/40 transition-colors"
+                    className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 rounded-xl border border-[#E6DEC8] bg-[#FCFBF7] px-4 py-3 hover:border-[#D5CBB8] transition-colors"
                   >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <SourceBadge source={acc.platform} />
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-8 h-8 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5] flex items-center justify-center shrink-0">
+                        <SourceIcon source={acc.platform} className="w-4 h-4" />
+                      </div>
                       <div className="min-w-0">
-                        <p className="font-mono text-sm font-bold text-[#121224] truncate">
+                        <p className="font-semibold text-sm text-[#121224] truncate">
                           {acc.handle}
                         </p>
-                        <p className="text-xs text-[#5B5A6E]">
-                          {acc.category} · Diperbarui {acc.lastChecked}
-                        </p>
+                        <div className="flex items-center gap-2 text-xs text-[#6B645C]">
+                          <span>{acc.platform}</span>
+                          {onInspectAccountFindings && matchCount > 0 && (
+                            <>
+                              <span>·</span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onInspectAccountFindings(
+                                    acc.platform === 'Play Store'
+                                      ? ''
+                                      : acc.handle,
+                                    acc.platform !== 'Play Store'
+                                  )
+                                }
+                                className="text-[#1D28F2] font-medium hover:underline cursor-pointer"
+                              >
+                                {matchCount} temuan
+                              </button>
+                            </>
+                          )}
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {onInspectAccountFindings && (
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span
+                        className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${badgeCls}`}
+                      >
+                        {acc.category}
+                      </span>
+
+                      <div className="flex items-center gap-1.5">
                         <button
                           type="button"
-                          onClick={() =>
-                            onInspectAccountFindings(
-                              acc.platform === 'Play Store' ? '' : acc.handle,
-                              acc.platform !== 'Play Store'
-                            )
+                          role="switch"
+                          aria-checked={acc.active}
+                          aria-label={
+                            acc.active
+                              ? `Nonaktifkan ${acc.handle}`
+                              : `Aktifkan ${acc.handle}`
                           }
-                          className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-[#F4EFE2] hover:bg-[#EFE9DA] text-[#121224] border border-[#DFD7C5] transition-colors cursor-pointer"
-                        >
-                          <span>Lihat Temuan ({matchCount})</span>
-                          <ArrowRight className="w-3 h-3 text-[#1A1AFF]" />
-                        </button>
-                      )}
-
-                      <button
-                        type="button"
-                        disabled={busyAccountId === acc.id}
-                        onClick={async () => {
-                          setActionError(null);
-                          if (onToggleAccountApi) {
-                            setBusyAccountId(acc.id);
-                            try {
-                              await onToggleAccountApi(acc.id, !acc.active);
-                            } catch (err) {
-                              setActionError(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Gagal memperbarui status target pantauan.'
+                          disabled={busyAccountId === acc.id}
+                          onClick={async () => {
+                            setActionError(null);
+                            if (onToggleAccountApi) {
+                              setBusyAccountId(acc.id);
+                              try {
+                                await onToggleAccountApi(acc.id, !acc.active);
+                              } catch (err) {
+                                setActionError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Gagal memperbarui status deteksi mention.'
+                                );
+                              } finally {
+                                setBusyAccountId(null);
+                              }
+                            } else {
+                              onUpdateAccounts(
+                                accounts.map((a) =>
+                                  a.id === acc.id
+                                    ? { ...a, active: !a.active }
+                                    : a
+                                )
                               );
-                            } finally {
-                              setBusyAccountId(null);
                             }
-                          } else {
-                            onUpdateAccounts(
-                              accounts.map((a) =>
-                                a.id === acc.id ? { ...a, active: !a.active } : a
-                              )
-                            );
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border transition-colors cursor-pointer disabled:opacity-60 ${
-                          acc.active
-                            ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
-                            : 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5]'
-                        }`}
-                      >
-                        {acc.active && <CheckCircle2 className="w-3 h-3" />}
-                        <span>{acc.active ? 'Aktif Dipantau' : 'Dijeda'}</span>
-                      </button>
+                          }}
+                          className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer disabled:opacity-50 ${
+                            acc.active ? 'bg-[#1D28F2]' : 'bg-[#D5CBB8]'
+                          }`}
+                        >
+                          <span
+                            className={`inline-block h-4 w-4 rounded-full bg-[#FCFBF7] shadow transform transition-transform ${
+                              acc.active ? 'translate-x-4' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                        <span className="text-[11px] font-medium text-[#5B5A6E] w-14">
+                          {acc.active ? 'Aktif' : 'Nonaktif'}
+                        </span>
+                      </div>
 
                       <button
                         type="button"
@@ -505,7 +571,7 @@ export function MonitoredAccountsView({
                               setActionError(
                                 err instanceof Error
                                   ? err.message
-                                  : 'Gagal menghapus target pantauan.'
+                                  : 'Gagal menghapus akun deteksi mention.'
                               );
                             } finally {
                               setBusyAccountId(null);
@@ -518,9 +584,9 @@ export function MonitoredAccountsView({
                         }}
                         aria-label={`Hapus ${acc.handle}`}
                         title={`Hapus ${acc.handle}`}
-                        className="p-2 rounded-xl text-[#5B5A6E] hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-60"
+                        className="p-1.5 rounded-lg text-[#6B645C] hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer disabled:opacity-50"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
                   </div>

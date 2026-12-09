@@ -105,7 +105,7 @@ export function Sidebar({
     Icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   }> = [
     { id: 'threshold', label: 'Threshold & Parameter', Icon: Sliders },
-    { id: 'accounts', label: 'Target Pantauan', Icon: UserCheck },
+    { id: 'accounts', label: 'Deteksi Mention', Icon: UserCheck },
     { id: 'settings', label: 'Pengaturan', Icon: Settings },
     ...(userRole === 'super_admin'
       ? [{ id: 'users' as const, label: 'Kelola User', Icon: Users }]
@@ -353,7 +353,7 @@ export function Sidebar({
                   className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
                 />
               )}
-              <span className="truncate">Target Pantauan</span>
+              <span className="truncate">Deteksi Mention</span>
             </button>
 
             <button
