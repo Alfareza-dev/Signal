@@ -42,6 +42,7 @@ import {
   normalizeSearchablePlatform,
   normalizeSocialQuery,
   resolveStableAvatarUrl,
+  sanitizeCandidateDisplayName,
   searchPlayStoreCandidates,
   searchPublicWebSocialHandles,
   searchSocialSessionCandidates,
@@ -1157,6 +1158,7 @@ export class ConfigService implements OnModuleInit {
     category: string;
     displayName: string | null;
     avatarUrl: string | null;
+    verified?: boolean;
     active: boolean;
     lastChecked: string;
   }): MonitoredAccount {
@@ -1167,6 +1169,7 @@ export class ConfigService implements OnModuleInit {
       category: row.category,
       displayName: row.displayName ?? undefined,
       avatarUrl: row.avatarUrl ?? undefined,
+      verified: Boolean(row.verified),
       active: Boolean(row.active),
       lastChecked: row.lastChecked,
     };
@@ -1276,8 +1279,9 @@ export class ConfigService implements OnModuleInit {
             handle: true,
             displayName: true,
             avatarUrl: true,
+            verified: true,
           },
-          take: 6,
+          take: 8,
         })
         .catch(() => []),
       this.prisma.socialScraperAccount
@@ -1320,10 +1324,14 @@ export class ConfigService implements OnModuleInit {
       if (!safe) continue;
       monitoredCandidates.push({
         identifier: `@${safe}`,
-        displayName: acc.displayName?.trim() || `@${safe}`,
+        displayName: sanitizeCandidateDisplayName(
+          acc.displayName ?? undefined,
+          safe,
+          sourceDisplay
+        ),
         subtitle: `Tersimpan di Deteksi Mention · ${sourceDisplay}`,
         avatarUrl: acc.avatarUrl || undefined,
-        verified: false,
+        verified: Boolean(acc.verified),
         resolved: true,
       });
     }
@@ -1338,7 +1346,7 @@ export class ConfigService implements OnModuleInit {
         identifier: `@${safe}`,
         displayName: `@${safe}`,
         subtitle: `Akun terhubung di Pengaturan · ${sourceDisplay}`,
-        verified: acc.status === 'active',
+        verified: false,
         resolved: true,
       });
     }
@@ -1351,27 +1359,46 @@ export class ConfigService implements OnModuleInit {
 
     const byIdentifier = new Map<string, MonitoredAccountSearchCandidate>();
     const addCandidate = (c: MonitoredAccountSearchCandidate) => {
-      const key = c.identifier.toLowerCase();
+      const safeId = cleanSocialHandle(c.identifier);
+      const normalizedId = safeId ? `@${safeId}` : c.identifier;
+      const sanitizedName = sanitizeCandidateDisplayName(
+        c.displayName,
+        safeId || normalizedId,
+        sourceDisplay
+      );
+      const normalizedCandidate: MonitoredAccountSearchCandidate = {
+        ...c,
+        identifier: normalizedId,
+        displayName: sanitizedName,
+      };
+      const key = normalizedId.toLowerCase();
       const existing = byIdentifier.get(key);
       if (!existing) {
-        byIdentifier.set(key, c);
+        byIdentifier.set(key, normalizedCandidate);
         return;
       }
-      // Enrich missing avatarUrl/displayName/subtitle if newer candidate has richer metadata
+      // Enrich missing avatarUrl/displayName/subtitle/followerCount if newer candidate has richer metadata
+      const mergedFollowerCount = Math.max(
+        existing.followerCount ?? -1,
+        normalizedCandidate.followerCount ?? -1
+      );
       byIdentifier.set(key, {
         ...existing,
         displayName:
           existing.displayName === existing.identifier &&
-          c.displayName !== c.identifier
-            ? c.displayName
+          normalizedCandidate.displayName !== normalizedCandidate.identifier
+            ? normalizedCandidate.displayName
             : existing.displayName,
         subtitle:
-          existing.subtitle === sourceDisplay && c.subtitle !== sourceDisplay
-            ? c.subtitle
+          existing.subtitle === sourceDisplay &&
+          normalizedCandidate.subtitle !== sourceDisplay
+            ? normalizedCandidate.subtitle
             : existing.subtitle,
-        avatarUrl: existing.avatarUrl || c.avatarUrl,
-        verified: existing.verified || c.verified,
-        resolved: existing.resolved || c.resolved,
+        avatarUrl: existing.avatarUrl || normalizedCandidate.avatarUrl,
+        verified: existing.verified || normalizedCandidate.verified,
+        followerCount:
+          mergedFollowerCount >= 0 ? mergedFollowerCount : undefined,
+        resolved: existing.resolved || normalizedCandidate.resolved,
       });
     };
 
@@ -1396,7 +1423,7 @@ export class ConfigService implements OnModuleInit {
           () => []
         ),
         ...variants
-          .slice(0, 5)
+          .slice(0, 6)
           .map((h) =>
             lookupPublicSocialProfileMeta(
               platform,
@@ -1420,7 +1447,7 @@ export class ConfigService implements OnModuleInit {
     if (remainingForStepC > 400) {
       const perItemTimeout = Math.min(1800, Math.max(500, remainingForStepC - 150));
       const toEnrich = Array.from(byIdentifier.values())
-        .slice(0, 6)
+        .slice(0, 8)
         .filter((cand) => !cand.avatarUrl);
       if (toEnrich.length > 0) {
         const enriched = await Promise.allSettled(
@@ -1442,7 +1469,7 @@ export class ConfigService implements OnModuleInit {
     }
 
     if (
-      byIdentifier.size < 6 &&
+      byIdentifier.size < 8 &&
       cleanHandle.length >= 2 &&
       !searchTerm.includes(' ') &&
       !byIdentifier.has(`@${cleanHandle.toLowerCase()}`)
@@ -1456,7 +1483,29 @@ export class ConfigService implements OnModuleInit {
       });
     }
 
-    const finalCandidates = Array.from(byIdentifier.values()).slice(0, 6);
+    const needleLower = needle.toLowerCase();
+    const sortedCandidates = Array.from(byIdentifier.values()).sort((a, b) => {
+      const verifiedDiff = (b.verified ? 1 : 0) - (a.verified ? 1 : 0);
+      if (verifiedDiff !== 0) return verifiedDiff;
+
+      const followersDiff = (b.followerCount ?? -1) - (a.followerCount ?? -1);
+      if (followersDiff !== 0) return followersDiff;
+
+      const aHandle = a.identifier.replace(/^@+/, '').toLowerCase();
+      const bHandle = b.identifier.replace(/^@+/, '').toLowerCase();
+      const prefixDiff =
+        (bHandle.startsWith(needleLower) ? 1 : 0) -
+        (aHandle.startsWith(needleLower) ? 1 : 0);
+      if (prefixDiff !== 0) return prefixDiff;
+
+      const exactDiff =
+        (bHandle === needleLower ? 1 : 0) - (aHandle === needleLower ? 1 : 0);
+      if (exactDiff !== 0) return exactDiff;
+
+      return (b.resolved ? 1 : 0) - (a.resolved ? 1 : 0);
+    });
+
+    const finalCandidates = sortedCandidates.slice(0, 8);
     return Promise.all(
       finalCandidates.map(async (cand) => {
         if (!cand.avatarUrl) return cand;
@@ -1519,6 +1568,7 @@ export class ConfigService implements OnModuleInit {
           category: (dto.category || '').trim() || 'own',
           displayName: dto.displayName?.trim() || null,
           avatarUrl: dto.avatarUrl?.trim() || null,
+          verified: Boolean(dto.verified),
           active: dto.active ?? true,
           lastChecked: new Date().toISOString().slice(0, 10),
         },
@@ -1558,6 +1608,8 @@ export class ConfigService implements OnModuleInit {
             dto.avatarUrl !== undefined
               ? dto.avatarUrl.trim() || null
               : undefined,
+          verified:
+            dto.verified !== undefined ? Boolean(dto.verified) : undefined,
           active: dto.active,
           lastChecked: dto.lastChecked,
         },

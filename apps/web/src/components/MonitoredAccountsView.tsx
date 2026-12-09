@@ -33,6 +33,7 @@ interface MonitoredAccountsViewProps {
     category: string;
     displayName?: string;
     avatarUrl?: string;
+    verified?: boolean;
   }) => Promise<void>;
   onToggleAccountApi?: (id: string, active: boolean) => Promise<void>;
   onDeleteAccountApi?: (id: string) => Promise<void>;
@@ -256,6 +257,7 @@ export function MonitoredAccountsView({
     identifier: string;
     displayName?: string;
     avatarUrl?: string;
+    verified?: boolean;
   } | null>(null);
   const [platformFilter, setPlatformFilter] = useState<string>('All');
   const [searchFilter, setSearchFilter] = useState('');
@@ -267,6 +269,7 @@ export function MonitoredAccountsView({
   const [candidates, setCandidates] = useState<MonitoredAccountSearchCandidate[]>(
     []
   );
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -279,6 +282,11 @@ export function MonitoredAccountsView({
 
   const isPlayStore = platform === 'Play Store';
   const isSocial = !isPlayStore && platform !== 'Jurnal (OpenAlex)';
+
+  const visibleCandidates = useMemo(() => {
+    const base = candidates.slice(0, 8);
+    return isSocial && verifiedOnly ? base.filter((c) => c.verified) : base;
+  }, [candidates, isSocial, verifiedOnly]);
 
   const directSocialPreview = useMemo(() => {
     if (!isSocial) return '';
@@ -295,7 +303,7 @@ export function MonitoredAccountsView({
   );
 
   const totalDropdownOptions =
-    candidates.length + (showManualSocialOption ? 1 : 0);
+    visibleCandidates.length + (showManualSocialOption ? 1 : 0);
 
   // Close dropdown on click outside
   useEffect(() => {
@@ -467,6 +475,7 @@ export function MonitoredAccountsView({
     platform: SourcePlatform;
     displayName?: string;
     avatarUrl?: string;
+    verified?: boolean;
   }) => {
     const raw = input.handle.trim();
     if (!raw || isSubmitting) return;
@@ -506,8 +515,12 @@ export function MonitoredAccountsView({
     }
 
     const matchedCandidate =
-      input.displayName || input.avatarUrl
-        ? { displayName: input.displayName, avatarUrl: input.avatarUrl }
+      input.displayName || input.avatarUrl || input.verified !== undefined
+        ? {
+            displayName: input.displayName,
+            avatarUrl: input.avatarUrl,
+            verified: input.verified,
+          }
         : selectedCandidate &&
           selectedCandidate.identifier.toLowerCase() ===
             normalizedHandle.toLowerCase()
@@ -522,6 +535,7 @@ export function MonitoredAccountsView({
       category: 'own',
       displayName: matchedCandidate?.displayName,
       avatarUrl: matchedCandidate?.avatarUrl,
+      verified: matchedCandidate?.verified,
     };
 
     searchAbortRef.current?.abort();
@@ -558,6 +572,7 @@ export function MonitoredAccountsView({
       category: 'own',
       displayName: payload.displayName,
       avatarUrl: payload.avatarUrl,
+      verified: Boolean(payload.verified),
       active: true,
       lastChecked: new Date().toISOString().slice(0, 10),
     };
@@ -573,12 +588,14 @@ export function MonitoredAccountsView({
     identifier: string;
     displayName?: string;
     avatarUrl?: string;
+    verified?: boolean;
   }) => {
     void submitAccount({
       handle: candidate.identifier,
       platform,
       displayName: candidate.displayName,
       avatarUrl: candidate.avatarUrl,
+      verified: candidate.verified,
     });
   };
 
@@ -611,12 +628,13 @@ export function MonitoredAccountsView({
       );
     } else if (e.key === 'Enter' && highlightedIndex >= 0) {
       e.preventDefault();
-      if (highlightedIndex < candidates.length) {
-        const cand = candidates[highlightedIndex];
+      if (highlightedIndex < visibleCandidates.length) {
+        const cand = visibleCandidates[highlightedIndex];
         handleQuickAddCandidate({
           identifier: cand.identifier,
           displayName: cand.displayName,
           avatarUrl: cand.avatarUrl,
+          verified: cand.verified,
         });
       } else if (showManualSocialOption && directSocialPreview) {
         handleQuickAddCandidate({ identifier: directSocialPreview });
@@ -678,6 +696,7 @@ export function MonitoredAccountsView({
                     setActionError(null);
                     setSelectedCandidate(null);
                     setCandidates([]);
+                    setVerifiedOnly(false);
                     setHasSearched(false);
                     setIsDropdownOpen(false);
                     setIsSearching(false);
@@ -769,9 +788,50 @@ export function MonitoredAccountsView({
                           </div>
                         )}
 
-                      {candidates.length > 0 && (
+                      {isSocial && candidates.length > 0 && (
+                        <div className="px-3.5 py-2 bg-[#EFE9DA]/85 border-b border-[#DFD7C5] flex items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-[#5B5A6E]">
+                            {visibleCandidates.length} hasil
+                          </span>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => {
+                              setVerifiedOnly((v) => !v);
+                              setHighlightedIndex(-1);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
+                              verifiedOnly
+                                ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                                : 'bg-[#FCFBF7] text-[#4A463F] border-[#D5CBB8] hover:border-[#1D28F2] hover:text-[#1D28F2]'
+                            }`}
+                          >
+                            <BadgeCheck className="w-3 h-3" aria-hidden="true" />
+                            <span>Hanya Terverifikasi</span>
+                          </button>
+                        </div>
+                      )}
+
+                      {isSocial &&
+                        candidates.length > 0 &&
+                        visibleCandidates.length === 0 && (
+                          <div className="px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B645C]">
+                            <span>
+                              Tidak ada akun terverifikasi ditemukan untuk kueri ini.
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setVerifiedOnly(false)}
+                              className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                            >
+                              Matikan filter
+                            </button>
+                          </div>
+                        )}
+
+                      {visibleCandidates.length > 0 && (
                         <div className="max-h-72 overflow-y-auto divide-y divide-[#EFE9DA]">
-                          {candidates.slice(0, 6).map((cand, idx) => {
+                          {visibleCandidates.map((cand, idx) => {
                             const highlighted = highlightedIndex === idx;
                             const trimmedDisplay = cand.displayName?.trim() || '';
                             const hasDistinctDisplay =
@@ -797,6 +857,7 @@ export function MonitoredAccountsView({
                                       ? trimmedDisplay
                                       : undefined,
                                     avatarUrl: cand.avatarUrl,
+                                    verified: cand.verified,
                                   })
                                 }
                                 className={`w-full px-3.5 py-2.5 flex items-center gap-3 text-left transition-colors cursor-pointer disabled:opacity-60 ${
@@ -855,10 +916,12 @@ export function MonitoredAccountsView({
                         <button
                           type="button"
                           role="option"
-                          aria-selected={highlightedIndex === candidates.length}
+                          aria-selected={
+                            highlightedIndex === visibleCandidates.length
+                          }
                           disabled={isSubmitting}
                           onMouseEnter={() =>
-                            setHighlightedIndex(candidates.length)
+                            setHighlightedIndex(visibleCandidates.length)
                           }
                           onClick={() =>
                             handleQuickAddCandidate({
@@ -866,11 +929,11 @@ export function MonitoredAccountsView({
                             })
                           }
                           className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-xs transition-colors cursor-pointer disabled:opacity-60 ${
-                            candidates.length > 0
+                            visibleCandidates.length > 0 || verifiedOnly
                               ? 'border-t border-[#DFD7C5]'
                               : ''
                           } ${
-                            highlightedIndex === candidates.length
+                            highlightedIndex === visibleCandidates.length
                               ? 'bg-[#EEF0FF]/80'
                               : 'bg-[#EFE9DA]/45 hover:bg-[#EFE9DA]/80'
                           }`}
@@ -1003,9 +1066,17 @@ export function MonitoredAccountsView({
                         showPlatformCornerBadge
                       />
                       <div className="min-w-0">
-                        <p className="font-semibold text-sm text-[#121224] truncate">
-                          {primaryLabel}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="font-semibold text-sm text-[#121224] truncate">
+                            {primaryLabel}
+                          </p>
+                          {acc.verified && (
+                            <BadgeCheck
+                              aria-hidden="true"
+                              className="w-3.5 h-3.5 text-[#1D28F2] shrink-0"
+                            />
+                          )}
+                        </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#6B645C]">
                           {hasDistinctDisplay && (
                             <>

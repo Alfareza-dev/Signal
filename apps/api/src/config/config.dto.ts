@@ -89,6 +89,10 @@ export class CreateAccountDto {
 
   @IsOptional()
   @IsBoolean()
+  verified?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
   active?: boolean;
 }
 
@@ -112,6 +116,10 @@ export class UpdateAccountDto {
   @IsOptional()
   @IsString()
   avatarUrl?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  verified?: boolean;
 
   @IsOptional()
   @IsBoolean()

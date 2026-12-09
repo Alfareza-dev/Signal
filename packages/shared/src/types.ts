@@ -49,6 +49,7 @@ export interface MonitoredAccount {
   category: string;
   displayName?: string;
   avatarUrl?: string;
+  verified?: boolean;
   active: boolean;
   lastChecked: string;
 }
@@ -59,6 +60,7 @@ export interface MonitoredAccountSearchCandidate {
   subtitle: string;
   avatarUrl?: string;
   verified: boolean;
+  followerCount?: number;
   resolved: boolean;
 }
 

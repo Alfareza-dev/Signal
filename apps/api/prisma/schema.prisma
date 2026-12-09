@@ -102,6 +102,7 @@ model MonitoredAccount {
   category    String
   displayName String?
   avatarUrl   String?
+  verified    Boolean  @default(false)
   active      Boolean  @default(true)
   lastChecked String   @default("")
   createdAt   DateTime @default(now())

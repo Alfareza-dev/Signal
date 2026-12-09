@@ -522,16 +522,12 @@ export function cleanSocialHandle(
   return cleaned;
 }
 
-function cleanProfileOgTitle(
-  rawTitle: string | undefined,
-  handle: string,
+function isGenericPlatformTitle(
+  rawTitle: string,
   platformName: string
-): string | null {
-  if (!rawTitle) return null;
-  const trimmed = decodeHtmlEntities(rawTitle).trim();
-  if (!trimmed) return null;
-
-  const lower = trimmed.toLowerCase();
+): boolean {
+  const lower = rawTitle.trim().toLowerCase();
+  if (!lower) return true;
   if (
     lower === platformName.toLowerCase() ||
     lower === 'x' ||
@@ -539,15 +535,39 @@ function cleanProfileOgTitle(
     lower === 'instagram' ||
     lower === 'threads' ||
     lower === 'tiktok' ||
-    lower.includes('log in') ||
-    lower.includes('login') ||
-    lower.includes('masuk') ||
-    lower.includes('make your day') ||
-    lower.includes('visit tiktok') ||
-    lower.includes('page not found')
+    lower === 'tiktok - make your day' ||
+    lower === 'login • instagram'
   ) {
-    return null;
+    return true;
   }
+  const blockedFragments = [
+    'log in',
+    'login',
+    'masuk',
+    'make your day',
+    'visit tiktok',
+    'kunjungi tiktok',
+    'page not found',
+    'halaman tidak ditemukan',
+    'x (formerly twitter)',
+    'sign up for x',
+    'sign in to x',
+    'join threads',
+    'konten tidak tersedia',
+    'welcome back',
+    'create an account',
+  ];
+  return blockedFragments.some((frag) => lower.includes(frag));
+}
+
+function cleanProfileOgTitle(
+  rawTitle: string | undefined,
+  handle: string,
+  platformName: string
+): string | null {
+  if (!rawTitle) return null;
+  const trimmed = decodeHtmlEntities(rawTitle).trim();
+  if (!trimmed || isGenericPlatformTitle(trimmed, platformName)) return null;
 
   const stripped = trimmed
     .replace(/\s*[•·|]\s*.*$/u, '')
@@ -556,10 +576,40 @@ function cleanProfileOgTitle(
     .replace(/\s+(?:on|di)\s+(?:Instagram|Threads|TikTok|X|Twitter)\b.*$/i, '')
     .trim();
 
-  if (!stripped || stripped.toLowerCase() === platformName.toLowerCase()) {
+  if (!stripped || isGenericPlatformTitle(stripped, platformName)) {
     return null;
   }
   return stripped;
+}
+
+export function sanitizeCandidateDisplayName(
+  rawName: string | undefined,
+  safeHandle: string,
+  platformName: string
+): string {
+  const handleFallback = `@${safeHandle.replace(/^@+/, '')}`;
+  if (!rawName) return handleFallback;
+  const trimmed = decodeHtmlEntities(rawName).trim();
+  if (!trimmed || isGenericPlatformTitle(trimmed, platformName)) {
+    return handleFallback;
+  }
+  return trimmed;
+}
+
+function extractVerifiedForUsernameFromHtml(
+  html: string,
+  safeHandle: string
+): boolean {
+  const escaped = safeHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const forwardRe = new RegExp(
+    `"username"\\s*:\\s*"${escaped}"[^}]{0,350}"is_verified"\\s*:\\s*true`,
+    'i'
+  );
+  const reverseRe = new RegExp(
+    `"is_verified"\\s*:\\s*true[^}]{0,350}"username"\\s*:\\s*"${escaped}"`,
+    'i'
+  );
+  return forwardRe.test(html) || reverseRe.test(html);
 }
 
 function parseTikTokProfileFromHtml(
@@ -591,6 +641,9 @@ function parseTikTokProfileFromHtml(
                 avatarLarger?: string;
                 avatarThumb?: string;
                 verified?: boolean;
+                verificationType?: number;
+                customVerify?: string;
+                enterpriseVerifyReason?: string;
               };
               stats?: {
                 followerCount?: number;
@@ -607,11 +660,16 @@ function parseTikTokProfileFromHtml(
         const avatarUrl = sanitizeAvatarUrl(
           user.avatarMedium || user.avatarLarger || user.avatarThumb
         );
+        const verified =
+          user.verified === true ||
+          Number(user.verificationType || 0) > 0 ||
+          Boolean(user.customVerify?.trim()) ||
+          Boolean(user.enterpriseVerifyReason?.trim());
         if (displayName || avatarUrl) {
           return {
             displayName,
             avatarUrl,
-            verified: Boolean(user.verified),
+            verified,
             followersCount: userInfo?.stats?.followerCount,
             bio: user.signature,
           };
@@ -639,6 +697,9 @@ function parseTikTokProfileFromHtml(
               avatarLarger?: string;
               avatarThumb?: string;
               verified?: boolean;
+              verificationType?: number;
+              customVerify?: string;
+              enterpriseVerifyReason?: string;
             }
           >;
           stats?: Record<string, { followerCount?: number }>;
@@ -659,11 +720,16 @@ function parseTikTokProfileFromHtml(
         const avatarUrl = sanitizeAvatarUrl(
           userObj.avatarMedium || userObj.avatarLarger || userObj.avatarThumb
         );
+        const verified =
+          userObj.verified === true ||
+          Number(userObj.verificationType || 0) > 0 ||
+          Boolean(userObj.customVerify?.trim()) ||
+          Boolean(userObj.enterpriseVerifyReason?.trim());
         if (displayName || avatarUrl) {
           return {
             displayName,
             avatarUrl,
-            verified: Boolean(userObj.verified),
+            verified,
             followersCount: statsObj?.followerCount,
             bio: userObj.signature,
           };
@@ -771,13 +837,18 @@ async function lookupTikTokProfileLayered(
     }
   }
 
-  if (!displayName && !avatarUrl) {
+  const resolvedDisplay = sanitizeCandidateDisplayName(
+    displayName,
+    safeHandle,
+    'TikTok'
+  );
+  if (resolvedDisplay === `@${safeHandle}` && !avatarUrl) {
     return null;
   }
 
   return {
     identifier: `@${safeHandle}`,
-    displayName: displayName || `@${safeHandle}`,
+    displayName: resolvedDisplay,
     subtitle: buildSocialSubtitle({
       platformName: 'TikTok',
       followersCount,
@@ -786,6 +857,7 @@ async function lookupTikTokProfileLayered(
     }),
     avatarUrl,
     verified,
+    followerCount: typeof followersCount === 'number' ? followersCount : undefined,
     resolved: true,
   };
 }
@@ -865,13 +937,18 @@ export async function lookupPublicSocialProfileMeta(
           ? webInfoRes.value?.data?.user
           : undefined;
       if (u && (u.full_name || u.profile_pic_url_hd || u.profile_pic_url)) {
-        const verified = Boolean(u.is_verified);
+        const verified = u.is_verified === true;
+        const fCount = u.edge_followed_by?.count;
         return {
           identifier: `@${safeHandle}`,
-          displayName: u.full_name?.trim() || `@${safeHandle}`,
+          displayName: sanitizeCandidateDisplayName(
+            u.full_name,
+            safeHandle,
+            'Instagram'
+          ),
           subtitle: buildSocialSubtitle({
             platformName: 'Instagram',
-            followersCount: u.edge_followed_by?.count,
+            followersCount: fCount,
             bio: u.biography,
             verified,
           }),
@@ -879,6 +956,7 @@ export async function lookupPublicSocialProfileMeta(
             u.profile_pic_url_hd || u.profile_pic_url
           ),
           verified,
+          followerCount: typeof fCount === 'number' ? fCount : undefined,
           resolved: true,
         };
       }
@@ -909,6 +987,8 @@ export async function lookupPublicSocialProfileMeta(
         }),
         avatarUrl,
         verified: false,
+        followerCount:
+          typeof followersCount === 'number' ? followersCount : undefined,
         resolved: true,
       };
     }
@@ -938,8 +1018,7 @@ export async function lookupPublicSocialProfileMeta(
       const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
       const displayName = cleanProfileOgTitle(ogTitle, safeHandle, 'Threads');
       const followersCount = parseFollowerFromOgDescription(ogDesc);
-      const verifiedMatch = html.match(/"is_verified"\s*:\s*(true|false)/i);
-      const verified = verifiedMatch?.[1]?.toLowerCase() === 'true';
+      const verified = extractVerifiedForUsernameFromHtml(html, safeHandle);
 
       if (!displayName && !avatarUrl) return null;
 
@@ -953,6 +1032,8 @@ export async function lookupPublicSocialProfileMeta(
         }),
         avatarUrl,
         verified,
+        followerCount:
+          typeof followersCount === 'number' ? followersCount : undefined,
         resolved: true,
       };
     }
@@ -1022,16 +1103,20 @@ export async function lookupPublicSocialProfileMeta(
               parsed?.props?.pageProps?.timeline?.entries?.[0]?.content?.tweet
                 ?.user;
             if (firstUser && firstUser.screen_name) {
-              const verified = Boolean(
-                firstUser.verified || firstUser.is_blue_verified
-              );
+              const verified =
+                firstUser.verified === true ||
+                firstUser.is_blue_verified === true;
+              const fCount = firstUser.followers_count;
               return {
                 identifier: `@${firstUser.screen_name}`,
-                displayName:
-                  firstUser.name?.trim() || `@${firstUser.screen_name}`,
+                displayName: sanitizeCandidateDisplayName(
+                  firstUser.name,
+                  firstUser.screen_name,
+                  'X / Twitter'
+                ),
                 subtitle: buildSocialSubtitle({
                   platformName: 'X / Twitter',
-                  followersCount: firstUser.followers_count,
+                  followersCount: fCount,
                   bio: firstUser.description,
                   verified,
                 }),
@@ -1039,6 +1124,7 @@ export async function lookupPublicSocialProfileMeta(
                   sanitizeAvatarUrl(firstUser.profile_image_url_https)
                 ),
                 verified,
+                followerCount: typeof fCount === 'number' ? fCount : undefined,
                 resolved: true,
               };
             }
@@ -1061,6 +1147,7 @@ export async function lookupPublicSocialProfileMeta(
         safeHandle,
         'X / Twitter'
       );
+      const fCount = parseFollowerFromOgDescription(ogDesc);
 
       if (!displayName && !avatarUrl) return null;
 
@@ -1069,10 +1156,11 @@ export async function lookupPublicSocialProfileMeta(
         displayName: displayName || `@${safeHandle}`,
         subtitle: buildSocialSubtitle({
           platformName: 'X / Twitter',
-          followersCount: parseFollowerFromOgDescription(ogDesc),
+          followersCount: fCount,
         }),
         avatarUrl,
         verified: false,
+        followerCount: typeof fCount === 'number' ? fCount : undefined,
         resolved: true,
       };
     }
@@ -1164,13 +1252,18 @@ export async function searchSocialSessionCandidates(
         const u = pJson?.data?.user;
         const handle = cleanSocialHandle(u?.username);
         if (handle) {
-          const verified = Boolean(u?.is_verified);
+          const verified = u?.is_verified === true;
+          const fCount = u?.edge_followed_by?.count;
           push({
             identifier: `@${handle}`,
-            displayName: u?.full_name?.trim() || `@${handle}`,
+            displayName: sanitizeCandidateDisplayName(
+              u?.full_name,
+              handle,
+              'Instagram'
+            ),
             subtitle: buildSocialSubtitle({
               platformName: 'Instagram',
-              followersCount: u?.edge_followed_by?.count,
+              followersCount: fCount,
               bio: u?.biography,
               verified,
             }),
@@ -1178,6 +1271,7 @@ export async function searchSocialSessionCandidates(
               u?.profile_pic_url_hd || u?.profile_pic_url
             ),
             verified,
+            followerCount: typeof fCount === 'number' ? fCount : undefined,
             resolved: true,
           });
         }
@@ -1197,28 +1291,34 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const entry of json?.users || []) {
-          if (candidates.length >= 6) break;
+          if (candidates.length >= 8) break;
           const handle = cleanSocialHandle(entry?.user?.username);
           if (!handle) continue;
-          const verified = Boolean(entry.user?.is_verified);
+          const verified = entry.user?.is_verified === true;
+          const fCount = entry.user?.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: entry.user?.full_name?.trim() || `@${handle}`,
+            displayName: sanitizeCandidateDisplayName(
+              entry.user?.full_name,
+              handle,
+              'Instagram'
+            ),
             subtitle: buildSocialSubtitle({
               platformName: 'Instagram',
-              followersCount: entry.user?.follower_count,
+              followersCount: fCount,
               bio: entry.user?.byline,
               verified,
             }),
             avatarUrl: sanitizeAvatarUrl(entry.user?.profile_pic_url),
             verified,
+            followerCount: typeof fCount === 'number' ? fCount : undefined,
             resolved: true,
           });
         }
       }
 
       if (
-        candidates.length < 6 &&
+        candidates.length < 8 &&
         userSearchRes.status === 'fulfilled' &&
         userSearchRes.value.ok
       ) {
@@ -1233,21 +1333,27 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const u of json?.users || []) {
-          if (candidates.length >= 6) break;
+          if (candidates.length >= 8) break;
           const handle = cleanSocialHandle(u.username);
           if (!handle) continue;
-          const verified = Boolean(u.is_verified);
+          const verified = u.is_verified === true;
+          const fCount = u.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: u.full_name?.trim() || `@${handle}`,
+            displayName: sanitizeCandidateDisplayName(
+              u.full_name,
+              handle,
+              'Instagram'
+            ),
             subtitle: buildSocialSubtitle({
               platformName: 'Instagram',
-              followersCount: u.follower_count,
+              followersCount: fCount,
               bio: u.biography,
               verified,
             }),
             avatarUrl: sanitizeAvatarUrl(u.profile_pic_url),
             verified,
+            followerCount: typeof fCount === 'number' ? fCount : undefined,
             resolved: true,
           });
         }
@@ -1292,16 +1398,22 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const u of json?.users || []) {
-          if (candidates.length >= 6) break;
+          if (candidates.length >= 8) break;
           const handle = cleanSocialHandle(u.screen_name);
           if (!handle) continue;
-          const verified = Boolean(u.verified || u.ext_is_blue_verified);
+          const verified =
+            u.verified === true || u.ext_is_blue_verified === true;
+          const fCount = u.followers_count;
           push({
             identifier: `@${handle}`,
-            displayName: u.name?.trim() || `@${handle}`,
+            displayName: sanitizeCandidateDisplayName(
+              u.name,
+              handle,
+              'X / Twitter'
+            ),
             subtitle: buildSocialSubtitle({
               platformName: 'X / Twitter',
-              followersCount: u.followers_count,
+              followersCount: fCount,
               bio: u.social_context?.text,
               verified,
             }),
@@ -1309,6 +1421,7 @@ export async function searchSocialSessionCandidates(
               sanitizeAvatarUrl(u.profile_image_url_https)
             ),
             verified,
+            followerCount: typeof fCount === 'number' ? fCount : undefined,
             resolved: true,
           });
         }
@@ -1364,25 +1477,32 @@ export async function searchSocialSessionCandidates(
               follower_count?: number;
               verification_type?: number;
               custom_verify?: string;
+              enterprise_verify_reason?: string;
               avatar_thumb?: { url_list?: string[] };
               avatar_medium?: { url_list?: string[] };
             };
           }>;
         } | null;
         for (const entry of json?.user_list || []) {
-          if (candidates.length >= 6) break;
+          if (candidates.length >= 8) break;
           const info = entry?.user_info;
           const handle = cleanSocialHandle(info?.unique_id);
           if (!handle) continue;
           const verified =
             Number(info?.verification_type || 0) > 0 ||
-            Boolean(info?.custom_verify?.trim());
+            Boolean(info?.custom_verify?.trim()) ||
+            Boolean(info?.enterprise_verify_reason?.trim());
+          const fCount = info?.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: info?.nickname?.trim() || `@${handle}`,
+            displayName: sanitizeCandidateDisplayName(
+              info?.nickname,
+              handle,
+              'TikTok'
+            ),
             subtitle: buildSocialSubtitle({
               platformName: 'TikTok',
-              followersCount: info?.follower_count,
+              followersCount: fCount,
               bio: info?.signature,
               verified,
             }),
@@ -1391,13 +1511,14 @@ export async function searchSocialSessionCandidates(
                 info?.avatar_thumb?.url_list?.[0]
             ),
             verified,
+            followerCount: typeof fCount === 'number' ? fCount : undefined,
             resolved: true,
           });
         }
       }
 
       if (
-        candidates.length < 6 &&
+        candidates.length < 8 &&
         ssrSearchRes.status === 'fulfilled' &&
         ssrSearchRes.value.ok
       ) {
@@ -1412,7 +1533,7 @@ export async function searchSocialSessionCandidates(
             let visited = 0;
             while (
               stack.length > 0 &&
-              candidates.length < 6 &&
+              candidates.length < 8 &&
               visited < 3000
             ) {
               const node = stack.pop();
@@ -1470,7 +1591,7 @@ export async function searchSocialSessionCandidates(
                               .followerCount
                           : undefined;
                   const verified =
-                    Boolean(infoObj.verified) ||
+                    infoObj.verified === true ||
                     Boolean(
                       typeof infoObj.customVerify === 'string' &&
                         infoObj.customVerify.trim()
@@ -1479,14 +1600,26 @@ export async function searchSocialSessionCandidates(
                       typeof infoObj.custom_verify === 'string' &&
                         infoObj.custom_verify.trim()
                     ) ||
-                    Number(infoObj.verification_type || 0) > 0;
+                    Boolean(
+                      typeof infoObj.enterpriseVerifyReason === 'string' &&
+                        infoObj.enterpriseVerifyReason.trim()
+                    ) ||
+                    Boolean(
+                      typeof infoObj.enterprise_verify_reason === 'string' &&
+                        infoObj.enterprise_verify_reason.trim()
+                    ) ||
+                    Number(infoObj.verification_type || infoObj.verificationType || 0) > 0;
                   const bio =
                     typeof infoObj.signature === 'string'
                       ? infoObj.signature
                       : undefined;
                   push({
                     identifier: `@${handle}`,
-                    displayName: rawNick.trim() || `@${handle}`,
+                    displayName: sanitizeCandidateDisplayName(
+                      rawNick,
+                      handle,
+                      'TikTok'
+                    ),
                     subtitle: buildSocialSubtitle({
                       platformName: 'TikTok',
                       followersCount: followers,
@@ -1495,6 +1628,8 @@ export async function searchSocialSessionCandidates(
                     }),
                     avatarUrl: sanitizeAvatarUrl(rawAvatar),
                     verified,
+                    followerCount:
+                      typeof followers === 'number' ? followers : undefined,
                     resolved: true,
                   });
                 }
@@ -1557,21 +1692,27 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const u of json?.users || []) {
-          if (candidates.length >= 6) break;
+          if (candidates.length >= 8) break;
           const handle = cleanSocialHandle(u.username);
           if (!handle) continue;
-          const verified = Boolean(u.is_verified);
+          const verified = u.is_verified === true;
+          const fCount = u.follower_count;
           push({
             identifier: `@${handle}`,
-            displayName: u.full_name?.trim() || `@${handle}`,
+            displayName: sanitizeCandidateDisplayName(
+              u.full_name,
+              handle,
+              'Threads'
+            ),
             subtitle: buildSocialSubtitle({
               platformName: 'Threads',
-              followersCount: u.follower_count,
+              followersCount: fCount,
               bio: u.biography,
               verified,
             }),
             avatarUrl: sanitizeAvatarUrl(u.profile_pic_url),
             verified,
+            followerCount: typeof fCount === 'number' ? fCount : undefined,
             resolved: true,
           });
         }
@@ -1599,19 +1740,23 @@ export async function searchSocialSessionCandidates(
             cleanHandle,
             'Threads'
           );
-          const verifiedMatch = html.match(/"is_verified"\s*:\s*(true|false)/i);
-          const verified = verifiedMatch?.[1]?.toLowerCase() === 'true';
+          const verified = extractVerifiedForUsernameFromHtml(
+            html,
+            cleanHandle
+          );
+          const fCount = parseFollowerFromOgDescription(ogDesc);
           if (displayName || avatarUrl) {
             push({
               identifier: `@${cleanHandle}`,
               displayName: displayName || `@${cleanHandle}`,
               subtitle: buildSocialSubtitle({
                 platformName: 'Threads',
-                followersCount: parseFollowerFromOgDescription(ogDesc),
+                followersCount: fCount,
                 verified,
               }),
               avatarUrl,
               verified,
+              followerCount: typeof fCount === 'number' ? fCount : undefined,
               resolved: true,
             });
           }
@@ -1828,18 +1973,19 @@ export function buildPublicHandleVariants(
   } else if (tokens.length === 1 && tokens[0].length >= 2) {
     const base = tokens[0].replace(/\./g, '');
     push(base);
-    if (allowDots) {
-      push(`${base}.id`);
-      push(`${base}.indonesia`);
-      push(`${base}.official`);
+    if (base.length >= 3 && base.length <= 20) {
+      push(`${base}indonesia`);
+      push(`${base}_id`);
+      if (allowDots) {
+        push(`${base}.id`);
+        push(`${base}.indonesia`);
+      }
+      push(`${base}official`);
+      push(`${base}id`);
     }
-    push(`${base}id`);
-    push(`${base}_id`);
-    push(`${base}indonesia`);
-    push(`${base}official`);
   }
 
-  return variants.slice(0, 6);
+  return variants.slice(0, 7);
 }
 
 export function extractSocialHandlesFromFindings(

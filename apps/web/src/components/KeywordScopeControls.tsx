@@ -355,6 +355,7 @@ export function KeywordScopeSelector({
   const [candidates, setCandidates] = useState<MonitoredAccountSearchCandidate[]>(
     []
   );
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [isSearching, setIsSearching] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -376,6 +377,11 @@ export function KeywordScopeSelector({
   const isPlayStore = activeQuickPlatform === 'Play Store';
   const isSocial = !isPlayStore;
 
+  const visibleCandidates = useMemo(() => {
+    const base = candidates.slice(0, 8);
+    return isSocial && verifiedOnly ? base.filter((c) => c.verified) : base;
+  }, [candidates, isSocial, verifiedOnly]);
+
   const directSocialPreview = useMemo(() => {
     if (!isSocial) return '';
     return normalizeSocialHandleClient(quickInput);
@@ -391,7 +397,7 @@ export function KeywordScopeSelector({
   );
 
   const totalDropdownOptions =
-    candidates.length + (showManualSocialOption ? 1 : 0);
+    visibleCandidates.length + (showManualSocialOption ? 1 : 0);
 
   useEffect(() => {
     const onPointerDown = (event: MouseEvent) => {
@@ -678,8 +684,8 @@ export function KeywordScopeSelector({
     if (e.key === 'Enter') {
       e.preventDefault();
       if (isDropdownOpen && highlightedIndex >= 0) {
-        if (highlightedIndex < candidates.length) {
-          const picked = candidates[highlightedIndex];
+        if (highlightedIndex < visibleCandidates.length) {
+          const picked = visibleCandidates[highlightedIndex];
           handleAddTargetItem({
             platform: activeQuickPlatform,
             identifier: picked.identifier,
@@ -849,6 +855,7 @@ export function KeywordScopeSelector({
                   setQuickError(null);
                   setQuickPlatform(e.target.value as SourcePlatform);
                   setCandidates([]);
+                  setVerifiedOnly(false);
                   setHasSearched(false);
                   setIsSearching(false);
                   setIsDropdownOpen(false);
@@ -931,9 +938,50 @@ export function KeywordScopeSelector({
                         </div>
                       )}
 
-                    {candidates.length > 0 && (
+                    {isSocial && candidates.length > 0 && (
+                      <div className="px-3.5 py-2 bg-[#EFE9DA]/85 border-b border-[#DFD7C5] flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-[#5B5A6E]">
+                          {visibleCandidates.length} hasil
+                        </span>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => {
+                            setVerifiedOnly((v) => !v);
+                            setHighlightedIndex(-1);
+                          }}
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[11px] font-semibold transition-colors cursor-pointer ${
+                            verifiedOnly
+                              ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                              : 'bg-[#FCFBF7] text-[#4A463F] border-[#D5CBB8] hover:border-[#1D28F2] hover:text-[#1D28F2]'
+                          }`}
+                        >
+                          <BadgeCheck className="w-3 h-3" aria-hidden="true" />
+                          <span>Hanya Terverifikasi</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {isSocial &&
+                      candidates.length > 0 &&
+                      visibleCandidates.length === 0 && (
+                        <div className="px-3.5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-[#6B645C]">
+                          <span>
+                            Tidak ada akun terverifikasi ditemukan untuk kueri ini.
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setVerifiedOnly(false)}
+                            className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+                          >
+                            Matikan filter
+                          </button>
+                        </div>
+                      )}
+
+                    {visibleCandidates.length > 0 && (
                       <div className="max-h-64 overflow-y-auto divide-y divide-[#EFE9DA]">
-                        {candidates.slice(0, 6).map((cand, idx) => {
+                        {visibleCandidates.map((cand, idx) => {
                           const highlighted = highlightedIndex === idx;
                           const trimmedDisplay = cand.displayName?.trim() || '';
                           const hasDistinctDisplay =
@@ -1029,10 +1077,12 @@ export function KeywordScopeSelector({
                       <button
                         type="button"
                         role="option"
-                        aria-selected={highlightedIndex === candidates.length}
+                        aria-selected={
+                          highlightedIndex === visibleCandidates.length
+                        }
                         disabled={disabled}
                         onMouseEnter={() =>
-                          setHighlightedIndex(candidates.length)
+                          setHighlightedIndex(visibleCandidates.length)
                         }
                         onClick={() =>
                           handleAddTargetItem({
@@ -1041,11 +1091,11 @@ export function KeywordScopeSelector({
                           })
                         }
                         className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-xs transition-colors cursor-pointer disabled:opacity-60 ${
-                          candidates.length > 0
+                          visibleCandidates.length > 0 || verifiedOnly
                             ? 'border-t border-[#DFD7C5]'
                             : ''
                         } ${
-                          highlightedIndex === candidates.length
+                          highlightedIndex === visibleCandidates.length
                             ? 'bg-[#EEF0FF]/80'
                             : 'bg-[#EFE9DA]/45 hover:bg-[#EFE9DA]/80'
                         }`}
