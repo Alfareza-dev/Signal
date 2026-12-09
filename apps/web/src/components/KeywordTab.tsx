@@ -26,6 +26,7 @@ import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   getChannelReadiness,
+  normalizeKeywordScopeConfig,
 } from '@signal/shared';
 import { SourceIcon } from './SourceBadge';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
@@ -740,6 +741,62 @@ export function KeywordTab({
                           {kw.schedule.frequency} · {kw.schedule.time}
                         </span>
                       )}
+                      {(() => {
+                        const scope = normalizeKeywordScopeConfig({
+                          scopeType: kw.scopeType,
+                          targetAccounts: kw.targetAccounts,
+                          postUrls: kw.postUrls,
+                          maxRating: kw.maxRating,
+                          dateRangeDays: kw.dateRangeDays,
+                          excludeKeywords: kw.excludeKeywords,
+                          keywordFilter: kw.keywordFilter,
+                        });
+                        const targetsLabel = (scope.targetAccounts || [])
+                          .slice(0, 2)
+                          .map((t) => t.displayName || t.identifier)
+                          .join(', ');
+                        const extraTargets =
+                          (scope.targetAccounts?.length || 0) > 2
+                            ? ` +${(scope.targetAccounts?.length || 0) - 2}`
+                            : '';
+                        return (
+                          <>
+                            <span
+                              className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-medium ${
+                                scope.scopeType === 'global'
+                                  ? 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5]'
+                                  : 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]'
+                              }`}
+                            >
+                              {scope.scopeType === 'global'
+                                ? 'Semua Publik'
+                                : scope.scopeType === 'account_mentions'
+                                  ? `Mention: ${targetsLabel || 'Akun'}${extraTargets}`
+                                  : scope.scopeType === 'post_urls'
+                                    ? `URL Postingan (${scope.postUrls?.length || 1})`
+                                    : `Akun: ${targetsLabel || 'Target'}${extraTargets}`}
+                            </span>
+                            {scope.maxRating != null && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#FCFBF7] text-[#121224] border border-[#DFD7C5] font-mono text-[10px] font-semibold">
+                                ★1–{scope.maxRating}
+                              </span>
+                            )}
+                            {scope.dateRangeDays != null && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#FCFBF7] text-[#5B5A6E] border border-[#DFD7C5] text-[10.5px]">
+                                {scope.dateRangeDays} Hari terakhir
+                              </span>
+                            )}
+                            {(scope.excludeKeywords?.length || 0) > 0 && (
+                              <span
+                                title={`Dikecualikan: ${scope.excludeKeywords?.join(', ')}`}
+                                className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#FCFBF7] text-[#5B5A6E] border border-[#DFD7C5] text-[10.5px]"
+                              >
+                                Exclude: {scope.excludeKeywords?.length}
+                              </span>
+                            )}
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>
 

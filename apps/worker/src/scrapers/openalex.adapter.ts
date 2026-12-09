@@ -11,6 +11,7 @@ interface OpenAlexWork {
   id?: string;
   title?: string;
   publication_year?: number;
+  publication_date?: string;
   authorships?: { author?: { display_name?: string } }[];
   cited_by_count?: number;
   abstract_inverted_index?: Record<string, number[]>;
@@ -44,12 +45,29 @@ export class OpenAlexAdapter implements SourceAdapter {
   async scrapeWithReport(
     ctx: ScrapeAdapterContext
   ): Promise<AdapterScrapeResult> {
-    const subQueries = parseOpenAlexSearchQueries(ctx.query, 3);
-    const terms = subQueries.length > 0 ? subQueries : [ctx.query];
+    const scopeType = ctx.scopeType || 'global';
+    const rawKeywordQuery =
+      scopeType === 'global' ? ctx.query : (ctx.keywordFilter ?? '').trim();
+    if (scopeType !== 'global' && !rawKeywordQuery) {
+      return {
+        items: [],
+        status: 'success',
+        message: 'Mode akun/tautan tanpa kata kunci dilewati untuk Jurnal (OpenAlex).',
+      };
+    }
+
+    const subQueries = parseOpenAlexSearchQueries(rawKeywordQuery, 3);
+    const terms = subQueries.length > 0 ? subQueries : [rawKeywordQuery];
     const perPage = Math.min(
       50,
       Math.max(1, Math.ceil(ctx.limit / Math.max(1, terms.length)))
     );
+    const fromPubDate =
+      typeof ctx.dateRangeDays === 'number' && ctx.dateRangeDays > 0
+        ? new Date(Date.now() - ctx.dateRangeDays * 86_400_000)
+            .toISOString()
+            .slice(0, 10)
+        : null;
 
     const collected: ScrapedCandidate[] = [];
     const seenUrls = new Set<string>();
@@ -57,9 +75,12 @@ export class OpenAlexAdapter implements SourceAdapter {
 
     for (const term of terms) {
       if (ctx.signal?.aborted || collected.length >= ctx.limit) break;
+      const filterParam = fromPubDate
+        ? `&filter=from_publication_date:${fromPubDate}`
+        : '';
       const url = `https://api.openalex.org/works?search=${encodeURIComponent(
         term
-      )}&per-page=${perPage}`;
+      )}&per-page=${perPage}${filterParam}`;
 
       for (let attempt = 0; attempt < 2; attempt++) {
         if (ctx.signal?.aborted) break;
@@ -112,6 +133,9 @@ export class OpenAlexAdapter implements SourceAdapter {
               likes: cites,
               shares: 0,
               comments: 0,
+              publishedAt:
+                w.publication_date ||
+                (w.publication_year ? `${w.publication_year}-01-01` : undefined),
             };
             collected.push(item);
             ctx.partialItems?.push(item);

@@ -18,9 +18,22 @@ import {
   SourcePlatform,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import { getChannelReadiness, validateKeywordQuery } from '@signal/shared';
+import {
+  getChannelReadiness,
+  KeywordScopeTargetAccount,
+  KeywordScopeType,
+  MonitoredAccount,
+  validateKeywordQuery,
+} from '@signal/shared';
 import { parseCsvFindings } from '@/lib/workspaceDefaults';
 import { ChannelSelectorGuard, SCRAPABLE_CHANNELS } from './ChannelSelectorGuard';
+import {
+  INITIAL_KEYWORD_SCOPE_DRAFT,
+  KeywordAdvancedFilters,
+  KeywordScopeDraft,
+  KeywordScopeSelector,
+  resolveScopeSubmission,
+} from './KeywordScopeControls';
 import { SourceIcon } from './SourceBadge';
 
 interface IntakeModalProps {
@@ -29,6 +42,7 @@ interface IntakeModalProps {
   nextCodeStart: number;
   enabledSources: WorkspaceSettings['enabledSources'];
   settings?: WorkspaceSettings;
+  monitoredAccounts?: MonitoredAccount[];
   maxItemsPerScrape?: number;
   farmingPresets: FarmingPreset[];
   onClose: () => void;
@@ -54,6 +68,13 @@ interface IntakeModalProps {
     targetPerChannel: number;
     timeoutSeconds: number;
     rawCsvText: string;
+    scopeType?: KeywordScopeType;
+    targetAccounts?: KeywordScopeTargetAccount[];
+    postUrls?: string[];
+    maxRating?: number | null;
+    dateRangeDays?: 7 | 30 | 90 | null;
+    excludeKeywords?: string[];
+    keywordFilter?: string;
     onStep: (step: number) => void;
   }) => Promise<void>;
   onSavePreset: (preset: FarmingPreset) => void;
@@ -85,6 +106,7 @@ export function IntakeModal({
   nextCodeStart,
   enabledSources,
   settings,
+  monitoredAccounts = [],
   maxItemsPerScrape = 50,
   farmingPresets,
   onClose,
@@ -95,6 +117,9 @@ export function IntakeModal({
 }: IntakeModalProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [sourceTab, setSourceTab] = useState<IntakeSourceTab>('all');
+  const [scopeDraft, setScopeDraft] = useState<KeywordScopeDraft>(
+    INITIAL_KEYWORD_SCOPE_DRAFT
+  );
   const [selectedChannels, setSelectedChannels] = useState<SourcePlatform[]>([]);
   const [keywordInput, setKeywordInput] = useState('');
   const [keywordTerms, setKeywordTerms] = useState<string[]>([]);
@@ -156,6 +181,7 @@ export function IntakeModal({
 
     if (!wasOpen) {
       setSubmitError(null);
+      setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
       setSelectedChannels(
         SCRAPABLE_CHANNELS.filter(
           (src) => getChannelReadiness(src, effectiveSettings).reason !== 'disabled'
@@ -224,6 +250,36 @@ export function IntakeModal({
     setKeywordInput((prev) => cleanField(prev));
     setSecondaryInput((prev) => cleanField(prev));
   };
+
+  const isMentionScope = scopeDraft.scopeType === 'account_mentions';
+  const allowedScrapeSources = useMemo<SourcePlatform[] | undefined>(
+    () =>
+      isMentionScope
+        ? ['X / Twitter', 'Instagram', 'TikTok', 'Threads']
+        : undefined,
+    [isMentionScope]
+  );
+  const effectiveSelectedChannels = useMemo(
+    () =>
+      isMentionScope
+        ? selectedChannels.filter(
+            (s) => s !== 'Play Store' && s !== 'Jurnal (OpenAlex)'
+          )
+        : selectedChannels,
+    [isMentionScope, selectedChannels]
+  );
+
+  const scopeSubmission = useMemo(
+    () => resolveScopeSubmission(scopeDraft, Boolean(builtQuery.trim())),
+    [scopeDraft, builtQuery]
+  );
+  const hasScopedTargets =
+    scopeSubmission.targetAccounts.length > 0 ||
+    scopeSubmission.postUrls.length > 0;
+  const isScopedQueryReady =
+    scopeSubmission.scopeType === 'global'
+      ? keywordValidation.isValid
+      : hasScopedTargets && (!builtQuery.trim() || keywordValidation.isValid);
 
   const effectiveSingleKeyword = useMemo(() => {
     if (keywordTerms.length > 0) return keywordTerms[0];
@@ -300,17 +356,38 @@ export function IntakeModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitError(null);
-    if ((sourceTab === 'all' || sourceTab === 'social') && selectedChannels.length === 0) {
+    if (
+      (sourceTab === 'all' || sourceTab === 'social') &&
+      effectiveSelectedChannels.length === 0
+    ) {
       setSubmitError('Pilih minimal 1 sumber data sebelum menarik data.');
       return;
     }
     if (sourceTab !== 'csv') {
-      if (!keywordValidation.isValid) {
-        setSubmitError(
-          keywordValidation.errorMessage ||
-            'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
-        );
-        return;
+      if (scopeSubmission.scopeType === 'global') {
+        if (!keywordValidation.isValid) {
+          setSubmitError(
+            keywordValidation.errorMessage ||
+              'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+          );
+          return;
+        }
+      } else {
+        if (!hasScopedTargets) {
+          setSubmitError(
+            scopeSubmission.scopeType === 'post_urls'
+              ? 'Masukkan minimal 1 URL postingan spesifik di Filter Lanjutan.'
+              : 'Pilih atau masukkan minimal 1 akun/aplikasi target.'
+          );
+          return;
+        }
+        if (builtQuery.trim() && !keywordValidation.isValid) {
+          setSubmitError(
+            keywordValidation.errorMessage ||
+              'Filter kata kunci minimal 3 karakter agar relevan.'
+          );
+          return;
+        }
       }
     }
     if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) {
@@ -318,12 +395,14 @@ export function IntakeModal({
       return;
     }
 
-    const kwForMock = effectiveSingleKeyword || builtQuery || 'aplikasi';
-    const queryLabel = builtQuery || kwForMock;
+    const queryLabel =
+      scopeSubmission.scopeType === 'global'
+        ? builtQuery || effectiveSingleKeyword || 'aplikasi'
+        : builtQuery.trim();
     const newKwId = `kw-${Date.now()}`;
     const usedSources: SourcePlatform[] =
       sourceTab === 'all' || sourceTab === 'social'
-        ? selectedChannels
+        ? effectiveSelectedChannels
         : sourceTab === 'openalex'
         ? ['Jurnal (OpenAlex)']
         : ['CSV / Manual'];
@@ -350,6 +429,13 @@ export function IntakeModal({
           targetPerChannel: Math.min(500, Math.max(1, Number(targetPerChannel) || 25)),
           timeoutSeconds: Math.min(300, Math.max(15, Number(timeoutSeconds) || 60)),
           rawCsvText,
+          scopeType: scopeSubmission.scopeType,
+          targetAccounts: scopeSubmission.targetAccounts,
+          postUrls: scopeSubmission.postUrls,
+          maxRating: scopeSubmission.maxRating,
+          dateRangeDays: scopeSubmission.dateRangeDays,
+          excludeKeywords: scopeSubmission.excludeKeywords,
+          keywordFilter: builtQuery.trim(),
           onStep: (s) => setProgressStep(s),
         });
         setIsLoading(false);
@@ -489,6 +575,22 @@ export function IntakeModal({
               {submitError}
             </div>
           )}
+          {sourceTab !== 'csv' && !isLoading && (
+            <KeywordScopeSelector
+              value={scopeDraft}
+              onChange={(next) => {
+                setSubmitError(null);
+                setScopeDraft(next);
+                if (next.scopeType === 'account_mentions' && sourceTab === 'openalex') {
+                  setSourceTab('all');
+                }
+              }}
+              monitoredAccounts={monitoredAccounts}
+              selectedSources={effectiveSelectedChannels}
+              disabled={isLoading}
+            />
+          )}
+
           {/* Compact Saved Presets + Active Sources Info */}
           {!isLoading && (farmingPresets.length > 0 || sourceTab === 'all') && (
             <div className="space-y-2 px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] text-xs">
@@ -559,10 +661,14 @@ export function IntakeModal({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <label className="text-xs font-semibold text-[#121224]">
-                    Kombinasi Keyword (AND / OR)
+                    {scopeDraft.scopeType === 'global'
+                      ? 'Kombinasi Keyword (AND / OR)'
+                      : 'Filter Kata Kunci (Opsional)'}
                   </label>
                   <p className="text-[11px] text-[#5B5A6E] mt-0.5">
-                    {primaryTermsCount < 2
+                    {scopeDraft.scopeType !== 'global' && primaryTermsCount === 0
+                      ? 'Kosongkan untuk menarik semua ulasan atau komentar dari target yang dipilih.'
+                      : primaryTermsCount < 2
                       ? 'Untuk 1 keyword, pencarian mencari frasa persis. Tambahkan 2+ keyword agar AND / OR aktif.'
                       : operator === 'OR'
                       ? 'OR: mencari salah satu keyword di atas.'
@@ -798,13 +904,14 @@ export function IntakeModal({
             <div className="p-4 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2.5">
               <div className="flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#121224]">
-                  Sumber Data Aktif ({selectedChannels.length} dipilih)
+                  Sumber Data Aktif ({effectiveSelectedChannels.length} dipilih)
                 </label>
               </div>
               <ChannelSelectorGuard
-                selectedSources={selectedChannels}
+                selectedSources={effectiveSelectedChannels}
                 onChange={setSelectedChannels}
                 settings={effectiveSettings}
+                allowedSources={allowedScrapeSources}
                 disabled={isLoading}
                 onOpenSettings={
                   onOpenSettings
@@ -816,6 +923,23 @@ export function IntakeModal({
                 }
               />
             </div>
+          )}
+
+          {/* Filter Lanjutan (Closed by Default) */}
+          {sourceTab !== 'csv' && !isLoading && (
+            <KeywordAdvancedFilters
+              value={scopeDraft}
+              onChange={(next) => {
+                setSubmitError(null);
+                setScopeDraft(next);
+              }}
+              selectedSources={
+                sourceTab === 'openalex'
+                  ? ['Jurnal (OpenAlex)']
+                  : effectiveSelectedChannels
+              }
+              disabled={isLoading}
+            />
           )}
 
           {/* Target per Sumber & Batas Waktu */}
@@ -1045,9 +1169,9 @@ export function IntakeModal({
               form="intake-form"
               disabled={
                 isLoading ||
-                (sourceTab !== 'csv' && !keywordValidation.isValid) ||
+                (sourceTab !== 'csv' && !isScopedQueryReady) ||
                 ((sourceTab === 'all' || sourceTab === 'social') &&
-                  selectedChannels.length === 0)
+                  effectiveSelectedChannels.length === 0)
               }
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
             >

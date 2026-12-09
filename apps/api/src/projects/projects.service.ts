@@ -18,6 +18,7 @@ import {
   clampTimeoutSeconds,
   recoverStaleRunningKeywords,
 } from '../common/keyword-recovery';
+import { normalizeKeywordScopeConfig } from '@signal/shared';
 import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -143,30 +144,40 @@ export class ProjectsService {
         brief: v.brief || null,
         finalReport: v.finalReport || null,
         stickyNotes: Array.isArray(v.stickyNotes) ? v.stickyNotes : [],
-        keywords: (v.keywords || []).map((k: any) => ({
-          id: k.id,
-          query: k.query,
-          operator: k.operator || 'AND',
-          sources: Array.isArray(k.sources) ? k.sources : [],
-          targetPerChannel: clampTargetPerChannel(k.targetPerChannel),
-          timeoutSeconds: clampTimeoutSeconds(k.timeoutSeconds),
-          totalScraped: k.totalScraped ?? 0,
-          syncStatus: k.syncStatus || 'idle',
-          syncStartedAt:
-            k.syncStartedAt instanceof Date
-              ? k.syncStartedAt.toISOString()
-              : k.syncStartedAt || null,
-          lastSyncReport: Array.isArray(k.lastSyncReport) ? k.lastSyncReport : [],
-          lastSyncedAt:
-            k.lastSyncedAt instanceof Date
-              ? k.lastSyncedAt.toISOString()
-              : k.lastSyncedAt || null,
-          createdAt:
-            k.createdAt instanceof Date
-              ? k.createdAt.toISOString().slice(0, 10)
-              : String(k.createdAt || ''),
-          schedule: k.schedule || undefined,
-        })),
+        keywords: (v.keywords || []).map((k: any) => {
+          const scope = normalizeKeywordScopeConfig(k.scopeConfig);
+          return {
+            id: k.id,
+            query: k.query,
+            operator: k.operator || 'AND',
+            sources: Array.isArray(k.sources) ? k.sources : [],
+            scopeType: scope.scopeType,
+            targetAccounts: scope.targetAccounts,
+            postUrls: scope.postUrls,
+            maxRating: scope.maxRating ?? null,
+            dateRangeDays: scope.dateRangeDays ?? null,
+            excludeKeywords: scope.excludeKeywords,
+            keywordFilter: scope.keywordFilter,
+            targetPerChannel: clampTargetPerChannel(k.targetPerChannel),
+            timeoutSeconds: clampTimeoutSeconds(k.timeoutSeconds),
+            totalScraped: k.totalScraped ?? 0,
+            syncStatus: k.syncStatus || 'idle',
+            syncStartedAt:
+              k.syncStartedAt instanceof Date
+                ? k.syncStartedAt.toISOString()
+                : k.syncStartedAt || null,
+            lastSyncReport: Array.isArray(k.lastSyncReport) ? k.lastSyncReport : [],
+            lastSyncedAt:
+              k.lastSyncedAt instanceof Date
+                ? k.lastSyncedAt.toISOString()
+                : k.lastSyncedAt || null,
+            createdAt:
+              k.createdAt instanceof Date
+                ? k.createdAt.toISOString().slice(0, 10)
+                : String(k.createdAt || ''),
+            schedule: k.schedule || undefined,
+          };
+        }),
         findings: (v.findings || []).map((f: any) => ({
           id: f.code || f.id,
           dbId: f.id,
@@ -600,6 +611,9 @@ export class ProjectsService {
                     kw.schedule && typeof kw.schedule === 'object'
                       ? (kw.schedule as Prisma.InputJsonValue)
                       : undefined,
+                  scopeConfig: normalizeKeywordScopeConfig(
+                    kw.scopeConfig || kw
+                  ) as unknown as Prisma.InputJsonValue,
                   targetPerChannel: clampTargetPerChannel(
                     typeof kw.targetPerChannel === 'number'
                       ? kw.targetPerChannel

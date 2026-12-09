@@ -1,5 +1,7 @@
 import {
   ChannelSyncStatus,
+  KeywordScopeTargetAccount,
+  KeywordScopeType,
   parseSearchSubQueries,
   SourcePlatform,
 } from '@signal/shared';
@@ -20,6 +22,13 @@ export interface ScrapeAdapterContext {
   sessionCookies?: SessionCookiesConfig;
   monitoredAppIds?: string[];
   monitoredInstagramHandles?: string[];
+  scopeType?: KeywordScopeType;
+  targetAccounts?: KeywordScopeTargetAccount[];
+  postUrls?: string[];
+  maxRating?: number | null;
+  dateRangeDays?: 7 | 30 | 90 | null;
+  excludeKeywords?: string[];
+  keywordFilter?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
   partialItems?: RawScrapedItem[];
@@ -78,6 +87,8 @@ export interface RawScrapedItem {
   hasMedia?: boolean;
   isDirectTag?: boolean;
   mentionedAccount?: string;
+  publishedAt?: string | number | Date;
+  rating?: number;
 }
 
 export type ScrapedCandidate = RawScrapedItem;

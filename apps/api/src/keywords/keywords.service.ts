@@ -7,14 +7,18 @@ import {
 import { FindingStatusEnum, Prisma } from '@prisma/client';
 import {
   buildAuthorFrequencyMap,
+  buildKeywordDisplayQuery,
   calculateFindingScore,
   classifyFindingHeuristic,
   deduplicateFindings,
   extractCoreQueryTerms,
   Finding,
+  isWithinDateRange,
   KeywordChannelSyncReport,
   KeywordSyncStatus,
   matchesCoreQueryTerms,
+  matchesExcludeKeywords,
+  normalizeKeywordScopeConfig,
   parseOpenAlexSearchQueries,
   RetryKeywordSourceResponseDto,
   ScrapeLogEntryDto,
@@ -51,6 +55,7 @@ export class KeywordsService {
     operator: string | null;
     sources: Prisma.JsonValue;
     schedule: Prisma.JsonValue | null;
+    scopeConfig?: Prisma.JsonValue | null;
     targetPerChannel: number;
     timeoutSeconds: number;
     totalScraped: number;
@@ -60,6 +65,7 @@ export class KeywordsService {
     lastSyncedAt: Date | null;
     createdAt: Date;
   }) {
+    const scope = normalizeKeywordScopeConfig(k.scopeConfig);
     return {
       id: k.id,
       versionId: k.versionId,
@@ -67,6 +73,13 @@ export class KeywordsService {
       operator: (k.operator as 'AND' | 'OR') || 'OR',
       sources: Array.isArray(k.sources) ? (k.sources as string[]) : [],
       schedule: (k.schedule as Record<string, unknown> | null) || undefined,
+      scopeType: scope.scopeType,
+      targetAccounts: scope.targetAccounts,
+      postUrls: scope.postUrls,
+      maxRating: scope.maxRating ?? null,
+      dateRangeDays: scope.dateRangeDays ?? null,
+      excludeKeywords: scope.excludeKeywords,
+      keywordFilter: scope.keywordFilter,
       targetPerChannel: clampTargetPerChannel(k.targetPerChannel),
       timeoutSeconds: clampTimeoutSeconds(k.timeoutSeconds),
       totalScraped: k.totalScraped ?? 0,
@@ -172,18 +185,53 @@ export class KeywordsService {
   async create(versionId: string, userId: string, dto: CreateKeywordDto) {
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
-    const validation = validateKeywordQuery(dto.query);
-    if (!validation.isValid) {
-      throw new BadRequestException(
-        validation.errorMessage ||
-          'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+    const normalizedScope = normalizeKeywordScopeConfig({
+      scopeType: dto.scopeType,
+      targetAccounts: dto.targetAccounts,
+      postUrls: dto.postUrls,
+      maxRating: dto.maxRating,
+      dateRangeDays: dto.dateRangeDays,
+      excludeKeywords: dto.excludeKeywords,
+      keywordFilter: dto.keywordFilter,
+    });
+
+    const rawFilterInput =
+      dto.keywordFilter !== undefined ? dto.keywordFilter : dto.query || '';
+
+    let resolvedQuery = '';
+    if (normalizedScope.scopeType === 'global') {
+      const validation = validateKeywordQuery(rawFilterInput);
+      if (!validation.isValid) {
+        throw new BadRequestException(
+          validation.errorMessage ||
+            'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+        );
+      }
+      resolvedQuery = validation.cleanedQuery || rawFilterInput.trim();
+      normalizedScope.keywordFilter = resolvedQuery;
+    } else {
+      const hasTargets =
+        (normalizedScope.targetAccounts?.length || 0) > 0 ||
+        (normalizedScope.postUrls?.length || 0) > 0;
+      if (!hasTargets) {
+        throw new BadRequestException(
+          normalizedScope.scopeType === 'post_urls'
+            ? 'Masukkan minimal 1 URL postingan spesifik.'
+            : 'Pilih atau masukkan minimal 1 akun/aplikasi target.'
+        );
+      }
+      const { displayQuery, keywordFilter } = buildKeywordDisplayQuery(
+        rawFilterInput,
+        normalizedScope
       );
+      resolvedQuery = displayQuery;
+      normalizedScope.keywordFilter = keywordFilter;
     }
 
     const created = await this.prisma.keyword.create({
       data: {
         versionId,
-        query: validation.cleanedQuery || dto.query.trim(),
+        query: resolvedQuery,
         operator: dto.operator || 'AND',
         sources: (dto.sources || [
           'X / Twitter',
@@ -196,6 +244,7 @@ export class KeywordsService {
         schedule: dto.schedule
           ? (dto.schedule as Prisma.InputJsonValue)
           : undefined,
+        scopeConfig: normalizedScope as unknown as Prisma.InputJsonValue,
         targetPerChannel: clampTargetPerChannel(dto.targetPerChannel),
         timeoutSeconds: clampTimeoutSeconds(dto.timeoutSeconds),
       },
@@ -212,17 +261,74 @@ export class KeywordsService {
 
   async update(id: string, userId: string, dto: UpdateKeywordDto) {
     const owned = await this.ownership.assertKeywordOwner(id, userId);
+    const existing = await this.prisma.keyword.findUnique({ where: { id } });
+    const prevScope = normalizeKeywordScopeConfig(existing?.scopeConfig);
+
+    const hasScopeChanges =
+      dto.scopeType !== undefined ||
+      dto.targetAccounts !== undefined ||
+      dto.postUrls !== undefined ||
+      dto.maxRating !== undefined ||
+      dto.dateRangeDays !== undefined ||
+      dto.excludeKeywords !== undefined ||
+      dto.keywordFilter !== undefined;
+
+    const mergedScope = hasScopeChanges
+      ? normalizeKeywordScopeConfig({
+          scopeType: dto.scopeType ?? prevScope.scopeType,
+          targetAccounts:
+            dto.targetAccounts !== undefined
+              ? dto.targetAccounts
+              : prevScope.targetAccounts,
+          postUrls:
+            dto.postUrls !== undefined ? dto.postUrls : prevScope.postUrls,
+          maxRating:
+            dto.maxRating !== undefined ? dto.maxRating : prevScope.maxRating,
+          dateRangeDays:
+            dto.dateRangeDays !== undefined
+              ? dto.dateRangeDays
+              : prevScope.dateRangeDays,
+          excludeKeywords:
+            dto.excludeKeywords !== undefined
+              ? dto.excludeKeywords
+              : prevScope.excludeKeywords,
+          keywordFilter:
+            dto.keywordFilter !== undefined
+              ? dto.keywordFilter
+              : dto.query !== undefined
+              ? dto.query
+              : prevScope.keywordFilter,
+        })
+      : prevScope;
 
     let nextQuery: string | undefined;
-    if (dto.query !== undefined) {
-      const validation = validateKeywordQuery(dto.query);
-      if (!validation.isValid) {
-        throw new BadRequestException(
-          validation.errorMessage ||
-            'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+    if (dto.query !== undefined || hasScopeChanges) {
+      const candidateInput =
+        dto.keywordFilter !== undefined
+          ? dto.keywordFilter
+          : dto.query !== undefined
+          ? dto.query
+          : mergedScope.keywordFilter ?? '';
+      if (mergedScope.scopeType === 'global') {
+        const validation = validateKeywordQuery(
+          candidateInput || existing?.query || ''
         );
+        if (!validation.isValid) {
+          throw new BadRequestException(
+            validation.errorMessage ||
+              'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'
+          );
+        }
+        nextQuery = validation.cleanedQuery || candidateInput.trim();
+        mergedScope.keywordFilter = nextQuery;
+      } else {
+        const { displayQuery, keywordFilter } = buildKeywordDisplayQuery(
+          candidateInput,
+          mergedScope
+        );
+        nextQuery = displayQuery || existing?.query;
+        mergedScope.keywordFilter = keywordFilter;
       }
-      nextQuery = validation.cleanedQuery || dto.query.trim();
     }
 
     const updated = await this.prisma.keyword.update({
@@ -235,6 +341,9 @@ export class KeywordsService {
           dto.schedule === undefined
             ? undefined
             : (dto.schedule as Prisma.InputJsonValue),
+        scopeConfig: hasScopeChanges
+          ? (mergedScope as unknown as Prisma.InputJsonValue)
+          : undefined,
         targetPerChannel:
           dto.targetPerChannel !== undefined
             ? clampTargetPerChannel(dto.targetPerChannel)
@@ -470,6 +579,12 @@ export class KeywordsService {
     const channelReports: KeywordChannelSyncReport[] = [];
     const realCandidates: Finding[] = [];
 
+    const scope = normalizeKeywordScopeConfig(kw.scopeConfig);
+    const activeSearchQuery =
+      scope.scopeType === 'global'
+        ? kw.query
+        : (scope.keywordFilter || '').trim();
+
     if (kwSources.includes('Jurnal (OpenAlex)')) {
       if (enabledSources.openAlex === false) {
         channelReports.push({
@@ -480,10 +595,20 @@ export class KeywordsService {
           message: 'Dilewati karena sumber data dinonaktifkan di Pengaturan',
           syncedAt: nowIso,
         });
+      } else if (!activeSearchQuery) {
+        channelReports.push({
+          source: 'Jurnal (OpenAlex)',
+          status: 'success',
+          collectedCount: 0,
+          addedCount: 0,
+          message:
+            'Mode akun/tautan tanpa kata kunci dilewati untuk Jurnal (OpenAlex).',
+          syncedAt: nowIso,
+        });
       } else {
-        const terms = parseOpenAlexSearchQueries(kw.query, 3);
-        const searchTerms = terms.length > 0 ? terms : [kw.query];
-        const coreTerms = extractCoreQueryTerms(kw.query);
+        const terms = parseOpenAlexSearchQueries(activeSearchQuery, 3);
+        const searchTerms = terms.length > 0 ? terms : [activeSearchQuery];
+        const coreTerms = extractCoreQueryTerms(activeSearchQuery);
         const perPage = Math.min(
           50,
           Math.max(
@@ -500,9 +625,17 @@ export class KeywordsService {
           const abortCtrl = new AbortController();
           const timer = setTimeout(() => abortCtrl.abort(), timeoutMs);
           try {
+            const fromDateFilter =
+              scope.dateRangeDays && scope.dateRangeDays > 0
+                ? `&filter=from_publication_date:${new Date(
+                    Date.now() - scope.dateRangeDays * 86_400_000
+                  )
+                    .toISOString()
+                    .slice(0, 10)}`
+                : '';
             const url = `https://api.openalex.org/works?search=${encodeURIComponent(
               term
-            )}&per-page=${perPage}`;
+            )}${fromDateFilter}&per-page=${perPage}`;
             const res = await fetch(url, {
               signal: abortCtrl.signal,
               headers: {
@@ -519,6 +652,7 @@ export class KeywordsService {
                 id?: string;
                 title?: string;
                 publication_year?: number;
+                publication_date?: string;
                 cited_by_count?: number;
                 authorships?: { author?: { display_name?: string } }[];
               }[];
@@ -530,7 +664,15 @@ export class KeywordsService {
               if (seenUrls.has(refUrl)) continue;
               seenUrls.add(refUrl);
               const quoteText = `Studi (${w.publication_year || new Date().getFullYear()}): "${w.title}"`;
-              if (!matchesCoreQueryTerms(quoteText, coreTerms)) {
+              if (
+                !matchesCoreQueryTerms(quoteText, coreTerms) ||
+                matchesExcludeKeywords(quoteText, scope.excludeKeywords) ||
+                !isWithinDateRange(
+                  w.publication_date ||
+                    (w.publication_year ? `${w.publication_year}-12-31` : undefined),
+                  scope.dateRangeDays
+                )
+              ) {
                 openAlexFilteredOut += 1;
                 continue;
               }

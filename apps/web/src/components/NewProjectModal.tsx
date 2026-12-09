@@ -9,8 +9,20 @@ import {
   Plus,
   X,
 } from 'lucide-react';
-import { getChannelReadiness } from '@signal/shared';
+import {
+  getChannelReadiness,
+  KeywordScopeTargetAccount,
+  KeywordScopeType,
+  MonitoredAccount,
+} from '@signal/shared';
 import { SourcePlatform, WorkspaceSettings } from '@/types/problemhub';
+import {
+  INITIAL_KEYWORD_SCOPE_DRAFT,
+  KeywordAdvancedFilters,
+  KeywordScopeDraft,
+  KeywordScopeSelector,
+  resolveScopeSubmission,
+} from './KeywordScopeControls';
 import { SourceIcon } from './SourceBadge';
 
 export interface CreateProjectWizardPayload {
@@ -20,11 +32,19 @@ export interface CreateProjectWizardPayload {
   sources: SourcePlatform[];
   autoSync: boolean;
   targetPerChannel: number;
+  scopeType?: KeywordScopeType;
+  targetAccounts?: KeywordScopeTargetAccount[];
+  postUrls?: string[];
+  maxRating?: number | null;
+  dateRangeDays?: 7 | 30 | 90 | null;
+  excludeKeywords?: string[];
+  keywordFilter?: string;
 }
 
 interface NewProjectModalProps {
   isOpen: boolean;
   settings?: WorkspaceSettings;
+  monitoredAccounts?: MonitoredAccount[];
   onClose: () => void;
   onCreateProject: (payload: CreateProjectWizardPayload) => void | Promise<void>;
 }
@@ -64,6 +84,7 @@ function mergeUniqueKeywords(existing: string[], incoming: string[]): string[] {
 export function NewProjectModal({
   isOpen,
   settings,
+  monitoredAccounts = [],
   onClose,
   onCreateProject,
 }: NewProjectModalProps) {
@@ -71,6 +92,9 @@ export function NewProjectModal({
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
 
+  const [scopeDraft, setScopeDraft] = useState<KeywordScopeDraft>(
+    INITIAL_KEYWORD_SCOPE_DRAFT
+  );
   const [keywordDraft, setKeywordDraft] = useState('');
   const [initialKeywords, setInitialKeywords] = useState<string[]>([]);
   const [selectedSources, setSelectedSources] = useState<SourcePlatform[]>([
@@ -104,6 +128,7 @@ export function NewProjectModal({
       setStep(1);
       setName('');
       setDescription('');
+      setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
       setKeywordDraft('');
       setInitialKeywords([]);
       setAutoSync(true);
@@ -142,8 +167,32 @@ export function NewProjectModal({
     () => mergeUniqueKeywords(initialKeywords, parseCommaKeywords(keywordDraft)),
     [initialKeywords, keywordDraft]
   );
+  const isMentionScope = scopeDraft.scopeType === 'account_mentions';
+  const visibleSourceOptions = useMemo(
+    () =>
+      isMentionScope
+        ? SOURCE_OPTIONS.filter(
+            (opt) =>
+              opt.value !== 'Play Store' && opt.value !== 'Jurnal (OpenAlex)'
+          )
+        : SOURCE_OPTIONS,
+    [isMentionScope]
+  );
+  const effectiveSelectedSources = useMemo(
+    () =>
+      isMentionScope
+        ? selectedSources.filter(
+            (s) => s !== 'Play Store' && s !== 'Jurnal (OpenAlex)'
+          )
+        : selectedSources,
+    [isMentionScope, selectedSources]
+  );
+  const hasScopeTarget =
+    scopeDraft.targetAccounts.length > 0 || scopeDraft.postUrls.length > 0;
   const hasAnyKeyword = resolvedKeywords.length > 0;
-  const willAutoSync = hasAnyKeyword && autoSync;
+  const canConfigurePull =
+    hasAnyKeyword || (scopeDraft.scopeType !== 'global' && hasScopeTarget);
+  const willAutoSync = canConfigurePull && autoSync;
 
   if (!isOpen) return null;
 
@@ -189,14 +238,41 @@ export function NewProjectModal({
     if (isSubmitting) return;
 
     const finalKeywords = skipKeywords ? [] : resolvedKeywords;
-    if (
+    const scopeSubmission = skipKeywords
+      ? {
+          scopeType: 'global' as const,
+          targetAccounts: [],
+          postUrls: [],
+          maxRating: null,
+          dateRangeDays: null,
+          excludeKeywords: [],
+        }
+      : resolveScopeSubmission(scopeDraft, finalKeywords.length > 0);
+    const hasScopedTargets =
+      scopeSubmission.targetAccounts.length > 0 ||
+      scopeSubmission.postUrls.length > 0;
+
+    if (!skipKeywords && scopeSubmission.scopeType !== 'global' && !hasScopedTargets) {
+      setSubmitError(
+        scopeSubmission.scopeType === 'post_urls'
+          ? 'Masukkan minimal 1 URL postingan di Filter Lanjutan.'
+          : 'Pilih atau masukkan minimal 1 akun/aplikasi target.'
+      );
+      return;
+    }
+
+    const shouldCreateKeyword =
       !skipKeywords &&
-      finalKeywords.length > 0 &&
-      selectedSources.length === 0
-    ) {
+      (finalKeywords.length > 0 ||
+        (scopeSubmission.scopeType !== 'global' && hasScopedTargets));
+
+    if (shouldCreateKeyword && effectiveSelectedSources.length === 0) {
       setSubmitError('Pilih minimal 1 sumber data penarikan.');
       return;
     }
+
+    const keywordsToSubmit =
+      shouldCreateKeyword && finalKeywords.length === 0 ? [''] : finalKeywords;
 
     setIsSubmitting(true);
     setSubmitError(null);
@@ -204,10 +280,18 @@ export function NewProjectModal({
       await onCreateProject({
         name: cleanName,
         description: description.trim(),
-        initialKeywords: finalKeywords,
-        sources: selectedSources,
-        autoSync: !skipKeywords && finalKeywords.length > 0 && autoSync,
+        initialKeywords: keywordsToSubmit,
+        sources: effectiveSelectedSources,
+        autoSync: shouldCreateKeyword && autoSync,
         targetPerChannel,
+        scopeType: scopeSubmission.scopeType,
+        targetAccounts: scopeSubmission.targetAccounts,
+        postUrls: scopeSubmission.postUrls,
+        maxRating: scopeSubmission.maxRating,
+        dateRangeDays: scopeSubmission.dateRangeDays,
+        excludeKeywords: scopeSubmission.excludeKeywords,
+        keywordFilter:
+          finalKeywords.length > 0 ? finalKeywords.join(', ') : '',
       });
       onClose();
     } catch (err) {
@@ -363,7 +447,19 @@ export function NewProjectModal({
             </div>
           </form>
         ) : (
-          <div className="p-5 space-y-4">
+          <div className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+            {/* Scope Penarikan + Target Akun / Aplikasi */}
+            <KeywordScopeSelector
+              value={scopeDraft}
+              onChange={(next) => {
+                setSubmitError(null);
+                setScopeDraft(next);
+              }}
+              monitoredAccounts={monitoredAccounts}
+              selectedSources={effectiveSelectedSources}
+              disabled={isSubmitting}
+            />
+
             {/* Input Tambah Keyword Cepat */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
@@ -371,10 +467,14 @@ export function NewProjectModal({
                   htmlFor="wizard-keyword-input"
                   className="block text-xs font-semibold text-[#121224]"
                 >
-                  Keyword Riset Awal
+                  {scopeDraft.scopeType === 'global'
+                    ? 'Keyword Riset Awal'
+                    : 'Filter Kata Kunci (Opsional)'}
                 </label>
                 <span className="text-[11px] text-[#6B645C]">
-                  Pisahkan dengan koma untuk banyak keyword
+                  {scopeDraft.scopeType === 'global'
+                    ? 'Pisahkan dengan koma untuk banyak keyword'
+                    : 'Kosongkan untuk menarik semua konten/ulasan target'}
                 </span>
               </div>
               <div className="flex items-center gap-2">
@@ -436,12 +536,12 @@ export function NewProjectModal({
                   Sumber Data Penarikan
                 </span>
                 <span className="text-[11px] text-[#6B645C]">
-                  {selectedSources.length} dipilih
+                  {effectiveSelectedSources.length} dipilih
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {SOURCE_OPTIONS.map((opt) => {
-                  const selected = selectedSources.includes(opt.value);
+                {visibleSourceOptions.map((opt) => {
+                  const selected = effectiveSelectedSources.includes(opt.value);
                   const readiness = getChannelReadiness(opt.value, settings);
                   return (
                     <button
@@ -487,16 +587,27 @@ export function NewProjectModal({
               </div>
             </div>
 
+            {/* Filter Lanjutan (Closed by Default) */}
+            <KeywordAdvancedFilters
+              value={scopeDraft}
+              onChange={(next) => {
+                setSubmitError(null);
+                setScopeDraft(next);
+              }}
+              selectedSources={effectiveSelectedSources}
+              disabled={isSubmitting}
+            />
+
             {/* Opsi Langsung Tarik Data */}
             <div
               className={`rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] p-3.5 space-y-2.5 transition-opacity ${
-                !hasAnyKeyword ? 'opacity-50 pointer-events-none' : ''
+                !canConfigurePull ? 'opacity-50 pointer-events-none' : ''
               }`}
             >
               <label className="flex items-start gap-2.5 cursor-pointer">
                 <input
                   type="checkbox"
-                  disabled={!hasAnyKeyword}
+                  disabled={!canConfigurePull}
                   checked={autoSync}
                   onChange={(e) => {
                     setSubmitError(null);
@@ -508,15 +619,17 @@ export function NewProjectModal({
                   <span className="block text-xs font-semibold text-[#121224]">
                     Langsung tarik data setelah project dibuat
                   </span>
-                  {!hasAnyKeyword && (
+                  {!canConfigurePull && (
                     <span className="block text-[11px] text-[#6B645C]">
-                      Isi minimal 1 keyword di atas untuk mengaktifkan penarikan otomatis.
+                      {scopeDraft.scopeType === 'global'
+                        ? 'Isi minimal 1 keyword di atas untuk mengaktifkan penarikan otomatis.'
+                        : 'Pilih minimal 1 akun/aplikasi target untuk mengaktifkan penarikan otomatis.'}
                     </span>
                   )}
                 </div>
               </label>
 
-              {hasAnyKeyword && autoSync && (
+              {canConfigurePull && autoSync && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pl-6 pt-2 border-t border-[#EFE9DA]">
                   <span className="text-[11px] text-[#5B5A6E]">
                     Target kutipan per sumber:

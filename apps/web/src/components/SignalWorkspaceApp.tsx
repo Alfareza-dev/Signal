@@ -28,6 +28,8 @@ import {
   deduplicateFindings,
   isGenericNoiseFinding,
   KeywordChannelSyncReport,
+  KeywordScopeTargetAccount,
+  KeywordScopeType,
   RunLocalClusteringRequestDto,
   UserProfileDto,
   UserRole,
@@ -1107,6 +1109,13 @@ export function SignalWorkspaceApp({
     targetPerChannel,
     timeoutSeconds,
     rawCsvText,
+    scopeType,
+    targetAccounts,
+    postUrls,
+    maxRating,
+    dateRangeDays,
+    excludeKeywords,
+    keywordFilter,
     onStep,
   }: {
     sourceTab: 'all' | 'social' | 'openalex' | 'csv';
@@ -1117,6 +1126,13 @@ export function SignalWorkspaceApp({
     targetPerChannel: number;
     timeoutSeconds: number;
     rawCsvText: string;
+    scopeType?: KeywordScopeType;
+    targetAccounts?: KeywordScopeTargetAccount[];
+    postUrls?: string[];
+    maxRating?: number | null;
+    dateRangeDays?: 7 | 30 | 90 | null;
+    excludeKeywords?: string[];
+    keywordFilter?: string;
     onStep: (step: number) => void;
   }) => {
     if (!activeVersion) return;
@@ -1169,6 +1185,13 @@ export function SignalWorkspaceApp({
           schedule: schedule as unknown as Record<string, unknown> | undefined,
           targetPerChannel,
           timeoutSeconds,
+          scopeType,
+          targetAccounts,
+          postUrls,
+          maxRating,
+          dateRangeDays,
+          excludeKeywords,
+          keywordFilter,
         }),
       }
     );
@@ -1236,7 +1259,7 @@ export function SignalWorkspaceApp({
       }
 
       reportScrapeOutcome({
-        label: query,
+        label: createdKw.query || query,
         reports: syncReports,
         addedFindings,
         allVersionFindings: ver?.findings || [],
@@ -2407,6 +2430,12 @@ export function SignalWorkspaceApp({
       sources,
       autoSync,
       targetPerChannel,
+      scopeType,
+      targetAccounts,
+      postUrls,
+      maxRating,
+      dateRangeDays,
+      excludeKeywords,
     } = payload;
 
     if (DATA_MODE === 'api') {
@@ -2433,6 +2462,13 @@ export function SignalWorkspaceApp({
                     sources,
                     targetPerChannel,
                     timeoutSeconds: 60,
+                    scopeType,
+                    targetAccounts,
+                    postUrls,
+                    maxRating,
+                    dateRangeDays,
+                    excludeKeywords,
+                    keywordFilter: query,
                   }),
                 }
               )
@@ -2479,6 +2515,13 @@ export function SignalWorkspaceApp({
       timeoutSeconds: 60,
       createdAt: nowDate,
       totalScraped: 0,
+      scopeType,
+      targetAccounts,
+      postUrls,
+      maxRating,
+      dateRangeDays,
+      excludeKeywords,
+      keywordFilter: q,
     }));
 
     const newProj: Project = {
@@ -3956,6 +3999,7 @@ export function SignalWorkspaceApp({
               nextCodeStart={nextCodeStart}
               enabledSources={settings.enabledSources}
               settings={settings}
+              monitoredAccounts={monitoredAccounts}
               maxItemsPerScrape={settings.maxItemsPerScrape}
               farmingPresets={activeProject.farmingPresets || []}
               onClose={() => setIsIntakeOpen(false)}
@@ -3994,6 +4038,7 @@ export function SignalWorkspaceApp({
         <NewProjectModal
           isOpen={isNewProjectOpen}
           settings={settings}
+          monitoredAccounts={monitoredAccounts}
           onClose={() => setIsNewProjectOpen(false)}
           onCreateProject={handleCreateProject}
         />

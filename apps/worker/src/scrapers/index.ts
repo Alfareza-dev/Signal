@@ -7,8 +7,13 @@ import {
   deduplicateFindings,
   extractCoreQueryTerms,
   Finding,
+  isWithinDateRange,
   KeywordChannelSyncReport,
+  KeywordScopeTargetAccount,
+  KeywordScopeType,
   matchesCoreQueryTerms,
+  matchesExcludeKeywords,
+  normalizeKeywordScopeConfig,
   SourcePlatform,
   ThresholdConfig,
 } from '@signal/shared';
@@ -66,6 +71,7 @@ function delay(ms: number) {
 export interface ScoredScrapedFinding extends Finding {
   score: number;
   isMentionCollection: boolean;
+  publishedAtIso?: string;
 }
 
 export interface ChannelAccountMeta {
@@ -90,6 +96,13 @@ export interface ScrapePipelineOptions {
   thresholdConfig?: ThresholdConfig;
   monitoredHandles?: string[];
   monitoredInstagramHandles?: string[];
+  scopeType?: KeywordScopeType;
+  targetAccounts?: KeywordScopeTargetAccount[];
+  postUrls?: string[];
+  maxRating?: number | null;
+  dateRangeDays?: 7 | 30 | 90 | null;
+  excludeKeywords?: string[];
+  keywordFilter?: string;
   existingFindings?: {
     code: string;
     author: string;
@@ -200,7 +213,25 @@ export async function runScrapePipeline(
           )
           .map((h) => h.slice(1));
 
-  const coreTerms = extractCoreQueryTerms(options.query);
+  const scopeType: KeywordScopeType = options.scopeType || 'global';
+  const effectiveKeywordFilter =
+    scopeType === 'global'
+      ? options.query
+      : (options.keywordFilter ?? '').trim();
+  const hasExplicitKeywordFilter =
+    scopeType === 'global' || effectiveKeywordFilter.length > 0;
+  const coreTerms = hasExplicitKeywordFilter
+    ? extractCoreQueryTerms(effectiveKeywordFilter)
+    : [];
+  const targetAccounts = Array.isArray(options.targetAccounts)
+    ? options.targetAccounts
+    : [];
+  const postUrls = Array.isArray(options.postUrls) ? options.postUrls : [];
+  const excludeKeywords = Array.isArray(options.excludeKeywords)
+    ? options.excludeKeywords
+    : [];
+  const maxRating = options.maxRating ?? null;
+  const dateRangeDays = options.dateRangeDays ?? null;
   const collected: RawScrapedItem[] = [];
   const filteredOutBySource = new Map<string, number>();
   let cancelled = false;
@@ -288,6 +319,13 @@ export async function runScrapePipeline(
         sessionCookies: adapterSessionCookies,
         monitoredAppIds,
         monitoredInstagramHandles,
+        scopeType,
+        targetAccounts,
+        postUrls,
+        maxRating,
+        dateRangeDays,
+        excludeKeywords,
+        keywordFilter: effectiveKeywordFilter,
         signal: controller.signal,
         timeoutMs,
         partialItems,
@@ -397,12 +435,26 @@ export async function runScrapePipeline(
     }
 
     const cappedItems = res.items.slice(0, perChannelTarget);
-    const relevantItems =
-      coreTerms.length > 0
-        ? cappedItems.filter((item) =>
-            matchesCoreQueryTerms(item.quote, coreTerms)
-          )
-        : cappedItems;
+    const relevantItems = cappedItems.filter((item) => {
+      if (coreTerms.length > 0 && !matchesCoreQueryTerms(item.quote, coreTerms)) {
+        return false;
+      }
+      if (excludeKeywords.length > 0 && matchesExcludeKeywords(item.quote, excludeKeywords)) {
+        return false;
+      }
+      if (dateRangeDays != null && !isWithinDateRange(item.publishedAt, dateRangeDays)) {
+        return false;
+      }
+      if (
+        maxRating != null &&
+        adapter.platform === 'Play Store' &&
+        typeof item.rating === 'number' &&
+        item.rating > maxRating
+      ) {
+        return false;
+      }
+      return true;
+    });
     const filteredOutCount = cappedItems.length - relevantItems.length;
     if (filteredOutCount > 0) {
       filteredOutBySource.set(
@@ -452,26 +504,43 @@ export async function runScrapePipeline(
     labels: [],
   }));
 
-  const candidateShared: Finding[] = collected.map((c, idx) => ({
-    id: `FND-${maxNum + idx + 1}`,
-    keywordId,
-    keywordLabel: options.query,
-    quote: c.quote,
-    author: c.author,
-    source: c.source,
-    referenceUrl: c.referenceUrl,
-    createdAt: today,
-    status: 'Raw / Perlu Triage',
-    labels: [],
-    likes: c.likes,
-    shares: c.shares,
-    comments: c.comments,
-    interactions: c.interactions,
-    isVerified: c.isVerified,
-    hasMedia: c.hasMedia,
-    isDirectTag: c.isDirectTag,
-    mentionedAccount: c.mentionedAccount,
-  }));
+  const publishedAtByCandidateId = new Map<string, string>();
+  const candidateShared: Finding[] = collected.map((c, idx) => {
+    const id = `FND-${maxNum + idx + 1}`;
+    let createdAt = today;
+    if (c.publishedAt != null) {
+      const parsed =
+        c.publishedAt instanceof Date
+          ? c.publishedAt
+          : typeof c.publishedAt === 'number'
+            ? new Date(c.publishedAt > 1e12 ? c.publishedAt : c.publishedAt * 1000)
+            : new Date(String(c.publishedAt).trim());
+      if (!Number.isNaN(parsed.getTime()) && parsed.getTime() <= Date.now() + 86_400_000) {
+        createdAt = parsed.toISOString().slice(0, 10);
+        publishedAtByCandidateId.set(id, parsed.toISOString());
+      }
+    }
+    return {
+      id,
+      keywordId,
+      keywordLabel: options.query,
+      quote: c.quote,
+      author: c.author,
+      source: c.source,
+      referenceUrl: c.referenceUrl,
+      createdAt,
+      status: 'Raw / Perlu Triage',
+      labels: [],
+      likes: c.likes,
+      shares: c.shares,
+      comments: c.comments,
+      interactions: c.interactions,
+      isVerified: c.isVerified,
+      hasMedia: c.hasMedia,
+      isDirectTag: c.isDirectTag,
+      mentionedAccount: c.mentionedAccount,
+    };
+  });
 
   const dedupedNew = deduplicateFindings([
     ...existingShared,
@@ -496,6 +565,7 @@ export async function runScrapePipeline(
       ...item,
       score: evalScore.totalScore,
       isMentionCollection: evalScore.isMentionCollection,
+      publishedAtIso: publishedAtByCandidateId.get(item.id),
     };
   });
 
@@ -686,6 +756,7 @@ export async function executeKeywordScrape(
     const kwSources = Array.isArray(kw.sources)
       ? (kw.sources as SourcePlatform[])
       : [];
+    const scopeConfig = normalizeKeywordScopeConfig(kw.scopeConfig);
 
     const pipelineRes = await runScrapePipeline({
       query: kw.query,
@@ -721,6 +792,13 @@ export async function executeKeywordScrape(
         .filter((a) => a.platform === 'Instagram')
         .map((a) => a.handle.trim().replace(/^@+/, ''))
         .filter(Boolean),
+      scopeType: scopeConfig.scopeType,
+      targetAccounts: scopeConfig.targetAccounts,
+      postUrls: scopeConfig.postUrls,
+      maxRating: scopeConfig.maxRating,
+      dateRangeDays: scopeConfig.dateRangeDays,
+      excludeKeywords: scopeConfig.excludeKeywords,
+      keywordFilter: scopeConfig.keywordFilter,
       existingFindings,
       isCancelled,
       onChannelStart: async (platform) => {
@@ -817,6 +895,7 @@ export async function executeKeywordScrape(
           : null,
         suggestionConfidence: suggestion ? suggestion.confidence : null,
         suggestionReason: suggestion ? suggestion.reason : null,
+        ...(item.publishedAtIso ? { createdAt: new Date(item.publishedAtIso) } : {}),
       };
     });
 

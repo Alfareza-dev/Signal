@@ -184,6 +184,8 @@ function collectTweetsFromJson(
         comments,
         interactions: likes + shares + comments,
         isVerified: Boolean(userObj?.verified),
+        publishedAt:
+          typeof legacy.created_at === 'string' ? legacy.created_at : undefined,
       });
     }
 
@@ -265,6 +267,12 @@ function collectInstagramMediaFromJson(
         interactions: likes + comments,
         isVerified: Boolean(userObj?.is_verified),
         hasMedia: true,
+        publishedAt:
+          typeof obj.taken_at === 'number'
+            ? obj.taken_at
+            : typeof obj.taken_at_timestamp === 'number'
+              ? obj.taken_at_timestamp
+              : undefined,
       });
     }
 
@@ -331,6 +339,12 @@ function collectTikTokItemsFromJson(
         comments,
         interactions: likes + shares + comments,
         hasMedia: true,
+        publishedAt:
+          typeof obj.createTime === 'number'
+            ? obj.createTime
+            : typeof obj.create_time === 'number'
+              ? obj.create_time
+              : undefined,
       });
     }
 
@@ -392,6 +406,8 @@ function collectThreadsFromJson(
         shares: 0,
         comments,
         interactions: likes + comments,
+        publishedAt:
+          typeof post.taken_at === 'number' ? post.taken_at : undefined,
       });
     }
 
@@ -730,14 +746,20 @@ async function runSingleTermPlatform(
 }
 
 /**
- * Runs a bounded headless Playwright fallback scrape with network interception + DOM parsing.
- * Respects ctx.signal abort immediately, enforces limit, and captures rotated browser cookies.
+ * Runs a bounded headless Playwright session for reuse across global and targeted scrapers.
  */
-export async function runPlaywrightSocialFallback(
+async function withPlaywrightSocialSession(
   platformKey: SocialPlatformKey,
   cookieHeader: string,
-  searchTerms: string[],
-  ctx: ScrapeAdapterContext
+  ctx: ScrapeAdapterContext,
+  runner: (
+    page: Page,
+    collector: ReturnType<typeof createItemCollector>,
+    limit: number
+  ) => Promise<{
+    status?: AdapterScrapeResult['status'];
+    message?: string;
+  } | null>
 ): Promise<AdapterScrapeResult> {
   if (ctx.signal?.aborted) {
     throw new AdapterTimeoutError();
@@ -772,27 +794,7 @@ export async function runPlaywrightSocialFallback(
     }
 
     page = await context.newPage();
-
-    let terminalIssue: {
-      status: AdapterScrapeResult['status'];
-      message: string;
-    } | null = null;
-
-    for (const term of searchTerms.slice(0, 2)) {
-      if (ctx.signal?.aborted || collector.size >= limit) break;
-      const outcome = await runSingleTermPlatform(
-        platformKey,
-        page,
-        term,
-        limit,
-        collector,
-        ctx.signal
-      );
-      if (outcome.status && outcome.message) {
-        terminalIssue = { status: outcome.status, message: outcome.message };
-        break;
-      }
-    }
+    const terminalIssue = await runner(page, collector, limit);
 
     if (!ctx.signal?.aborted && ctx.capturedSetCookies) {
       const updatedCookies = await context.cookies().catch(() => []);
@@ -805,7 +807,7 @@ export async function runPlaywrightSocialFallback(
       }
     }
 
-    if (terminalIssue && collector.size === 0) {
+    if (terminalIssue?.status && terminalIssue.message && collector.size === 0) {
       return {
         items: [],
         status: terminalIssue.status,
@@ -846,4 +848,540 @@ export async function runPlaywrightSocialFallback(
     await context?.close().catch(() => undefined);
     await browser?.close().catch(() => undefined);
   }
+}
+
+export async function runPlaywrightSocialFallback(
+  platformKey: SocialPlatformKey,
+  cookieHeader: string,
+  searchTerms: string[],
+  ctx: ScrapeAdapterContext
+): Promise<AdapterScrapeResult> {
+  return withPlaywrightSocialSession(
+    platformKey,
+    cookieHeader,
+    ctx,
+    async (page, collector, limit) => {
+      for (const term of searchTerms.slice(0, 2)) {
+        if (ctx.signal?.aborted || collector.size >= limit) break;
+        const outcome = await runSingleTermPlatform(
+          platformKey,
+          page,
+          term,
+          limit,
+          collector,
+          ctx.signal
+        );
+        if (outcome.status && outcome.message) {
+          return outcome;
+        }
+      }
+      return null;
+    }
+  );
+}
+
+function collectSocialCommentsFromJson(
+  platformKey: SocialPlatformKey,
+  payload: unknown,
+  collector: ReturnType<typeof createItemCollector>,
+  limit: number,
+  fallbackUrl: string,
+  targetHandle?: string
+) {
+  const source = PLATFORM_NAMES[platformKey];
+  const stack: unknown[] = [payload];
+  let visited = 0;
+
+  while (stack.length > 0 && collector.size < limit && visited < 4000) {
+    const node = stack.pop();
+    visited++;
+    if (!node || typeof node !== 'object') continue;
+    if (Array.isArray(node)) {
+      for (const entry of node) stack.push(entry);
+      continue;
+    }
+    const obj = node as Record<string, unknown>;
+
+    if (platformKey === 'tiktok') {
+      const commentText = typeof obj.text === 'string' ? obj.text.trim() : '';
+      const userObj =
+        obj.user && typeof obj.user === 'object'
+          ? (obj.user as Record<string, unknown>)
+          : null;
+      const uniqueId =
+        typeof userObj?.unique_id === 'string'
+          ? userObj.unique_id
+          : typeof userObj?.uniqueId === 'string'
+            ? userObj.uniqueId
+            : typeof userObj?.nickname === 'string'
+              ? userObj.nickname
+              : '';
+      const cid =
+        typeof obj.cid === 'string'
+          ? obj.cid
+          : typeof obj.id === 'string'
+            ? obj.id
+            : '';
+      if (commentText.length > 5 && uniqueId) {
+        const likes = Number(obj.digg_count ?? obj.diggCount ?? 0) || 0;
+        collector.push({
+          quote: commentText,
+          author: `@${uniqueId.replace(/^@/, '')}`,
+          source,
+          referenceUrl: cid ? `${fallbackUrl}#comment-${cid}` : fallbackUrl,
+          likes,
+          shares: 0,
+          comments: 0,
+          interactions: likes,
+          isDirectTag: Boolean(targetHandle),
+          mentionedAccount: targetHandle ? `@${targetHandle.replace(/^@/, '')}` : undefined,
+          publishedAt:
+            typeof obj.create_time === 'number'
+              ? obj.create_time
+              : typeof obj.createTime === 'number'
+                ? obj.createTime
+                : undefined,
+        });
+      }
+    } else if (platformKey === 'instagram') {
+      const text = typeof obj.text === 'string' ? obj.text.trim() : '';
+      const userObj =
+        obj.user && typeof obj.user === 'object'
+          ? (obj.user as Record<string, unknown>)
+          : null;
+      const username = typeof userObj?.username === 'string' ? userObj.username : '';
+      const pk = typeof obj.pk === 'string' || typeof obj.pk === 'number' ? String(obj.pk) : '';
+      if (text.length > 5 && username && pk) {
+        const likes = Number(obj.comment_like_count ?? 0) || 0;
+        collector.push({
+          quote: text,
+          author: `@${username.replace(/^@/, '')}`,
+          source,
+          referenceUrl: `${fallbackUrl}#comment-${pk}`,
+          likes,
+          shares: 0,
+          comments: 0,
+          interactions: likes,
+          isDirectTag: Boolean(targetHandle),
+          mentionedAccount: targetHandle ? `@${targetHandle.replace(/^@/, '')}` : undefined,
+          publishedAt:
+            typeof obj.created_at_utc === 'number'
+              ? obj.created_at_utc
+              : typeof obj.created_at === 'number'
+                ? obj.created_at
+                : undefined,
+        });
+      }
+    }
+
+    for (const val of Object.values(obj)) {
+      if (val && typeof val === 'object') {
+        stack.push(val);
+      }
+    }
+  }
+}
+
+export function extractTargetSocialHandles(
+  ctx: ScrapeAdapterContext,
+  platform: SourcePlatform
+): string[] {
+  const fromPlatform = (ctx.targetAccounts || [])
+    .filter((acc) => acc.platform === platform)
+    .map((acc) => acc.identifier.trim().replace(/^@+/, ''))
+    .filter(Boolean);
+  if (fromPlatform.length > 0) {
+    return Array.from(new Set(fromPlatform)).slice(0, 4);
+  }
+  const genericSocial = (ctx.targetAccounts || [])
+    .filter(
+      (acc) =>
+        acc.platform !== 'Play Store' &&
+        acc.platform !== 'Jurnal (OpenAlex)' &&
+        acc.identifier.trim().length > 0
+    )
+    .map((acc) => acc.identifier.trim().replace(/^@+/, ''))
+    .filter(Boolean);
+  return Array.from(new Set(genericSocial)).slice(0, 4);
+}
+
+export function filterPostUrlsForPlatform(
+  urls: string[] | undefined,
+  platformKey: SocialPlatformKey
+): string[] {
+  const list = (urls || []).map((u) => u.trim()).filter(Boolean);
+  return list
+    .filter((raw) => {
+      const lower = raw.toLowerCase();
+      if (platformKey === 'twitter') {
+        return lower.includes('x.com/') || lower.includes('twitter.com/');
+      }
+      if (platformKey === 'instagram') {
+        return lower.includes('instagram.com/');
+      }
+      if (platformKey === 'tiktok') {
+        return lower.includes('tiktok.com/');
+      }
+      return lower.includes('threads.net/') || lower.includes('threads.com/');
+    })
+    .slice(0, 5);
+}
+
+async function scrapeTargetedPostUrl(
+  platformKey: SocialPlatformKey,
+  page: Page,
+  targetUrl: string,
+  limit: number,
+  collector: ReturnType<typeof createItemCollector>,
+  signal?: AbortSignal,
+  targetHandle?: string
+): Promise<{
+  status?: AdapterScrapeResult['status'];
+  message?: string;
+} | null> {
+  const onResponse = async (res: Response) => {
+    if (collector.size >= limit || signal?.aborted) return;
+    const url = res.url().toLowerCase();
+    const ct = (res.headers()['content-type'] || '').toLowerCase();
+    if (!ct.includes('json')) return;
+    try {
+      const json = await res.json();
+      if (platformKey === 'twitter' && (url.includes('tweetdetail') || url.includes('graphql'))) {
+        collectTweetsFromJson(json, collector, limit);
+      } else if (platformKey === 'tiktok') {
+        if (url.includes('/api/comment/')) {
+          collectSocialCommentsFromJson('tiktok', json, collector, limit, targetUrl, targetHandle);
+        } else if (url.includes('/api/post/') || url.includes('/api/item/')) {
+          collectTikTokItemsFromJson(json, collector, limit, targetUrl);
+        }
+      } else if (platformKey === 'instagram') {
+        if (url.includes('/comments') || url.includes('graphql')) {
+          collectSocialCommentsFromJson('instagram', json, collector, limit, targetUrl, targetHandle);
+        }
+        collectInstagramMediaFromJson(json, collector, limit);
+      } else if (platformKey === 'threads' && (url.includes('graphql') || url.includes('/api/v1/'))) {
+        collectThreadsFromJson(json, collector, limit);
+      }
+    } catch {
+      // Ignore parse failures
+    }
+  };
+
+  page.on('response', onResponse);
+  try {
+    await page.goto(targetUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitWithAbort(3200, signal);
+
+    if (/\/(i\/flow\/login|accounts\/login|login|challenge|checkpoint)/i.test(page.url())) {
+      return {
+        status: 'session_expired',
+        message: 'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+      };
+    }
+    if (await detectCaptchaGate(page)) {
+      return {
+        status: 'rate_limited',
+        message: `${PLATFORM_NAMES[platformKey]} meminta verifikasi keamanan di browser.`,
+      };
+    }
+
+    for (let step = 0; step < 2 && collector.size < limit && !signal?.aborted; step++) {
+      if (platformKey === 'tiktok') {
+        const comments = await page
+          .evaluate(() =>
+            Array.from(
+              document.querySelectorAll(
+                '[data-e2e="comment-item"], [data-e2e="comment-level-1"]'
+              )
+            ).map((el) => {
+              const container = el.closest('[data-e2e="comment-item"]') || el;
+              const authorEl = container.querySelector('[data-e2e="comment-username-1"], a[href^="/@"]');
+              const textEl = container.querySelector('[data-e2e="comment-level-1"], p');
+              return {
+                author: (authorEl as HTMLElement | null)?.innerText?.trim() || '',
+                text: (textEl as HTMLElement | null)?.innerText?.trim() || '',
+              };
+            })
+          )
+          .catch(() => []);
+        for (const c of comments) {
+          if (collector.size >= limit) break;
+          if (!c.text || c.text.length < 4) continue;
+          const handle = (c.author || 'tiktok_commenter').replace(/^@+/, '');
+          collector.push({
+            quote: c.text,
+            author: `@${handle}`,
+            source: 'TikTok',
+            referenceUrl: `${targetUrl}#c-${collector.size + 1}`,
+            isDirectTag: Boolean(targetHandle),
+            mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
+          });
+        }
+      } else if (platformKey === 'twitter') {
+        const domTweets = await page
+          .evaluate(() =>
+            Array.from(document.querySelectorAll('article[data-testid="tweet"]')).map((article) => {
+              const t = article.querySelector('time');
+              const href = t?.closest('a')?.getAttribute('href') || '';
+              const dt = t?.getAttribute('datetime') || undefined;
+              const text =
+                (article.querySelector('[data-testid="tweetText"]') as HTMLElement | null)
+                  ?.innerText || '';
+              return { href, dt, text };
+            })
+          )
+          .catch(() => []);
+        for (const t of domTweets) {
+          if (collector.size >= limit) break;
+          const m = t.href.match(/^\/([^/]+)\/status\/(\d+)/);
+          if (!m || !t.text.trim()) continue;
+          collector.push({
+            quote: t.text,
+            author: `@${m[1]}`,
+            source: 'X / Twitter',
+            referenceUrl: `https://x.com${m[0]}`,
+            isDirectTag: Boolean(targetHandle),
+            mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
+            publishedAt: t.dt,
+          });
+        }
+      } else if (platformKey === 'threads') {
+        const cards = await page
+          .evaluate(() =>
+            Array.from(
+              document.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]:has(time)')
+            ).map((a) => {
+              let n: HTMLElement | null = a;
+              for (let i = 0; i < 12 && n && n.innerText.length < 50; i++) {
+                n = n.parentElement;
+              }
+              return {
+                href: a.getAttribute('href') || '',
+                dt: a.querySelector('time')?.getAttribute('datetime') || undefined,
+                text: n?.innerText || '',
+              };
+            })
+          )
+          .catch(() => []);
+        for (const c of cards) {
+          if (collector.size >= limit) break;
+          const authorMatch = c.href.match(/\/@([^/]+)\/post\//);
+          const author = authorMatch?.[1] || '';
+          const body = parseThreadsCardText(c.text, author);
+          if (!author || !body) continue;
+          collector.push({
+            quote: body,
+            author: `@${author}`,
+            source: 'Threads',
+            referenceUrl: new URL(c.href, 'https://www.threads.net').href,
+            isDirectTag: Boolean(targetHandle),
+            mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
+            publishedAt: c.dt,
+          });
+        }
+      } else if (platformKey === 'instagram') {
+        const commentRows = await page
+          .evaluate(() =>
+            Array.from(document.querySelectorAll('ul li, div[role="button"] span'))
+              .map((el) => (el as HTMLElement).innerText?.trim() || '')
+              .filter((t) => t.length >= 12 && t.length <= 500)
+          )
+          .catch(() => []);
+        for (const raw of commentRows.slice(0, 15)) {
+          if (collector.size >= limit) break;
+          if (/^(lihat semua|balas|suka|kirim|ikuti|komentar)/i.test(raw)) continue;
+          collector.push({
+            quote: raw,
+            author: targetHandle ? `@${targetHandle}` : '@instagram_commenter',
+            source: 'Instagram',
+            referenceUrl: `${targetUrl}#c-${collector.size + 1}`,
+            isDirectTag: Boolean(targetHandle),
+            mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
+          });
+        }
+      }
+
+      if (collector.size >= limit) break;
+      await page.mouse.wheel(0, 1800);
+      await jitterWait(signal, 900, 1500);
+    }
+    return null;
+  } finally {
+    page.off('response', onResponse);
+  }
+}
+
+/**
+ * Playwright helper for scoped social scraping:
+ * - `postUrls`: directly opens pasted post/video URLs to pull comments/replies
+ * - `account_content`: opens target profile(s) + top post URLs to pull posts & audience comments
+ */
+export async function runPlaywrightTargetedSocial(
+  platformKey: SocialPlatformKey,
+  cookieHeader: string,
+  ctx: ScrapeAdapterContext
+): Promise<AdapterScrapeResult> {
+  const scopeType = ctx.scopeType || 'global';
+  const matchingUrls = filterPostUrlsForPlatform(ctx.postUrls, platformKey);
+  const handles = extractTargetSocialHandles(ctx, PLATFORM_NAMES[platformKey]);
+
+  return withPlaywrightSocialSession(
+    platformKey,
+    cookieHeader,
+    ctx,
+    async (page, collector, limit) => {
+      if (scopeType === 'post_urls' || matchingUrls.length > 0) {
+        for (const u of matchingUrls) {
+          if (ctx.signal?.aborted || collector.size >= limit) break;
+          const issue = await scrapeTargetedPostUrl(
+            platformKey,
+            page,
+            u,
+            limit,
+            collector,
+            ctx.signal
+          );
+          if (issue?.status && issue.message) return issue;
+        }
+        if (scopeType === 'post_urls') return null;
+      }
+
+      if (scopeType === 'account_content') {
+        for (const handle of handles.slice(0, 3)) {
+          if (ctx.signal?.aborted || collector.size >= limit) break;
+          const profileUrl =
+            platformKey === 'tiktok'
+              ? `https://www.tiktok.com/@${handle}`
+              : platformKey === 'instagram'
+                ? `https://www.instagram.com/${handle}/`
+                : platformKey === 'threads'
+                  ? `https://www.threads.net/@${handle}`
+                  : `https://x.com/${handle}`;
+
+          const collectedLinks: string[] = [];
+          const onProfileResp = async (res: Response) => {
+            if (collector.size >= limit || ctx.signal?.aborted) return;
+            const ct = (res.headers()['content-type'] || '').toLowerCase();
+            if (!ct.includes('json')) return;
+            const url = res.url().toLowerCase();
+            try {
+              const json = await res.json();
+              if (platformKey === 'tiktok' && url.includes('/api/post/')) {
+                collectTikTokItemsFromJson(json, collector, limit, handle);
+              } else if (platformKey === 'instagram' && (url.includes('/api/v1/') || url.includes('graphql'))) {
+                collectInstagramMediaFromJson(json, collector, limit);
+              } else if (platformKey === 'threads' && (url.includes('graphql') || url.includes('/api/v1/'))) {
+                collectThreadsFromJson(json, collector, limit);
+              } else if (platformKey === 'twitter' && url.includes('graphql')) {
+                collectTweetsFromJson(json, collector, limit);
+              }
+            } catch {
+              // Ignore
+            }
+          };
+
+          page.on('response', onProfileResp);
+          try {
+            await page.goto(profileUrl, { waitUntil: 'domcontentloaded', timeout: 15000 });
+            await waitWithAbort(3200, ctx.signal);
+            if (/\/(i\/flow\/login|accounts\/login|login|challenge|checkpoint)/i.test(page.url())) {
+              return {
+                status: 'session_expired',
+                message: 'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+              };
+            }
+            if (await detectCaptchaGate(page)) {
+              return {
+                status: 'rate_limited',
+                message: `${PLATFORM_NAMES[platformKey]} meminta verifikasi keamanan di browser.`,
+              };
+            }
+
+            await page.mouse.wheel(0, 1800);
+            await jitterWait(ctx.signal, 900, 1500);
+
+            if (platformKey === 'tiktok') {
+              const vids = await page
+                .evaluate(() =>
+                  Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/video/"]'))
+                    .map((a) => a.href)
+                    .filter(Boolean)
+                )
+                .catch(() => []);
+              for (const v of vids) {
+                if (!collectedLinks.includes(v)) collectedLinks.push(v);
+              }
+            } else if (platformKey === 'instagram') {
+              const posts = await page
+                .evaluate(() =>
+                  Array.from(
+                    document.querySelectorAll<HTMLAnchorElement>('a[href*="/p/"], a[href*="/reel/"]')
+                  )
+                    .map((a) => a.href)
+                    .filter(Boolean)
+                )
+                .catch(() => []);
+              for (const p of posts) {
+                if (!collectedLinks.includes(p)) collectedLinks.push(p);
+              }
+            } else if (platformKey === 'threads') {
+              const threads = await page
+                .evaluate(() =>
+                  Array.from(document.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]'))
+                    .map((a) => a.href)
+                    .filter(Boolean)
+                )
+                .catch(() => []);
+              for (const t of threads) {
+                if (!collectedLinks.includes(t)) collectedLinks.push(t);
+              }
+            } else if (platformKey === 'twitter') {
+              const tweets = await page
+                .evaluate(() =>
+                  Array.from(document.querySelectorAll('article[data-testid="tweet"]')).map((art) => {
+                    const t = art.querySelector('time');
+                    return {
+                      href: t?.closest('a')?.getAttribute('href') || '',
+                      dt: t?.getAttribute('datetime') || undefined,
+                      text: (art.querySelector('[data-testid="tweetText"]') as HTMLElement | null)?.innerText || '',
+                    };
+                  })
+                )
+                .catch(() => []);
+              for (const tw of tweets) {
+                if (collector.size >= limit) break;
+                const m = tw.href.match(/^\/([^/]+)\/status\/(\d+)/);
+                if (!m || !tw.text.trim()) continue;
+                collector.push({
+                  quote: tw.text,
+                  author: `@${m[1]}`,
+                  source: 'X / Twitter',
+                  referenceUrl: `https://x.com${m[0]}`,
+                  isDirectTag: true,
+                  mentionedAccount: `@${handle}`,
+                  publishedAt: tw.dt,
+                });
+              }
+            }
+          } finally {
+            page.off('response', onProfileResp);
+          }
+
+          for (const postUrl of collectedLinks.slice(0, 2)) {
+            if (ctx.signal?.aborted || collector.size >= limit) break;
+            await scrapeTargetedPostUrl(
+              platformKey,
+              page,
+              postUrl,
+              limit,
+              collector,
+              ctx.signal,
+              handle
+            );
+          }
+        }
+      }
+      return null;
+    }
+  );
 }

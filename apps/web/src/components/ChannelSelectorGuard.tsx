@@ -22,6 +22,7 @@ interface ChannelSelectorGuardProps {
   selectedSources: SourcePlatform[];
   onChange: (next: SourcePlatform[]) => void;
   settings: WorkspaceSettings;
+  allowedSources?: SourcePlatform[];
   disabled?: boolean;
   isScanning?: boolean;
   onOpenSettings?: () => void;
@@ -31,11 +32,15 @@ export function ChannelSelectorGuard({
   selectedSources,
   onChange,
   settings,
+  allowedSources,
   disabled = false,
   isScanning = false,
   onOpenSettings,
 }: ChannelSelectorGuardProps) {
-  const readinessMap = SCRAPABLE_CHANNELS.map((src) => ({
+  const visibleChannels = allowedSources
+    ? SCRAPABLE_CHANNELS.filter((src) => allowedSources.includes(src))
+    : SCRAPABLE_CHANNELS;
+  const readinessMap = visibleChannels.map((src) => ({
     source: src,
     ...getChannelReadiness(src, settings),
   }));

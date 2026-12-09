@@ -177,6 +177,7 @@ model Keyword {
   operator         String?
   sources          Json
   schedule         Json?
+  scopeConfig      Json?
   targetPerChannel Int             @default(25)
   timeoutSeconds   Int             @default(60)
   totalScraped     Int             @default(0)

@@ -1,4 +1,10 @@
-import { SourcePlatform, WorkspaceSettings } from './types';
+import {
+  KeywordScopeConfig,
+  KeywordScopeTargetAccount,
+  KeywordScopeType,
+  SourcePlatform,
+  WorkspaceSettings,
+} from './types';
 
 /**
  * Splits boolean search queries (especially OR-separated multi-term queries
@@ -381,4 +387,171 @@ export function getChannelReadiness(
   }
 
   return { ready: true, reason: 'free_ready', badgeLabel: 'Tersedia' };
+}
+
+const VALID_SCOPE_TYPES = new Set<KeywordScopeType>([
+  'global',
+  'account_content',
+  'account_mentions',
+  'post_urls',
+]);
+
+export function normalizeKeywordScopeConfig(
+  raw: unknown
+): KeywordScopeConfig {
+  const obj =
+    raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+
+  const rawScope =
+    typeof obj.scopeType === 'string' &&
+    VALID_SCOPE_TYPES.has(obj.scopeType as KeywordScopeType)
+      ? (obj.scopeType as KeywordScopeType)
+      : 'global';
+
+  const targetAccounts: KeywordScopeTargetAccount[] = Array.isArray(
+    obj.targetAccounts
+  )
+    ? obj.targetAccounts
+        .filter(
+          (item): item is Record<string, unknown> =>
+            Boolean(item) && typeof item === 'object'
+        )
+        .map((item) => ({
+          platform: (typeof item.platform === 'string'
+            ? item.platform
+            : 'Play Store') as SourcePlatform,
+          identifier:
+            typeof item.identifier === 'string' ? item.identifier.trim() : '',
+          ...(typeof item.displayName === 'string' && item.displayName.trim()
+            ? { displayName: item.displayName.trim() }
+            : {}),
+        }))
+        .filter((item) => item.identifier.length > 0)
+    : [];
+
+  const postUrls: string[] = Array.isArray(obj.postUrls)
+    ? Array.from(
+        new Set(
+          obj.postUrls
+            .filter((u): u is string => typeof u === 'string')
+            .map((u) => u.trim())
+            .filter((u) => /^https?:\/\//i.test(u))
+        )
+      )
+    : [];
+
+  const maxRating =
+    typeof obj.maxRating === 'number' &&
+    Number.isFinite(obj.maxRating) &&
+    obj.maxRating >= 1 &&
+    obj.maxRating <= 5
+      ? Math.round(obj.maxRating)
+      : null;
+
+  const dateRangeDays =
+    obj.dateRangeDays === 7 ||
+    obj.dateRangeDays === 30 ||
+    obj.dateRangeDays === 90
+      ? obj.dateRangeDays
+      : null;
+
+  const excludeKeywords: string[] = Array.isArray(obj.excludeKeywords)
+    ? Array.from(
+        new Set(
+          obj.excludeKeywords
+            .filter((k): k is string => typeof k === 'string')
+            .map((k) => k.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      )
+    : [];
+
+  const keywordFilter =
+    typeof obj.keywordFilter === 'string' ? obj.keywordFilter.trim() : undefined;
+
+  return {
+    scopeType: rawScope,
+    ...(targetAccounts.length > 0 ? { targetAccounts } : {}),
+    ...(postUrls.length > 0 ? { postUrls } : {}),
+    ...(maxRating !== null ? { maxRating } : { maxRating: null }),
+    ...(dateRangeDays !== null
+      ? { dateRangeDays }
+      : { dateRangeDays: null }),
+    ...(excludeKeywords.length > 0 ? { excludeKeywords } : {}),
+    ...(keywordFilter !== undefined ? { keywordFilter } : {}),
+  };
+}
+
+export function buildKeywordDisplayQuery(
+  rawQuery: string | undefined,
+  scope: KeywordScopeConfig
+): { displayQuery: string; keywordFilter: string } {
+  const trimmed = (rawQuery || '').trim();
+  if (trimmed) {
+    return { displayQuery: trimmed, keywordFilter: trimmed };
+  }
+  if (scope.scopeType === 'account_content' || scope.scopeType === 'account_mentions') {
+    const firstTargets = (scope.targetAccounts || [])
+      .slice(0, 2)
+      .map((a) => a.identifier);
+    const suffix =
+      (scope.targetAccounts?.length || 0) > 2
+        ? ` (+${(scope.targetAccounts?.length || 0) - 2})`
+        : '';
+    if (firstTargets.length > 0) {
+      return {
+        displayQuery: `${firstTargets.join(', ')}${suffix}`,
+        keywordFilter: '',
+      };
+    }
+  }
+  if (scope.postUrls && scope.postUrls.length > 0) {
+    return {
+      displayQuery:
+        scope.postUrls.length === 1
+          ? scope.postUrls[0].slice(0, 80)
+          : `${scope.postUrls.length} Tautan Postingan`,
+      keywordFilter: '',
+    };
+  }
+  return { displayQuery: '', keywordFilter: '' };
+}
+
+export function matchesExcludeKeywords(
+  content: string,
+  excludeKeywords?: string[]
+): boolean {
+  if (!excludeKeywords || excludeKeywords.length === 0) return false;
+  const lower = (content || '').toLowerCase();
+  if (!lower) return false;
+  return excludeKeywords.some((ex) => {
+    const clean = ex.trim().toLowerCase();
+    return clean.length > 0 && lower.includes(clean);
+  });
+}
+
+export function isWithinDateRange(
+  dateInput: Date | string | number | undefined | null,
+  dateRangeDays?: number | null
+): boolean {
+  if (!dateRangeDays || dateRangeDays <= 0) return true;
+  if (dateInput === undefined || dateInput === null || dateInput === '') {
+    return true;
+  }
+
+  let tsMs: number | null = null;
+  if (dateInput instanceof Date) {
+    tsMs = dateInput.getTime();
+  } else if (typeof dateInput === 'number' && Number.isFinite(dateInput)) {
+    tsMs = dateInput < 1e12 ? dateInput * 1000 : dateInput;
+  } else if (typeof dateInput === 'string') {
+    const parsed = Date.parse(dateInput.trim());
+    if (!Number.isNaN(parsed)) {
+      tsMs = parsed;
+    }
+  }
+
+  if (tsMs === null || Number.isNaN(tsMs)) return true;
+  const cutoff = Date.now() - dateRangeDays * 86_400_000;
+  return tsMs >= cutoff;
 }

@@ -1,5 +1,10 @@
 import gplay from 'google-play-scraper';
-import { runPlaywrightSocialFallback } from './playwright-fallback';
+import {
+  extractTargetSocialHandles,
+  filterPostUrlsForPlatform,
+  runPlaywrightSocialFallback,
+  runPlaywrightTargetedSocial,
+} from './playwright-fallback';
 import {
   AdapterScrapeResult,
   extractSubQueries,
@@ -53,12 +58,63 @@ export class XAdapter implements SourceAdapter {
       };
     }
 
-    const terms = extractSubQueries(ctx.query, 3);
-    const searchTerms = terms.length > 0 ? terms : [ctx.query];
+    const scopeType = ctx.scopeType || 'global';
+    const matchingPostUrls = filterPostUrlsForPlatform(ctx.postUrls, 'twitter');
+    if (scopeType === 'post_urls') {
+      if (matchingPostUrls.length === 0) {
+        return {
+          items: [],
+          status: 'success',
+          message: 'Tidak ada tautan postingan X pada cakupan ini.',
+        };
+      }
+      return runPlaywrightTargetedSocial('twitter', cookie, ctx);
+    }
+
+    const kwFilter =
+      scopeType === 'global' ? ctx.query : (ctx.keywordFilter ?? '').trim();
+    const targetHandles =
+      scopeType === 'global'
+        ? []
+        : extractTargetSocialHandles(ctx, this.platform);
+
+    if (scopeType !== 'global' && targetHandles.length === 0 && matchingPostUrls.length === 0) {
+      return {
+        items: [],
+        status: 'success',
+        message: 'Tidak ada akun target X / Twitter pada cakupan ini.',
+      };
+    }
+
+    let searchTerms: string[];
+    if (scopeType === 'account_content') {
+      searchTerms = targetHandles.map((h) =>
+        kwFilter ? `(from:${h} OR to:${h}) ${kwFilter}` : `from:${h} OR to:${h}`
+      );
+    } else if (scopeType === 'account_mentions') {
+      searchTerms = targetHandles.map((h) => (kwFilter ? `@${h} ${kwFilter}` : `@${h}`));
+    } else {
+      const terms = extractSubQueries(ctx.query, 3);
+      searchTerms = terms.length > 0 ? terms : [ctx.query];
+    }
+
     const limit = Math.max(1, ctx.limit);
     const collected: RawScrapedItem[] = [];
     const seenUrls = new Set<string>();
     let needsPlaywrightFallback = false;
+
+    if (scopeType === 'account_content' && matchingPostUrls.length > 0 && !ctx.signal?.aborted) {
+      const urlRes = await runPlaywrightTargetedSocial('twitter', cookie, {
+        ...ctx,
+        scopeType: 'post_urls',
+      });
+      for (const item of urlRes.items) {
+        if (collected.length >= limit) break;
+        if (seenUrls.has(item.referenceUrl)) continue;
+        seenUrls.add(item.referenceUrl);
+        collected.push(item);
+      }
+    }
 
     for (const term of searchTerms) {
       if (ctx.signal?.aborted || collected.length >= limit) break;
@@ -92,6 +148,7 @@ export class XAdapter implements SourceAdapter {
                 favorite_count?: number;
                 retweet_count?: number;
                 reply_count?: number;
+                created_at?: string;
               }
             >;
           };
@@ -115,6 +172,10 @@ export class XAdapter implements SourceAdapter {
             const likes = tw.favorite_count ?? 0;
             const shares = tw.retweet_count ?? 0;
             const comments = tw.reply_count ?? 0;
+            const matchedHandle =
+              targetHandles.find((h) =>
+                tw.full_text!.toLowerCase().includes(`@${h.toLowerCase()}`)
+              ) || targetHandles[0];
             const item: RawScrapedItem = {
               quote: tw.full_text,
               author: '@x_member',
@@ -124,6 +185,9 @@ export class XAdapter implements SourceAdapter {
               shares,
               comments,
               interactions: likes + shares + comments,
+              isDirectTag: scopeType !== 'global',
+              mentionedAccount: matchedHandle ? `@${matchedHandle}` : undefined,
+              publishedAt: tw.created_at,
             };
             collected.push(item);
             ctx.partialItems?.push(item);
@@ -154,7 +218,14 @@ export class XAdapter implements SourceAdapter {
       if (fb.items.length === 0 && collected.length === 0) {
         return fb;
       }
-      const combined = mergeFallbackItems(collected, fb.items, limit);
+      const taggedFallback = fb.items.map((item) => ({
+        ...item,
+        isDirectTag: item.isDirectTag ?? scopeType !== 'global',
+        mentionedAccount:
+          item.mentionedAccount ||
+          (targetHandles[0] ? `@${targetHandles[0]}` : undefined),
+      }));
+      const combined = mergeFallbackItems(collected, taggedFallback, limit);
       return {
         items: combined,
         status: 'success',
@@ -200,8 +271,43 @@ export class InstagramAdapter implements SourceAdapter {
       };
     }
 
-    const terms = extractSubQueries(ctx.query, 3);
-    const searchTerms = terms.length > 0 ? terms : [ctx.query];
+    const scopeType = ctx.scopeType || 'global';
+    const matchingPostUrls = filterPostUrlsForPlatform(ctx.postUrls, 'instagram');
+    if (scopeType === 'post_urls') {
+      if (matchingPostUrls.length === 0) {
+        return {
+          items: [],
+          status: 'success',
+          message: 'Tidak ada tautan postingan Instagram pada cakupan ini.',
+        };
+      }
+      return runPlaywrightTargetedSocial('instagram', cookie, ctx);
+    }
+
+    const kwFilter =
+      scopeType === 'global' ? ctx.query : (ctx.keywordFilter ?? '').trim();
+    const scopedHandles =
+      scopeType === 'global'
+        ? []
+        : extractTargetSocialHandles(ctx, this.platform);
+
+    if (scopeType !== 'global' && scopedHandles.length === 0 && matchingPostUrls.length === 0) {
+      return {
+        items: [],
+        status: 'success',
+        message: 'Tidak ada akun target Instagram pada cakupan ini.',
+      };
+    }
+
+    const subTerms = extractSubQueries(kwFilter, 3);
+    const searchTerms =
+      scopeType === 'account_mentions'
+        ? scopedHandles.map((h) => (kwFilter ? `@${h} ${kwFilter}` : `@${h}`))
+        : subTerms.length > 0
+          ? subTerms
+          : kwFilter
+            ? [kwFilter]
+            : [];
     const limit = Math.max(1, ctx.limit);
 
     const igHeaders = {
@@ -210,7 +316,13 @@ export class InstagramAdapter implements SourceAdapter {
     };
     const collected: RawScrapedItem[] = [];
     const seenUrls = new Set<string>();
-    const targetHandles = (ctx.monitoredInstagramHandles || [])
+    const targetHandles = (
+      scopeType === 'account_content'
+        ? scopedHandles
+        : scopeType === 'global'
+          ? ctx.monitoredInstagramHandles || []
+          : []
+    )
       .map((h) => h.trim().replace(/^@+/, ''))
       .filter(Boolean)
       .slice(0, 3);
@@ -250,7 +362,9 @@ export class InstagramAdapter implements SourceAdapter {
               edge_owner_to_timeline_media?: {
                 edges?: {
                   node?: {
+                    id?: string;
                     shortcode?: string;
+                    taken_at_timestamp?: number;
                     is_video?: boolean;
                     display_url?: string;
                     edge_liked_by?: { count?: number };
@@ -302,9 +416,10 @@ export class InstagramAdapter implements SourceAdapter {
               hasMedia: Boolean(node?.is_video || node?.display_url),
               isDirectTag: true,
               mentionedAccount: `@${handle}`,
-              matchesQuery: lowerTerms.some((t) =>
-                caption.toLowerCase().includes(t)
-              ),
+              publishedAt: node?.taken_at_timestamp,
+              matchesQuery:
+                lowerTerms.length === 0 ||
+                lowerTerms.some((t) => caption.toLowerCase().includes(t)),
             };
           })
           .filter(
@@ -321,6 +436,65 @@ export class InstagramAdapter implements SourceAdapter {
           collected.push(rawItem);
           ctx.partialItems?.push(rawItem);
         }
+
+        if (scopeType === 'account_content') {
+          for (const edge of edges.slice(0, 2)) {
+            if (ctx.signal?.aborted || collected.length >= limit) break;
+            const mediaId = edge.node?.id;
+            const shortcode = edge.node?.shortcode;
+            if (!mediaId || !shortcode) continue;
+            try {
+              const commRes = await fetchWithSessionCookie(
+                `https://www.instagram.com/api/v1/media/${encodeURIComponent(mediaId)}/comments/?can_support_threading=true&permalink_enabled=false`,
+                cookie,
+                ctx.userAgent,
+                ctx.proxyEndpoint,
+                Math.min(8000, ctx.timeoutMs ?? 8000),
+                igHeaders,
+                ctx.signal,
+                ctx.capturedSetCookies
+              );
+              if (!commRes.ok) continue;
+              const commJson = (await commRes.json().catch(() => null)) as {
+                comments?: {
+                  pk?: string | number;
+                  text?: string;
+                  created_at?: number;
+                  comment_like_count?: number;
+                  user?: { username?: string; is_verified?: boolean };
+                }[];
+              } | null;
+              for (const c of commJson?.comments || []) {
+                if (ctx.signal?.aborted || collected.length >= limit) break;
+                const text = c.text?.trim();
+                const username = c.user?.username?.trim();
+                if (!text || !username) continue;
+                const refUrl = `https://www.instagram.com/p/${shortcode}/#comment-${c.pk ?? collected.length}`;
+                if (seenUrls.has(refUrl)) continue;
+                seenUrls.add(refUrl);
+                const likes = c.comment_like_count ?? 0;
+                const item: RawScrapedItem = {
+                  quote: text,
+                  author: `@${username.replace(/^@/, '')}`,
+                  source: this.platform,
+                  referenceUrl: refUrl,
+                  likes,
+                  shares: 0,
+                  comments: 0,
+                  interactions: likes,
+                  isVerified: Boolean(c.user?.is_verified),
+                  isDirectTag: true,
+                  mentionedAccount: `@${handle}`,
+                  publishedAt: c.created_at,
+                };
+                collected.push(item);
+                ctx.partialItems?.push(item);
+              }
+            } catch {
+              // Ignore per-post comment fetch failure
+            }
+          }
+        }
       } catch (err) {
         if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
           throw err;
@@ -334,8 +508,9 @@ export class InstagramAdapter implements SourceAdapter {
       return { items: [], ...detectedSessionIssue };
     }
 
-    // 2. Lengkapi dengan pencarian hashtag publik sesuai sub-kata kunci OR
-    for (const term of searchTerms) {
+    // 2. Lengkapi dengan pencarian hashtag/kata kunci publik kecuali mode account_content
+    if (scopeType !== 'account_content') {
+      for (const term of searchTerms) {
       if (ctx.signal?.aborted || collected.length >= limit || detectedSessionIssue) break;
       try {
         const res = await fetchWithSessionCookie(
@@ -396,21 +571,32 @@ export class InstagramAdapter implements SourceAdapter {
         lastError = err instanceof Error ? err.message : 'kesalahan jaringan';
         console.warn(`[scraper:instagram] Direct cookie request gagal:`, lastError);
       }
+      }
     }
 
     if (detectedSessionIssue && collected.length === 0) {
       return { items: [], ...detectedSessionIssue };
     }
 
-    if (!ctx.signal?.aborted && collected.length === 0) {
-      const fb = await runPlaywrightSocialFallback(
-        'instagram',
-        cookie,
-        searchTerms,
-        { ...ctx, limit }
-      );
-      if (fb.items.length > 0 || fb.status !== 'success') {
+    if (!ctx.signal?.aborted && (collected.length === 0 || (scopeType === 'account_content' && matchingPostUrls.length > 0))) {
+      const fb =
+        scopeType === 'account_content'
+          ? await runPlaywrightTargetedSocial('instagram', cookie, {
+              ...ctx,
+              limit: Math.max(1, limit - collected.length),
+            })
+          : await runPlaywrightSocialFallback(
+              'instagram',
+              cookie,
+              searchTerms,
+              { ...ctx, limit }
+            );
+      if (collected.length === 0 && (fb.items.length > 0 || fb.status !== 'success')) {
         return fb;
+      }
+      if (fb.items.length > 0) {
+        const merged = mergeFallbackItems(collected, fb.items, limit);
+        collected.splice(0, collected.length, ...merged);
       }
     }
 
@@ -445,8 +631,20 @@ export class PlayStoreAdapter implements SourceAdapter {
   async scrapeWithReport(
     ctx: ScrapeAdapterContext
   ): Promise<AdapterScrapeResult> {
-    const subQueries = extractSubQueries(ctx.query, 3);
-    const terms = subQueries.length > 0 ? subQueries : [ctx.query];
+    const scopeType = ctx.scopeType || 'global';
+    if (scopeType === 'account_mentions') {
+      return {
+        items: [],
+        status: 'success',
+        message: 'Mode mention akun media sosial dilewati untuk Play Store.',
+      };
+    }
+
+    const kwFilter =
+      scopeType === 'global' ? ctx.query : (ctx.keywordFilter ?? '').trim();
+    const subQueries = extractSubQueries(kwFilter, 3);
+    const terms =
+      subQueries.length > 0 ? subQueries : kwFilter ? [kwFilter] : [];
     const limit = Math.min(500, Math.max(1, ctx.limit));
     const lang = ctx.language === 'en' ? 'en' : 'id';
     const country = lang === 'id' ? 'id' : 'us';
@@ -456,47 +654,84 @@ export class PlayStoreAdapter implements SourceAdapter {
         2) as NonNullable<Parameters<typeof gplay.reviews>[0]['sort']>;
 
       const candidateApps: { appId: string; title?: string; url?: string }[] = [];
+      const pkgRegex = /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/;
+
+      // Extract explicit Play Store URLs (?id=...) if provided
+      for (const rawUrl of ctx.postUrls || []) {
+        try {
+          const parsed = new URL(rawUrl.trim());
+          if (parsed.hostname.includes('play.google.com')) {
+            const appId = parsed.searchParams.get('id')?.trim();
+            if (appId && pkgRegex.test(appId) && !candidateApps.some((a) => a.appId === appId)) {
+              candidateApps.push({ appId, title: appId, url: rawUrl.trim() });
+            }
+          }
+        } catch {
+          // Ignore malformed URL
+        }
+      }
+
+      if (scopeType === 'account_content') {
+        for (const acc of ctx.targetAccounts || []) {
+          const id = acc.identifier.trim().replace(/^@+/, '');
+          if (
+            (acc.platform === 'Play Store' || pkgRegex.test(id)) &&
+            pkgRegex.test(id) &&
+            !candidateApps.some((a) => a.appId === id)
+          ) {
+            candidateApps.push({ appId: id, title: acc.displayName || id });
+          }
+        }
+      }
 
       for (const term of terms) {
-        if (/^[a-z][a-z0-9_]*(\.[a-z0-9_]+)+$/i.test(term)) {
+        if (pkgRegex.test(term)) {
           if (!candidateApps.some((a) => a.appId === term)) {
             candidateApps.push({ appId: term, title: term });
           }
         }
       }
 
-      if (ctx.monitoredAppIds && ctx.monitoredAppIds.length > 0) {
-        for (const appId of ctx.monitoredAppIds.slice(0, 2)) {
-          if (!candidateApps.some((a) => a.appId === appId)) {
-            candidateApps.push({ appId, title: appId });
+      if (scopeType === 'global') {
+        if (ctx.monitoredAppIds && ctx.monitoredAppIds.length > 0) {
+          for (const appId of ctx.monitoredAppIds.slice(0, 2)) {
+            if (!candidateApps.some((a) => a.appId === appId)) {
+              candidateApps.push({ appId, title: appId });
+            }
           }
         }
-      }
 
-      // Search Play Store cleanly for each OR sub-query
-      for (const term of terms) {
-        if (ctx.signal?.aborted) break;
-        const searchedApps = await raceWithSignal(
-          gplay
-            .search({
-              term,
-              num: 2,
-              lang,
-              country,
-            })
-            .catch(() => []),
-          ctx.signal
-        );
+        // Search Play Store cleanly for each OR sub-query only in global mode
+        for (const term of terms) {
+          if (ctx.signal?.aborted) break;
+          const searchedApps = await raceWithSignal(
+            gplay
+              .search({
+                term,
+                num: 2,
+                lang,
+                country,
+              })
+              .catch(() => []),
+            ctx.signal
+          );
 
-        for (const app of searchedApps || []) {
-          if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
-            candidateApps.push({
-              appId: app.appId,
-              title: app.title,
-              url: app.url,
-            });
+          for (const app of searchedApps || []) {
+            if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
+              candidateApps.push({
+                appId: app.appId,
+                title: app.title,
+                url: app.url,
+              });
+            }
           }
         }
+      } else if (candidateApps.length === 0) {
+        return {
+          items: [],
+          status: 'success',
+          message: 'Tidak ada aplikasi Play Store target pada cakupan ini.',
+        };
       }
 
       const maxApps = Math.min(4, candidateApps.length);
@@ -506,6 +741,8 @@ export class PlayStoreAdapter implements SourceAdapter {
         3,
         Math.ceil(limit / Math.max(1, maxApps))
       );
+      const fetchNum =
+        ctx.maxRating != null ? Math.min(180, perAppLimit * 3) : perAppLimit;
 
       for (const targetApp of candidateApps.slice(0, maxApps)) {
         if (ctx.signal?.aborted || collected.length >= limit) break;
@@ -516,7 +753,7 @@ export class PlayStoreAdapter implements SourceAdapter {
               lang,
               country,
               sort: sortNewest,
-              num: perAppLimit,
+              num: fetchNum,
             })
             .catch(() => null),
           ctx.signal
@@ -526,6 +763,13 @@ export class PlayStoreAdapter implements SourceAdapter {
         for (const r of reviews) {
           if (ctx.signal?.aborted || collected.length >= limit) break;
           if (!r.text || !r.text.trim()) continue;
+          if (
+            ctx.maxRating != null &&
+            typeof r.score === 'number' &&
+            r.score > ctx.maxRating
+          ) {
+            continue;
+          }
           const cleanQuote = r.text.trim();
           const dedupKey = cleanQuote.toLowerCase();
           if (seenQuotes.has(dedupKey)) continue;
@@ -543,6 +787,8 @@ export class PlayStoreAdapter implements SourceAdapter {
             shares: 0,
             comments: r.replyText ? 1 : 0,
             interactions: thumbs + (r.replyText ? 1 : 0),
+            rating: typeof r.score === 'number' ? r.score : undefined,
+            publishedAt: r.date,
           };
           collected.push(item);
           ctx.partialItems?.push(item);

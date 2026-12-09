@@ -131,6 +131,28 @@ export interface FarmingPreset {
   savedAt: string;
 }
 
+export type KeywordScopeType =
+  | 'global'
+  | 'account_content'
+  | 'account_mentions'
+  | 'post_urls';
+
+export interface KeywordScopeTargetAccount {
+  platform: SourcePlatform;
+  identifier: string;
+  displayName?: string;
+}
+
+export interface KeywordScopeConfig {
+  scopeType: KeywordScopeType;
+  targetAccounts?: KeywordScopeTargetAccount[];
+  postUrls?: string[];
+  maxRating?: number | null;
+  dateRangeDays?: 7 | 30 | 90 | null;
+  excludeKeywords?: string[];
+  keywordFilter?: string;
+}
+
 export interface KeywordEntry {
   id: string;
   query: string;
@@ -145,6 +167,13 @@ export interface KeywordEntry {
   lastSyncReport?: KeywordChannelSyncReport[];
   schedule?: FarmingSchedule;
   totalScraped: number;
+  scopeType?: KeywordScopeType;
+  targetAccounts?: KeywordScopeTargetAccount[];
+  postUrls?: string[];
+  maxRating?: number | null;
+  dateRangeDays?: 7 | 30 | 90 | null;
+  excludeKeywords?: string[];
+  keywordFilter?: string;
 }
 
 export type Keyword = KeywordEntry;

@@ -4,10 +4,14 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const {
   buildAuthorFrequencyMap,
+  buildKeywordDisplayQuery,
   calculateFindingScore,
   deduplicateFindings,
   extractCoreQueryTerms,
+  isWithinDateRange,
   matchesCoreQueryTerms,
+  matchesExcludeKeywords,
+  normalizeKeywordScopeConfig,
   parseOpenAlexSearchQueries,
   validateKeywordQuery,
 } = require('../packages/shared/dist/index.js');
@@ -115,5 +119,46 @@ const coreTerms = extractCoreQueryTerms('"biaya admin" r');
 assert.deepEqual(coreTerms, ['biaya', 'admin']);
 assert.equal(matchesCoreQueryTerms('Keluhan biaya layanan tinggi', coreTerms), true);
 assert.equal(matchesCoreQueryTerms('Aplikasi sangat cepat sekali', coreTerms), false);
+
+// 5. Scoped keyword config, exclude filter & date range checks
+const defaultScope = normalizeKeywordScopeConfig(null);
+assert.equal(defaultScope.scopeType, 'global');
+assert.equal(defaultScope.targetAccounts, undefined);
+
+const acctScope = normalizeKeywordScopeConfig({
+  scopeType: 'account_content',
+  targetAccounts: [
+    { platform: 'TikTok', identifier: '@dana.id', displayName: 'DANA Indonesia' },
+  ],
+  maxRating: 3,
+  dateRangeDays: 30,
+  excludeKeywords: ['promo', 'giveaway'],
+});
+assert.equal(acctScope.scopeType, 'account_content');
+assert.equal(acctScope.maxRating, 3);
+assert.equal(acctScope.dateRangeDays, 30);
+
+const dispNoKw = buildKeywordDisplayQuery('', acctScope);
+assert.equal(dispNoKw.keywordFilter, '');
+assert.match(dispNoKw.displayQuery, /@dana\.id/);
+
+const dispWithKw = buildKeywordDisplayQuery('gagal qris', acctScope);
+assert.equal(dispWithKw.keywordFilter, 'gagal qris');
+assert.match(dispWithKw.displayQuery, /gagal qris/);
+
+assert.equal(
+  matchesExcludeKeywords('Ikuti PROMO cashback besar sekarang!', ['promo', 'giveaway']),
+  true
+);
+assert.equal(
+  matchesExcludeKeywords('Pembayaran QRIS gagal terus', ['promo', 'giveaway']),
+  false
+);
+
+const nowIso = new Date().toISOString();
+const sixtyDaysAgoIso = new Date(Date.now() - 60 * 86_400_000).toISOString();
+assert.equal(isWithinDateRange(nowIso, 30), true);
+assert.equal(isWithinDateRange(sixtyDaysAgoIso, 30), false);
+assert.equal(isWithinDateRange(undefined, 30), true);
 
 console.log('[verify-core] All core production assertions passed.');

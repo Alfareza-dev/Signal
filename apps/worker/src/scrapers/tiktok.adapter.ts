@@ -1,4 +1,9 @@
-import { runPlaywrightSocialFallback } from './playwright-fallback';
+import {
+  extractTargetSocialHandles,
+  filterPostUrlsForPlatform,
+  runPlaywrightSocialFallback,
+  runPlaywrightTargetedSocial,
+} from './playwright-fallback';
 import {
   AdapterScrapeResult,
   extractSubQueries,
@@ -74,8 +79,51 @@ export class TikTokAdapter implements SourceAdapter {
       };
     }
 
-    const terms = extractSubQueries(ctx.query, 3);
-    const searchTerms = terms.length > 0 ? terms : [ctx.query];
+    const scopeType = ctx.scopeType || 'global';
+    const matchingPostUrls = filterPostUrlsForPlatform(ctx.postUrls, 'tiktok');
+    if (scopeType === 'post_urls') {
+      if (matchingPostUrls.length === 0) {
+        return {
+          items: [],
+          status: 'success',
+          message: 'Tidak ada tautan video TikTok pada cakupan ini.',
+        };
+      }
+      return runPlaywrightTargetedSocial('tiktok', cookie, ctx);
+    }
+
+    const targetHandles =
+      scopeType === 'global'
+        ? []
+        : extractTargetSocialHandles(ctx, this.platform);
+    if (scopeType === 'account_content') {
+      if (targetHandles.length === 0 && matchingPostUrls.length === 0) {
+        return {
+          items: [],
+          status: 'success',
+          message: 'Tidak ada akun target TikTok pada cakupan ini.',
+        };
+      }
+      return runPlaywrightTargetedSocial('tiktok', cookie, ctx);
+    }
+
+    const kwFilter =
+      scopeType === 'global' ? ctx.query : (ctx.keywordFilter ?? '').trim();
+    if (scopeType === 'account_mentions' && targetHandles.length === 0) {
+      return {
+        items: [],
+        status: 'success',
+        message: 'Tidak ada akun target TikTok pada cakupan ini.',
+      };
+    }
+
+    const terms = extractSubQueries(kwFilter, 3);
+    const searchTerms =
+      scopeType === 'account_mentions'
+        ? targetHandles.map((h) => (kwFilter ? `@${h} ${kwFilter}` : `@${h}`))
+        : terms.length > 0
+          ? terms
+          : [kwFilter || ctx.query];
     const limit = Math.max(1, ctx.limit);
     const collected: RawScrapedItem[] = [];
     const seenUrls = new Set<string>();
@@ -112,6 +160,7 @@ export class TikTokAdapter implements SourceAdapter {
           data?: {
             item?: {
               desc?: string;
+              createTime?: number;
               author?: { uniqueId?: string };
               stats?: {
                 diggCount?: number;
@@ -165,6 +214,10 @@ export class TikTokAdapter implements SourceAdapter {
             comments,
             interactions: likes + shares + comments,
             hasMedia: true,
+            isDirectTag: scopeType !== 'global',
+            mentionedAccount:
+              targetHandles[0] ? `@${targetHandles[0]}` : undefined,
+            publishedAt: item.createTime,
           };
           collected.push(scrapedItem);
           ctx.partialItems?.push(scrapedItem);
@@ -200,7 +253,13 @@ export class TikTokAdapter implements SourceAdapter {
         const key = item.referenceUrl || `${item.author}:${item.quote.slice(0, 80)}`;
         if (seenFallback.has(key)) continue;
         seenFallback.add(key);
-        collected.push(item);
+        collected.push({
+          ...item,
+          isDirectTag: item.isDirectTag ?? scopeType !== 'global',
+          mentionedAccount:
+            item.mentionedAccount ||
+            (targetHandles[0] ? `@${targetHandles[0]}` : undefined),
+        });
       }
     }
 

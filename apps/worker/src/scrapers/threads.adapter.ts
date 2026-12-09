@@ -1,4 +1,9 @@
-import { runPlaywrightSocialFallback } from './playwright-fallback';
+import {
+  extractTargetSocialHandles,
+  filterPostUrlsForPlatform,
+  runPlaywrightSocialFallback,
+  runPlaywrightTargetedSocial,
+} from './playwright-fallback';
 import {
   AdapterScrapeResult,
   extractSubQueries,
@@ -34,8 +39,51 @@ export class ThreadsAdapter implements SourceAdapter {
       };
     }
 
-    const terms = extractSubQueries(ctx.query, 3);
-    const searchTerms = terms.length > 0 ? terms : [ctx.query];
+    const scopeType = ctx.scopeType || 'global';
+    const matchingPostUrls = filterPostUrlsForPlatform(ctx.postUrls, 'threads');
+    if (scopeType === 'post_urls') {
+      if (matchingPostUrls.length === 0) {
+        return {
+          items: [],
+          status: 'success',
+          message: 'Tidak ada tautan postingan Threads pada cakupan ini.',
+        };
+      }
+      return runPlaywrightTargetedSocial('threads', cookie, ctx);
+    }
+
+    const targetHandles =
+      scopeType === 'global'
+        ? []
+        : extractTargetSocialHandles(ctx, this.platform);
+    if (scopeType === 'account_content') {
+      if (targetHandles.length === 0 && matchingPostUrls.length === 0) {
+        return {
+          items: [],
+          status: 'success',
+          message: 'Tidak ada akun target Threads pada cakupan ini.',
+        };
+      }
+      return runPlaywrightTargetedSocial('threads', cookie, ctx);
+    }
+
+    const kwFilter =
+      scopeType === 'global' ? ctx.query : (ctx.keywordFilter ?? '').trim();
+    if (scopeType === 'account_mentions' && targetHandles.length === 0) {
+      return {
+        items: [],
+        status: 'success',
+        message: 'Tidak ada akun target Threads pada cakupan ini.',
+      };
+    }
+
+    const terms = extractSubQueries(kwFilter, 3);
+    const searchTerms =
+      scopeType === 'account_mentions'
+        ? targetHandles.map((h) => (kwFilter ? `@${h} ${kwFilter}` : `@${h}`))
+        : terms.length > 0
+          ? terms
+          : [kwFilter || ctx.query];
     const limit = Math.max(1, ctx.limit);
     const collected: RawScrapedItem[] = [];
     const seenQuotes = new Set<string>();
@@ -81,6 +129,9 @@ export class ThreadsAdapter implements SourceAdapter {
             shares: 0,
             comments: 0,
             interactions: 0,
+            isDirectTag: scopeType !== 'global',
+            mentionedAccount:
+              targetHandles[0] ? `@${targetHandles[0]}` : undefined,
           };
           collected.push(item);
           ctx.partialItems?.push(item);
@@ -114,7 +165,13 @@ export class ThreadsAdapter implements SourceAdapter {
         if (collected.length >= limit) break;
         if (seenQuotes.has(item.quote)) continue;
         seenQuotes.add(item.quote);
-        collected.push(item);
+        collected.push({
+          ...item,
+          isDirectTag: item.isDirectTag ?? scopeType !== 'global',
+          mentionedAccount:
+            item.mentionedAccount ||
+            (targetHandles[0] ? `@${targetHandles[0]}` : undefined),
+        });
       }
     }
 
