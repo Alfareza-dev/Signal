@@ -108,6 +108,10 @@ function getAvatarTone(seed: string): string {
   return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length];
 }
 
+function isValidPlayStorePackageId(value: string): boolean {
+  return /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/.test(value.trim());
+}
+
 function extractPlayStoreIdClient(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
@@ -262,6 +266,7 @@ export function MonitoredAccountsView({
   const [highlightedIndex, setHighlightedIndex] = useState(-1);
 
   const comboboxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const skipNextSearchRef = useRef(false);
   const searchAbortRef = useRef<AbortController | null>(null);
 
@@ -466,9 +471,31 @@ export function MonitoredAccountsView({
     let normalizedHandle = raw.replace(/^@+/, '');
     if (targetIsPlayStore) {
       normalizedHandle = extractPlayStoreIdClient(raw) || normalizedHandle;
+      if (!isValidPlayStorePackageId(normalizedHandle)) {
+        setActionError(
+          'Pilih aplikasi dari daftar hasil pencarian atau masukkan Package ID lengkap (contoh: com.gojek.app).'
+        );
+        inputRef.current?.focus();
+        return;
+      }
     } else if (targetIsSocial) {
       normalizedHandle =
         normalizeSocialHandleClient(raw) || `@${raw.replace(/^@+/, '')}`;
+    }
+
+    const isDuplicate = accounts.some(
+      (acc) =>
+        acc.platform === input.platform &&
+        acc.handle.trim().toLowerCase() === normalizedHandle.toLowerCase()
+    );
+    if (isDuplicate) {
+      setActionError(
+        `"${normalizedHandle}" pada ${input.platform} sudah terdaftar di Daftar Mention.`
+      );
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+      inputRef.current?.focus();
+      return;
     }
 
     const matchedCandidate =
@@ -641,6 +668,7 @@ export function MonitoredAccountsView({
                     const nextPlatform = e.target.value as SourcePlatform;
                     searchAbortRef.current?.abort();
                     setPlatform(nextPlatform);
+                    setActionError(null);
                     setSelectedCandidate(null);
                     setCandidates([]);
                     setHasSearched(false);
@@ -664,11 +692,16 @@ export function MonitoredAccountsView({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#121224]">
-                Akun / Aplikasi
+              <label
+                htmlFor="mention-target-input"
+                className="block text-xs font-semibold text-[#121224]"
+              >
+                {isPlayStore ? 'Aplikasi' : 'Akun'}
               </label>
               <div className="relative" ref={comboboxRef}>
                 <input
+                  id="mention-target-input"
+                  ref={inputRef}
                   type="text"
                   required
                   role="combobox"
@@ -687,6 +720,7 @@ export function MonitoredAccountsView({
                   }}
                   onChange={(e) => {
                     skipNextSearchRef.current = false;
+                    setActionError(null);
                     setSelectedCandidate(null);
                     setHandle(e.target.value);
                   }}
