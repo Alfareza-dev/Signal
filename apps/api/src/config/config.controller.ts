@@ -160,7 +160,7 @@ export class AvatarProxyController {
       throw new NotFoundException('Avatar tidak tersedia atau domain tidak diizinkan.');
     }
     res.setHeader('Content-Type', result.contentType);
-    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
     res.send(result.buffer);
   }

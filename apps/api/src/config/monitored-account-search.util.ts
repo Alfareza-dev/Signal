@@ -61,19 +61,24 @@ const ALLOWED_AVATAR_CDN_DOMAINS = [
   'tiktokcdn.com',
   'tiktokcdn-us.com',
   'tiktokv.com',
+  'ibyteimg.com',
+  'muscdn.com',
   'cdninstagram.com',
   'fbcdn.net',
   'twimg.com',
+  'threads.net',
   'googleusercontent.com',
 ];
 
-const INLINE_CDN_HOSTS = [
-  'tiktokcdn.com',
-  'tiktokcdn-us.com',
-  'tiktokv.com',
-  'cdninstagram.com',
-  'fbcdn.net',
-];
+interface CachedAvatarEntry {
+  buffer: Buffer;
+  contentType: string;
+  expiresAt: number;
+}
+
+const AVATAR_MEMORY_CACHE = new Map<string, CachedAvatarEntry>();
+const AVATAR_CACHE_TTL_MS = 60 * 60 * 1000;
+const AVATAR_CACHE_MAX_ENTRIES = 300;
 
 export function isAllowedAvatarCdnUrl(rawUrl: string | undefined): boolean {
   if (!rawUrl) return false;
@@ -91,24 +96,49 @@ export function isAllowedAvatarCdnUrl(rawUrl: string | undefined): boolean {
   }
 }
 
-function shouldInlineCdnAvatar(rawUrl: string | undefined): boolean {
-  if (!isAllowedAvatarCdnUrl(rawUrl) || !rawUrl) return false;
-  try {
-    const host = new URL(rawUrl).hostname.toLowerCase();
-    return INLINE_CDN_HOSTS.some(
-      (domain) => host === domain || host.endsWith(`.${domain}`)
-    );
-  } catch {
-    return false;
+function getCdnRefererForHost(hostname: string): string | undefined {
+  const lower = hostname.toLowerCase();
+  if (
+    lower.includes('tiktokcdn') ||
+    lower.includes('tiktokv') ||
+    lower.includes('ibyteimg') ||
+    lower.includes('muscdn')
+  ) {
+    return 'https://www.tiktok.com/';
   }
+  if (lower.includes('cdninstagram') || lower.includes('fbcdn')) {
+    return 'https://www.instagram.com/';
+  }
+  if (lower.includes('twimg')) {
+    return 'https://x.com/';
+  }
+  if (lower.includes('threads.net')) {
+    return 'https://www.threads.net/';
+  }
+  return undefined;
 }
 
 export async function fetchAvatarBuffer(
   rawUrl: string,
-  timeoutMs = 2000,
-  maxBytes = 250 * 1024
+  timeoutMs = 3000,
+  maxBytes = 350 * 1024
 ): Promise<{ buffer: Buffer; contentType: string } | null> {
   if (!isAllowedAvatarCdnUrl(rawUrl)) return null;
+
+  const cached = AVATAR_MEMORY_CACHE.get(rawUrl);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { buffer: cached.buffer, contentType: cached.contentType };
+  }
+  if (cached) {
+    AVATAR_MEMORY_CACHE.delete(rawUrl);
+  }
+
+  let referer: string | undefined;
+  try {
+    referer = getCdnRefererForHost(new URL(rawUrl).hostname);
+  } catch {
+    referer = undefined;
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -120,6 +150,7 @@ export async function fetchAvatarBuffer(
       headers: {
         'User-Agent': DEFAULT_USER_AGENT,
         Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        ...(referer ? { Referer: referer } : {}),
       },
     });
     if (!res.ok) return null;
@@ -134,6 +165,16 @@ export async function fetchAvatarBuffer(
     const buf = Buffer.from(await res.arrayBuffer());
     if (buf.length === 0 || buf.length > maxBytes) return null;
 
+    if (AVATAR_MEMORY_CACHE.size >= AVATAR_CACHE_MAX_ENTRIES) {
+      const oldestKey = AVATAR_MEMORY_CACHE.keys().next().value;
+      if (oldestKey) AVATAR_MEMORY_CACHE.delete(oldestKey);
+    }
+    AVATAR_MEMORY_CACHE.set(rawUrl, {
+      buffer: buf,
+      contentType,
+      expiresAt: Date.now() + AVATAR_CACHE_TTL_MS,
+    });
+
     return { buffer: buf, contentType };
   } catch {
     return null;
@@ -147,21 +188,73 @@ export async function resolveStableAvatarUrl(
 ): Promise<string | undefined> {
   if (!rawUrl) return undefined;
   if (rawUrl.startsWith('data:image/')) return rawUrl;
-  if (!shouldInlineCdnAvatar(rawUrl)) {
+  if (
+    rawUrl.startsWith('/api/v1/config/avatar-proxy') ||
+    rawUrl.startsWith('/config/avatar-proxy')
+  ) {
     return rawUrl;
   }
-
-  // Inline CDN thumbnails up to 150 KB as permanent data URIs so hotlinking / URL expiration never break UI
-  const fetched = await fetchAvatarBuffer(rawUrl, 2000, 150 * 1024);
-  if (fetched) {
-    return `data:${fetched.contentType};base64,${fetched.buffer.toString('base64')}`;
-  }
-
   if (isAllowedAvatarCdnUrl(rawUrl)) {
-    return `/config/avatar-proxy?url=${encodeURIComponent(rawUrl)}`;
+    return `/api/v1/config/avatar-proxy?url=${encodeURIComponent(rawUrl)}`;
+  }
+  return rawUrl;
+}
+
+export function formatFollowerCountId(count: number | undefined | null): string | null {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) {
+    return null;
+  }
+  if (count >= 1_000_000) {
+    const val = (count / 1_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',');
+    return `${val} Jt pengikut`;
+  }
+  if (count >= 1_000) {
+    const val = (count / 1_000).toFixed(1).replace(/\.0$/, '').replace('.', ',');
+    return `${val} Rb pengikut`;
+  }
+  return `${Math.round(count)} pengikut`;
+}
+
+export function buildSocialSubtitle(opts: {
+  platformName: string;
+  followersCount?: number | null;
+  bio?: string | null;
+  verified?: boolean;
+}): string {
+  const parts: string[] = [];
+  const fText = formatFollowerCountId(opts.followersCount);
+  if (fText) parts.push(fText);
+
+  const cleanBio = (opts.bio || '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanBio) {
+    parts.push(cleanBio.length > 52 ? `${cleanBio.slice(0, 49)}...` : cleanBio);
+  } else if (opts.verified && fText) {
+    parts.push('Akun resmi');
+  } else if (opts.verified) {
+    parts.push(`Akun resmi ${opts.platformName}`);
   }
 
-  return rawUrl;
+  return parts.length > 0 ? parts.join(' · ') : opts.platformName;
+}
+
+function upgradeTwitterAvatarResolution(rawUrl: string | undefined): string | undefined {
+  if (!rawUrl) return undefined;
+  return rawUrl.replace(/_normal(\.[a-z0-9]+)(\?.*)?$/i, '_200x200$1$2');
+}
+
+function parseFollowerFromOgDescription(desc: string | undefined): number | null {
+  if (!desc) return null;
+  const m = desc.match(/([\d.,]+)\s*([KMB]|Rb|Jt)?\s*(?:Followers|Pengikut)/i);
+  if (!m) return null;
+  const num = Number.parseFloat(m[1].replace(/,/g, '.'));
+  if (!Number.isFinite(num)) return null;
+  const suffix = (m[2] || '').toUpperCase();
+  if (suffix === 'M' || suffix === 'JT') return Math.round(num * 1_000_000);
+  if (suffix === 'K' || suffix === 'RB') return Math.round(num * 1_000);
+  if (suffix === 'B') return Math.round(num * 1_000_000_000);
+  return Math.round(num);
 }
 
 function decodeHtmlEntities(input: string): string {
@@ -466,7 +559,13 @@ function cleanProfileOgTitle(
 function parseTikTokProfileFromHtml(
   html: string,
   safeHandle: string
-): { displayName?: string; avatarUrl?: string; verified?: boolean } {
+): {
+  displayName?: string;
+  avatarUrl?: string;
+  verified?: boolean;
+  followersCount?: number;
+  bio?: string;
+} {
   if (!html) return {};
 
   // 1. Parse <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" ...> JSON cleanly
@@ -481,17 +580,22 @@ function parseTikTokProfileFromHtml(
             userInfo?: {
               user?: {
                 nickname?: string;
+                signature?: string;
                 avatarMedium?: string;
                 avatarLarger?: string;
                 avatarThumb?: string;
                 verified?: boolean;
               };
+              stats?: {
+                followerCount?: number;
+              };
             };
           };
         };
       };
-      const user =
-        parsed?.__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo?.user;
+      const userInfo =
+        parsed?.__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo;
+      const user = userInfo?.user;
       if (user) {
         const displayName = user.nickname?.trim() || undefined;
         const avatarUrl = sanitizeAvatarUrl(
@@ -502,6 +606,8 @@ function parseTikTokProfileFromHtml(
             displayName,
             avatarUrl,
             verified: Boolean(user.verified),
+            followersCount: userInfo?.stats?.followerCount,
+            bio: user.signature,
           };
         }
       }
@@ -522,12 +628,14 @@ function parseTikTokProfileFromHtml(
             string,
             {
               nickname?: string;
+              signature?: string;
               avatarMedium?: string;
               avatarLarger?: string;
               avatarThumb?: string;
               verified?: boolean;
             }
           >;
+          stats?: Record<string, { followerCount?: number }>;
         };
       };
       const usersMap = parsed?.UserModule?.users;
@@ -535,6 +643,11 @@ function parseTikTokProfileFromHtml(
         usersMap?.[safeHandle] ||
         usersMap?.[safeHandle.toLowerCase()] ||
         (usersMap ? Object.values(usersMap)[0] : undefined);
+      const statsMap = parsed?.UserModule?.stats;
+      const statsObj =
+        statsMap?.[safeHandle] ||
+        statsMap?.[safeHandle.toLowerCase()] ||
+        (statsMap ? Object.values(statsMap)[0] : undefined);
       if (userObj) {
         const displayName = userObj.nickname?.trim() || undefined;
         const avatarUrl = sanitizeAvatarUrl(
@@ -545,6 +658,8 @@ function parseTikTokProfileFromHtml(
             displayName,
             avatarUrl,
             verified: Boolean(userObj.verified),
+            followersCount: statsObj?.followerCount,
+            bio: userObj.signature,
           };
         }
       }
@@ -556,10 +671,12 @@ function parseTikTokProfileFromHtml(
   // 3. Fallback: OG meta tags
   const ogTitle = extractMetaContent(html, 'og:title');
   const ogImage = extractMetaContent(html, 'og:image');
+  const ogDesc = extractMetaContent(html, 'og:description');
   const displayName =
     cleanProfileOgTitle(ogTitle, safeHandle, 'TikTok') || undefined;
   const avatarUrl = sanitizeAvatarUrl(ogImage);
-  return { displayName, avatarUrl };
+  const followersCount = parseFollowerFromOgDescription(ogDesc) ?? undefined;
+  return { displayName, avatarUrl, followersCount };
 }
 
 async function lookupTikTokProfileLayered(
@@ -572,8 +689,9 @@ async function lookupTikTokProfileLayered(
   let displayName: string | undefined;
   let avatarUrl: string | undefined;
   let verified = false;
+  let followersCount: number | undefined;
+  let bio: string | undefined;
 
-  // Run desktop browser fetch + SSR crawler fetch + TikTok oEmbed in parallel within shared 4000ms timeout
   const [browserRes, ssrRes, oembedRes] = await Promise.allSettled([
     fetch(profileUrl, {
       method: 'GET',
@@ -619,6 +737,8 @@ async function lookupTikTokProfileLayered(
     displayName = parsed.displayName || displayName;
     avatarUrl = parsed.avatarUrl || avatarUrl;
     verified = Boolean(parsed.verified);
+    followersCount = parsed.followersCount ?? followersCount;
+    bio = parsed.bio || bio;
   }
 
   if (ssrRes.status === 'fulfilled' && ssrRes.value) {
@@ -626,6 +746,8 @@ async function lookupTikTokProfileLayered(
     displayName = displayName || parsedSsr.displayName;
     avatarUrl = avatarUrl || parsedSsr.avatarUrl;
     verified = verified || Boolean(parsedSsr.verified);
+    followersCount = followersCount ?? parsedSsr.followersCount;
+    bio = bio || parsedSsr.bio;
   }
 
   if (oembedRes.status === 'fulfilled' && oembedRes.value) {
@@ -650,7 +772,12 @@ async function lookupTikTokProfileLayered(
   return {
     identifier: `@${safeHandle}`,
     displayName: displayName || `@${safeHandle}`,
-    subtitle: 'TikTok',
+    subtitle: buildSocialSubtitle({
+      platformName: 'TikTok',
+      followersCount,
+      bio,
+      verified,
+    }),
     avatarUrl,
     verified,
     resolved: true,
@@ -681,36 +808,98 @@ export async function lookupPublicSocialProfileMeta(
       const profileUrl = `https://www.instagram.com/${encodeURIComponent(
         safeHandle
       )}/`;
-      const res = await fetch(profileUrl, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: {
-          ...(rawCookie ? { Cookie: rawCookie } : {}),
-          'User-Agent': METADATA_CRAWLER_USER_AGENT,
-          Accept: 'text/html,application/xhtml+xml',
-          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
-        },
-      });
-      if (!res.ok) return null;
-      const html = await res.text().catch(() => '');
+      const [webInfoRes, htmlRes] = await Promise.allSettled([
+        fetch(
+          `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(
+            safeHandle
+          )}`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              ...(rawCookie ? { Cookie: rawCookie } : {}),
+              'X-IG-App-ID': '936619743392459',
+              Referer: 'https://www.instagram.com/',
+              'User-Agent': DEFAULT_USER_AGENT,
+              Accept: 'application/json',
+            },
+          }
+        ).then(async (r) =>
+          r.ok
+            ? ((await r.json().catch(() => null)) as {
+                data?: {
+                  user?: {
+                    username?: string;
+                    full_name?: string;
+                    biography?: string;
+                    profile_pic_url?: string;
+                    profile_pic_url_hd?: string;
+                    is_verified?: boolean;
+                    edge_followed_by?: { count?: number };
+                  };
+                };
+              } | null)
+            : null
+        ),
+        fetch(profileUrl, {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            ...(rawCookie ? { Cookie: rawCookie } : {}),
+            'User-Agent': METADATA_CRAWLER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+          },
+        }).then(async (r) => (r.ok ? r.text() : '')),
+      ]);
+
+      const u =
+        webInfoRes.status === 'fulfilled'
+          ? webInfoRes.value?.data?.user
+          : undefined;
+      if (u && (u.full_name || u.profile_pic_url_hd || u.profile_pic_url)) {
+        const verified = Boolean(u.is_verified);
+        return {
+          identifier: `@${safeHandle}`,
+          displayName: u.full_name?.trim() || `@${safeHandle}`,
+          subtitle: buildSocialSubtitle({
+            platformName: 'Instagram',
+            followersCount: u.edge_followed_by?.count,
+            bio: u.biography,
+            verified,
+          }),
+          avatarUrl: sanitizeAvatarUrl(
+            u.profile_pic_url_hd || u.profile_pic_url
+          ),
+          verified,
+          resolved: true,
+        };
+      }
+
+      const html = htmlRes.status === 'fulfilled' ? htmlRes.value : '';
       if (!html || html.toLowerCase().includes('"require_login":true')) {
         return null;
       }
 
       const ogTitle = extractMetaContent(html, 'og:title');
+      const ogDesc = extractMetaContent(html, 'og:description');
       const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
       const displayName = cleanProfileOgTitle(
         ogTitle,
         safeHandle,
         'Instagram'
       );
+      const followersCount = parseFollowerFromOgDescription(ogDesc);
 
       if (!displayName && !avatarUrl) return null;
 
       return {
         identifier: `@${safeHandle}`,
         displayName: displayName || `@${safeHandle}`,
-        subtitle: 'Instagram',
+        subtitle: buildSocialSubtitle({
+          platformName: 'Instagram',
+          followersCount,
+        }),
         avatarUrl,
         verified: false,
         resolved: true,
@@ -738,25 +927,32 @@ export async function lookupPublicSocialProfileMeta(
       }
 
       const ogTitle = extractMetaContent(html, 'og:title');
+      const ogDesc = extractMetaContent(html, 'og:description');
       const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
       const displayName = cleanProfileOgTitle(ogTitle, safeHandle, 'Threads');
+      const followersCount = parseFollowerFromOgDescription(ogDesc);
+      const verifiedMatch = html.match(/"is_verified"\s*:\s*(true|false)/i);
+      const verified = verifiedMatch?.[1]?.toLowerCase() === 'true';
 
       if (!displayName && !avatarUrl) return null;
 
       return {
         identifier: `@${safeHandle}`,
         displayName: displayName || `@${safeHandle}`,
-        subtitle: 'Threads',
+        subtitle: buildSocialSubtitle({
+          platformName: 'Threads',
+          followersCount,
+          verified,
+        }),
         avatarUrl,
-        verified: false,
+        verified,
         resolved: true,
       };
     }
 
     if (platform === 'twitter') {
-      const res = await fetch(
-        `https://x.com/${encodeURIComponent(safeHandle)}`,
-        {
+      const [htmlRes, syndicationRes] = await Promise.allSettled([
+        fetch(`https://x.com/${encodeURIComponent(safeHandle)}`, {
           method: 'GET',
           signal: controller.signal,
           headers: {
@@ -765,14 +961,94 @@ export async function lookupPublicSocialProfileMeta(
             Accept: 'text/html,application/xhtml+xml',
             'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
           },
+        }).then(async (r) => (r.ok ? r.text() : '')),
+        fetch(
+          `https://syndication.twitter.com/srv/timeline-profile/screen-name/${encodeURIComponent(
+            safeHandle
+          )}`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              'User-Agent': DEFAULT_USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml',
+            },
+          }
+        ).then(async (r) => (r.ok ? r.text() : '')),
+      ]);
+
+      if (syndicationRes.status === 'fulfilled' && syndicationRes.value) {
+        const nextDataMatch = syndicationRes.value.match(
+          /<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+        );
+        if (nextDataMatch?.[1]) {
+          try {
+            const parsed = JSON.parse(nextDataMatch[1]) as {
+              props?: {
+                pageProps?: {
+                  timeline?: {
+                    entries?: Array<{
+                      content?: {
+                        tweet?: {
+                          user?: {
+                            name?: string;
+                            screen_name?: string;
+                            profile_image_url_https?: string;
+                            verified?: boolean;
+                            is_blue_verified?: boolean;
+                            followers_count?: number;
+                            description?: string;
+                          };
+                        };
+                      };
+                    }>;
+                  };
+                };
+              };
+            };
+            const firstUser =
+              parsed?.props?.pageProps?.timeline?.entries?.find(
+                (e) =>
+                  e?.content?.tweet?.user?.screen_name?.toLowerCase() ===
+                  safeHandle.toLowerCase()
+              )?.content?.tweet?.user ||
+              parsed?.props?.pageProps?.timeline?.entries?.[0]?.content?.tweet
+                ?.user;
+            if (firstUser && firstUser.screen_name) {
+              const verified = Boolean(
+                firstUser.verified || firstUser.is_blue_verified
+              );
+              return {
+                identifier: `@${firstUser.screen_name}`,
+                displayName:
+                  firstUser.name?.trim() || `@${firstUser.screen_name}`,
+                subtitle: buildSocialSubtitle({
+                  platformName: 'X / Twitter',
+                  followersCount: firstUser.followers_count,
+                  bio: firstUser.description,
+                  verified,
+                }),
+                avatarUrl: upgradeTwitterAvatarResolution(
+                  sanitizeAvatarUrl(firstUser.profile_image_url_https)
+                ),
+                verified,
+                resolved: true,
+              };
+            }
+          } catch {
+            // Fall through to OG tags
+          }
         }
-      );
-      if (!res.ok) return null;
-      const html = await res.text().catch(() => '');
+      }
+
+      const html = htmlRes.status === 'fulfilled' ? htmlRes.value : '';
       if (!html) return null;
 
       const ogTitle = extractMetaContent(html, 'og:title');
-      const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
+      const ogDesc = extractMetaContent(html, 'og:description');
+      const avatarUrl = upgradeTwitterAvatarResolution(
+        sanitizeAvatarUrl(extractMetaContent(html, 'og:image'))
+      );
       const displayName = cleanProfileOgTitle(
         ogTitle,
         safeHandle,
@@ -784,7 +1060,10 @@ export async function lookupPublicSocialProfileMeta(
       return {
         identifier: `@${safeHandle}`,
         displayName: displayName || `@${safeHandle}`,
-        subtitle: 'X / Twitter',
+        subtitle: buildSocialSubtitle({
+          platformName: 'X / Twitter',
+          followersCount: parseFollowerFromOgDescription(ogDesc),
+        }),
         avatarUrl,
         verified: false,
         resolved: true,
@@ -810,7 +1089,7 @@ export async function searchSocialSessionCandidates(
   if (query.length < 2) return [];
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 4000);
   const candidates: MonitoredAccountSearchCandidate[] = [];
   const seen = new Set<string>();
 
@@ -831,22 +1110,29 @@ export async function searchSocialSessionCandidates(
         Accept: 'application/json',
       };
 
-      const [topSearchRes, exactProfileRes] = await Promise.allSettled([
-        fetch(
-          `https://www.instagram.com/api/v1/web/search/topsearch/?context=user&query=${encodeURIComponent(
-            searchTerm
-          )}`,
-          { method: 'GET', signal: controller.signal, headers: igHeaders }
-        ),
-        cleanHandle.length >= 2
-          ? fetch(
-              `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(
-                cleanHandle
-              )}`,
-              { method: 'GET', signal: controller.signal, headers: igHeaders }
-            )
-          : Promise.resolve(null),
-      ]);
+      const [blendedRes, userSearchRes, exactProfileRes] =
+        await Promise.allSettled([
+          fetch(
+            `https://www.instagram.com/web/search/topsearch/?context=blended&query=${encodeURIComponent(
+              searchTerm
+            )}`,
+            { method: 'GET', signal: controller.signal, headers: igHeaders }
+          ),
+          fetch(
+            `https://www.instagram.com/api/v1/users/search/?q=${encodeURIComponent(
+              searchTerm
+            )}`,
+            { method: 'GET', signal: controller.signal, headers: igHeaders }
+          ),
+          cleanHandle.length >= 2
+            ? fetch(
+                `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(
+                  cleanHandle
+                )}`,
+                { method: 'GET', signal: controller.signal, headers: igHeaders }
+              )
+            : Promise.resolve(null),
+        ]);
 
       if (
         exactProfileRes.status === 'fulfilled' &&
@@ -860,36 +1146,46 @@ export async function searchSocialSessionCandidates(
             user?: {
               username?: string;
               full_name?: string;
+              biography?: string;
               profile_pic_url?: string;
               profile_pic_url_hd?: string;
               is_verified?: boolean;
+              edge_followed_by?: { count?: number };
             };
           };
         } | null;
         const u = pJson?.data?.user;
         const handle = cleanSocialHandle(u?.username);
         if (handle) {
+          const verified = Boolean(u?.is_verified);
           push({
             identifier: `@${handle}`,
             displayName: u?.full_name?.trim() || `@${handle}`,
-            subtitle: 'Instagram',
+            subtitle: buildSocialSubtitle({
+              platformName: 'Instagram',
+              followersCount: u?.edge_followed_by?.count,
+              bio: u?.biography,
+              verified,
+            }),
             avatarUrl: sanitizeAvatarUrl(
               u?.profile_pic_url_hd || u?.profile_pic_url
             ),
-            verified: Boolean(u?.is_verified),
+            verified,
             resolved: true,
           });
         }
       }
 
-      if (topSearchRes.status === 'fulfilled' && topSearchRes.value.ok) {
-        const json = (await topSearchRes.value.json().catch(() => null)) as {
+      if (blendedRes.status === 'fulfilled' && blendedRes.value.ok) {
+        const json = (await blendedRes.value.json().catch(() => null)) as {
           users?: Array<{
             user?: {
               username?: string;
               full_name?: string;
               profile_pic_url?: string;
               is_verified?: boolean;
+              follower_count?: number;
+              byline?: string;
             };
           }>;
         } | null;
@@ -897,12 +1193,54 @@ export async function searchSocialSessionCandidates(
           if (candidates.length >= 6) break;
           const handle = cleanSocialHandle(entry?.user?.username);
           if (!handle) continue;
+          const verified = Boolean(entry.user?.is_verified);
           push({
             identifier: `@${handle}`,
             displayName: entry.user?.full_name?.trim() || `@${handle}`,
-            subtitle: 'Instagram',
+            subtitle: buildSocialSubtitle({
+              platformName: 'Instagram',
+              followersCount: entry.user?.follower_count,
+              bio: entry.user?.byline,
+              verified,
+            }),
             avatarUrl: sanitizeAvatarUrl(entry.user?.profile_pic_url),
-            verified: Boolean(entry.user?.is_verified),
+            verified,
+            resolved: true,
+          });
+        }
+      }
+
+      if (
+        candidates.length < 6 &&
+        userSearchRes.status === 'fulfilled' &&
+        userSearchRes.value.ok
+      ) {
+        const json = (await userSearchRes.value.json().catch(() => null)) as {
+          users?: Array<{
+            username?: string;
+            full_name?: string;
+            profile_pic_url?: string;
+            is_verified?: boolean;
+            follower_count?: number;
+            biography?: string;
+          }>;
+        } | null;
+        for (const u of json?.users || []) {
+          if (candidates.length >= 6) break;
+          const handle = cleanSocialHandle(u.username);
+          if (!handle) continue;
+          const verified = Boolean(u.is_verified);
+          push({
+            identifier: `@${handle}`,
+            displayName: u.full_name?.trim() || `@${handle}`,
+            subtitle: buildSocialSubtitle({
+              platformName: 'Instagram',
+              followersCount: u.follower_count,
+              bio: u.biography,
+              verified,
+            }),
+            avatarUrl: sanitizeAvatarUrl(u.profile_pic_url),
+            verified,
             resolved: true,
           });
         }
@@ -942,18 +1280,28 @@ export async function searchSocialSessionCandidates(
             profile_image_url_https?: string;
             verified?: boolean;
             ext_is_blue_verified?: boolean;
+            followers_count?: number;
+            social_context?: { text?: string };
           }>;
         } | null;
         for (const u of json?.users || []) {
           if (candidates.length >= 6) break;
           const handle = cleanSocialHandle(u.screen_name);
           if (!handle) continue;
+          const verified = Boolean(u.verified || u.ext_is_blue_verified);
           push({
             identifier: `@${handle}`,
             displayName: u.name?.trim() || `@${handle}`,
-            subtitle: 'X / Twitter',
-            avatarUrl: sanitizeAvatarUrl(u.profile_image_url_https),
-            verified: Boolean(u.verified || u.ext_is_blue_verified),
+            subtitle: buildSocialSubtitle({
+              platformName: 'X / Twitter',
+              followersCount: u.followers_count,
+              bio: u.social_context?.text,
+              verified,
+            }),
+            avatarUrl: upgradeTwitterAvatarResolution(
+              sanitizeAvatarUrl(u.profile_image_url_https)
+            ),
+            verified,
             resolved: true,
           });
         }
@@ -965,13 +1313,15 @@ export async function searchSocialSessionCandidates(
       const res = await fetch(
         `https://www.tiktok.com/api/search/user/full/?keyword=${encodeURIComponent(
           searchTerm
-        )}&count=6`,
+        )}&cursor=0&search_source=normal_search`,
         {
           method: 'GET',
           signal: controller.signal,
           headers: {
             Cookie: rawCookie,
-            Referer: 'https://www.tiktok.com/',
+            Referer: `https://www.tiktok.com/search/user?q=${encodeURIComponent(
+              searchTerm
+            )}`,
             'User-Agent': DEFAULT_USER_AGENT,
             Accept: 'application/json',
           },
@@ -983,8 +1333,12 @@ export async function searchSocialSessionCandidates(
             user_info?: {
               unique_id?: string;
               nickname?: string;
+              signature?: string;
+              follower_count?: number;
               verification_type?: number;
+              custom_verify?: string;
               avatar_thumb?: { url_list?: string[] };
+              avatar_medium?: { url_list?: string[] };
             };
           }>;
         } | null;
@@ -993,12 +1347,23 @@ export async function searchSocialSessionCandidates(
           const info = entry?.user_info;
           const handle = cleanSocialHandle(info?.unique_id);
           if (!handle) continue;
+          const verified =
+            Number(info?.verification_type || 0) > 0 ||
+            Boolean(info?.custom_verify?.trim());
           push({
             identifier: `@${handle}`,
             displayName: info?.nickname?.trim() || `@${handle}`,
-            subtitle: 'TikTok',
-            avatarUrl: sanitizeAvatarUrl(info?.avatar_thumb?.url_list?.[0]),
-            verified: Number(info?.verification_type || 0) > 0,
+            subtitle: buildSocialSubtitle({
+              platformName: 'TikTok',
+              followersCount: info?.follower_count,
+              bio: info?.signature,
+              verified,
+            }),
+            avatarUrl: sanitizeAvatarUrl(
+              info?.avatar_medium?.url_list?.[0] ||
+                info?.avatar_thumb?.url_list?.[0]
+            ),
+            verified,
             resolved: true,
           });
         }
@@ -1006,28 +1371,84 @@ export async function searchSocialSessionCandidates(
       return candidates;
     }
 
-    if (platform === 'threads' && cleanHandle.length >= 2) {
-      const res = await fetch(
-        `https://www.threads.net/@${encodeURIComponent(cleanHandle)}`,
-        {
-          method: 'GET',
-          redirect: 'manual',
-          signal: controller.signal,
-          headers: {
-            Cookie: rawCookie,
-            'User-Agent': METADATA_CRAWLER_USER_AGENT,
-            Accept: 'text/html,application/xhtml+xml',
-          },
+    if (platform === 'threads') {
+      const [searchRes, profileRes] = await Promise.allSettled([
+        fetch(
+          `https://www.threads.net/api/v1/users/search/?q=${encodeURIComponent(
+            searchTerm
+          )}`,
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              Cookie: rawCookie,
+              'X-IG-App-ID': '238260118697367',
+              Referer: 'https://www.threads.net/',
+              'User-Agent': DEFAULT_USER_AGENT,
+              Accept: 'application/json',
+            },
+          }
+        ),
+        cleanHandle.length >= 2
+          ? fetch(`https://www.threads.net/@${encodeURIComponent(cleanHandle)}`, {
+              method: 'GET',
+              redirect: 'manual',
+              signal: controller.signal,
+              headers: {
+                Cookie: rawCookie,
+                'User-Agent': METADATA_CRAWLER_USER_AGENT,
+                Accept: 'text/html,application/xhtml+xml',
+              },
+            })
+          : Promise.resolve(null),
+      ]);
+
+      if (searchRes.status === 'fulfilled' && searchRes.value.ok) {
+        const json = (await searchRes.value.json().catch(() => null)) as {
+          users?: Array<{
+            username?: string;
+            full_name?: string;
+            profile_pic_url?: string;
+            is_verified?: boolean;
+            follower_count?: number;
+            biography?: string;
+          }>;
+        } | null;
+        for (const u of json?.users || []) {
+          if (candidates.length >= 6) break;
+          const handle = cleanSocialHandle(u.username);
+          if (!handle) continue;
+          const verified = Boolean(u.is_verified);
+          push({
+            identifier: `@${handle}`,
+            displayName: u.full_name?.trim() || `@${handle}`,
+            subtitle: buildSocialSubtitle({
+              platformName: 'Threads',
+              followersCount: u.follower_count,
+              bio: u.biography,
+              verified,
+            }),
+            avatarUrl: sanitizeAvatarUrl(u.profile_pic_url),
+            verified,
+            resolved: true,
+          });
         }
-      );
-      if (res.status >= 200 && res.status < 300) {
-        const html = await res.text().catch(() => '');
+      }
+
+      if (
+        profileRes.status === 'fulfilled' &&
+        profileRes.value &&
+        profileRes.value.status >= 200 &&
+        profileRes.value.status < 300
+      ) {
+        const html = await profileRes.value.text().catch(() => '');
         if (
           html &&
           !html.toLowerCase().includes('"require_login":true') &&
           html.toLowerCase().includes(cleanHandle.toLowerCase())
         ) {
           const ogTitle = extractMetaContent(html, 'og:title');
+          const ogDesc = extractMetaContent(html, 'og:description');
           const avatarUrl = sanitizeAvatarUrl(
             extractMetaContent(html, 'og:image')
           );
@@ -1036,13 +1457,19 @@ export async function searchSocialSessionCandidates(
             cleanHandle,
             'Threads'
           );
+          const verifiedMatch = html.match(/"is_verified"\s*:\s*(true|false)/i);
+          const verified = verifiedMatch?.[1]?.toLowerCase() === 'true';
           if (displayName || avatarUrl) {
             push({
               identifier: `@${cleanHandle}`,
               displayName: displayName || `@${cleanHandle}`,
-              subtitle: 'Threads',
+              subtitle: buildSocialSubtitle({
+                platformName: 'Threads',
+                followersCount: parseFollowerFromOgDescription(ogDesc),
+                verified,
+              }),
               avatarUrl,
-              verified: true,
+              verified,
               resolved: true,
             });
           }
@@ -1051,7 +1478,7 @@ export async function searchSocialSessionCandidates(
       return candidates;
     }
   } catch {
-    // Aborted on 3.5s timeout or blocked by platform
+    // Aborted on 4.0s timeout or blocked by platform
   } finally {
     clearTimeout(timer);
   }

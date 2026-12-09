@@ -177,18 +177,23 @@ function ProfileAvatar({
   label,
   platform,
   isSocial,
+  size = 'md',
   showPlatformCornerBadge = false,
 }: {
   avatarUrl?: string;
   label: string;
   platform: SourcePlatform;
   isSocial: boolean;
+  size?: 'sm' | 'md';
   showPlatformCornerBadge?: boolean;
 }) {
   const [failed, setFailed] = useState(false);
 
   const resolvedSrc = useMemo(() => {
     if (!avatarUrl) return undefined;
+    if (avatarUrl.startsWith('/api/v1/config/avatar-proxy')) {
+      return `${API_BASE_URL}${avatarUrl.slice('/api/v1'.length)}`;
+    }
     if (avatarUrl.startsWith('/config/avatar-proxy')) {
       return `${API_BASE_URL}${avatarUrl}`;
     }
@@ -200,25 +205,27 @@ function ProfileAvatar({
   }, [resolvedSrc]);
 
   const shapeCls = isSocial ? 'rounded-full' : 'rounded-lg';
+  const dimCls = size === 'sm' ? 'w-8 h-8' : 'w-9 h-9';
+  const pxSize = size === 'sm' ? 32 : 36;
 
   return (
-    <div className="relative w-9 h-9 shrink-0">
+    <div className={`relative ${dimCls} shrink-0`}>
       {resolvedSrc && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
           src={resolvedSrc}
           alt={label}
-          width={36}
-          height={36}
+          width={pxSize}
+          height={pxSize}
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className={`w-9 h-9 object-cover border border-[#DFD7C5] bg-[#F4EFE2] ${shapeCls}`}
+          className={`${dimCls} object-cover border border-[#DFD7C5] bg-[#F4EFE2] ${shapeCls}`}
         />
       ) : (
         <div
-          className={`w-9 h-9 border flex items-center justify-center text-xs font-bold ${shapeCls} ${getAvatarTone(
-            label
-          )}`}
+          className={`${dimCls} border flex items-center justify-center ${
+            size === 'sm' ? 'text-[11px]' : 'text-xs'
+          } font-bold ${shapeCls} ${getAvatarTone(label)}`}
         >
           {getInitials(label)}
         </div>
@@ -764,7 +771,7 @@ export function MonitoredAccountsView({
 
                       {candidates.length > 0 && (
                         <div className="max-h-72 overflow-y-auto divide-y divide-[#EFE9DA]">
-                          {candidates.map((cand, idx) => {
+                          {candidates.slice(0, 6).map((cand, idx) => {
                             const highlighted = highlightedIndex === idx;
                             const trimmedDisplay = cand.displayName?.trim() || '';
                             const hasDistinctDisplay =
@@ -803,10 +810,11 @@ export function MonitoredAccountsView({
                                   label={primaryName}
                                   platform={platform}
                                   isSocial={isSocial}
+                                  size="sm"
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 min-w-0">
-                                    <span className="font-semibold text-sm text-[#121224] truncate">
+                                    <span className="font-semibold text-xs text-[#121224] truncate">
                                       {primaryName}
                                     </span>
                                     {cand.verified && (
@@ -816,19 +824,13 @@ export function MonitoredAccountsView({
                                       />
                                     )}
                                   </div>
-                                  <p className="text-xs text-[#6B645C] truncate">
-                                    {hasDistinctDisplay ? (
-                                      <>
-                                        <span className="font-mono">
-                                          {cand.identifier}
-                                        </span>
-                                        {cand.subtitle
-                                          ? ` · ${cand.subtitle}`
-                                          : ''}
-                                      </>
-                                    ) : (
-                                      cand.subtitle || platform
-                                    )}
+                                  <p className="text-[11px] text-[#6B645C] truncate">
+                                    <span className="font-mono">
+                                      {cand.identifier}
+                                    </span>
+                                    {cand.subtitle
+                                      ? ` · ${cand.subtitle}`
+                                      : ` · ${platform}`}
                                   </p>
                                 </div>
                                 <span className="text-xs font-semibold text-[#1D28F2] shrink-0">

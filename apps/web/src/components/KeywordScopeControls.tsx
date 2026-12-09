@@ -121,6 +121,9 @@ function getAvatarTone(seed: string): string {
 
 function resolveAvatarSrc(avatarUrl?: string): string | undefined {
   if (!avatarUrl) return undefined;
+  if (avatarUrl.startsWith('/api/v1/config/avatar-proxy')) {
+    return `${API_BASE_URL}${avatarUrl.slice('/api/v1'.length)}`;
+  }
   if (avatarUrl.startsWith('/config/avatar-proxy')) {
     return `${API_BASE_URL}${avatarUrl}`;
   }
@@ -930,7 +933,7 @@ export function KeywordScopeSelector({
 
                     {candidates.length > 0 && (
                       <div className="max-h-64 overflow-y-auto divide-y divide-[#EFE9DA]">
-                        {candidates.map((cand, idx) => {
+                        {candidates.slice(0, 6).map((cand, idx) => {
                           const highlighted = highlightedIndex === idx;
                           const trimmedDisplay = cand.displayName?.trim() || '';
                           const hasDistinctDisplay =

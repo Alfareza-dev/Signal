@@ -1235,56 +1235,92 @@ export class ConfigService implements OnModuleInit {
     const shouldLookupHandle =
       cleanHandle.length >= 2 && cleanHandle.length <= 35;
 
-    const [sessionRes, publicMetaRes, connectedAccounts, findingRows] =
-      await Promise.all([
-        rawCookie
-          ? searchSocialSessionCandidates(
-              platform,
-              searchTerm,
-              cleanHandle,
-              rawCookie
-            ).catch(() => [])
-          : Promise.resolve([]),
-        shouldLookupHandle
-          ? lookupPublicSocialProfileMeta(
-              platform,
-              cleanHandle,
-              rawCookie || undefined
-            ).catch(() => null)
-          : Promise.resolve(null),
-        this.prisma.socialScraperAccount
-          .findMany({
-            where: { platform },
-            select: { label: true, status: true },
-            orderBy: { createdAt: 'asc' },
-          })
-          .catch(() => []),
-        this.prisma.finding
-          .findMany({
-            where: {
-              source: sourceDisplay,
-              OR: [
-                { author: { contains: searchTerm, mode: 'insensitive' } },
-                {
-                  mentionedAccount: {
-                    contains: needle,
-                    mode: 'insensitive',
-                  },
+    const [
+      sessionRes,
+      publicMetaRes,
+      monitoredRows,
+      connectedAccounts,
+      findingRows,
+    ] = await Promise.all([
+      rawCookie
+        ? searchSocialSessionCandidates(
+            platform,
+            searchTerm,
+            cleanHandle,
+            rawCookie
+          ).catch(() => [])
+        : Promise.resolve([]),
+      shouldLookupHandle
+        ? lookupPublicSocialProfileMeta(
+            platform,
+            cleanHandle,
+            rawCookie || undefined
+          ).catch(() => null)
+        : Promise.resolve(null),
+      this.prisma.monitoredAccount
+        .findMany({
+          where: {
+            platform: sourceDisplay,
+            OR: [
+              { handle: { contains: needle, mode: 'insensitive' } },
+              { displayName: { contains: searchTerm, mode: 'insensitive' } },
+            ],
+          },
+          select: {
+            handle: true,
+            displayName: true,
+            avatarUrl: true,
+          },
+          take: 6,
+        })
+        .catch(() => []),
+      this.prisma.socialScraperAccount
+        .findMany({
+          where: { platform },
+          select: { label: true, status: true },
+          orderBy: { createdAt: 'asc' },
+        })
+        .catch(() => []),
+      this.prisma.finding
+        .findMany({
+          where: {
+            source: sourceDisplay,
+            OR: [
+              { author: { contains: searchTerm, mode: 'insensitive' } },
+              {
+                mentionedAccount: {
+                  contains: needle,
+                  mode: 'insensitive',
                 },
-                { quote: { contains: `@${needle}`, mode: 'insensitive' } },
-              ],
-            },
-            select: {
-              author: true,
-              mentionedAccount: true,
-              quote: true,
-              isVerified: true,
-            },
-            orderBy: { createdAt: 'desc' },
-            take: 60,
-          })
-          .catch(() => []),
-      ]);
+              },
+              { quote: { contains: `@${needle}`, mode: 'insensitive' } },
+            ],
+          },
+          select: {
+            author: true,
+            mentionedAccount: true,
+            quote: true,
+            isVerified: true,
+          },
+          orderBy: { createdAt: 'desc' },
+          take: 60,
+        })
+        .catch(() => []),
+    ]);
+
+    const monitoredCandidates: MonitoredAccountSearchCandidate[] = [];
+    for (const acc of monitoredRows) {
+      const safe = cleanSocialHandle(acc.handle);
+      if (!safe) continue;
+      monitoredCandidates.push({
+        identifier: `@${safe}`,
+        displayName: acc.displayName?.trim() || `@${safe}`,
+        subtitle: `Tersimpan di Deteksi Mention · ${sourceDisplay}`,
+        avatarUrl: acc.avatarUrl || undefined,
+        verified: false,
+        resolved: true,
+      });
+    }
 
     const connectedCandidates: MonitoredAccountSearchCandidate[] = [];
     for (const acc of connectedAccounts) {
@@ -1295,7 +1331,7 @@ export class ConfigService implements OnModuleInit {
       connectedCandidates.push({
         identifier: `@${safe}`,
         displayName: `@${safe}`,
-        subtitle: `Akun terhubung di Pengaturan (${sourceDisplay})`,
+        subtitle: `Akun terhubung di Pengaturan · ${sourceDisplay}`,
         verified: acc.status === 'active',
         resolved: true,
       });
@@ -1315,7 +1351,7 @@ export class ConfigService implements OnModuleInit {
         byIdentifier.set(key, c);
         return;
       }
-      // Enrich missing avatarUrl/displayName if newer candidate has richer metadata
+      // Enrich missing avatarUrl/displayName/subtitle if newer candidate has richer metadata
       byIdentifier.set(key, {
         ...existing,
         displayName:
@@ -1323,6 +1359,10 @@ export class ConfigService implements OnModuleInit {
           c.displayName !== c.identifier
             ? c.displayName
             : existing.displayName,
+        subtitle:
+          existing.subtitle === sourceDisplay && c.subtitle !== sourceDisplay
+            ? c.subtitle
+            : existing.subtitle,
         avatarUrl: existing.avatarUrl || c.avatarUrl,
         verified: existing.verified || c.verified,
         resolved: existing.resolved || c.resolved,
@@ -1331,6 +1371,7 @@ export class ConfigService implements OnModuleInit {
 
     for (const candidate of sessionRes) addCandidate(candidate);
     if (publicMetaRes) addCandidate(publicMetaRes);
+    for (const candidate of monitoredCandidates) addCandidate(candidate);
     for (const candidate of connectedCandidates) addCandidate(candidate);
     for (const candidate of findingCandidates) addCandidate(candidate);
 
@@ -1348,7 +1389,7 @@ export class ConfigService implements OnModuleInit {
       });
     }
 
-    const finalCandidates = Array.from(byIdentifier.values()).slice(0, 8);
+    const finalCandidates = Array.from(byIdentifier.values()).slice(0, 6);
     return Promise.all(
       finalCandidates.map(async (cand) => {
         if (!cand.avatarUrl) return cand;
@@ -1366,7 +1407,7 @@ export class ConfigService implements OnModuleInit {
     if (!rawUrl || !isAllowedAvatarCdnUrl(rawUrl)) {
       return null;
     }
-    return fetchAvatarBuffer(rawUrl, 2500, 350 * 1024);
+    return fetchAvatarBuffer(rawUrl, 3000, 350 * 1024);
   }
 
   async createMonitoredAccount(dto: CreateAccountDto) {
