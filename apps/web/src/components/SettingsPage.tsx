@@ -17,6 +17,7 @@ import {
   Link2,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -27,6 +28,7 @@ import {
   Trash2,
   Upload,
   Wifi,
+  X,
 } from 'lucide-react';
 import { DEFAULT_SETTINGS } from '@/lib/workspaceDefaults';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
@@ -112,12 +114,14 @@ function AccountRowActionMenu({
   disabled,
   reloginLabel,
   deleteLabel,
+  onEditUsername,
   onRelogin,
   onDelete,
 }: {
   disabled?: boolean;
   reloginLabel: string;
   deleteLabel: string;
+  onEditUsername?: () => void;
   onRelogin: () => void;
   onDelete: () => void;
 }) {
@@ -158,9 +162,10 @@ function AccountRowActionMenu({
     }
     const rect = btnRef.current?.getBoundingClientRect();
     if (rect) {
-      const openUp = window.innerHeight - rect.bottom < 110;
+      const openUp = window.innerHeight - rect.bottom < 140;
+      const menuHeight = onEditUsername ? 120 : 84;
       setCoords({
-        top: openUp ? rect.top - 84 : rect.bottom + 6,
+        top: openUp ? rect.top - menuHeight : rect.bottom + 6,
         right: Math.max(12, window.innerWidth - rect.right),
       });
     }
@@ -185,8 +190,21 @@ function AccountRowActionMenu({
         <div
           ref={menuRef}
           style={{ top: coords.top, right: coords.right }}
-          className="fixed z-50 w-40 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_12px_28px_rgba(18,18,36,0.14)] py-1 overflow-hidden"
+          className="fixed z-50 w-44 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_12px_28px_rgba(18,18,36,0.14)] py-1 overflow-hidden"
         >
+          {onEditUsername && (
+            <button
+              type="button"
+              onClick={() => {
+                setOpen(false);
+                onEditUsername();
+              }}
+              className="w-full px-3 py-2 text-left text-xs font-medium text-[#121224] hover:bg-[#EFE9DA] flex items-center gap-2 transition-colors cursor-pointer"
+            >
+              <Pencil className="w-3.5 h-3.5 text-[#5B5A6E]" />
+              <span>Ubah Username</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -282,11 +300,13 @@ export function SettingsPage({
     SocialScraperAccountDto[]
   >([]);
   const [socialActionLoading, setSocialActionLoading] = useState<
-    Record<string, 'testing' | 'toggling' | 'disconnecting' | null>
+    Record<string, 'testing' | 'toggling' | 'renaming' | 'disconnecting' | null>
   >({});
   const [socialCardStatus, setSocialCardStatus] = useState<
     Record<string, { ok: boolean; message: string } | null>
   >({});
+  const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
+  const [editingAccountLabel, setEditingAccountLabel] = useState('');
   const [pingResult, setPingResult] = useState<{
     status: 'idle' | 'testing' | 'ok' | 'error' | 'local-fallback';
     latencyMs?: number;
@@ -1353,18 +1373,33 @@ export function SettingsPage({
 
                             {feedbackState && (
                               <div
-                                className={`mt-3 px-3 py-2 rounded-lg border text-[11px] leading-snug flex items-start gap-2 ${
+                                className={`mt-3 px-3 py-2 rounded-lg border text-[11px] leading-snug flex items-center justify-between gap-2 ${
                                   feedbackState.ok
                                     ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                                     : 'bg-rose-50 border-rose-200 text-rose-900'
                                 }`}
                               >
-                                {feedbackState.ok ? (
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                                ) : (
-                                  <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
-                                )}
-                                <span>{feedbackState.message}</span>
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {feedbackState.ok ? (
+                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  ) : (
+                                    <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                                  )}
+                                  <span className="truncate">{feedbackState.message}</span>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setSocialCardStatus((prev) => ({
+                                      ...prev,
+                                      [card.key]: null,
+                                    }))
+                                  }
+                                  aria-label="Tutup pemberitahuan"
+                                  className="p-0.5 rounded hover:bg-black/5 cursor-pointer shrink-0"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
                               </div>
                             )}
 
@@ -1379,32 +1414,135 @@ export function SettingsPage({
                                 {platformAccounts.map((acc) => {
                                   const badge = statusMeta(acc);
                                   const rowLoading = socialActionLoading[acc.id];
+                                  const isEditingThis = editingAccountId === acc.id;
+
+                                  const submitRename = async () => {
+                                    const nextLabel = editingAccountLabel
+                                      .trim()
+                                      .replace(/\s+/g, ' ');
+                                    if (!nextLabel || nextLabel === acc.label) {
+                                      setEditingAccountId(null);
+                                      return;
+                                    }
+                                    setSocialActionLoading((p) => ({
+                                      ...p,
+                                      [acc.id]: 'renaming',
+                                    }));
+                                    setSocialCardStatus((prev) => ({
+                                      ...prev,
+                                      [card.key]: null,
+                                    }));
+                                    try {
+                                      const updated =
+                                        await apiFetch<SocialScraperAccountDto>(
+                                          `/settings/social-accounts/${acc.id}`,
+                                          {
+                                            method: 'PATCH',
+                                            body: JSON.stringify({
+                                              label: nextLabel,
+                                            }),
+                                          }
+                                        );
+                                      setSocialAccounts((prev) =>
+                                        prev.map((row) =>
+                                          row.id === acc.id ? updated : row
+                                        )
+                                      );
+                                      setEditingAccountId(null);
+                                    } catch (err) {
+                                      setSocialCardStatus((prev) => ({
+                                        ...prev,
+                                        [card.key]: {
+                                          ok: false,
+                                          message:
+                                            err instanceof Error
+                                              ? err.message
+                                              : 'Gagal mengubah username akun.',
+                                        },
+                                      }));
+                                    } finally {
+                                      setSocialActionLoading((p) => ({
+                                        ...p,
+                                        [acc.id]: null,
+                                      }));
+                                    }
+                                  };
+
                                   return (
                                     <div
                                       key={acc.id}
                                       className="flex items-center justify-between gap-3 rounded-xl bg-[#F4EFE2]/70 border border-[#E6DEC8] px-3.5 py-2.5"
                                     >
                                       <div className="min-w-0 flex-1">
-                                        <div className="flex items-center gap-2 min-w-0">
-                                          <span className="font-medium text-xs text-[#121224] truncate">
-                                            {acc.label}
-                                          </span>
-                                          <span
-                                            className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${badge.cls}`}
+                                        {isEditingThis ? (
+                                          <form
+                                            onSubmit={(e) => {
+                                              e.preventDefault();
+                                              void submitRename();
+                                            }}
+                                            className="flex items-center gap-1.5"
                                           >
-                                            {badge.label}
-                                          </span>
-                                        </div>
-                                        {acc.lastError && (
-                                          <p className="text-[11px] text-rose-700 truncate mt-0.5">
-                                            {acc.lastError}
-                                          </p>
+                                            <input
+                                              type="text"
+                                              autoFocus
+                                              disabled={rowLoading === 'renaming'}
+                                              value={editingAccountLabel}
+                                              onChange={(e) =>
+                                                setEditingAccountLabel(e.target.value)
+                                              }
+                                              onKeyDown={(e) => {
+                                                if (e.key === 'Escape') {
+                                                  setEditingAccountId(null);
+                                                }
+                                              }}
+                                              placeholder="@username"
+                                              className="w-44 max-w-full px-2.5 py-1 rounded-lg border border-[#1D28F2] bg-[#FCFBF7] text-xs text-[#121224] focus:outline-none"
+                                            />
+                                            <button
+                                              type="submit"
+                                              disabled={
+                                                rowLoading === 'renaming' ||
+                                                !editingAccountLabel.trim()
+                                              }
+                                              className="px-2.5 py-1 rounded-lg bg-[#1D28F2] text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                                            >
+                                              {rowLoading === 'renaming'
+                                                ? '...'
+                                                : 'Simpan'}
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setEditingAccountId(null)}
+                                              className="px-2 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] text-[11px] font-medium text-[#5B5A6E] cursor-pointer"
+                                            >
+                                              Batal
+                                            </button>
+                                          </form>
+                                        ) : (
+                                          <>
+                                            <div className="flex items-center gap-2 min-w-0">
+                                              <span className="font-medium text-xs text-[#121224] truncate">
+                                                {acc.label}
+                                              </span>
+                                              <span
+                                                className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold shrink-0 ${badge.cls}`}
+                                              >
+                                                {badge.label}
+                                              </span>
+                                            </div>
+                                            {acc.lastError && (
+                                              <p className="text-[11px] text-rose-700 truncate mt-0.5">
+                                                {acc.lastError}
+                                              </p>
+                                            )}
+                                          </>
                                         )}
                                       </div>
 
                                       <div className="flex items-center gap-2 shrink-0">
                                         <button
                                           type="button"
+                                          title="Cek apakah sesi akun masih aktif"
                                           disabled={
                                             Boolean(rowLoading) || !acc.hasSession
                                           }
@@ -1427,7 +1565,7 @@ export function SettingsPage({
                                                 ...prev,
                                                 [card.key]: {
                                                   ok: res.ok,
-                                                  message: `${acc.label}: ${res.message}`,
+                                                  message: res.message,
                                                 },
                                               }));
                                               const freshAccounts =
@@ -1447,7 +1585,7 @@ export function SettingsPage({
                                                   message:
                                                     err instanceof Error
                                                       ? err.message
-                                                      : 'Gagal menguji sesi.',
+                                                      : 'Gagal memeriksa sesi.',
                                                 },
                                               }));
                                             } finally {
@@ -1457,12 +1595,25 @@ export function SettingsPage({
                                               }));
                                             }
                                           }}
-                                          className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+                                          className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                         >
-                                          {rowLoading === 'testing' && (
-                                            <Loader2 className="w-3 h-3 animate-spin" />
+                                          {rowLoading === 'testing' ? (
+                                            <>
+                                              <RefreshCw
+                                                className="w-3.5 h-3.5 animate-spin"
+                                                aria-hidden="true"
+                                              />
+                                              <span>Mengecek...</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <Wifi
+                                                className="w-3.5 h-3.5"
+                                                aria-hidden="true"
+                                              />
+                                              <span>Cek Koneksi</span>
+                                            </>
                                           )}
-                                          <span>Uji</span>
                                         </button>
 
                                         <button
@@ -1547,6 +1698,10 @@ export function SettingsPage({
 
                                         <AccountRowActionMenu
                                           disabled={Boolean(rowLoading)}
+                                          onEditUsername={() => {
+                                            setEditingAccountId(acc.id);
+                                            setEditingAccountLabel(acc.label);
+                                          }}
                                           reloginLabel={
                                             acc.hasSession
                                               ? 'Login Ulang'
@@ -1620,7 +1775,7 @@ export function SettingsPage({
                                 <div className="flex items-center justify-between gap-3 rounded-xl bg-[#F4EFE2]/70 border border-[#E6DEC8] px-3.5 py-2.5">
                                   <div className="flex items-center gap-2 min-w-0">
                                     <span className="font-medium text-xs text-[#121224] truncate">
-                                      Akun Utama
+                                      Akun Terhubung
                                     </span>
                                     <span className="inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-emerald-50 border-emerald-200 text-emerald-700 shrink-0">
                                       Aktif
@@ -1630,6 +1785,7 @@ export function SettingsPage({
                                   <div className="flex items-center gap-2 shrink-0">
                                     <button
                                       type="button"
+                                      title="Cek apakah sesi akun masih aktif"
                                       disabled={Boolean(loadingState)}
                                       onClick={async () => {
                                         setSocialActionLoading((prev) => ({
@@ -1672,7 +1828,7 @@ export function SettingsPage({
                                               message:
                                                 err instanceof Error
                                                   ? err.message
-                                                  : 'Gagal menguji sesi.',
+                                                  : 'Gagal memeriksa sesi.',
                                             },
                                           }));
                                         } finally {
@@ -1682,12 +1838,25 @@ export function SettingsPage({
                                           }));
                                         }
                                       }}
-                                      className="inline-flex items-center gap-1 text-xs font-medium px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+                                      className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
-                                      {loadingState === 'testing' && (
-                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                      {loadingState === 'testing' ? (
+                                        <>
+                                          <RefreshCw
+                                            className="w-3.5 h-3.5 animate-spin"
+                                            aria-hidden="true"
+                                          />
+                                          <span>Mengecek...</span>
+                                        </>
+                                      ) : (
+                                        <>
+                                          <Wifi
+                                            className="w-3.5 h-3.5"
+                                            aria-hidden="true"
+                                          />
+                                          <span>Cek Koneksi</span>
+                                        </>
                                       )}
-                                      <span>Uji</span>
                                     </button>
 
                                     <AccountRowActionMenu
@@ -2219,10 +2388,7 @@ export function SettingsPage({
           }
           setSocialCardStatus((prev) => ({
             ...prev,
-            [platformKey]: {
-              ok: true,
-              message: 'Akun terhubung dan aktif untuk penarikan data.',
-            },
+            [platformKey]: null,
           }));
         }}
       />
@@ -2274,7 +2440,7 @@ export function SettingsPage({
         onClose={() => setIsResetConfirmOpen(false)}
         maxWidthClass="max-w-md"
         title="Reset Data Workspace?"
-        subtitle="Seluruh parameter AI, kuota token, sumber data, dan preferensi PDF dikembalikan ke setelan awal."
+        subtitle="Seluruh parameter AI, sumber data, dan preferensi PDF dikembalikan ke setelan awal."
         footer={
           <>
             <button

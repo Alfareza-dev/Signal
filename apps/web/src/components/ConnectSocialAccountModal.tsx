@@ -110,7 +110,14 @@ export function ConnectSocialAccountModal({
   useEffect(() => {
     if (isOpen) {
       setActiveTab('extension');
-      setAccountLabel(targetAccount?.label || '');
+      const initialLabel = targetAccount?.label?.trim() || '';
+      setAccountLabel(
+        initialLabel &&
+          initialLabel.toLowerCase() !== 'akun utama' &&
+          initialLabel.toLowerCase() !== 'akun terhubung'
+          ? initialLabel
+          : ''
+      );
       setUsername('');
       setPassword('');
       setShowPassword(false);
@@ -522,14 +529,14 @@ export function ConnectSocialAccountModal({
               <form onSubmit={handleAutoConnect} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-[#121224] mb-1.5">
-                    Label Akun <span className="font-normal text-[#5B5A6E]">(opsional)</span>
+                    Username Akun <span className="font-normal text-[#5B5A6E]">(opsional)</span>
                   </label>
                   <input
                     type="text"
                     disabled={isSubmitting}
                     value={accountLabel}
                     onChange={(e) => setAccountLabel(e.target.value)}
-                    placeholder="Contoh: Akun Utama atau @handle"
+                    placeholder="Username Akun (contoh: @username)"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none disabled:opacity-60 transition-all"
                   />
                 </div>
@@ -644,14 +651,14 @@ export function ConnectSocialAccountModal({
               <form onSubmit={handleManualConnect} className="space-y-4">
                 <div>
                   <label className="block text-xs font-bold text-[#121224] mb-1.5">
-                    Label Akun <span className="font-normal text-[#5B5A6E]">(opsional)</span>
+                    Username Akun <span className="font-normal text-[#5B5A6E]">(opsional)</span>
                   </label>
                   <input
                     type="text"
                     disabled={isSubmitting}
                     value={accountLabel}
                     onChange={(e) => setAccountLabel(e.target.value)}
-                    placeholder="Contoh: Akun Utama atau @handle"
+                    placeholder="Username Akun (contoh: @username)"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none disabled:opacity-60 transition-all"
                   />
                 </div>

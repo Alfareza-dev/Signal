@@ -18,6 +18,7 @@ export interface SocialLoginJobPayload {
 export interface SocialLoginJobResult {
   status: 'connected' | 'requires_verification' | 'error';
   cookieString?: string;
+  detectedUsername?: string;
   message: string;
 }
 

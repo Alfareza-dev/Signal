@@ -652,6 +652,8 @@ export interface SocialTestSessionResponseDto {
   ok: boolean;
   platform: SocialPlatformKey;
   accountId?: string;
+  label?: string;
+  detectedUsername?: string;
   status?: SocialAccountStatus;
   message: string;
 }

@@ -16,6 +16,7 @@ export interface SocialLoginCaptureInput {
 export interface SocialLoginCaptureResult {
   status: 'connected' | 'requires_verification' | 'error';
   cookieString?: string;
+  detectedUsername?: string;
   message: string;
 }
 
@@ -72,6 +73,137 @@ function formatCapturedCookieHeader(
   return Array.from(unique.entries())
     .map(([k, v]) => `${k}=${v}`)
     .join('; ');
+}
+
+function normalizeHandle(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  if (cleaned.length < 2 || cleaned.length > 40) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (
+    [
+      'home',
+      'explore',
+      'reels',
+      'direct',
+      'accounts',
+      'login',
+      'setting',
+      'settings',
+      'foryou',
+      'following',
+      'search',
+      'notifications',
+      'messages',
+    ].includes(lower)
+  ) {
+    return undefined;
+  }
+  return `@${cleaned}`;
+}
+
+async function extractLoggedInUsername(
+  platform: SocialPlatformKey,
+  page: Page
+): Promise<string | undefined> {
+  try {
+    await page.waitForLoadState('domcontentloaded', { timeout: 3500 }).catch(() => undefined);
+    await page.waitForTimeout(1200);
+
+    if (platform === 'twitter') {
+      const href = await page
+        .locator('a[data-testid="AppTabBar_Profile_Link"]')
+        .first()
+        .getAttribute('href', { timeout: 2500 })
+        .catch(() => null);
+      if (href) {
+        const segment = href.split('/').filter(Boolean)[0];
+        const parsed = normalizeHandle(segment);
+        if (parsed) return parsed;
+      }
+
+      const switcherText = await page
+        .locator('[data-testid="SideNav_AccountSwitcher_Button"]')
+        .first()
+        .innerText({ timeout: 1500 })
+        .catch(() => '');
+      const atMatch = switcherText.match(/@([a-zA-Z0-9_]{2,30})/);
+      if (atMatch?.[1]) return normalizeHandle(atMatch[1]);
+
+      const html = await page.content().catch(() => '');
+      const jsonMatch = html.match(/"screen_name"\s*:\s*"([a-zA-Z0-9_]{2,30})"/);
+      if (jsonMatch?.[1]) return normalizeHandle(jsonMatch[1]);
+    }
+
+    if (platform === 'instagram') {
+      const html = await page.content().catch(() => '');
+      const jsonMatch = html.match(/"username"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/);
+      if (jsonMatch?.[1]) return normalizeHandle(jsonMatch[1]);
+
+      const profileHref = await page
+        .evaluate(() => {
+          const links = Array.from(document.querySelectorAll('a[href^="/"]'));
+          for (const a of links) {
+            const href = a.getAttribute('href') || '';
+            if (/^\/[a-zA-Z0-9_.]{2,35}\/?$/.test(href)) {
+              const seg = href.replace(/\//g, '');
+              if (
+                !['explore', 'reels', 'direct', 'accounts', 'p'].includes(
+                  seg.toLowerCase()
+                )
+              ) {
+                return seg;
+              }
+            }
+          }
+          return null;
+        })
+        .catch(() => null);
+      if (profileHref) return normalizeHandle(profileHref);
+    }
+
+    if (platform === 'threads') {
+      const profileHref = await page
+        .locator('a[href^="/@"]')
+        .first()
+        .getAttribute('href', { timeout: 2000 })
+        .catch(() => null);
+      if (profileHref) {
+        const seg = profileHref.split('/').filter(Boolean)[0];
+        const parsed = normalizeHandle(seg);
+        if (parsed) return parsed;
+      }
+
+      const html = await page.content().catch(() => '');
+      const jsonMatch = html.match(/"username"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/);
+      if (jsonMatch?.[1]) return normalizeHandle(jsonMatch[1]);
+    }
+
+    if (platform === 'tiktok') {
+      const navProfileHref = await page
+        .locator('a[data-e2e="nav-profile"], a[href^="/@"]')
+        .first()
+        .getAttribute('href', { timeout: 2500 })
+        .catch(() => null);
+      if (navProfileHref) {
+        const seg = navProfileHref.split('/').filter(Boolean)[0];
+        const parsed = normalizeHandle(seg);
+        if (parsed) return parsed;
+      }
+
+      const html = await page.content().catch(() => '');
+      const jsonMatch = html.match(
+        /"(?:uniqueId|unique_id)"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/
+      );
+      if (jsonMatch?.[1]) return normalizeHandle(jsonMatch[1]);
+    }
+  } catch {
+    // Non-fatal: fallback to user-provided label/handle
+  }
+  return undefined;
 }
 
 type AuthOutcomeKind =
@@ -352,9 +484,11 @@ async function runTwitterLogin(
           'twitter',
           await context.cookies()
         );
+        const detectedUsername = await extractLoggedInUsername('twitter', page);
         return {
           status: 'connected',
           cookieString,
+          detectedUsername,
           message: 'Sesi X / Twitter berhasil dihubungkan.',
         };
       }
@@ -376,9 +510,11 @@ async function runTwitterLogin(
       'twitter',
       await context.cookies()
     );
+    const detectedUsername = await extractLoggedInUsername('twitter', page);
     return {
       status: 'connected',
       cookieString,
+      detectedUsername,
       message: 'Sesi X / Twitter berhasil dihubungkan.',
     };
   }
@@ -475,9 +611,11 @@ async function runInstagramOrThreadsLogin(
           platform,
           await context.cookies()
         );
+        const detectedUsername = await extractLoggedInUsername(platform, page);
         return {
           status: 'connected',
           cookieString,
+          detectedUsername,
           message: `Sesi ${label} berhasil dihubungkan.`,
         };
       }
@@ -498,9 +636,11 @@ async function runInstagramOrThreadsLogin(
       platform,
       await context.cookies()
     );
+    const detectedUsername = await extractLoggedInUsername(platform, page);
     return {
       status: 'connected',
       cookieString,
+      detectedUsername,
       message: `Sesi ${label} berhasil dihubungkan.`,
     };
   }
@@ -579,9 +719,11 @@ async function runTikTokLogin(
           'tiktok',
           await context.cookies()
         );
+        const detectedUsername = await extractLoggedInUsername('tiktok', page);
         return {
           status: 'connected',
           cookieString,
+          detectedUsername,
           message: 'Sesi TikTok berhasil dihubungkan.',
         };
       }
@@ -603,9 +745,11 @@ async function runTikTokLogin(
       'tiktok',
       await context.cookies()
     );
+    const detectedUsername = await extractLoggedInUsername('tiktok', page);
     return {
       status: 'connected',
       cookieString,
+      detectedUsername,
       message: 'Sesi TikTok berhasil dihubungkan.',
     };
   }

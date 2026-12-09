@@ -94,6 +94,101 @@ function normalizeManualCookie(
   return cleaned;
 }
 
+const GENERIC_ACCOUNT_LABELS = new Set(['akun utama', 'akun terhubung', '']);
+
+function isGenericAccountLabel(label: string | null | undefined): boolean {
+  return GENERIC_ACCOUNT_LABELS.has((label || '').trim().toLowerCase());
+}
+
+function normalizeDetectedHandle(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .trim()
+    .replace(/^@+/, '')
+    .replace(/[^a-zA-Z0-9._-]/g, '');
+  if (cleaned.length < 2 || cleaned.length > 40) return undefined;
+  const lower = cleaned.toLowerCase();
+  if (
+    [
+      'home',
+      'explore',
+      'reels',
+      'direct',
+      'accounts',
+      'login',
+      'setting',
+      'settings',
+      'search',
+      'notifications',
+      'messages',
+    ].includes(lower)
+  ) {
+    return undefined;
+  }
+  return `@${cleaned}`;
+}
+
+function extractUsernameFromHtml(
+  platform: SocialPlatformKey,
+  html: string
+): string | undefined {
+  if (!html) return undefined;
+  if (platform === 'twitter') {
+    const match = html.match(/"screen_name"\s*:\s*"([a-zA-Z0-9_]{2,30})"/);
+    return normalizeDetectedHandle(match?.[1]);
+  }
+  if (platform === 'instagram' || platform === 'threads') {
+    const match = html.match(/"username"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/);
+    if (match?.[1]) return normalizeDetectedHandle(match[1]);
+    if (platform === 'threads') {
+      const hrefMatch = html.match(/href="\/@([a-zA-Z0-9_.]{2,35})"/);
+      if (hrefMatch?.[1]) return normalizeDetectedHandle(hrefMatch[1]);
+    }
+  }
+  if (platform === 'tiktok') {
+    const match = html.match(
+      /"(?:uniqueId|unique_id)"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/
+    );
+    return normalizeDetectedHandle(match?.[1]);
+  }
+  return undefined;
+}
+
+async function probeUsernameFromCookie(
+  platform: SocialPlatformKey,
+  rawCookie: string
+): Promise<string | undefined> {
+  const checkUrls: Record<SocialPlatformKey, string> = {
+    twitter: 'https://x.com/home',
+    instagram: 'https://www.instagram.com/accounts/edit/',
+    tiktok: 'https://www.tiktok.com/setting',
+    threads: 'https://www.threads.net/settings',
+  };
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const res = await fetch(checkUrls[platform], {
+      method: 'GET',
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        Cookie: rawCookie,
+        'User-Agent':
+          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+    });
+    clearTimeout(timer);
+    if (res.status >= 200 && res.status < 400) {
+      const html = (await res.text().catch(() => '')).slice(0, 60000);
+      return extractUsernameFromHtml(platform, html);
+    }
+  } catch {
+    // non-fatal probe
+  }
+  return undefined;
+}
+
 @Injectable()
 export class ConfigService implements OnModuleInit {
   private readonly logger = new Logger(ConfigService.name);
@@ -187,14 +282,19 @@ export class ConfigService implements OnModuleInit {
       }
 
       if (VALID_SOCIAL_PLATFORMS.has(platform as SocialPlatformKey)) {
+        const socialPlatform = platform as SocialPlatformKey;
         const existingCount = await this.prisma.socialScraperAccount.count({
-          where: { platform },
+          where: { platform: socialPlatform },
         });
         if (existingCount === 0) {
+          const detected = await probeUsernameFromCookie(
+            socialPlatform,
+            trimmed
+          ).catch(() => undefined);
           await this.prisma.socialScraperAccount.create({
             data: {
-              platform,
-              label: 'Akun Utama',
+              platform: socialPlatform,
+              label: detected || 'Akun Terhubung',
               sessionEnc: encryptedCookies[platform],
               status: 'active',
               active: true,
@@ -293,7 +393,7 @@ export class ConfigService implements OnModuleInit {
     } catch (err) {
       if ((err as { code?: string })?.code === 'P2002') {
         throw new ConflictException(
-          'Label akun tersebut sudah dipakai pada platform ini.'
+          'Username akun tersebut sudah terdaftar pada platform ini.'
         );
       }
       throw err;
@@ -478,7 +578,11 @@ export class ConfigService implements OnModuleInit {
   private async persistConnectedSocialSession(
     platform: SocialPlatformKey,
     plainCookie: string,
-    options?: { accountId?: string; label?: string }
+    options?: {
+      accountId?: string;
+      label?: string;
+      explicitLabel?: boolean;
+    }
   ) {
     const encrypted = encryptSecret(plainCookie);
     const requestedLabel = options?.label?.trim();
@@ -491,10 +595,13 @@ export class ConfigService implements OnModuleInit {
       if (!target || target.platform !== platform) {
         throw new NotFoundException('Akun scraper target tidak ditemukan.');
       }
+      const shouldUpdateLabel =
+        Boolean(requestedLabel) &&
+        (options?.explicitLabel || isGenericAccountLabel(target.label));
       savedAccount = await this.prisma.socialScraperAccount.update({
         where: { id: target.id },
         data: {
-          ...(requestedLabel ? { label: requestedLabel } : {}),
+          ...(shouldUpdateLabel ? { label: requestedLabel } : {}),
           sessionEnc: encrypted,
           status: 'active',
           active: true,
@@ -539,7 +646,7 @@ export class ConfigService implements OnModuleInit {
         savedAccount = await this.prisma.socialScraperAccount.create({
           data: {
             platform,
-            label: 'Akun Utama',
+            label: 'Akun Terhubung',
             sessionEnc: encrypted,
             status: 'active',
             active: true,
@@ -581,12 +688,20 @@ export class ConfigService implements OnModuleInit {
         };
       }
 
+      const explicitLabel = dto.label?.trim();
+      const detectedLabel =
+        !explicitLabel
+          ? await probeUsernameFromCookie(dto.platform, normalized)
+          : undefined;
+      const resolvedLabel = explicitLabel || detectedLabel;
+
       const persisted = await this.persistConnectedSocialSession(
         dto.platform,
         normalized,
         {
           accountId: dto.accountId,
-          label: dto.label,
+          label: resolvedLabel,
+          explicitLabel: Boolean(explicitLabel),
         }
       );
 
@@ -628,14 +743,22 @@ export class ConfigService implements OnModuleInit {
       }
 
       if (workerRes.status === 'connected' && workerRes.cookieString) {
-        const defaultLabel =
-          dto.label?.trim() || `@${username.replace(/^@/, '')}`;
+        const explicitLabel = dto.label?.trim();
+        const detected =
+          workerRes.detectedUsername?.trim() ||
+          (await probeUsernameFromCookie(dto.platform, workerRes.cookieString));
+        const fallbackHandle =
+          !username.includes('@') || username.startsWith('@')
+            ? `@${username.replace(/^@/, '')}`
+            : undefined;
+        const resolvedLabel = explicitLabel || detected || fallbackHandle;
         const persisted = await this.persistConnectedSocialSession(
           dto.platform,
           workerRes.cookieString,
           {
             accountId: dto.accountId,
-            label: defaultLabel,
+            label: resolvedLabel,
+            explicitLabel: Boolean(explicitLabel),
           }
         );
 
@@ -791,36 +914,55 @@ export class ConfigService implements OnModuleInit {
           location.includes('/challenge') ||
           location.includes('/checkpoint'))
       ) {
-        const msg = `Sesi login ${label} berakhir. Hubungkan ulang akun di Sumber Data.`;
+        const msg = 'Sesi kedaluwarsa, silakan login ulang.';
         await markAccountStatus('needs_login', msg);
         return {
           ok: false,
           platform,
           accountId: targetAccount?.id,
+          label: targetAccount?.label,
           status: 'needs_login',
           message: msg,
         };
       }
 
       if (res.status >= 200 && res.status < 400) {
-        const bodyPreview = (await res.text().catch(() => ''))
-          .slice(0, 12000)
-          .toLowerCase();
+        const bodyHtml = (await res.text().catch(() => '')).slice(0, 60000);
+        const bodyPreview = bodyHtml.slice(0, 12000).toLowerCase();
         if (
           bodyPreview.includes('"require_login":true') ||
           bodyPreview.includes('checkpoint_required') ||
           bodyPreview.includes('challenge_required') ||
           bodyPreview.includes('verify you are human')
         ) {
-          const msg = `Sesi login ${label} terkena verifikasi atau dicabut. Login ulang akun di Sumber Data.`;
+          const msg = 'Sesi kedaluwarsa, silakan login ulang.';
           await markAccountStatus('needs_login', msg);
           return {
             ok: false,
             platform,
             accountId: targetAccount?.id,
+            label: targetAccount?.label,
             status: 'needs_login',
             message: msg,
           };
+        }
+
+        const detectedUsername = extractUsernameFromHtml(platform, bodyHtml);
+        let resolvedLabel = targetAccount?.label || label;
+        if (
+          targetAccount &&
+          detectedUsername &&
+          isGenericAccountLabel(targetAccount.label)
+        ) {
+          const renamed = await this.prisma.socialScraperAccount
+            .update({
+              where: { id: targetAccount.id },
+              data: { label: detectedUsername },
+            })
+            .catch(() => null);
+          if (renamed) {
+            resolvedLabel = renamed.label;
+          }
         }
 
         await markAccountStatus(
@@ -831,17 +973,20 @@ export class ConfigService implements OnModuleInit {
           ok: true,
           platform,
           accountId: targetAccount?.id,
-          status: 'active',
-          message: `Koneksi akun ${targetAccount?.label || label} aktif untuk penarikan data.`,
+          label: resolvedLabel,
+          detectedUsername,
+          status: targetAccount?.active === false ? 'disabled' : 'active',
+          message: `Sesi ${resolvedLabel} aktif.`,
         };
       }
 
-      const msg = `Sesi login ${label} berakhir atau ditolak platform. Hubungkan ulang akun di Sumber Data.`;
+      const msg = 'Sesi kedaluwarsa, silakan login ulang.';
       await markAccountStatus('needs_login', msg);
       return {
         ok: false,
         platform,
         accountId: targetAccount?.id,
+        label: targetAccount?.label,
         status: 'needs_login',
         message: msg,
       };
