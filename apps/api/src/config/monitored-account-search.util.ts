@@ -49,6 +49,8 @@ const DEFAULT_USER_AGENT =
 const METADATA_CRAWLER_USER_AGENT =
   'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)';
 const TIKTOK_SSR_USER_AGENT = 'facebookexternalhit/1.1';
+const TIKTOK_MOBILE_USER_AGENT =
+  'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
 const GENERIC_AVATAR_PATTERNS = [
   'static.cdninstagram.com/rsrc.php',
@@ -621,6 +623,71 @@ function extractVerifiedForUsernameFromHtml(
   return forwardRe.test(html) || reverseRe.test(html);
 }
 
+function extractTikTokVerifiedFromHtmlFallback(
+  html: string,
+  safeHandle: string
+): boolean {
+  if (!html) return false;
+  const escaped = safeHandle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const uniqueFwdRe = new RegExp(
+    `"(?:uniqueId|unique_id)"\\s*:\\s*"${escaped}"[\\s\\S]{0,600}"(?:verified|is_verified)"\\s*:\\s*true`,
+    'i'
+  );
+  const uniqueRevRe = new RegExp(
+    `"(?:verified|is_verified)"\\s*:\\s*true[\\s\\S]{0,600}"(?:uniqueId|unique_id)"\\s*:\\s*"${escaped}"`,
+    'i'
+  );
+  const ssrBadgeRe = /data-e2e=["']verify-badge["']/i;
+  return (
+    uniqueFwdRe.test(html) ||
+    uniqueRevRe.test(html) ||
+    ssrBadgeRe.test(html)
+  );
+}
+
+export function mergeSocialCandidate(
+  existing: MonitoredAccountSearchCandidate,
+  incoming: MonitoredAccountSearchCandidate,
+  fallbackSubtitles: string[] = []
+): MonitoredAccountSearchCandidate {
+  const mergedFollowerCount = Math.max(
+    existing.followerCount ?? -1,
+    incoming.followerCount ?? -1
+  );
+  const existingHasWeakSubtitle = fallbackSubtitles.some(
+    (prefix) =>
+      existing.subtitle === prefix ||
+      (prefix.length > 0 && Boolean(existing.subtitle?.startsWith(prefix)))
+  );
+  const incomingHasStrongSubtitle =
+    Boolean(incoming.subtitle) &&
+    !fallbackSubtitles.some(
+      (prefix) =>
+        incoming.subtitle === prefix ||
+        (prefix.length > 0 && Boolean(incoming.subtitle?.startsWith(prefix)))
+    );
+
+  return {
+    ...existing,
+    displayName:
+      existing.displayName === existing.identifier &&
+      incoming.displayName !== incoming.identifier
+        ? incoming.displayName
+        : existing.displayName,
+    subtitle:
+      (existingHasWeakSubtitle && incomingHasStrongSubtitle) ||
+      ((incoming.followerCount ?? -1) > (existing.followerCount ?? -1) &&
+        Boolean(incoming.subtitle))
+        ? incoming.subtitle
+        : existing.subtitle,
+    avatarUrl: existing.avatarUrl || incoming.avatarUrl,
+    verified: Boolean(existing.verified || incoming.verified),
+    followerCount:
+      mergedFollowerCount >= 0 ? mergedFollowerCount : undefined,
+    resolved: Boolean(existing.resolved || incoming.resolved),
+  };
+}
+
 function parseTikTokProfileFromHtml(
   html: string,
   safeHandle: string
@@ -640,30 +707,33 @@ function parseTikTokProfileFromHtml(
   if (univMatch?.[1]) {
     try {
       const parsed = JSON.parse(univMatch[1]) as {
-        __DEFAULT_SCOPE__?: {
-          'webapp.user-detail'?: {
-            userInfo?: {
-              user?: {
-                nickname?: string;
-                signature?: string;
-                avatarMedium?: string;
-                avatarLarger?: string;
-                avatarThumb?: string;
-                verified?: boolean;
-                is_verified?: boolean;
-                verificationType?: number;
-                customVerify?: string;
-                enterpriseVerifyReason?: string;
+        __DEFAULT_SCOPE__?: Record<
+          string,
+          | {
+              userInfo?: {
+                user?: {
+                  nickname?: string;
+                  signature?: string;
+                  avatarMedium?: string;
+                  avatarLarger?: string;
+                  avatarThumb?: string;
+                  verified?: boolean;
+                  is_verified?: boolean;
+                  verificationType?: number;
+                  customVerify?: string;
+                  enterpriseVerifyReason?: string;
+                };
+                stats?: {
+                  followerCount?: number;
+                };
               };
-              stats?: {
-                followerCount?: number;
-              };
-            };
-          };
-        };
+            }
+          | undefined
+        >;
       };
       const userInfo =
-        parsed?.__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo;
+        parsed?.__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo ||
+        parsed?.__DEFAULT_SCOPE__?.['mobile.user-detail']?.userInfo;
       const user = userInfo?.user;
       if (user) {
         const displayName = user.nickname?.trim() || undefined;
@@ -747,7 +817,7 @@ function parseTikTokProfileFromHtml(
     }
   }
 
-  // 3. Fallback: OG meta tags
+  // 3. Fallback: OG meta tags + raw JSON / SSR verify badge detection
   const ogTitle = extractMetaContent(html, 'og:title');
   const ogImage = extractMetaContent(html, 'og:image');
   const ogDesc = extractMetaContent(html, 'og:description');
@@ -755,7 +825,8 @@ function parseTikTokProfileFromHtml(
     cleanProfileOgTitle(ogTitle, safeHandle, 'TikTok') || undefined;
   const avatarUrl = sanitizeAvatarUrl(ogImage);
   const followersCount = parseFollowerFromOgDescription(ogDesc) ?? undefined;
-  return { displayName, avatarUrl, followersCount };
+  const verified = extractTikTokVerifiedFromHtmlFallback(html, safeHandle);
+  return { displayName, avatarUrl, verified, followersCount };
 }
 
 async function lookupTikTokProfileLayered(
@@ -771,13 +842,22 @@ async function lookupTikTokProfileLayered(
   let followersCount: number | undefined;
   let bio: string | undefined;
 
-  const [browserRes, ssrRes, oembedRes] = await Promise.allSettled([
+  const [browserRes, mobileRes, ssrRes, oembedRes] = await Promise.allSettled([
     fetch(profileUrl, {
       method: 'GET',
       signal,
       headers: {
         ...(rawCookie ? { Cookie: rawCookie } : {}),
         'User-Agent': DEFAULT_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+      },
+    }).then(async (r) => (r.ok ? r.text() : '')),
+    fetch(profileUrl, {
+      method: 'GET',
+      signal,
+      headers: {
+        'User-Agent': TIKTOK_MOBILE_USER_AGENT,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
       },
@@ -815,9 +895,21 @@ async function lookupTikTokProfileLayered(
     const parsed = parseTikTokProfileFromHtml(browserRes.value, safeHandle);
     displayName = parsed.displayName || displayName;
     avatarUrl = parsed.avatarUrl || avatarUrl;
-    verified = Boolean(parsed.verified);
+    verified = verified || Boolean(parsed.verified);
     followersCount = parsed.followersCount ?? followersCount;
     bio = parsed.bio || bio;
+  }
+
+  if (mobileRes.status === 'fulfilled' && mobileRes.value) {
+    const parsedMobile = parseTikTokProfileFromHtml(
+      mobileRes.value,
+      safeHandle
+    );
+    displayName = displayName || parsedMobile.displayName;
+    avatarUrl = avatarUrl || parsedMobile.avatarUrl;
+    verified = verified || Boolean(parsedMobile.verified);
+    followersCount = followersCount ?? parsedMobile.followersCount;
+    bio = bio || parsedMobile.bio;
   }
 
   if (ssrRes.status === 'fulfilled' && ssrRes.value) {
@@ -1182,14 +1274,18 @@ export async function searchSocialSessionCandidates(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 4000);
-  const candidates: MonitoredAccountSearchCandidate[] = [];
-  const seen = new Set<string>();
+  const byKey = new Map<string, MonitoredAccountSearchCandidate>();
+  const platformName = getPlatformDisplayName(platform);
 
   const push = (item: MonitoredAccountSearchCandidate) => {
+    if (!item.identifier) return;
     const key = item.identifier.toLowerCase();
-    if (!item.identifier || seen.has(key)) return;
-    seen.add(key);
-    candidates.push(item);
+    const existing = byKey.get(key);
+    if (!existing) {
+      byKey.set(key, item);
+      return;
+    }
+    byKey.set(key, mergeSocialCandidate(existing, item, [platformName]));
   };
 
   try {
@@ -1284,7 +1380,7 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const entry of json?.users || []) {
-          if (candidates.length >= 8) break;
+          if (byKey.size >= 8) break;
           const handle = cleanSocialHandle(entry?.user?.username);
           if (!handle) continue;
           const verified = entry.user?.is_verified === true;
@@ -1307,7 +1403,7 @@ export async function searchSocialSessionCandidates(
       }
 
       if (
-        candidates.length < 8 &&
+        byKey.size < 8 &&
         userSearchRes.status === 'fulfilled' &&
         userSearchRes.value.ok
       ) {
@@ -1322,7 +1418,7 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const u of json?.users || []) {
-          if (candidates.length >= 8) break;
+          if (byKey.size >= 8) break;
           const handle = cleanSocialHandle(u.username);
           if (!handle) continue;
           const verified = u.is_verified === true;
@@ -1343,7 +1439,7 @@ export async function searchSocialSessionCandidates(
           });
         }
       }
-      return candidates;
+      return Array.from(byKey.values());
     }
 
     if (platform === 'twitter') {
@@ -1384,7 +1480,7 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const u of json?.users || []) {
-          if (candidates.length >= 8) break;
+          if (byKey.size >= 8) break;
           const handle = cleanSocialHandle(u.screen_name);
           if (!handle) continue;
           const verified =
@@ -1410,7 +1506,7 @@ export async function searchSocialSessionCandidates(
           });
         }
       }
-      return candidates;
+      return Array.from(byKey.values());
     }
 
     if (platform === 'tiktok') {
@@ -1470,7 +1566,7 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const entry of json?.user_list || []) {
-          if (candidates.length >= 8) break;
+          if (byKey.size >= 8) break;
           const info = entry?.user_info;
           const handle = cleanSocialHandle(info?.unique_id);
           if (!handle) continue;
@@ -1499,7 +1595,7 @@ export async function searchSocialSessionCandidates(
       }
 
       if (
-        candidates.length < 8 &&
+        byKey.size < 8 &&
         ssrSearchRes.status === 'fulfilled' &&
         ssrSearchRes.value.ok
       ) {
@@ -1514,7 +1610,7 @@ export async function searchSocialSessionCandidates(
             let visited = 0;
             while (
               stack.length > 0 &&
-              candidates.length < 8 &&
+              byKey.size < 8 &&
               visited < 3000
             ) {
               const node = stack.pop();
@@ -1604,7 +1700,7 @@ export async function searchSocialSessionCandidates(
           }
         }
       }
-      return candidates;
+      return Array.from(byKey.values());
     }
 
     if (platform === 'threads') {
@@ -1651,7 +1747,7 @@ export async function searchSocialSessionCandidates(
           }>;
         } | null;
         for (const u of json?.users || []) {
-          if (candidates.length >= 8) break;
+          if (byKey.size >= 8) break;
           const handle = cleanSocialHandle(u.username);
           if (!handle) continue;
           const verified = u.is_verified === true;
@@ -1717,7 +1813,7 @@ export async function searchSocialSessionCandidates(
           }
         }
       }
-      return candidates;
+      return Array.from(byKey.values());
     }
   } catch {
     // Aborted on 4.0s timeout or blocked by platform
@@ -1725,7 +1821,7 @@ export async function searchSocialSessionCandidates(
     clearTimeout(timer);
   }
 
-  return candidates;
+  return Array.from(byKey.values());
 }
 
 const DISCOVERY_NON_PROFILE_PATH_RE =

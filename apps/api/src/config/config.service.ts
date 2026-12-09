@@ -39,6 +39,7 @@ import {
   getPlatformDisplayName,
   isAllowedAvatarCdnUrl,
   lookupPublicSocialProfileMeta,
+  mergeSocialCandidate,
   normalizeSearchablePlatform,
   normalizeSocialQuery,
   resolveStableAvatarUrl,
@@ -1353,6 +1354,12 @@ export class ConfigService implements OnModuleInit {
     );
 
     const byIdentifier = new Map<string, MonitoredAccountSearchCandidate>();
+    const fallbackSubtitles = [
+      sourceDisplay,
+      'Tersimpan di Deteksi Mention',
+      'Akun terhubung di Pengaturan',
+      'Ditemukan di hasil riset',
+    ];
     const addCandidate = (c: MonitoredAccountSearchCandidate) => {
       const safeId = cleanSocialHandle(c.identifier);
       const normalizedId = safeId ? `@${safeId}` : c.identifier;
@@ -1360,6 +1367,7 @@ export class ConfigService implements OnModuleInit {
         ...c,
         identifier: normalizedId,
         displayName: c.displayName?.trim() || normalizedId,
+        verified: Boolean(c.verified),
       };
       const key = normalizedId.toLowerCase();
       const existing = byIdentifier.get(key);
@@ -1367,29 +1375,10 @@ export class ConfigService implements OnModuleInit {
         byIdentifier.set(key, normalizedCandidate);
         return;
       }
-      // Enrich missing avatarUrl/displayName/subtitle/followerCount if newer candidate has richer metadata
-      const mergedFollowerCount = Math.max(
-        existing.followerCount ?? -1,
-        normalizedCandidate.followerCount ?? -1
+      byIdentifier.set(
+        key,
+        mergeSocialCandidate(existing, normalizedCandidate, fallbackSubtitles)
       );
-      byIdentifier.set(key, {
-        ...existing,
-        displayName:
-          existing.displayName === existing.identifier &&
-          normalizedCandidate.displayName !== normalizedCandidate.identifier
-            ? normalizedCandidate.displayName
-            : existing.displayName,
-        subtitle:
-          existing.subtitle === sourceDisplay &&
-          normalizedCandidate.subtitle !== sourceDisplay
-            ? normalizedCandidate.subtitle
-            : existing.subtitle,
-        avatarUrl: existing.avatarUrl || normalizedCandidate.avatarUrl,
-        verified: existing.verified || normalizedCandidate.verified,
-        followerCount:
-          mergedFollowerCount >= 0 ? mergedFollowerCount : undefined,
-        resolved: existing.resolved || normalizedCandidate.resolved,
-      });
     };
 
     for (const candidate of sessionRes) addCandidate(candidate);
@@ -1432,13 +1421,13 @@ export class ConfigService implements OnModuleInit {
       }
     }
 
-    // Step C: Parallel profile enrichment (1800ms cap per item) for top candidates missing avatarUrl
+    // Step C: Parallel profile enrichment (1800ms cap per item) for top candidates missing metadata
     const remainingForStepC = OVERALL_BUDGET_MS - (Date.now() - startedAt);
     if (remainingForStepC > 400) {
       const perItemTimeout = Math.min(1800, Math.max(500, remainingForStepC - 150));
       const toEnrich = Array.from(byIdentifier.values())
         .slice(0, 8)
-        .filter((cand) => !cand.avatarUrl);
+        .filter((cand) => !cand.avatarUrl || cand.followerCount === undefined);
       if (toEnrich.length > 0) {
         const enriched = await Promise.allSettled(
           toEnrich.map((cand) =>

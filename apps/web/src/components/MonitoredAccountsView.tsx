@@ -279,13 +279,18 @@ export function MonitoredAccountsView({
   const inputRef = useRef<HTMLInputElement>(null);
   const skipNextSearchRef = useRef(false);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const activeFindingsRef = useRef(activeFindings);
+  activeFindingsRef.current = activeFindings;
 
   const isPlayStore = platform === 'Play Store';
   const isSocial = !isPlayStore && platform !== 'Jurnal (OpenAlex)';
 
   const visibleCandidates = useMemo(() => {
-    const base = candidates.slice(0, 8);
-    return isSocial && verifiedOnly ? base.filter((c) => c.verified) : base;
+    const filtered =
+      isSocial && verifiedOnly
+        ? candidates.filter((c) => Boolean(c.verified))
+        : candidates;
+    return filtered.slice(0, 8);
   }, [candidates, isSocial, verifiedOnly]);
 
   const directSocialPreview = useMemo(() => {
@@ -367,7 +372,7 @@ export function MonitoredAccountsView({
         } else {
           const qLower = trimmed.replace(/^@+/, '').toLowerCase();
           const localMap = new Map<string, MonitoredAccountSearchCandidate>();
-          for (const f of activeFindings) {
+          for (const f of activeFindingsRef.current) {
             if (f.source !== platform) continue;
             if (isPlayStore) {
               const id = extractPlayStoreIdClient(f.referenceUrl);
@@ -422,7 +427,7 @@ export function MonitoredAccountsView({
     return () => {
       clearTimeout(timer);
     };
-  }, [activeFindings, handle, isPlayStore, isSocial, platform]);
+  }, [handle, isPlayStore, isSocial, platform]);
 
   useEffect(() => {
     return () => {

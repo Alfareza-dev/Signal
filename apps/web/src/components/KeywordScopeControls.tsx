@@ -378,8 +378,11 @@ export function KeywordScopeSelector({
   const isSocial = !isPlayStore;
 
   const visibleCandidates = useMemo(() => {
-    const base = candidates.slice(0, 8);
-    return isSocial && verifiedOnly ? base.filter((c) => c.verified) : base;
+    const filtered =
+      isSocial && verifiedOnly
+        ? candidates.filter((c) => Boolean(c.verified))
+        : candidates;
+    return filtered.slice(0, 8);
   }, [candidates, isSocial, verifiedOnly]);
 
   const directSocialPreview = useMemo(() => {
