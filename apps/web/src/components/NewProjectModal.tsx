@@ -1,48 +1,192 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  Plus,
+  X,
+} from 'lucide-react';
+import { getChannelReadiness } from '@signal/shared';
+import { SourcePlatform, WorkspaceSettings } from '@/types/problemhub';
+import { SourceIcon } from './SourceBadge';
+
+export interface CreateProjectWizardPayload {
+  name: string;
+  description: string;
+  initialKeywords: string[];
+  sources: SourcePlatform[];
+  autoSync: boolean;
+  targetPerChannel: number;
+}
 
 interface NewProjectModalProps {
   isOpen: boolean;
+  settings?: WorkspaceSettings;
   onClose: () => void;
-  onCreateProject: (name: string, description: string) => void | Promise<void>;
+  onCreateProject: (payload: CreateProjectWizardPayload) => void | Promise<void>;
 }
+
+const SOURCE_OPTIONS: Array<{ value: SourcePlatform; label: string }> = [
+  { value: 'Play Store', label: 'Google Play Store' },
+  { value: 'TikTok', label: 'TikTok' },
+  { value: 'X / Twitter', label: 'X / Twitter' },
+  { value: 'Instagram', label: 'Instagram' },
+  { value: 'Threads', label: 'Threads' },
+  { value: 'Jurnal (OpenAlex)', label: 'Jurnal OpenAlex' },
+];
+
+const TARGET_PRESETS = [25, 50, 100] as const;
 
 export function NewProjectModal({
   isOpen,
+  settings,
   onClose,
   onCreateProject,
 }: NewProjectModalProps) {
+  const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+
+  const [keywordDraft, setKeywordDraft] = useState('');
+  const [initialKeywords, setInitialKeywords] = useState<string[]>([]);
+  const [selectedSources, setSelectedSources] = useState<SourcePlatform[]>([
+    'Play Store',
+    'Jurnal (OpenAlex)',
+  ]);
+  const [autoSync, setAutoSync] = useState(true);
+  const [targetPerChannel, setTargetPerChannel] = useState<number>(25);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  const keywordInputRef = useRef<HTMLInputElement>(null);
+
+  const defaultReadySources = useMemo<SourcePlatform[]>(() => {
+    const ready = SOURCE_OPTIONS.filter(
+      (opt) => getChannelReadiness(opt.value, settings).ready
+    ).map((opt) => opt.value);
+    return ready.length > 0 ? ready : ['Play Store', 'Jurnal (OpenAlex)'];
+  }, [settings]);
+
   useEffect(() => {
     if (!isOpen) {
+      setStep(1);
+      setName('');
+      setDescription('');
+      setKeywordDraft('');
+      setInitialKeywords([]);
+      setAutoSync(true);
+      setTargetPerChannel(25);
       setIsSubmitting(false);
       setSubmitError(null);
       return;
     }
+
+    setSelectedSources(defaultReadySources);
+
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSubmitting) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isSubmitting, onClose]);
+  }, [defaultReadySources, isOpen, isSubmitting, onClose]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const id = window.setTimeout(() => {
+      if (step === 1) {
+        nameInputRef.current?.focus();
+      } else {
+        keywordInputRef.current?.focus();
+      }
+    }, 30);
+    return () => window.clearTimeout(id);
+  }, [isOpen, step]);
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const resolveKeywords = (): string[] => {
+    const draft = keywordDraft.trim();
+    if (!draft) return initialKeywords;
+    const exists = initialKeywords.some(
+      (k) => k.toLowerCase() === draft.toLowerCase()
+    );
+    return exists ? initialKeywords : [...initialKeywords, draft];
+  };
+
+  const handleAddKeywordChip = () => {
+    const trimmed = keywordDraft.trim();
+    if (!trimmed) return;
+    if (
+      !initialKeywords.some((k) => k.toLowerCase() === trimmed.toLowerCase())
+    ) {
+      setInitialKeywords((prev) => [...prev, trimmed]);
+    }
+    setKeywordDraft('');
+    setSubmitError(null);
+    keywordInputRef.current?.focus();
+  };
+
+  const handleRemoveKeywordChip = (kw: string) => {
+    setInitialKeywords((prev) => prev.filter((item) => item !== kw));
+  };
+
+  const toggleSource = (src: SourcePlatform) => {
+    setSelectedSources((prev) =>
+      prev.includes(src) ? prev.filter((item) => item !== src) : [...prev, src]
+    );
+    setSubmitError(null);
+  };
+
+  const handleGoStep2 = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || isSubmitting) return;
+    if (!name.trim()) {
+      setSubmitError('Nama project wajib diisi.');
+      nameInputRef.current?.focus();
+      return;
+    }
+    setSubmitError(null);
+    setStep(2);
+  };
+
+  const executeSubmit = async (skipKeywords = false) => {
+    const cleanName = name.trim();
+    if (!cleanName) {
+      setStep(1);
+      setSubmitError('Nama project wajib diisi.');
+      nameInputRef.current?.focus();
+      return;
+    }
+    if (isSubmitting) return;
+
+    const finalKeywords = skipKeywords ? [] : resolveKeywords();
+    if (!skipKeywords && autoSync && finalKeywords.length === 0) {
+      setSubmitError(
+        'Tambahkan minimal 1 keyword awal atau matikan opsi langsung tarik data.'
+      );
+      keywordInputRef.current?.focus();
+      return;
+    }
+    if (!skipKeywords && finalKeywords.length > 0 && selectedSources.length === 0) {
+      setSubmitError('Pilih minimal 1 sumber data.');
+      return;
+    }
+
     setIsSubmitting(true);
     setSubmitError(null);
     try {
-      await onCreateProject(name.trim(), description.trim());
-      setName('');
-      setDescription('');
+      await onCreateProject({
+        name: cleanName,
+        description: description.trim(),
+        initialKeywords: finalKeywords,
+        sources: selectedSources,
+        autoSync: skipKeywords ? false : autoSync && finalKeywords.length > 0,
+        targetPerChannel,
+      });
       onClose();
     } catch (err) {
       setSubmitError(
@@ -53,89 +197,336 @@ export function NewProjectModal({
     }
   };
 
+  const effectiveKeywordsCount = resolveKeywords().length;
+  const shouldTriggerSync = autoSync && effectiveKeywordsCount > 0;
+
   return (
     <div
       onClick={() => !isSubmitting && onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#121224]/35 backdrop-blur-[1px] p-4"
     >
-        <div
-          onClick={(e) => e.stopPropagation()}
-          className="w-full max-w-md bg-[#F4EFE2] rounded-2xl border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden"
-        >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-lg bg-[#F4EFE2] rounded-2xl border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.16)] overflow-hidden"
+      >
+        {/* Header */}
         <div className="px-5 py-3.5 border-b border-[#DFD7C5] bg-[#EFE9DA] flex items-center justify-between">
           <h2 className="disp text-sm font-bold text-[#121224]">
             Buat Project Riset Baru
           </h2>
           <button
             type="button"
+            disabled={isSubmitting}
             onClick={onClose}
             aria-label="Tutup dialog"
-            className="p-1.5 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer"
+            className="p-1.5 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer disabled:opacity-50"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
-          <div>
-            <label
-              htmlFor="new-project-name"
-              className="block text-xs font-semibold text-[#121224] mb-1.5"
-            >
-              Nama Project
-            </label>
-            <input
-              id="new-project-name"
-              type="text"
-              autoFocus
-              required
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="Contoh: Riset Onboarding Kurir"
-              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="new-project-desc"
-              className="block text-xs font-semibold text-[#121224] mb-1.5"
-            >
-              Deskripsi Singkat (Opsional)
-            </label>
-            <textarea
-              id="new-project-desc"
-              rows={2}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Fokus eksplorasi masalah dan segmen pengguna..."
-              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 py-2 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none resize-none"
-            />
-          </div>
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            {submitError && (
-              <p className="text-xs font-medium text-rose-700 mr-auto">
-                {submitError}
-              </p>
+        {/* 2-Step Indicator */}
+        <div className="px-5 py-2.5 border-b border-[#DFD7C5] bg-[#FCFBF7]/80 flex items-center gap-2 text-xs">
+          <button
+            type="button"
+            disabled={isSubmitting}
+            onClick={() => {
+              if (step === 2) {
+                setSubmitError(null);
+                setStep(1);
+              }
+            }}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold transition-colors ${
+              step === 1
+                ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                : 'text-[#121224] hover:bg-[#EFE9DA] cursor-pointer'
+            }`}
+          >
+            {step === 2 && (
+              <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
             )}
-            <button
-              type="button"
-              disabled={isSubmitting}
-              onClick={onClose}
-              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer disabled:opacity-50"
-            >
-              Batal
-            </button>
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
-            >
-              {isSubmitting ? 'Menyimpan...' : 'Buat Project'}
-            </button>
+            <span>1. Identitas Project</span>
+          </button>
+
+          <ChevronRight className="w-3.5 h-3.5 text-[#8C857B] shrink-0" aria-hidden="true" />
+
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold ${
+              step === 2
+                ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                : 'text-[#6B645C]'
+            }`}
+          >
+            <span>2. Keyword &amp; Sumber Data</span>
+          </span>
+        </div>
+
+        {step === 1 ? (
+          <form onSubmit={handleGoStep2} className="p-5 space-y-4">
+            <div>
+              <label
+                htmlFor="new-project-name"
+                className="block text-xs font-semibold text-[#121224] mb-1.5"
+              >
+                Nama Project
+              </label>
+              <input
+                ref={nameInputRef}
+                id="new-project-name"
+                type="text"
+                autoFocus
+                required
+                value={name}
+                onChange={(e) => {
+                  setSubmitError(null);
+                  setName(e.target.value);
+                }}
+                placeholder="Contoh: Riset Pembayaran QRIS"
+                className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="new-project-desc"
+                className="block text-xs font-semibold text-[#121224] mb-1.5"
+              >
+                Deskripsi Singkat (Opsional)
+              </label>
+              <textarea
+                id="new-project-desc"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Fokus eksplorasi kendala dan segmen pengguna..."
+                className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 py-2.5 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none resize-none"
+              />
+            </div>
+
+            {submitError && (
+              <p className="text-xs font-medium text-rose-700">{submitError}</p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DFD7C5]">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => void executeSubmit(true)}
+                className="text-xs font-medium text-[#5B5A6E] hover:text-[#1D28F2] hover:underline underline-offset-2 cursor-pointer disabled:opacity-50"
+              >
+                Lewati, buat project kosong
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={onClose}
+                  className="px-3.5 h-9.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="inline-flex items-center gap-1.5 px-4 h-9.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  <span>Lanjut: Atur Keyword</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </form>
+        ) : (
+          <div className="p-5 space-y-4">
+            {/* Input Tambah Keyword Cepat */}
+            <div className="space-y-2">
+              <label
+                htmlFor="wizard-keyword-input"
+                className="block text-xs font-semibold text-[#121224]"
+              >
+                Keyword Riset Awal
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  ref={keywordInputRef}
+                  id="wizard-keyword-input"
+                  type="text"
+                  value={keywordDraft}
+                  onChange={(e) => {
+                    setSubmitError(null);
+                    setKeywordDraft(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddKeywordChip();
+                    }
+                  }}
+                  placeholder="Misal: gagal bayar QRIS atau login error..."
+                  className="flex-1 min-w-0 h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddKeywordChip}
+                  disabled={!keywordDraft.trim()}
+                  className="h-10 px-3.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] hover:border-[#1D28F2] hover:text-[#1D28F2] text-xs font-semibold text-[#121224] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Tambah</span>
+                </button>
+              </div>
+
+              {initialKeywords.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {initialKeywords.map((kw) => (
+                    <span
+                      key={kw}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FCFBF7] border border-[#D5CCB8] text-xs font-medium text-[#121224]"
+                    >
+                      <span>{kw}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveKeywordChip(kw)}
+                        aria-label={`Hapus keyword ${kw}`}
+                        className="text-[#6B645C] hover:text-rose-600 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Pilihan Sumber Data */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#121224]">
+                  Sumber Data Penarikan
+                </span>
+                <span className="text-[11px] text-[#6B645C]">
+                  {selectedSources.length} dipilih
+                </span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {SOURCE_OPTIONS.map((opt) => {
+                  const selected = selectedSources.includes(opt.value);
+                  const readiness = getChannelReadiness(opt.value, settings);
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      onClick={() => toggleSource(opt.value)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#EEF0FF] border-[#1D28F2] text-[#1D28F2]'
+                          : 'bg-[#FCFBF7] border-[#D5CCB8] text-[#5B5A6E] hover:text-[#121224]'
+                      }`}
+                    >
+                      <SourceIcon source={opt.value} className="w-3.5 h-3.5" />
+                      <span>{opt.label}</span>
+                      {!readiness.ready && (
+                        <span className="text-[10px] font-normal text-[#8A5A00]">
+                          ({readiness.badgeLabel})
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Opsi Langsung Tarik Data */}
+            <div className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] p-3.5 space-y-2.5">
+              <label className="flex items-center justify-between gap-3 cursor-pointer">
+                <div className="flex items-center gap-2.5">
+                  <input
+                    type="checkbox"
+                    checked={autoSync}
+                    onChange={(e) => {
+                      setSubmitError(null);
+                      setAutoSync(e.target.checked);
+                    }}
+                    className="w-4 h-4 rounded border-[#D5CCB8] accent-[#1D28F2] cursor-pointer"
+                  />
+                  <span className="text-xs font-semibold text-[#121224]">
+                    Langsung tarik data setelah project dibuat
+                  </span>
+                </div>
+              </label>
+
+              {autoSync && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pl-6 pt-1 border-t border-[#EFE9DA]">
+                  <span className="text-[11px] text-[#5B5A6E]">
+                    Target kutipan per sumber:
+                  </span>
+                  <div className="inline-flex items-center p-0.5 rounded-lg bg-[#EFE9DA] border border-[#DFD7C5]">
+                    {TARGET_PRESETS.map((val) => {
+                      const active = targetPerChannel === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setTargetPerChannel(val)}
+                          className={`px-2.5 py-1 rounded-md font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#1D28F2] text-white'
+                              : 'text-[#5B5A6E] hover:text-[#121224]'
+                          }`}
+                        >
+                          {val}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {submitError && (
+              <p className="text-xs font-medium text-rose-700">{submitError}</p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#DFD7C5]">
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  setSubmitError(null);
+                  setStep(1);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 h-9.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Kembali</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={onClose}
+                  className="px-3.5 h-9.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={() => void executeSubmit(false)}
+                  className="px-4 h-9.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer disabled:opacity-60"
+                >
+                  {isSubmitting
+                    ? 'Menyiapkan Project...'
+                    : shouldTriggerSync
+                    ? 'Buat Project & Tarik Data'
+                    : 'Buat Project'}
+                </button>
+              </div>
+            </div>
           </div>
-        </form>
+        )}
       </div>
     </div>
   );

@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import {
   ArrowRight,
   CalendarClock,
+  ChevronDown,
   Hash,
   RefreshCw,
   Search,
@@ -241,10 +242,13 @@ export function KeywordTab({
     });
   }, [keywords, findings, searchQuery, quickFilter, channelFilter]);
 
+  const hasKeywords = keywords.length > 0;
+
   return (
     <div className="h-full overflow-y-auto p-6 space-y-5 bg-[#F4EFE2]">
-      {/* Compact Summary Strip (1 horizontal card + 100% 5-segment breakdown bar) */}
-      <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-5 shadow-[0_2px_12px_rgba(18,18,36,0.04)] space-y-4">
+      {/* Compact Summary Strip (hidden until at least 1 keyword exists) */}
+      {hasKeywords && (
+        <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-5 shadow-[0_2px_12px_rgba(18,18,36,0.04)] space-y-4">
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 divide-y sm:divide-y-0 sm:divide-x divide-dotted divide-[#D5CCB8]">
           <div className="px-2 space-y-1.5">
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
@@ -482,72 +486,81 @@ export function KeywordTab({
             </span>
           </div>
         </div>
-      </div>
+        </div>
+      )}
 
       {/* Actionable Keyword List */}
       <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-visible">
-        {/* Search & Quick Filter Toolbar */}
-        <div className="px-4 py-3 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/60">
-          <div className="flex items-center gap-2">
-            <Hash className="w-4 h-4 text-[#5B5A6E] shrink-0" />
-            <h3 className="text-sm font-semibold text-[#121224]">
-              Daftar Keyword Riset ({filteredKeywords.length})
-            </h3>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari keyword..."
-                className="w-44 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
-              />
+        {/* Search & Quick Filter Toolbar (hidden while empty) */}
+        {hasKeywords && (
+          <div className="px-4 py-3 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/60">
+            <div className="flex items-center gap-2">
+              <Hash className="w-4 h-4 text-[#5B5A6E] shrink-0" />
+              <h3 className="text-sm font-semibold text-[#121224]">
+                Daftar Keyword Riset ({filteredKeywords.length})
+              </h3>
             </div>
 
-            <select
-              value={channelFilter}
-              onChange={(e) =>
-                setChannelFilter(e.target.value as 'All' | Finding['source'])
-              }
-              aria-label="Filter sumber data keyword"
-              className="bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg px-2.5 py-1.5 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
-            >
-              <option value="All">Semua Sumber</option>
-              <option value="X / Twitter">X / Twitter</option>
-              <option value="Instagram">Instagram</option>
-              <option value="TikTok">TikTok</option>
-              <option value="Threads">Threads</option>
-              <option value="Play Store">Play Store</option>
-              <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
-            </select>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Cari keyword..."
+                  className="w-44 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-2.5 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
+                />
+              </div>
 
-            <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#CFC6B2] p-0.5 text-xs">
-              {(
-                [
-                  { id: 'all', label: 'Semua' },
-                  { id: 'scheduled', label: 'Terjadwal' },
-                  { id: 'has_raw', label: 'Ada Raw' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setQuickFilter(f.id)}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
-                    quickFilter === f.id
-                      ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF] font-semibold'
-                      : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
-                  }`}
+              <div className="relative">
+                <select
+                  value={channelFilter}
+                  onChange={(e) =>
+                    setChannelFilter(e.target.value as 'All' | Finding['source'])
+                  }
+                  aria-label="Filter sumber data keyword"
+                  className="appearance-none bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-2.5 pr-9 py-1.5 text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none cursor-pointer"
                 >
-                  {f.label}
-                </button>
-              ))}
+                  <option value="All">Semua Sumber</option>
+                  <option value="X / Twitter">X / Twitter</option>
+                  <option value="Instagram">Instagram</option>
+                  <option value="TikTok">TikTok</option>
+                  <option value="Threads">Threads</option>
+                  <option value="Play Store">Play Store</option>
+                  <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
+                </select>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="w-4 h-4 pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[#6B645C]"
+                />
+              </div>
+
+              <div className="inline-flex rounded-lg bg-[#F4EFE2] border border-[#CFC6B2] p-0.5 text-xs">
+                {(
+                  [
+                    { id: 'all', label: 'Semua' },
+                    { id: 'scheduled', label: 'Terjadwal' },
+                    { id: 'has_raw', label: 'Ada Raw' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setQuickFilter(f.id)}
+                    className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                      quickFilter === f.id
+                        ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF] font-semibold'
+                        : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* List Rows */}
         {filteredKeywords.length === 0 ? (

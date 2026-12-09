@@ -97,7 +97,10 @@ import {
   NotificationCenterBell,
   useNotifications,
 } from '@/components/NotificationProvider';
-import { NewProjectModal } from '@/components/NewProjectModal';
+import {
+  CreateProjectWizardPayload,
+  NewProjectModal,
+} from '@/components/NewProjectModal';
 import { NewVersionModal } from '@/components/NewVersionModal';
 import { VersionHistoryDrawer } from '@/components/VersionHistoryDrawer';
 import { LoginScreen } from '@/components/LoginScreen';
@@ -1701,14 +1704,12 @@ export function SignalWorkspaceApp({
     });
   };
 
-  const handleReScrape = async () => {
-    if (!activeProject || !activeVersion) return;
-    if (syncingKeywordIds.size > 0) return;
-    const allKeywords = activeVersion.keywords || [];
-    if (allKeywords.length === 0) {
-      setIsIntakeOpen(true);
-      return;
-    }
+  const runVersionSyncAll = async (
+    versionId: string,
+    allKeywords: KeywordEntry[],
+    existingFindings: Finding[]
+  ) => {
+    if (allKeywords.length === 0) return;
 
     const kwIds = new Set(allKeywords.map((k) => k.id));
     for (const id of kwIds) cancelledKeywordIdsRef.current.delete(id);
@@ -1716,12 +1717,12 @@ export function SignalWorkspaceApp({
 
     if (DATA_MODE === 'api') {
       try {
-        const prevIds = new Set(activeVersion.findings.map((f) => f.id));
+        const prevIds = new Set(existingFindings.map((f) => f.id));
         const syncRes = await apiFetch<{
           queued?: boolean;
           workerOffline?: boolean;
           warning?: string;
-        }>(`/versions/${activeVersion.id}/sync-all`, {
+        }>(`/versions/${versionId}/sync-all`, {
           method: 'POST',
         });
 
@@ -1740,7 +1741,7 @@ export function SignalWorkspaceApp({
             fresh = await apiFetch<Project[]>('/projects');
             const targetVer = fresh
               .flatMap((p) => p.versions)
-              .find((v) => v.id === activeVersion.id);
+              .find((v) => v.id === versionId);
             const stillRunning = (targetVer?.keywords || []).some(
               (k) => k.syncStatus === 'running'
             );
@@ -1764,7 +1765,7 @@ export function SignalWorkspaceApp({
 
         const targetVer = fresh
           .flatMap((p) => p.versions)
-          .find((v) => v.id === activeVersion.id);
+          .find((v) => v.id === versionId);
         const addedFindings = (targetVer?.findings || []).filter(
           (f) => !prevIds.has(f.id)
         );
@@ -1825,6 +1826,21 @@ export function SignalWorkspaceApp({
       undefined,
       undefined,
       'warning'
+    );
+  };
+
+  const handleReScrape = async () => {
+    if (!activeProject || !activeVersion) return;
+    if (syncingKeywordIds.size > 0) return;
+    const allKeywords = activeVersion.keywords || [];
+    if (allKeywords.length === 0) {
+      setIsIntakeOpen(true);
+      return;
+    }
+    await runVersionSyncAll(
+      activeVersion.id,
+      allKeywords,
+      activeVersion.findings
     );
   };
 
@@ -2383,48 +2399,103 @@ export function SignalWorkspaceApp({
     return { importedCount: normalized.length };
   };
 
-  const handleCreateProject = async (name: string, description: string) => {
+  const handleCreateProject = async (payload: CreateProjectWizardPayload) => {
+    const {
+      name,
+      description,
+      initialKeywords,
+      sources,
+      autoSync,
+      targetPerChannel,
+    } = payload;
+
     if (DATA_MODE === 'api') {
       try {
         const created = await apiFetch<Project>('/projects', {
           method: 'POST',
           body: JSON.stringify({ name, description }),
         });
+
+        const targetVersionId =
+          created.activeVersionId || created.versions?.[0]?.id;
+        let createdKeywords: KeywordEntry[] = [];
+
+        if (targetVersionId && initialKeywords.length > 0) {
+          createdKeywords = await Promise.all(
+            initialKeywords.map((query) =>
+              apiFetch<KeywordEntry>(
+                `/versions/${targetVersionId}/keywords`,
+                {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    query,
+                    operator: 'OR',
+                    sources,
+                    targetPerChannel,
+                    timeoutSeconds: 60,
+                  }),
+                }
+              )
+            )
+          );
+        }
+
         const fresh = await refreshProjectsFromApi();
         const target = fresh.find((p) => p.id === created.id) || created;
         setActiveAdminView(null);
         setActiveProjectId(target.id);
         setActiveTab('Keyword');
         setSelectedFindingId(null);
-        showToast(`Project "${target.name}" berhasil dibuat`);
+
+        if (targetVersionId && autoSync && createdKeywords.length > 0) {
+          showToast(
+            `Project "${target.name}" dibuat · Menarik data untuk ${createdKeywords.length} keyword...`
+          );
+          void runVersionSyncAll(targetVersionId, createdKeywords, []);
+        } else {
+          showToast(`Project "${target.name}" berhasil dibuat`);
+        }
       } catch (err) {
+        const msg = extractApiErrorMessage(err, 'Gagal membuat project baru.');
         notify({
           type: 'error',
           title: 'Gagal Membuat Project',
           source: 'Project',
-          message: extractApiErrorMessage(err, 'Gagal membuat project baru.'),
+          message: msg,
         });
-        throw err;
+        throw new Error(msg);
       }
       return;
     }
 
+    const nowDate = new Date().toISOString().slice(0, 10);
     const initialVersionId = `v1-${Date.now().toString().slice(-4)}`;
+    const localKeywords: KeywordEntry[] = initialKeywords.map((q, idx) => ({
+      id: `kw-${Date.now()}-${idx}`,
+      query: q,
+      operator: 'OR',
+      sources,
+      targetPerChannel,
+      timeoutSeconds: 60,
+      createdAt: nowDate,
+      totalScraped: 0,
+    }));
+
     const newProj: Project = {
       id: `proj-${Date.now()}`,
       name,
       description,
-      createdAt: new Date().toISOString().slice(0, 10),
+      createdAt: nowDate,
       activeVersionId: initialVersionId,
       farmingPresets: [],
       versions: [
         {
           id: initialVersionId,
           label: 'v1',
-          keywordQuery: '',
-          createdAt: new Date().toISOString().slice(0, 10),
+          keywordQuery: initialKeywords.join(' · '),
+          createdAt: nowDate,
           notes: description || 'Versi awal riset',
-          keywords: [],
+          keywords: localKeywords,
           findings: [],
           clusters: [],
           brief: null,
@@ -2437,6 +2508,7 @@ export function SignalWorkspaceApp({
     setActiveProjectId(newProj.id);
     setActiveTab('Keyword');
     setSelectedFindingId(null);
+    showToast(`Project "${name}" berhasil dibuat`);
   };
 
   const handleLogin = (user: UserProfileDto, rememberDevice: boolean = true) => {
@@ -2814,40 +2886,45 @@ export function SignalWorkspaceApp({
 
                 <div className="flex items-center gap-2 shrink-0">
                   {activeAdminView === null && activeProject && activeVersion ? (
-                    <>
-                      {hasRunningKeywords ? (
+                    !(
+                      activeTab === 'Keyword' &&
+                      (activeVersion.keywords?.length ?? 0) === 0
+                    ) && (
+                      <>
+                        {hasRunningKeywords ? (
+                          <button
+                            type="button"
+                            onClick={handleStopAllKeywords}
+                            title="Hentikan seluruh penarikan data yang sedang berjalan"
+                            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                          >
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Hentikan Semua</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleReScrape}
+                            title="Tarik data ulang semua keyword pada versi ini"
+                            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                          >
+                            <RefreshCw
+                              aria-hidden="true"
+                              className="w-3.5 h-3.5 text-[#5B5A6E]"
+                            />
+                            <span>Tarik Semua Data</span>
+                          </button>
+                        )}
                         <button
                           type="button"
-                          onClick={handleStopAllKeywords}
-                          title="Hentikan seluruh penarikan data yang sedang berjalan"
-                          className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                          onClick={() => setIsIntakeOpen(true)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
                         >
-                          <Square className="w-3 h-3 fill-current" />
-                          <span>Hentikan Semua</span>
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Tambah Keyword</span>
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={handleReScrape}
-                          title="Tarik data ulang semua keyword pada versi ini"
-                          className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] text-xs font-semibold transition-colors cursor-pointer shrink-0"
-                        >
-                          <RefreshCw
-                            aria-hidden="true"
-                            className="w-3.5 h-3.5 text-[#5B5A6E]"
-                          />
-                          <span>Tarik Semua Data</span>
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setIsIntakeOpen(true)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
-                      >
-                        <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Tambah Keyword</span>
-                      </button>
-                    </>
+                      </>
+                    )
                   ) : activeAdminView === null ? (
                     <button
                       type="button"
@@ -3916,6 +3993,7 @@ export function SignalWorkspaceApp({
 
         <NewProjectModal
           isOpen={isNewProjectOpen}
+          settings={settings}
           onClose={() => setIsNewProjectOpen(false)}
           onCreateProject={handleCreateProject}
         />

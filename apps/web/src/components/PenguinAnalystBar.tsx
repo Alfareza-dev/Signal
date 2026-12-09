@@ -166,14 +166,16 @@ export function PenguinAnalystBar({
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0 self-end sm:self-center">
-          <Button
-            variant="secondary"
-            size="sm"
-            trailingIcon={<ArrowRight className="w-3 h-3" />}
-            onClick={() => onAction(current.actionType, current.actionPayload)}
-          >
-            {current.ctaLabel}
-          </Button>
+          {current.ctaLabel && current.actionType && (
+            <Button
+              variant="secondary"
+              size="sm"
+              trailingIcon={<ArrowRight className="w-3 h-3" />}
+              onClick={() => onAction(current.actionType!, current.actionPayload)}
+            >
+              {current.ctaLabel}
+            </Button>
+          )}
           <button
             type="button"
             onClick={() => toggleMinimized(true)}

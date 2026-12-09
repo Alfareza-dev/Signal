@@ -29,8 +29,8 @@ export interface PenguinInsight {
   mood: PenguinMood;
   statusLabel: string;
   parts: { text: string; bold?: boolean }[];
-  ctaLabel: string;
-  actionType: PenguinActionType;
+  ctaLabel?: string;
+  actionType?: PenguinActionType;
   actionPayload?: string;
 }
 
@@ -71,7 +71,7 @@ export function generateTabInsights(
 
   // 1. TAB KEYWORD
   if (activeTab === 'Keyword') {
-    if (keywords.length === 0 || findings.length === 0) {
+    if (keywords.length === 0) {
       return [
         {
           id: 'kw-empty',
@@ -82,7 +82,23 @@ export function generateTabInsights(
             { text: version.label, bold: true },
             { text: '. Mulai dengan menambah keyword pertama untuk menarik suara pengguna.' },
           ],
-          ctaLabel: 'Tambah Keyword Pertama',
+        },
+      ];
+    }
+
+    if (findings.length === 0) {
+      return [
+        {
+          id: 'kw-awaiting-findings',
+          mood: 'idle',
+          statusLabel: 'ANALISIS SIGNAL · MENUNGGU DATA',
+          parts: [
+            { text: `${keywords.length} keyword aktif`, bold: true },
+            { text: ' siap ditarik datanya di versi ' },
+            { text: version.label, bold: true },
+            { text: '. Tekan Tarik Semua Data di atas atau tambah keyword baru.' },
+          ],
+          ctaLabel: 'Tambah Keyword',
           actionType: 'open_intake',
         },
       ];
