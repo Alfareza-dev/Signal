@@ -364,6 +364,11 @@ export function EmpathyMapTab({
             loadingLabel="Memetakan…"
             isLoading={isAutoPopulating}
             disabled={unmappedEligibleCount === 0}
+            title={
+              unmappedEligibleCount === 0
+                ? 'Semua kutipan yang memenuhi syarat sudah berada di kuadran Empathy Map.'
+                : undefined
+            }
             variant="secondary"
           />
           <Button
@@ -381,7 +386,12 @@ export function EmpathyMapTab({
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           <span>
             Menganalisis {Math.min(unmappedEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan{' '}
-            {effectiveAiMode === 'external' ? 'AI Eksternal' : aiDisplay.shortBadge}…
+            {effectiveAiMode === 'external'
+              ? 'AI Eksternal'
+              : settings?.aiProviderMode === 'local_ollama'
+              ? aiDisplay.shortBadge
+              : 'AI Lokal'}
+            …
           </span>
         </div>
       )}

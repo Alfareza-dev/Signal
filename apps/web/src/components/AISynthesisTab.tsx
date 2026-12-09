@@ -861,7 +861,15 @@ export function AISynthesisTab({
                   2. Ekstraksi & Sintesis AI Langsung ke Bahan MoSCoW
                 </h3>
                 <span className="px-2 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] font-mono text-[10.5px] font-semibold text-[#1D28F2]">
-                  {aiEngine.shortBadge}
+                  {effectiveAiMode === 'external'
+                    ? aiEngine.mode === 'cloud_token'
+                      ? aiEngine.shortBadge
+                      : hasExternalCredentials
+                      ? 'AI Eksternal'
+                      : 'AI Eksternal · Perlu API Key'
+                    : settings.aiProviderMode === 'local_ollama'
+                    ? aiEngine.shortBadge
+                    : 'AI Lokal'}
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">

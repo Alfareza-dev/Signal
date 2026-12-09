@@ -157,7 +157,9 @@ export function getAiModeTooltips(settings?: WorkspaceSettings): {
       ollamaUrl !== 'http://localhost:11434/v1') ||
     (Boolean(savedModel) &&
       settings?.aiProviderMode !== 'cloud_token' &&
-      !/^(gemini|gpt|claude|anthropic\/|openai\/|google\/)/i.test(savedModel));
+      !/^(signal-local-heuristic|gemini|gpt|claude|anthropic\/|openai\/|google\/)/i.test(
+        savedModel
+      ));
 
   const localModel =
     hasCustomOllama && savedModel

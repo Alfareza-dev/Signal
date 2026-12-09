@@ -139,6 +139,7 @@ export function HumanTalkTab({
   const [syncedPointBanner, setSyncedPointBanner] = useState<string | null>(
     null
   );
+  const chatStreamRef = useRef<HTMLDivElement>(null);
   const chatBottomRef = useRef<HTMLDivElement>(null);
   const chatTextareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -333,7 +334,9 @@ export function HumanTalkTab({
   }, [effectiveSelectedId]);
 
   useEffect(() => {
-    chatBottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const streamEl = chatStreamRef.current;
+    if (!streamEl) return;
+    streamEl.scrollTo({ top: streamEl.scrollHeight, behavior: 'smooth' });
   }, [effectiveSelectedId, visibleEntries.length, isAIThinking]);
 
   useEffect(() => {
@@ -1052,7 +1055,10 @@ export function HumanTalkTab({
           )}
 
           {/* Chat Message Stream */}
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5">
+          <div
+            ref={chatStreamRef}
+            className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5"
+          >
             {visibleEntries.length === 0 && !isAIThinking ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10 space-y-2.5">
                 <DotMatrixPenguin

@@ -54,12 +54,13 @@ export function AiActionControl({
         <button
           type="button"
           disabled={isLoading}
+          aria-pressed={mode === 'local'}
           onClick={() => onModeChange('local')}
           title={tooltips.local}
           className={`${toggleSizeCls} rounded-[10px] font-semibold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap ${
             mode === 'local'
-              ? 'bg-[#FCFBF7] text-[#121224] shadow-xs'
-              : 'text-[#5B5A6E] hover:text-[#121224]'
+              ? 'bg-[#121224] text-[#FCFBF7] shadow-sm'
+              : 'text-[#5B5A6E] hover:text-[#121224] hover:bg-[#E6DEC8]/60'
           }`}
         >
           AI Lokal
@@ -67,12 +68,13 @@ export function AiActionControl({
         <button
           type="button"
           disabled={isLoading}
+          aria-pressed={mode === 'external'}
           onClick={() => onModeChange('external')}
           title={tooltips.external}
           className={`${toggleSizeCls} rounded-[10px] font-semibold transition-all cursor-pointer disabled:opacity-60 whitespace-nowrap ${
             mode === 'external'
-              ? 'bg-[#FCFBF7] text-[#1D28F2] shadow-xs'
-              : 'text-[#5B5A6E] hover:text-[#121224]'
+              ? 'bg-[#1D28F2] text-white shadow-sm'
+              : 'text-[#5B5A6E] hover:text-[#121224] hover:bg-[#E6DEC8]/60'
           }`}
         >
           AI Eksternal
