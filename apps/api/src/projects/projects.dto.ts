@@ -1,4 +1,13 @@
-import { IsArray, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import {
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsObject,
+  IsOptional,
+  IsString,
+  MaxLength,
+  MinLength,
+} from 'class-validator';
 
 export class CreateProjectDto {
   @IsString()
@@ -31,4 +40,18 @@ export class UpdateProjectDto {
   @IsOptional()
   @IsArray()
   farmingPresets?: Record<string, unknown>[];
+}
+
+export class ImportBackupDto {
+  @IsArray()
+  @ArrayMinSize(1)
+  projects!: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsBoolean()
+  restoreSettings?: boolean;
+
+  @IsOptional()
+  @IsObject()
+  settings?: Record<string, unknown>;
 }

@@ -2289,28 +2289,96 @@ export function SignalWorkspaceApp({
     });
   };
 
-  const handleImportBackup = ({
+  const handleImportBackup = async ({
     projects: importedProjects,
     settings: importedSettings,
+    restoreSettings,
   }: {
     projects: Project[];
-    settings: WorkspaceSettings;
+    settings?: WorkspaceSettings;
+    restoreSettings: boolean;
   }) => {
-    const normalized = importedProjects.map((p) => ({
-      ...p,
-      versions: (p.versions || []).map((v) => ({
-        ...v,
-        findings: deduplicateFindings(v.findings || []),
-      })),
-    }));
-    setProjects(normalized);
-    setActiveProjectId(normalized[0].id);
-    setSettings(importedSettings);
-    saveSettingsMutation.mutate(importedSettings);
+    if (DATA_MODE === 'api') {
+      try {
+        const res = await apiFetch<{
+          importedCount: number;
+          projects: Project[];
+          settings?: WorkspaceSettings;
+        }>('/projects/import-backup', {
+          method: 'POST',
+          body: JSON.stringify({
+            projects: importedProjects,
+            settings: restoreSettings ? importedSettings : undefined,
+            restoreSettings,
+          }),
+        });
+        const fresh = await refreshProjectsFromApi();
+        if (res.projects?.[0]?.id) {
+          setActiveProjectId(res.projects[0].id);
+        } else if (fresh[0]?.id) {
+          setActiveProjectId(fresh[0].id);
+        }
+        if (restoreSettings && res.settings) {
+          setSettings(res.settings);
+        }
+        setSelectedKeywordId('All');
+        setSelectedFindingId(null);
+        setFindingsSearchQuery('');
+        notify({
+          type: 'success',
+          title: 'Cadangan Berhasil Dipulihkan',
+          source: 'Backup & Reset',
+          message: `${res.importedCount} project${restoreSettings ? ' dan konfigurasi workspace' : ''} berhasil disimpan ke database.`,
+        });
+        showToast(`${res.importedCount} project berhasil dipulihkan`);
+        return { importedCount: res.importedCount };
+      } catch (err) {
+        const message = extractApiErrorMessage(
+          err,
+          'Gagal memulihkan cadangan data ke database.'
+        );
+        notify({
+          type: 'error',
+          title: 'Gagal Memulihkan Cadangan',
+          source: 'Backup & Reset',
+          message,
+        });
+        throw new Error(message);
+      }
+    }
+
+    const existingNames = new Set(
+      projects.map((p) => p.name.trim().toLowerCase())
+    );
+    const normalized = importedProjects.map((p, idx) => {
+      let nextName = p.name.trim() || `Project Impor ${idx + 1}`;
+      if (existingNames.has(nextName.toLowerCase())) {
+        nextName = `${nextName} (Hasil Impor)`;
+      }
+      existingNames.add(nextName.toLowerCase());
+      return {
+        ...p,
+        id: `imp-${Date.now()}-${idx}`,
+        name: nextName,
+        versions: (p.versions || []).map((v) => ({
+          ...v,
+          findings: deduplicateFindings(v.findings || []),
+        })),
+      };
+    });
+    setProjects((prev) => [...prev, ...normalized]);
+    if (normalized[0]?.id) {
+      setActiveProjectId(normalized[0].id);
+    }
+    if (restoreSettings && importedSettings) {
+      setSettings(importedSettings);
+      saveSettingsMutation.mutate(importedSettings);
+    }
     setSelectedKeywordId('All');
     setSelectedFindingId(null);
     setFindingsSearchQuery('');
-    showToast('Backup workspace berhasil dipulihkan dari file JSON');
+    showToast(`${normalized.length} project berhasil dipulihkan dari file JSON`);
+    return { importedCount: normalized.length };
   };
 
   const handleCreateProject = async (name: string, description: string) => {

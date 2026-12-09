@@ -1,9 +1,17 @@
-import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { BadRequestException, Injectable } from '@nestjs/common';
+import {
+  DiscussionMessageTypeEnum,
+  DiscussionSenderEnum,
+  Prisma,
+} from '@prisma/client';
+import { ConfigService } from '../config/config.service';
+import { UpdateSettingsDto } from '../config/config.dto';
 import { EventsService } from '../events/events.service';
 import {
   fromFindingStatusEnum,
   fromMoscowCategoryEnum,
+  toFindingStatusEnum,
+  toMoscowCategoryEnum,
 } from '../common/mappers';
 import {
   clampTargetPerChannel,
@@ -12,14 +20,99 @@ import {
 } from '../common/keyword-recovery';
 import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateProjectDto, UpdateProjectDto } from './projects.dto';
+import {
+  CreateProjectDto,
+  ImportBackupDto,
+  UpdateProjectDto,
+} from './projects.dto';
+
+function slugifyProjectName(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .trim()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'project'
+  );
+}
+
+function resolveUniqueProjectName(
+  baseName: string,
+  usedNames: Set<string>,
+  usedSlugs: Set<string>
+): string {
+  const clean = baseName.trim().slice(0, 140) || 'Project Impor';
+  const baseSlug = slugifyProjectName(clean);
+  if (!usedNames.has(clean.toLowerCase()) && !usedSlugs.has(baseSlug)) {
+    usedNames.add(clean.toLowerCase());
+    usedSlugs.add(baseSlug);
+    return clean;
+  }
+
+  let suffixIdx = 1;
+  while (suffixIdx < 500) {
+    const candidate =
+      suffixIdx === 1
+        ? `${clean} (Hasil Impor)`
+        : `${clean} (Hasil Impor ${suffixIdx})`;
+    const candidateSlug = slugifyProjectName(candidate);
+    if (
+      !usedNames.has(candidate.toLowerCase()) &&
+      !usedSlugs.has(candidateSlug)
+    ) {
+      usedNames.add(candidate.toLowerCase());
+      usedSlugs.add(candidateSlug);
+      return candidate;
+    }
+    suffixIdx += 1;
+  }
+  const fallback = `${clean} (${Date.now()})`;
+  usedNames.add(fallback.toLowerCase());
+  usedSlugs.add(slugifyProjectName(fallback));
+  return fallback;
+}
+
+const ALLOWED_RESTORE_SETTING_KEYS = new Set<keyof UpdateSettingsDto>([
+  'strictZeroAI',
+  'localClusteringModel',
+  'clusteringSimilarityThreshold',
+  'clusteringConcurrency',
+  'llmProvider',
+  'apiKey',
+  'llmBaseUrl',
+  'llmModelName',
+  'ollamaBaseUrl',
+  'synthesisLanguage',
+  'monthlyTokenCap',
+  'quotaWarningPct',
+  'blockOnQuotaFull',
+  'maxQuotesPerCall',
+  'maxOutputTokens',
+  'enableCache',
+  'cacheTtl',
+  'enabledSources',
+  'sessionCookies',
+  'maxItemsPerScrape',
+  'requestDelayMs',
+  'maxRetries',
+  'proxyEndpoint',
+  'rotateUserAgent',
+  'schedulerTimezone',
+  'schedulerDefaultTime',
+  'separateJournalFromEmpathy',
+  'autoHighlightKeywords',
+  'humanTalkAccuracyTarget',
+  'pdfPaperSize',
+  'pdfSections',
+]);
 
 @Injectable()
 export class ProjectsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ownership: OwnershipService,
-    private readonly events: EventsService
+    private readonly events: EventsService,
+    private readonly configService: ConfigService
   ) {}
 
   private mapProjectRow(p: any) {
@@ -359,5 +452,499 @@ export class ProjectsService {
       projectId: id,
     });
     return { deleted: true, id };
+  }
+
+  async importBackup(userId: string, dto: ImportBackupDto) {
+    if (!Array.isArray(dto.projects) || dto.projects.length === 0) {
+      throw new BadRequestException(
+        'Cadangan wajib memuat minimal 1 project yang valid.'
+      );
+    }
+
+    for (const rawProj of dto.projects) {
+      if (
+        !rawProj ||
+        typeof rawProj !== 'object' ||
+        typeof rawProj.name !== 'string' ||
+        !rawProj.name.trim() ||
+        !Array.isArray(rawProj.versions)
+      ) {
+        throw new BadRequestException(
+          'Format project pada file cadangan tidak valid (wajib memiliki nama dan daftar versi).'
+        );
+      }
+    }
+
+    const createdProjectIds = await this.prisma.$transaction(
+      async (tx) => {
+        const existingProjects = await tx.project.findMany({
+          where: { ownerId: userId },
+          select: { name: true },
+        });
+        const usedNames = new Set(
+          existingProjects.map((p) => p.name.trim().toLowerCase())
+        );
+        const usedSlugs = new Set(
+          existingProjects.map((p) => slugifyProjectName(p.name))
+        );
+
+        const ids: string[] = [];
+
+        for (const rawProj of dto.projects) {
+          const projName = resolveUniqueProjectName(
+            String(rawProj.name),
+            usedNames,
+            usedSlugs
+          );
+          const createdProject = await tx.project.create({
+            data: {
+              ownerId: userId,
+              name: projName,
+              description:
+                typeof rawProj.description === 'string'
+                  ? rawProj.description
+                  : '',
+              farmingPresets: Array.isArray(rawProj.farmingPresets)
+                ? (rawProj.farmingPresets as Prisma.InputJsonValue)
+                : undefined,
+            },
+          });
+
+          const rawVersions = Array.isArray(rawProj.versions)
+            ? (rawProj.versions as Record<string, unknown>[])
+            : [];
+          const normalizedVersions =
+            rawVersions.length > 0
+              ? rawVersions
+              : [
+                  {
+                    id: 'v1',
+                    label: 'v1',
+                    keywordQuery: '',
+                    notes: 'Versi awal riset',
+                  },
+                ];
+
+          let resolvedActiveVersionId: string | null = null;
+
+          for (const rawVer of normalizedVersions) {
+            const createdVersion = await tx.researchVersion.create({
+              data: {
+                projectId: createdProject.id,
+                label:
+                  typeof rawVer.label === 'string' && rawVer.label.trim()
+                    ? rawVer.label.trim()
+                    : 'v1',
+                keywordQuery:
+                  typeof rawVer.keywordQuery === 'string'
+                    ? rawVer.keywordQuery
+                    : '',
+                notes: typeof rawVer.notes === 'string' ? rawVer.notes : '',
+                researchNotes:
+                  typeof rawVer.researchNotes === 'string'
+                    ? rawVer.researchNotes
+                    : '',
+                isAiStale: Boolean(rawVer.isAiStale),
+                schedule:
+                  rawVer.schedule && typeof rawVer.schedule === 'object'
+                    ? (rawVer.schedule as Prisma.InputJsonValue)
+                    : undefined,
+                aiObjective:
+                  typeof rawVer.aiObjective === 'string'
+                    ? rawVer.aiObjective
+                    : undefined,
+                aiExtraContext:
+                  typeof rawVer.aiExtraContext === 'string'
+                    ? rawVer.aiExtraContext
+                    : undefined,
+                brief:
+                  rawVer.brief && typeof rawVer.brief === 'object'
+                    ? (rawVer.brief as Prisma.InputJsonValue)
+                    : undefined,
+                finalReport:
+                  rawVer.finalReport && typeof rawVer.finalReport === 'object'
+                    ? (rawVer.finalReport as Prisma.InputJsonValue)
+                    : undefined,
+                stickyNotes: Array.isArray(rawVer.stickyNotes)
+                  ? (rawVer.stickyNotes as Prisma.InputJsonValue)
+                  : [],
+              },
+            });
+
+            if (
+              !resolvedActiveVersionId ||
+              (rawProj.activeVersionId &&
+                String(rawProj.activeVersionId) === String(rawVer.id))
+            ) {
+              resolvedActiveVersionId = createdVersion.id;
+            }
+
+            const keywordIdMap = new Map<string, string>();
+            const rawKeywords = Array.isArray(rawVer.keywords)
+              ? (rawVer.keywords as Record<string, unknown>[])
+              : [];
+            for (const kw of rawKeywords) {
+              const createdKw = await tx.keyword.create({
+                data: {
+                  versionId: createdVersion.id,
+                  query:
+                    typeof kw.query === 'string' && kw.query.trim()
+                      ? kw.query.trim()
+                      : 'riset',
+                  operator:
+                    typeof kw.operator === 'string' ? kw.operator : 'AND',
+                  sources: Array.isArray(kw.sources)
+                    ? (kw.sources as Prisma.InputJsonValue)
+                    : [],
+                  schedule:
+                    kw.schedule && typeof kw.schedule === 'object'
+                      ? (kw.schedule as Prisma.InputJsonValue)
+                      : undefined,
+                  targetPerChannel: clampTargetPerChannel(
+                    typeof kw.targetPerChannel === 'number'
+                      ? kw.targetPerChannel
+                      : undefined
+                  ),
+                  timeoutSeconds: clampTimeoutSeconds(
+                    typeof kw.timeoutSeconds === 'number'
+                      ? kw.timeoutSeconds
+                      : undefined
+                  ),
+                  totalScraped:
+                    typeof kw.totalScraped === 'number' ? kw.totalScraped : 0,
+                  syncStatus: 'idle',
+                  lastSyncReport: Array.isArray(kw.lastSyncReport)
+                    ? (kw.lastSyncReport as Prisma.InputJsonValue)
+                    : [],
+                },
+              });
+              if (kw.id) {
+                keywordIdMap.set(String(kw.id), createdKw.id);
+              }
+            }
+
+            const rawFindings = Array.isArray(rawVer.findings)
+              ? (rawVer.findings as Record<string, unknown>[])
+              : [];
+            if (rawFindings.length > 0) {
+              const usedCodes = new Set<string>();
+              let fallbackIdx = 101;
+              const findingsRows: Prisma.FindingCreateManyInput[] =
+                rawFindings.map((f) => {
+                  const candidate =
+                    typeof f.id === 'string' && f.id.trim()
+                      ? f.id.trim()
+                      : `FND-${fallbackIdx++}`;
+                  let code = candidate;
+                  while (usedCodes.has(code)) {
+                    code = `FND-${fallbackIdx++}`;
+                  }
+                  usedCodes.add(code);
+                  return {
+                    code,
+                    versionId: createdVersion.id,
+                    keywordId:
+                      f.keywordId && keywordIdMap.has(String(f.keywordId))
+                        ? keywordIdMap.get(String(f.keywordId))!
+                        : null,
+                    keywordLabel:
+                      typeof f.keywordLabel === 'string' ? f.keywordLabel : '',
+                    quote: typeof f.quote === 'string' ? f.quote : '',
+                    author: typeof f.author === 'string' ? f.author : '-',
+                    source:
+                      typeof f.source === 'string' ? f.source : 'CSV / Manual',
+                    referenceUrl:
+                      typeof f.referenceUrl === 'string' ? f.referenceUrl : '',
+                    score: typeof f.score === 'number' ? f.score : 0,
+                    status: toFindingStatusEnum(
+                      typeof f.status === 'string' ? f.status : undefined
+                    ),
+                    labels: Array.isArray(f.labels)
+                      ? (f.labels as Prisma.InputJsonValue)
+                      : [],
+                    empathyQuadrant:
+                      typeof f.quadrant === 'string' ? f.quadrant : null,
+                    isMentionCollection: Boolean(f.isMentionCollection),
+                    interactions:
+                      typeof f.interactions === 'number' ? f.interactions : 0,
+                    likes: typeof f.likes === 'number' ? f.likes : 0,
+                    shares: typeof f.shares === 'number' ? f.shares : 0,
+                    comments: typeof f.comments === 'number' ? f.comments : 0,
+                    isVerified: Boolean(f.isVerified),
+                    hasMedia: Boolean(f.hasMedia),
+                    isDirectTag: Boolean(f.isDirectTag),
+                    mentionedAccount:
+                      typeof f.mentionedAccount === 'string'
+                        ? f.mentionedAccount
+                        : null,
+                    suggestedStatus:
+                      typeof f.suggestedStatus === 'string'
+                        ? toFindingStatusEnum(f.suggestedStatus)
+                        : null,
+                    suggestionConfidence:
+                      typeof f.suggestionConfidence === 'number'
+                        ? f.suggestionConfidence
+                        : null,
+                    suggestionReason:
+                      typeof f.suggestionReason === 'string'
+                        ? f.suggestionReason
+                        : null,
+                  };
+                });
+
+              await tx.finding.createMany({ data: findingsRows });
+            }
+
+            const rawClusters = Array.isArray(rawVer.clusters)
+              ? (rawVer.clusters as Record<string, unknown>[])
+              : [];
+            if (rawClusters.length > 0) {
+              await tx.cluster.createMany({
+                data: rawClusters.map((c) => ({
+                  versionId: createdVersion.id,
+                  theme:
+                    typeof c.theme === 'string' && c.theme.trim()
+                      ? c.theme
+                      : 'Topik Masalah',
+                  description:
+                    typeof c.description === 'string' ? c.description : '',
+                  findingIds: Array.isArray(c.findingIds)
+                    ? (c.findingIds as Prisma.InputJsonValue)
+                    : [],
+                  frequency:
+                    typeof c.frequency === 'number' ? c.frequency : 0,
+                  selected: c.selected !== false,
+                  isManual: Boolean(c.isManual),
+                })),
+              });
+            }
+
+            const pointIdMap = new Map<string, string>();
+            const rawPoints = Array.isArray(rawVer.extractedPoints)
+              ? (rawVer.extractedPoints as Record<string, unknown>[])
+              : [];
+            const rawComments = Array.isArray(rawVer.humanComments)
+              ? (rawVer.humanComments as Record<string, unknown>[])
+              : [];
+
+            for (const pt of rawPoints) {
+              const createdPt = await tx.extractedPoint.create({
+                data: {
+                  versionId: createdVersion.id,
+                  title:
+                    typeof pt.title === 'string' && pt.title.trim()
+                      ? pt.title
+                      : 'Poin Riset',
+                  description:
+                    typeof pt.description === 'string' ? pt.description : '',
+                  suggestedMoscow:
+                    typeof pt.suggestedMoscow === 'string'
+                      ? pt.suggestedMoscow
+                      : 'Should-Have',
+                  evidenceIds: Array.isArray(pt.evidenceIds)
+                    ? (pt.evidenceIds as Prisma.InputJsonValue)
+                    : [],
+                  validationStatus:
+                    typeof pt.validationStatus === 'string'
+                      ? pt.validationStatus
+                      : 'pending',
+                  editedTitle:
+                    typeof pt.editedTitle === 'string' ? pt.editedTitle : null,
+                  editedDescription:
+                    typeof pt.editedDescription === 'string'
+                      ? pt.editedDescription
+                      : null,
+                  decisionNote:
+                    typeof pt.decisionNote === 'string'
+                      ? pt.decisionNote
+                      : null,
+                  moscowRevisionApplied: Boolean(pt.moscowRevisionApplied),
+                },
+              });
+
+              const oldPointId = pt.id ? String(pt.id) : '';
+              if (oldPointId) {
+                pointIdMap.set(oldPointId, createdPt.id);
+              }
+
+              const rawDiscussions = Array.isArray(pt.discussions)
+                ? (pt.discussions as Record<string, unknown>[])
+                : [];
+              if (rawDiscussions.length > 0) {
+                await tx.discussionMessage.createMany({
+                  data: rawDiscussions.map((d) => ({
+                    pointId: createdPt.id,
+                    sender:
+                      d.sender === 'ai'
+                        ? DiscussionSenderEnum.ai
+                        : DiscussionSenderEnum.user,
+                    messageType:
+                      d.messageType === 'ai_chat'
+                        ? DiscussionMessageTypeEnum.ai_chat
+                        : DiscussionMessageTypeEnum.note,
+                    text: typeof d.text === 'string' ? d.text : '',
+                    suggestedRevision:
+                      d.suggestedRevision &&
+                      typeof d.suggestedRevision === 'object'
+                        ? (d.suggestedRevision as Prisma.InputJsonValue)
+                        : Prisma.JsonNull,
+                    applied: Boolean(d.applied),
+                    resolved: Boolean(d.resolved),
+                    tokensUsed:
+                      typeof d.tokensUsed === 'number' ? d.tokensUsed : 0,
+                  })),
+                });
+              } else if (oldPointId) {
+                const matchingThreads = rawComments.filter(
+                  (c) => String(c.pointId || '') === oldPointId
+                );
+                for (const thread of matchingThreads) {
+                  const isAiKind = thread.kind === 'ai_discussion';
+                  await tx.discussionMessage.create({
+                    data: {
+                      pointId: createdPt.id,
+                      sender: DiscussionSenderEnum.user,
+                      messageType: isAiKind
+                        ? DiscussionMessageTypeEnum.ai_chat
+                        : DiscussionMessageTypeEnum.note,
+                      text: typeof thread.text === 'string' ? thread.text : '',
+                      resolved: Boolean(thread.resolved),
+                      tokensUsed:
+                        typeof thread.tokensUsed === 'number'
+                          ? thread.tokensUsed
+                          : 0,
+                    },
+                  });
+
+                  const replies = Array.isArray(thread.replies)
+                    ? (thread.replies as Record<string, unknown>[])
+                    : [];
+                  for (const rep of replies) {
+                    const rev =
+                      rep.suggestedRevision &&
+                      typeof rep.suggestedRevision === 'object'
+                        ? (rep.suggestedRevision as Record<string, unknown>)
+                        : null;
+                    await tx.discussionMessage.create({
+                      data: {
+                        pointId: createdPt.id,
+                        sender: rep.isAI
+                          ? DiscussionSenderEnum.ai
+                          : DiscussionSenderEnum.user,
+                        messageType: DiscussionMessageTypeEnum.ai_chat,
+                        text: typeof rep.text === 'string' ? rep.text : '',
+                        suggestedRevision: rev
+                          ? (rev as Prisma.InputJsonValue)
+                          : Prisma.JsonNull,
+                        applied: Boolean(rev?.applied),
+                        resolved: Boolean(thread.resolved),
+                        tokensUsed:
+                          typeof rep.tokensUsed === 'number'
+                            ? rep.tokensUsed
+                            : 0,
+                      },
+                    });
+                  }
+                }
+              }
+            }
+
+            const rawMoscow = Array.isArray(rawVer.moscowItems)
+              ? (rawVer.moscowItems as Record<string, unknown>[])
+              : [];
+            if (rawMoscow.length > 0) {
+              await tx.moscowItem.createMany({
+                data: rawMoscow.map((m) => ({
+                  versionId: createdVersion.id,
+                  title:
+                    typeof m.title === 'string' && m.title.trim()
+                      ? m.title
+                      : 'Item Prioritas',
+                  category: toMoscowCategoryEnum(
+                    typeof m.category === 'string' ? m.category : undefined
+                  ),
+                  sourceType:
+                    typeof m.sourceType === 'string' && m.sourceType.trim()
+                      ? m.sourceType
+                      : 'Manual',
+                  sourcePointId:
+                    m.sourcePointId && pointIdMap.has(String(m.sourcePointId))
+                      ? pointIdMap.get(String(m.sourcePointId))!
+                      : null,
+                  notes: typeof m.notes === 'string' ? m.notes : null,
+                  decisionNote:
+                    typeof m.decisionNote === 'string' ? m.decisionNote : null,
+                  impactLevel:
+                    typeof m.impactLevel === 'string' ? m.impactLevel : null,
+                  effortLevel:
+                    typeof m.effortLevel === 'string' ? m.effortLevel : null,
+                })),
+              });
+            }
+          }
+
+          if (resolvedActiveVersionId) {
+            await tx.project.update({
+              where: { id: createdProject.id },
+              data: { activeVersionId: resolvedActiveVersionId },
+            });
+          }
+
+          ids.push(createdProject.id);
+        }
+
+        return ids;
+      },
+      { timeout: 30000 }
+    );
+
+    let updatedSettings: unknown = undefined;
+    if (dto.restoreSettings && dto.settings && typeof dto.settings === 'object') {
+      const sanitizedSettings: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(dto.settings)) {
+        if (ALLOWED_RESTORE_SETTING_KEYS.has(k as keyof UpdateSettingsDto)) {
+          sanitizedSettings[k] = v;
+        }
+      }
+      if (Object.keys(sanitizedSettings).length > 0) {
+        updatedSettings = await this.configService.updateSettings(
+          sanitizedSettings as UpdateSettingsDto
+        );
+      }
+    }
+
+    const importedProjects = await this.prisma.project.findMany({
+      where: { id: { in: createdProjectIds }, ownerId: userId },
+      orderBy: { createdAt: 'asc' },
+      include: {
+        versions: {
+          orderBy: { createdAt: 'asc' },
+          include: {
+            keywords: { orderBy: { createdAt: 'asc' } },
+            findings: { orderBy: { createdAt: 'desc' } },
+            clusters: { orderBy: { createdAt: 'asc' } },
+            extractedPoints: {
+              orderBy: { createdAt: 'asc' },
+              include: {
+                discussions: { orderBy: { createdAt: 'asc' } },
+              },
+            },
+            moscowItems: { orderBy: { createdAt: 'asc' } },
+          },
+        },
+      },
+    });
+
+    await this.events.emitWorkspaceEvent({
+      type: 'project-updated',
+      ownerId: userId,
+      projectId: createdProjectIds[0],
+    });
+
+    return {
+      importedCount: importedProjects.length,
+      projects: importedProjects.map((p) => this.mapProjectRow(p)),
+      settings: updatedSettings,
+    };
   }
 }

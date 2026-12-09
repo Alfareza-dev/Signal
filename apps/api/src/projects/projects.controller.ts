@@ -14,7 +14,11 @@ import {
   AuthenticatedRequest,
   requireActorId,
 } from '../prisma/ownership.service';
-import { CreateProjectDto, UpdateProjectDto } from './projects.dto';
+import {
+  CreateProjectDto,
+  ImportBackupDto,
+  UpdateProjectDto,
+} from './projects.dto';
 import { ProjectsService } from './projects.service';
 
 @UseGuards(JwtAuthGuard)
@@ -30,6 +34,14 @@ export class ProjectsController {
   @Post()
   create(@Req() req: AuthenticatedRequest, @Body() dto: CreateProjectDto) {
     return this.projectsService.create(requireActorId(req), dto);
+  }
+
+  @Post('import-backup')
+  importBackup(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ImportBackupDto
+  ) {
+    return this.projectsService.importBackup(requireActorId(req), dto);
   }
 
   @Patch(':id')

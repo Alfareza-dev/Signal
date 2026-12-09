@@ -56,8 +56,9 @@ interface SettingsPageProps {
   onSyncSavedSettings?: (saved: WorkspaceSettings) => void;
   onImportBackup?: (payload: {
     projects: Project[];
-    settings: WorkspaceSettings;
-  }) => void;
+    settings?: WorkspaceSettings;
+    restoreSettings: boolean;
+  }) => Promise<{ importedCount: number } | void> | { importedCount: number } | void;
 }
 
 export type SettingsSectionId =
@@ -288,9 +289,14 @@ export function SettingsPage({
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
   const [pendingImportBackup, setPendingImportBackup] = useState<{
     fileName: string;
+    exportedAt: string | null;
+    versionCount: number;
+    hasSettings: boolean;
     projects: Project[];
-    settings: WorkspaceSettings;
+    settings?: WorkspaceSettings;
   } | null>(null);
+  const [restoreSettingsOnImport, setRestoreSettingsOnImport] = useState(true);
+  const [isImportingBackup, setIsImportingBackup] = useState(false);
   const [socialConnectTarget, setSocialConnectTarget] = useState<{
     platform: SocialPlatformKey;
     accountId?: string;
@@ -511,54 +517,68 @@ export function SettingsPage({
     e.target.value = '';
     if (!file) return;
 
+    setImportFeedback(null);
     try {
       const rawText = await file.text();
       const parsed = JSON.parse(rawText) as {
+        exportedAt?: unknown;
         projects?: unknown;
         settings?: unknown;
       };
 
       const isValidProjects =
-        Array.isArray(parsed?.projects) &&
+        parsed &&
+        typeof parsed === 'object' &&
+        Array.isArray(parsed.projects) &&
         parsed.projects.length > 0 &&
         parsed.projects.every(
           (p) =>
             p &&
             typeof p === 'object' &&
-            typeof (p as Project).id === 'string' &&
             typeof (p as Project).name === 'string' &&
+            (p as Project).name.trim().length > 0 &&
             Array.isArray((p as Project).versions)
         );
 
-      const isValidSettings =
-        parsed?.settings !== null &&
-        typeof parsed?.settings === 'object' &&
-        !Array.isArray(parsed?.settings);
-
-      if (!isValidProjects || !isValidSettings) {
+      if (!isValidProjects) {
         setImportFeedback({
           type: 'error',
           message:
-            'Format file JSON tidak valid: wajib memuat array "projects" (beserta versions) dan objek "settings".',
+            'Format file JSON tidak valid. Pastikan file berasal dari Ekspor Cadangan Signal dan memuat daftar project beserta versinya.',
         });
         return;
       }
 
       const incomingProjects = parsed.projects as Project[];
-      const mergedSettings: WorkspaceSettings = {
-        ...DEFAULT_SETTINGS,
-        ...(parsed.settings as Partial<WorkspaceSettings>),
-      };
+      const versionCount = incomingProjects.reduce(
+        (sum, p) => sum + (Array.isArray(p.versions) ? p.versions.length : 0),
+        0
+      );
+      const hasSettings =
+        parsed.settings !== null &&
+        typeof parsed.settings === 'object' &&
+        !Array.isArray(parsed.settings);
+      const mergedSettings = hasSettings
+        ? {
+            ...DEFAULT_SETTINGS,
+            ...(parsed.settings as Partial<WorkspaceSettings>),
+          }
+        : undefined;
 
+      setRestoreSettingsOnImport(hasSettings);
       setPendingImportBackup({
         fileName: file.name,
+        exportedAt:
+          typeof parsed.exportedAt === 'string' ? parsed.exportedAt : null,
+        versionCount,
+        hasSettings,
         projects: incomingProjects,
         settings: mergedSettings,
       });
     } catch {
       setImportFeedback({
         type: 'error',
-        message: 'Gagal membaca file JSON. Pastikan file tidak rusak.',
+        message: 'Gagal membaca file JSON. Pastikan file valid dan tidak rusak.',
       });
     }
   };
@@ -2156,7 +2176,7 @@ export function SettingsPage({
                         <span>Cadangan Data Workspace</span>
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Unduh salinan data seluruh project serta konfigurasi workspace dalam format JSON.
+                        Unduh atau pulihkan salinan seluruh project dan konfigurasi workspace dalam format JSON.
                       </p>
                     </div>
 
@@ -2174,28 +2194,26 @@ export function SettingsPage({
                         <input
                           ref={fileInputRef}
                           type="file"
-                          accept="application/json,.json"
+                          accept=".json,application/json"
                           hidden
                           onChange={handleImportFileChange}
                         />
+                        <button
+                          type="button"
+                          onClick={() => fileInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:border-[#1D28F2] hover:text-[#1D28F2] border border-[#D5CBB8] text-[#121224] text-xs font-semibold cursor-pointer transition-colors"
+                        >
+                          <Upload className="w-3.5 h-3.5" />
+                          <span>Impor Cadangan</span>
+                        </button>
                         <button
                           type="button"
                           onClick={handleExportBackup}
                           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm cursor-pointer transition-colors"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>Ekspor Cadangan Data</span>
+                          <span>Ekspor Cadangan</span>
                         </button>
-                        {DATA_MODE === 'local' && (
-                          <button
-                            type="button"
-                            onClick={() => fileInputRef.current?.click()}
-                            className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[#121224] text-xs font-semibold cursor-pointer transition-colors"
-                          >
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>Pulihkan dari JSON</span>
-                          </button>
-                        )}
                       </div>
                     </div>
 
@@ -2225,7 +2243,7 @@ export function SettingsPage({
                       </h3>
                     </div>
                     <p className="text-xs text-[#5B5A6E]">
-                      Kembalikan seluruh setelan AI, batas kuota, sumber data, dan preferensi PDF ke konfigurasi bawaan tanpa menghapus data riset.
+                      Kembalikan pengaturan AI, sumber data, dan metodologi riset ke setelan bawaan tanpa menghapus data project.
                     </p>
                     <div className="flex flex-wrap items-center gap-2.5 pt-1">
                       <button
@@ -2295,44 +2313,136 @@ export function SettingsPage({
 
       <Dialog
         open={pendingImportBackup !== null}
-        onClose={() => setPendingImportBackup(null)}
+        onClose={() => {
+          if (!isImportingBackup) setPendingImportBackup(null);
+        }}
         maxWidthClass="max-w-md"
         title="Pulihkan Cadangan Data?"
-        subtitle={`Memulihkan "${pendingImportBackup?.fileName ?? ''}" (${pendingImportBackup?.projects.length ?? 0} project).`}
+        subtitle={`Pratinjau file "${pendingImportBackup?.fileName ?? ''}" sebelum dipulihkan.`}
         footer={
           <>
             <button
               type="button"
+              disabled={isImportingBackup}
               onClick={() => setPendingImportBackup(null)}
-              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer transition-colors"
+              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
             >
               Batal
             </button>
             <button
               type="button"
-              onClick={() => {
+              disabled={isImportingBackup}
+              onClick={async () => {
                 if (!pendingImportBackup) return;
-                setDraft(pendingImportBackup.settings);
-                onImportBackup?.({
-                  projects: pendingImportBackup.projects,
-                  settings: pendingImportBackup.settings,
-                });
-                setImportFeedback({
-                  type: 'success',
-                  message: `Berhasil memulihkan ${pendingImportBackup.projects.length} project & konfigurasi dari "${pendingImportBackup.fileName}".`,
-                });
-                setPendingImportBackup(null);
+                setIsImportingBackup(true);
+                try {
+                  const shouldRestoreSettings =
+                    Boolean(pendingImportBackup.hasSettings) &&
+                    restoreSettingsOnImport;
+                  const result = await onImportBackup?.({
+                    projects: pendingImportBackup.projects,
+                    settings: pendingImportBackup.settings,
+                    restoreSettings: shouldRestoreSettings,
+                  });
+                  if (shouldRestoreSettings && pendingImportBackup.settings) {
+                    setDraft(pendingImportBackup.settings);
+                  }
+                  const importedCount =
+                    result?.importedCount ??
+                    pendingImportBackup.projects.length;
+                  setImportFeedback({
+                    type: 'success',
+                    message: `Berhasil memulihkan ${importedCount} project dari "${pendingImportBackup.fileName}".`,
+                  });
+                  setPendingImportBackup(null);
+                } catch (err) {
+                  setImportFeedback({
+                    type: 'error',
+                    message:
+                      err instanceof Error
+                        ? err.message
+                        : 'Gagal memulihkan cadangan data ke server.',
+                  });
+                  setPendingImportBackup(null);
+                } finally {
+                  setIsImportingBackup(false);
+                }
               }}
-              className="px-4 h-9 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-xs font-semibold text-white cursor-pointer transition-colors"
+              className="inline-flex items-center gap-1.5 px-4 h-9 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-xs font-semibold text-white cursor-pointer disabled:opacity-60 transition-colors"
             >
-              Ya, Pulihkan Data
+              {isImportingBackup && (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              )}
+              <span>
+                {isImportingBackup ? 'Memulihkan...' : 'Pulihkan Sekarang'}
+              </span>
             </button>
           </>
         }
       >
-        <p className="text-xs text-[#5B5A6E] leading-relaxed">
-          Data project dan pengaturan workspace yang aktif saat ini akan diganti dengan isi file cadangan tersebut.
-        </p>
+        <div className="space-y-3.5">
+          <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-1.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#5B5A6E]">Jumlah Project</span>
+              <span className="font-mono font-semibold text-[#121224]">
+                {pendingImportBackup?.projects.length ?? 0} Project
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#5B5A6E]">Jumlah Versi</span>
+              <span className="font-mono font-semibold text-[#121224]">
+                {pendingImportBackup?.versionCount ?? 0} Versi
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[#5B5A6E]">Tanggal Ekspor</span>
+              <span className="font-mono font-semibold text-[#121224]">
+                {pendingImportBackup?.exportedAt
+                  ? new Date(pendingImportBackup.exportedAt).toLocaleString(
+                      'id-ID',
+                      {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      }
+                    )
+                  : 'Tidak tercatat'}
+              </span>
+            </div>
+          </div>
+
+          <label
+            className={`flex items-start gap-2.5 p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs ${
+              pendingImportBackup?.hasSettings
+                ? 'cursor-pointer'
+                : 'opacity-50 cursor-not-allowed'
+            }`}
+          >
+            <input
+              type="checkbox"
+              disabled={!pendingImportBackup?.hasSettings || isImportingBackup}
+              checked={
+                Boolean(pendingImportBackup?.hasSettings) &&
+                restoreSettingsOnImport
+              }
+              onChange={(e) => setRestoreSettingsOnImport(e.target.checked)}
+              className="mt-0.5 accent-[#1D28F2] w-4 h-4 shrink-0"
+            />
+            <div>
+              <p className="font-semibold text-[#121224]">
+                Pulihkan Konfigurasi Workspace
+              </p>
+              <p className="text-[11px] text-[#5B5A6E] mt-0.5">
+                {pendingImportBackup?.hasSettings
+                  ? 'Perbarui pengaturan AI Engine, Sumber Data, dan Metodologi Riset sesuai file.'
+                  : 'File cadangan ini tidak menyertakan konfigurasi workspace.'}
+              </p>
+            </div>
+          </label>
+
+          <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
+            Project dengan nama yang sama akan dibuat sebagai salinan baru agar data yang sedang aktif tetap aman.
+          </p>
+        </div>
       </Dialog>
 
       <Dialog
