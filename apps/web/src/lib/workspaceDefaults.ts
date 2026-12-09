@@ -53,8 +53,8 @@ export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
     {
       id: 'param-direct-tag',
       type: 'direct_tag',
-      title: 'Sebutan langsung ke Deteksi Mention',
-      description: 'Menyebut handle resmi produk atau kompetitor yang dipantau.',
+      title: 'Penyebutan Akun / Aplikasi Terdaftar',
+      description: 'Menyebut username atau aplikasi yang terdaftar pada menu Deteksi Mention.',
       points: 5,
       active: true,
     },

@@ -187,9 +187,9 @@ async function main() {
         {
           id: 'p-tag',
           type: 'direct_tag',
-          title: 'Sebutan langsung ke akun pantauan',
+          title: 'Penyebutan Akun / Aplikasi Terdaftar',
           description:
-            'Poin tambahan saat menyebut akun resmi atau kompetitor pantauan.',
+            'Menyebut username atau aplikasi yang terdaftar pada menu Deteksi Mention.',
           points: 5,
           active: true,
         },

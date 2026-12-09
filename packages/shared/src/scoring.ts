@@ -92,7 +92,7 @@ export function calculateFindingScore(
       } else if (param.type === 'media' && input.hasMedia) {
         breakdown.push({ label: 'Sertaan media', points: param.points });
       } else if (param.type === 'direct_tag' && hasMentionMatch) {
-        breakdown.push({ label: 'Tag langsung', points: param.points });
+        breakdown.push({ label: 'Deteksi Mention', points: param.points });
       } else if (param.type === 'repeat_reporter') {
         const authorKey = (input.author || '').trim().toLowerCase();
         const freq = authorKey ? (authorFrequencyMap?.[authorKey] ?? 0) : 0;

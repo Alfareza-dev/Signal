@@ -2970,10 +2970,13 @@ export function SignalWorkspaceApp({
                 {activeAdminView === 'threshold' ? (
                   <ThresholdPage
                     config={thresholdConfig}
+                    monitoredAccounts={monitoredAccounts}
+                    isSaving={saveThresholdMutation.isPending}
                     onUpdateConfig={(next) => {
                       const prevConfig = thresholdConfig;
-                      setThresholdConfig(next);
-                      saveThresholdMutation.mutate(next, {
+                      const enforced = { ...next, enabled: true };
+                      setThresholdConfig(enforced);
+                      saveThresholdMutation.mutate(enforced, {
                         onSuccess: () => {
                           if (DATA_MODE === 'api') {
                             void refreshProjectsFromApi();
