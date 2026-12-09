@@ -933,7 +933,7 @@ export function AISynthesisTab({
             <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <p className="font-semibold">
-                  Mode Strict 0% AI aktif: ekstraksi AI otomatis dinonaktifkan.
+                  Mode Lokal Penuh (0 Token) aktif: ekstraksi AI otomatis dinonaktifkan.
                 </p>
                 <p className="text-[11px] opacity-85 mt-0.5">
                   Anda tetap dapat menyusun poin prioritas secara manual di tab berikutnya.

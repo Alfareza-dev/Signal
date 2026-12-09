@@ -441,6 +441,8 @@ export class ConfigService implements OnModuleInit {
 
     const data: Prisma.WorkspaceSettingUpdateInput = {
       ...restDto,
+      temperature: 0.2,
+      strictStructuredJson: true,
       ...(incomingApiKey !== undefined && !isMaskedValue(incomingApiKey)
         ? { apiKey: incomingApiKey ? encryptSecret(incomingApiKey) : '' }
         : {}),
@@ -1063,10 +1065,9 @@ export class ConfigService implements OnModuleInit {
           : saved?.llmModelName || '',
       ollamaBaseUrl:
         dto.ollamaBaseUrl || saved?.ollamaBaseUrl || 'http://localhost:11434',
-      temperature: dto.temperature ?? saved?.temperature ?? 0.2,
+      temperature: 0.2,
       maxOutputTokens: saved?.maxOutputTokens ?? 1500,
-      strictStructuredJson:
-        dto.strictStructuredJson ?? saved?.strictStructuredJson ?? true,
+      strictStructuredJson: true,
     });
   }
 

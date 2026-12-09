@@ -251,9 +251,9 @@ export class HumanTalkService {
       llmBaseUrl: settings?.llmBaseUrl || '',
       llmModelName: settings?.llmModelName || '',
       ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
-      temperature: settings?.temperature ?? 0.2,
+      temperature: 0.2,
       maxOutputTokens: settings?.maxOutputTokens ?? 1500,
-      strictStructuredJson: settings?.strictStructuredJson ?? true,
+      strictStructuredJson: true,
     };
 
     const evidenceCodes = Array.isArray(point.evidenceIds)
@@ -287,8 +287,8 @@ export class HumanTalkService {
     try {
       const systemPrompt =
         lang === 'en'
-          ? 'You are Signal AI, a senior UX Research & Product Strategy co-pilot. Discuss the candidate point grounded strictly in the provided real evidence quotes and chat history. Respond strictly with JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Set suggestedRevision to null if no revision is needed.'
-          : 'Anda adalah Signal AI, co-pilot riset UX & strategi produk. Diskusikan poin kandidat berdasarkan kutipan bukti riil dan riwayat percakapan tanpa mengarang data. Balas ketat dalam format JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Isi suggestedRevision dengan null bila tidak ada usulan perubahan.';
+          ? 'You are Signal AI, a senior UX Research & Product Strategy co-pilot. Write your reply and all revision fields (replyText, title, description, decisionSummary) strictly in natural English grounded only in the provided real evidence quotes and chat history. Respond strictly with JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Set suggestedRevision to null if no revision is needed.'
+          : 'Anda adalah Signal AI, co-pilot riset UX & strategi produk. Tulis seluruh balasan dan bidang revisi (replyText, title, description, decisionSummary) dalam Bahasa Indonesia yang ringkas dan jelas berdasarkan kutipan bukti riil serta riwayat percakapan tanpa mengarang data. Balas ketat dalam format JSON: {"replyText":"...","suggestedRevision":{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","decisionSummary":"...","newPointIdea":{"title":"...","description":"...","suggestedMoscow":"Should-Have"}}}. Isi suggestedRevision dengan null bila tidak ada usulan perubahan.';
 
       const history = point.discussions.slice(-8).map((d) => ({
         sender: d.sender,

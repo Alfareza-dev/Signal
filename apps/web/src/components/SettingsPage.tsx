@@ -75,7 +75,7 @@ const SECTIONS: {
   {
     id: 'ai-engine',
     label: 'AI Engine',
-    desc: 'Strict 0% AI, MiniLM & LLM',
+    desc: 'Mode lokal, pengelompokan & model AI',
     icon: Cpu,
   },
   {
@@ -280,8 +280,8 @@ export function SettingsPage({
           ollamaBaseUrl: draft.ollamaBaseUrl,
           llmBaseUrl: draft.llmBaseUrl || '',
           llmModelName: draft.llmModelName || '',
-          temperature: draft.temperature,
-          strictStructuredJson: draft.strictStructuredJson,
+          temperature: 0.2,
+          strictStructuredJson: true,
         }),
       });
 
@@ -472,9 +472,7 @@ export function SettingsPage({
         draft.ollamaBaseUrl !== settings.ollamaBaseUrl ||
         (draft.llmBaseUrl || '') !== (settings.llmBaseUrl || '') ||
         (draft.llmModelName || '') !== (settings.llmModelName || '') ||
-        draft.temperature !== settings.temperature ||
-        draft.synthesisLanguage !== settings.synthesisLanguage ||
-        draft.strictStructuredJson !== settings.strictStructuredJson,
+        draft.synthesisLanguage !== settings.synthesisLanguage,
       'quota-cache':
         draft.monthlyTokenCap !== settings.monthlyTokenCap ||
         draft.quotaWarningPct !== settings.quotaWarningPct ||
@@ -659,7 +657,7 @@ export function SettingsPage({
               {/* ========================================================= */}
               {activeSection === 'ai-engine' && (
                 <>
-                  {/* Card 1A: Strict 0% AI Mode */}
+                  {/* Mode Lokal Penuh (0 Token) */}
                   <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
                     <div className="flex items-start justify-between gap-4">
                       <div className="space-y-1">
@@ -668,15 +666,15 @@ export function SettingsPage({
                             className={`w-4 h-4 ${
                               draft.strictZeroAI
                                 ? 'text-emerald-600'
-                                : 'text-[#1A1AFF]'
+                                : 'text-[#1D28F2]'
                             }`}
                           />
                           <h2 className="text-sm font-bold text-[#121224]">
-                            Tier 1: Strict 0% AI Mode (Nol Token)
+                            Mode Lokal Penuh (0 Token)
                           </h2>
                         </div>
                         <p className="text-xs text-[#5B5A6E] leading-relaxed">
-                          Matikan seluruh pengiriman data ke LLM eksternal apabila riset bersifat rahasia atau belum memiliki API Key LLM.
+                          Nonaktifkan pengiriman data ke layanan AI eksternal untuk menjaga kerahasiaan riset atau saat bekerja tanpa API Key.
                         </p>
                       </div>
 
@@ -691,11 +689,11 @@ export function SettingsPage({
                           }))
                         }
                         className={`relative inline-flex h-6 w-11 shrink-0 rounded-full border-2 border-transparent transition-colors cursor-pointer ${
-                          draft.strictZeroAI ? 'bg-emerald-600' : 'bg-zinc-300'
+                          draft.strictZeroAI ? 'bg-emerald-600' : 'bg-[#D5CBB8]'
                         }`}
                       >
                         <span
-                          className={`inline-block h-5 w-5 rounded-full bg-[#FBF8F0] shadow transform transition-transform ${
+                          className={`inline-block h-5 w-5 rounded-full bg-[#FCFBF7] shadow transform transition-transform ${
                             draft.strictZeroAI
                               ? 'translate-x-5'
                               : 'translate-x-0'
@@ -710,7 +708,7 @@ export function SettingsPage({
                           Tetap Berjalan 100% Lokal:
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
-                          Penarikan sumber data, Scoring Threshold, Empathy Map, Clustering Lokal MiniLM-L12-v2, Human Talk, &amp; MoSCoW.
+                          Penarikan data, Threshold, Empathy Map, pengelompokan topik lokal, Human Talk, &amp; MoSCoW.
                         </p>
                       </div>
                       <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5]">
@@ -718,31 +716,26 @@ export function SettingsPage({
                           Dinonaktifkan Saat Aktif:
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
-                          Ekstraksi otomatis Problem Brief &amp; saran kandidat MoSCoW melalui endpoint LLM eksternal.
+                          Ekstraksi otomatis Problem Brief, saran kandidat MoSCoW, &amp; asisten chat di Human Talk.
                         </p>
                       </div>
                     </div>
                   </section>
 
                   <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
-                      <div>
-                        <h2 className="text-sm font-bold text-[#121224]">
-                          Pengelompokan Semantik Lokal (0 Token)
-                        </h2>
-                        <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Kelompokkan ribuan keluhan multibahasa secara lokal tanpa biaya token.
-                        </p>
-                      </div>
-                      <span className="text-[11px] font-mono font-semibold text-emerald-800 bg-emerald-50 px-2.5 py-1 rounded-lg border border-emerald-200">
-                        ONNX Runtime Lokal · Aktif
-                      </span>
+                    <div className="border-b border-[#DFD7C5] pb-3.5">
+                      <h2 className="text-sm font-bold text-[#121224]">
+                        Pengelompokan Semantik Lokal (0 Token)
+                      </h2>
+                      <p className="text-xs text-[#5B5A6E] mt-0.5">
+                        Kelompokkan keluhan serupa secara otomatis di komputer Anda tanpa biaya token.
+                      </p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                          Model Embedding Lokal
+                          Metode Pengelompokan Lokal
                         </label>
                         <select
                           value={draft.localClusteringModel}
@@ -756,10 +749,10 @@ export function SettingsPage({
                           className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
                           <option value="minilm-l12-v2">
-                            sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (ONNX q8)
+                            Model Semantik Multibahasa (Akurasi Tinggi)
                           </option>
                           <option value="tfidf-fast">
-                            TF-IDF Fast Lexical (Cadangan Ringan · Tanpa Unduh Model)
+                            Pemrosesan Teks Cepat (Ringan · Tanpa Unduh Model)
                           </option>
                         </select>
                       </div>
@@ -780,32 +773,18 @@ export function SettingsPage({
                           }
                           className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         >
-                          <option value={1}>1 Job Paralel (Hemat RAM Server)</option>
-                          <option value={2}>2 Jobs Paralel (Throughput Tinggi)</option>
+                          <option value={1}>1 Proses Paralel (Hemat Memori)</option>
+                          <option value={2}>2 Proses Paralel (Lebih Cepat)</option>
                         </select>
                       </div>
                     </div>
 
-                    {draft.localClusteringModel === 'minilm-l12-v2' && (
-                      <div className="p-3.5 rounded-xl bg-[#EAE5D6]/60 border border-[#DFD7C5] flex items-start gap-2.5 text-xs text-[#121224]">
-                        <Info className="w-4 h-4 text-[#1A1AFF] shrink-0 mt-0.5" />
-                        <div className="space-y-0.5 leading-relaxed">
-                          <p className="font-semibold">
-                            HuggingFace <code className="font-mono text-[11px]">paraphrase-multilingual-MiniLM-L12-v2</code> terintegrasi via ONNX Runtime
-                          </p>
-                          <p className="text-[11.5px] text-[#5B5A6E]">
-                            Menghasilkan vektor semantik 384-dimensi (50+ bahasa termasuk slang Bahasa Indonesia &amp; Inggris). Bobot model kuantisasi INT8 (~118 MB) otomatis di-cache lokal pada eksekusi clustering pertama.
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
                     <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
                       <div className="flex items-center justify-between text-xs">
                         <span className="font-semibold text-[#121224]">
-                          Ambang Kemiripan Semantik (Cosine Similarity)
+                          Ambang Kemiripan Topik
                         </span>
-                        <span className="font-mono font-bold text-[#1A1AFF] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
+                        <span className="font-mono font-bold text-[#1D28F2] bg-[#FCFBF7] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
                           {draft.clusteringSimilarityThreshold.toFixed(2)}
                         </span>
                       </div>
@@ -826,29 +805,24 @@ export function SettingsPage({
                             ),
                           }))
                         }
-                        className="w-full accent-[#1A1AFF] cursor-pointer"
+                        className="w-full accent-[#1D28F2] cursor-pointer"
                       />
-                      <div className="flex justify-between text-[11px] text-[#5B5A6E]">
+                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[#5B5A6E]">
                         <span>0.40 (Lebih menyatu)</span>
-                        <span>Rekomendasi MiniLM: 0.52 (0.40 – 0.75)</span>
+                        <span>Rekomendasi: 0.52 (0.40 – 0.75) · Mengatur seberapa ketat keluhan digabung ke topik yang sama.</span>
                         <span>0.75 (Sangat spesifik)</span>
                       </div>
                     </div>
                   </section>
 
                   <section className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-5">
-                    <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
-                      <div>
-                        <h2 className="text-sm font-bold text-[#121224]">
-                          Tier 3: Synthesis LLM Provider (On-Demand)
-                        </h2>
-                        <p className="text-xs text-[#5B5A6E] mt-0.5">
-                          Mendukung <strong>Claude (Anthropic)</strong>, <strong>OpenRouter</strong>, dan <strong>Custom Provider</strong> (OpenAI-Compatible seperti Groq, DeepSeek, Ollama /v1, atau vLLM).
-                        </p>
-                      </div>
-                      <span className="font-mono text-[10.5px] font-semibold px-2.5 py-1 rounded-lg bg-[#EAE5D6] border border-[#DFD7C5] text-[#121224]">
-                        API Key &amp; Endpoint
-                      </span>
+                    <div className="border-b border-[#DFD7C5] pb-3.5">
+                      <h2 className="text-sm font-bold text-[#121224]">
+                        Koneksi Model AI Eksternal
+                      </h2>
+                      <p className="text-xs text-[#5B5A6E] mt-0.5">
+                        Hubungkan penyedia model AI (Claude, OpenRouter, Groq, DeepSeek, atau Ollama lokal) untuk sintesis otomatis dan diskusi Human Talk.
+                      </p>
                     </div>
 
                     {/* Row 1: Provider & Model ID */}
@@ -1125,79 +1099,29 @@ export function SettingsPage({
                       </div>
                     )}
 
-                    {/* Row 3: Temperature, Language & Strict Evidence JSON */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#DFD7C5]">
-                      <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-[#121224]">
-                            Temperature
-                          </span>
-                          <span className="font-mono font-bold text-[#1D28F2] bg-[#FBF8F0] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
-                            {draft.temperature.toFixed(1)}
-                          </span>
-                        </div>
-                        <input
-                          type="range"
-                          min={0}
-                          max={1}
-                          step={0.1}
-                          value={draft.temperature}
+                    {/* Row 3: Bahasa Output & Standar Sitasi Otomatis */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-[#DFD7C5] items-end">
+                      <div>
+                        <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                          Bahasa Output Sintesis
+                        </label>
+                        <select
+                          value={draft.synthesisLanguage}
                           onChange={(e) =>
                             setDraft((p) => ({
                               ...p,
-                              temperature: parseFloat(e.target.value),
+                              synthesisLanguage: e.target.value as 'id' | 'en',
                             }))
                           }
-                          className="w-full accent-[#1D28F2] cursor-pointer"
-                        />
-                        <p className="text-[11px] text-[#5B5A6E]">
-                          Nilai rendah (0.1–0.3) menjaga ringkasan tetap konsisten dan faktual.
-                        </p>
+                          className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                        >
+                          <option value="id">Bahasa Indonesia</option>
+                          <option value="en">English</option>
+                        </select>
                       </div>
 
-                      <div className="space-y-3">
-                        <div>
-                          <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                            Bahasa Output Sintesis
-                          </label>
-                          <select
-                            value={draft.synthesisLanguage}
-                            onChange={(e) =>
-                              setDraft((p) => ({
-                                ...p,
-                                synthesisLanguage: e.target.value as
-                                  | 'id'
-                                  | 'en',
-                              }))
-                            }
-                            className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-medium text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                          >
-                            <option value="id">Bahasa Indonesia</option>
-                            <option value="en">English</option>
-                          </select>
-                        </div>
-
-                        <label className="flex items-start justify-between gap-3 p-3.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
-                          <div className="space-y-0.5">
-                            <span className="block text-xs font-semibold text-[#121224]">
-                              Wajibkan Sitasi Kutipan (FND-xxx)
-                            </span>
-                            <span className="block text-[11px] text-[#5B5A6E] leading-snug">
-                              Setiap poin masalah wajib merujuk pada ID kutipan asli agar hasil sintesis tetap akurat.
-                            </span>
-                          </div>
-                          <input
-                            type="checkbox"
-                            checked={draft.strictStructuredJson}
-                            onChange={(e) =>
-                              setDraft((p) => ({
-                                ...p,
-                                strictStructuredJson: e.target.checked,
-                              }))
-                            }
-                            className="accent-[#1A1AFF] w-4 h-4 mt-0.5 shrink-0"
-                          />
-                        </label>
+                      <div className="px-3.5 py-2.5 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] text-[11.5px] text-[#5B5A6E] leading-snug">
+                        Setiap hasil sintesis otomatis ditautkan dan divalidasi terhadap bukti kutipan (<code className="font-mono text-[#121224]">FND-xxx</code>) dengan setelan kestabilan optimal (<code className="font-mono text-[#121224]">0.2</code>).
                       </div>
                     </div>
                   </section>

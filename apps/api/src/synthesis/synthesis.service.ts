@@ -409,9 +409,9 @@ export class SynthesisService {
       llmBaseUrl: settings?.llmBaseUrl || '',
       llmModelName: modelName,
       ollamaBaseUrl: settings?.ollamaBaseUrl || 'http://localhost:11434',
-      temperature: settings?.temperature ?? 0.2,
+      temperature: 0.2,
       maxOutputTokens: settings?.maxOutputTokens ?? 1500,
-      strictStructuredJson: settings?.strictStructuredJson ?? true,
+      strictStructuredJson: true,
     };
 
     if (!this.llmClient.canCallProvider(runtimeConfig)) {
@@ -527,8 +527,8 @@ export class SynthesisService {
 
     const systemPrompt =
       lang === 'en'
-        ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
-        : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menyertakan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang data. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
+        ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and write all output text (problemStatement, title, description) strictly in clear, natural English. Synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input quotes without fabricating any ID. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
+        : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu tulis seluruh hasil teks (problemStatement, title, description) dalam Bahasa Indonesia yang ringkas dan profesional. Hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menautkan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang ID atau fakta baru. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
 
     const userPrompt = JSON.stringify({
       language: lang,
@@ -575,9 +575,10 @@ export class SynthesisService {
         ? (fallbackCluster.findingIds as string[])
         : [];
       const verifiedEvidence = Array.isArray(pt.evidenceIds)
-        ? pt.evidenceIds.filter(
-            (id) => typeof id === 'string' && allValidCodes.has(id)
-          )
+        ? pt.evidenceIds
+            .filter((id): id is string => typeof id === 'string')
+            .map((id) => id.trim())
+            .filter((id) => allValidCodes.has(id))
         : [];
 
       return {

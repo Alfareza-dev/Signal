@@ -132,7 +132,7 @@ export class LlmClientService {
           body: JSON.stringify({
             model,
             max_tokens: config.maxOutputTokens ?? 1500,
-            temperature: config.temperature ?? 0.2,
+            temperature: 0.2,
             system: systemPrompt,
             messages: [{ role: 'user', content: userPrompt }],
           }),
@@ -200,29 +200,53 @@ export class LlmClientService {
         headers['X-Title'] = 'Signal UXR';
       }
 
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers,
-        signal: controller.signal,
-        body: JSON.stringify({
+      const buildOpenAiBody = (includeTemp: boolean) =>
+        JSON.stringify({
           model,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: userPrompt },
           ],
-          temperature: config.temperature ?? 0.2,
+          ...(includeTemp ? { temperature: config.temperature ?? 0.2 } : {}),
           max_tokens: config.maxOutputTokens ?? 1500,
           ...(provider === 'custom-openai' && config.strictStructuredJson
             ? { response_format: { type: 'json_object' } }
             : {}),
-        }),
+        });
+
+      let res = await fetch(endpoint, {
+        method: 'POST',
+        headers,
+        signal: controller.signal,
+        body: buildOpenAiBody(true),
       });
 
-      const body = (await res.json().catch(() => ({}))) as {
+      let body = (await res.json().catch(() => ({}))) as {
         error?: { message?: string };
         choices?: { message?: { content?: string } }[];
         usage?: { total_tokens?: number };
       };
+
+      if (
+        !res.ok &&
+        (res.status === 400 || res.status === 422) &&
+        /temperature/i.test(body.error?.message || '')
+      ) {
+        this.logger.warn(
+          `Endpoint (${provider}) menolak parameter temperature; mengulang tanpa temperature.`
+        );
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: buildOpenAiBody(false),
+        });
+        body = (await res.json().catch(() => ({}))) as {
+          error?: { message?: string };
+          choices?: { message?: { content?: string } }[];
+          usage?: { total_tokens?: number };
+        };
+      }
 
       if (!res.ok) {
         throw new Error(
@@ -305,7 +329,8 @@ export class LlmClientService {
         {
           ...config,
           maxOutputTokens: 32,
-          strictStructuredJson: config.strictStructuredJson,
+          temperature: 0.2,
+          strictStructuredJson: true,
         },
         30000
       );
