@@ -25,6 +25,7 @@ interface SidebarProps {
   projects: Project[];
   activeProjectId: string;
   activeAdminView: AdminView;
+  isCreatingProject?: boolean;
   sidebarSearch: string;
   userName: string;
   userEmail: string;
@@ -46,6 +47,7 @@ export function Sidebar({
   projects,
   activeProjectId,
   activeAdminView,
+  isCreatingProject = false,
   sidebarSearch,
   userName,
   userEmail,
@@ -201,7 +203,9 @@ export function Sidebar({
           <div className="space-y-1.5">
             {filteredProjects.map((project) => {
               const isActive =
-                activeAdminView === null && project.id === activeProjectId;
+                activeAdminView === null &&
+                !isCreatingProject &&
+                project.id === activeProjectId;
               const activeVersion =
                 project.versions.find((v) => v.id === project.activeVersionId) ||
                 project.versions[0];
@@ -287,7 +291,11 @@ export function Sidebar({
               onCloseMobile?.();
               onOpenNewProjectModal();
             }}
-            className="mt-2 w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold text-[#121224] hover:text-[#1A1AFF] hover:bg-[#EAE5D6] transition-colors cursor-pointer"
+            className={`mt-2 w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+              isCreatingProject
+                ? 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]'
+                : 'text-[#121224] border-transparent hover:text-[#1A1AFF] hover:bg-[#EAE5D6]'
+            }`}
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Project Baru</span>
@@ -494,7 +502,9 @@ export function Sidebar({
 
               {projects.map((project) => {
                 const isActive =
-                  activeAdminView === null && project.id === activeProjectId;
+                  activeAdminView === null &&
+                  !isCreatingProject &&
+                  project.id === activeProjectId;
                 const findingsCount = getProjectFindingsCount(project);
                 return (
                   <button
@@ -522,7 +532,11 @@ export function Sidebar({
                 onClick={onOpenNewProjectModal}
                 title="Project Baru"
                 aria-label="Project Baru"
-                className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border border-[#D5CBB8] bg-[#FCFBF7]/80 text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer"
+                className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border transition-colors cursor-pointer ${
+                  isCreatingProject
+                    ? 'border-[#1D28F2] bg-[#1D28F2] text-white shadow-xs'
+                    : 'border-[#D5CBB8] bg-[#FCFBF7]/80 text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2]'
+                }`}
               >
                 <Plus className="w-4 h-4" aria-hidden="true" />
               </button>

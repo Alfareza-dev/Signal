@@ -101,8 +101,8 @@ import {
 } from '@/components/NotificationProvider';
 import {
   CreateProjectWizardPayload,
-  NewProjectModal,
-} from '@/components/NewProjectModal';
+  NewProjectPage,
+} from '@/components/NewProjectPage';
 import { NewVersionModal } from '@/components/NewVersionModal';
 import { VersionHistoryDrawer } from '@/components/VersionHistoryDrawer';
 import { LoginScreen } from '@/components/LoginScreen';
@@ -180,11 +180,15 @@ function slugifyName(value: string): string {
 
 function buildWorkspacePath(params: {
   adminView: AdminView;
+  isNewProject?: boolean;
   project?: Project;
   activeTab: ActiveTab;
 }): string {
   if (params.adminView) {
     return `/konfigurasi/${ADMIN_TO_SLUG[params.adminView]}`;
+  }
+  if (params.isNewProject) {
+    return '/projects/baru';
   }
   if (!params.project) return '/';
   const projSlug = slugifyName(params.project.name);
@@ -194,11 +198,16 @@ function buildWorkspacePath(params: {
 
 function parseWorkspaceSegments(segments: string[]): {
   adminView?: Exclude<AdminView, null>;
+  isNewProject?: boolean;
   projectSlug?: string;
   tab?: ActiveTab;
 } {
   if (!segments || segments.length === 0) return {};
   const [first, second, third] = segments.map((s) => decodeURIComponent(s));
+
+  if ((first === 'projects' && second === 'baru') || first === 'project-baru') {
+    return { isNewProject: true };
+  }
 
   if (first === 'konfigurasi' && second && SLUG_TO_ADMIN[second]) {
     return { adminView: SLUG_TO_ADMIN[second] };
@@ -253,7 +262,9 @@ export function SignalWorkspaceApp({
     string | null
   >(null);
   const [isIntakeOpen, setIsIntakeOpen] = useState(false);
-  const [isNewProjectOpen, setIsNewProjectOpen] = useState(false);
+  const [isCreatingProject, setIsCreatingProject] = useState<boolean>(
+    Boolean(parsedInitialRoute.isNewProject)
+  );
   const [isNewVersionOpen, setIsNewVersionOpen] = useState(false);
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
   const [isReaderMode, setIsReaderMode] = useState(false);
@@ -786,6 +797,7 @@ export function SignalWorkspaceApp({
 
     const nextPath = buildWorkspacePath({
       adminView: activeAdminView,
+      isNewProject: isCreatingProject,
       project: activeProject,
       activeTab,
     });
@@ -795,6 +807,7 @@ export function SignalWorkspaceApp({
       window.location.pathname !== nextPath
     ) {
       if (
+        window.location.pathname === '/project-baru' ||
         window.location.pathname === '/konfigurasi/target-pantauan' ||
         window.location.pathname === '/konfigurasi/akun-pantauan' ||
         window.location.pathname === '/konfigurasi/accounts'
@@ -810,6 +823,7 @@ export function SignalWorkspaceApp({
     mustChangePassword,
     hasAppliedInitialSlug,
     activeAdminView,
+    isCreatingProject,
     activeProject,
     activeTab,
     userRole,
@@ -823,9 +837,14 @@ export function SignalWorkspaceApp({
         .split('/')
         .filter(Boolean);
       const parsed = parseWorkspaceSegments(segs);
-      if (parsed.adminView) {
+      if (parsed.isNewProject) {
+        setIsCreatingProject(true);
+        setActiveAdminView(null);
+      } else if (parsed.adminView) {
+        setIsCreatingProject(false);
         setActiveAdminView(parsed.adminView);
       } else {
+        setIsCreatingProject(false);
         setActiveAdminView(null);
         if (parsed.projectSlug) {
           const matched = projects.find(
@@ -999,6 +1018,7 @@ export function SignalWorkspaceApp({
   ]);
 
   const handleSelectProject = (projectId: string) => {
+    setIsCreatingProject(false);
     setActiveAdminView(null);
     setActiveProjectId(projectId);
     setSelectedFindingId(null);
@@ -2478,6 +2498,7 @@ export function SignalWorkspaceApp({
 
         const fresh = await refreshProjectsFromApi();
         const target = fresh.find((p) => p.id === created.id) || created;
+        setIsCreatingProject(false);
         setActiveAdminView(null);
         setActiveProjectId(target.id);
         setActiveTab('Keyword');
@@ -2547,6 +2568,7 @@ export function SignalWorkspaceApp({
       ],
     };
     setProjects((prev) => [...prev, newProj]);
+    setIsCreatingProject(false);
     setActiveAdminView(null);
     setActiveProjectId(newProj.id);
     setActiveTab('Keyword');
@@ -2570,9 +2592,14 @@ export function SignalWorkspaceApp({
           )
         : parsedInitialRoute;
 
-    if (targetRoute.adminView) {
+    if (targetRoute.isNewProject) {
+      setIsCreatingProject(true);
+      setActiveAdminView(null);
+    } else if (targetRoute.adminView) {
+      setIsCreatingProject(false);
       setActiveAdminView(targetRoute.adminView);
     } else {
+      setIsCreatingProject(false);
       setActiveAdminView(null);
       if (targetRoute.tab) {
         setActiveTab(targetRoute.tab);
@@ -2741,6 +2768,7 @@ export function SignalWorkspaceApp({
             projects={projects}
             activeProjectId={activeProject?.id || ''}
             activeAdminView={activeAdminView}
+            isCreatingProject={isCreatingProject}
             sidebarSearch={sidebarSearch}
             userName={userName}
             userEmail={userEmail}
@@ -2753,10 +2781,15 @@ export function SignalWorkspaceApp({
             onSidebarSearchChange={setSidebarSearch}
             onSelectProject={handleSelectProject}
             onSelectAdminView={(view) => {
+              setIsCreatingProject(false);
               setActiveAdminView(view);
               setIsReaderMode(false);
             }}
-            onOpenNewProjectModal={() => setIsNewProjectOpen(true)}
+            onOpenNewProjectModal={() => {
+              setActiveAdminView(null);
+              setIsReaderMode(false);
+              setIsCreatingProject(true);
+            }}
             onDeleteProject={handleDeleteProject}
             onLogout={handleLogout}
           />
@@ -2807,11 +2840,13 @@ export function SignalWorkspaceApp({
                         ? 'Pengaturan Workspace'
                         : activeAdminView === 'users'
                         ? 'Kelola Anggota Workspace'
+                        : isCreatingProject
+                        ? 'Project Baru'
                         : activeProject?.name || 'Ruang Kerja Riset'}
                     </span>
                   </span>
 
-                  {activeAdminView === null && activeProject && activeVersion && (
+                  {!isCreatingProject && activeAdminView === null && activeProject && activeVersion && (
                     <div className="hidden md:flex items-center gap-2 ml-2 pl-2.5 border-l border-[#DFD7C5]">
                       <DropdownMenu
                         trigger={(open, toggle) => (
@@ -2928,7 +2963,7 @@ export function SignalWorkspaceApp({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {activeAdminView === null && activeProject && activeVersion ? (
+                  {!isCreatingProject && activeAdminView === null && activeProject && activeVersion ? (
                     !(
                       activeTab === 'Keyword' &&
                       (activeVersion.keywords?.length ?? 0) === 0
@@ -2968,10 +3003,14 @@ export function SignalWorkspaceApp({
                         </button>
                       </>
                     )
-                  ) : activeAdminView === null ? (
+                  ) : !isCreatingProject && activeAdminView === null ? (
                     <button
                       type="button"
-                      onClick={() => setIsNewProjectOpen(true)}
+                      onClick={() => {
+                        setActiveAdminView(null);
+                        setIsReaderMode(false);
+                        setIsCreatingProject(true);
+                      }}
                       className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer shrink-0"
                     >
                       <Plus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -2982,7 +3021,7 @@ export function SignalWorkspaceApp({
                 </div>
               </div>
 
-              {activeAdminView === null && activeProject && activeVersion && (
+              {!isCreatingProject && activeAdminView === null && activeProject && activeVersion && (
                 <div className="px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto border-t border-[#DFD7C5]">
                   {TABS.map((tab) => {
                     const isActive = activeTab === tab;
@@ -3230,6 +3269,13 @@ export function SignalWorkspaceApp({
                   />
                 ) : activeAdminView === 'users' && userRole === 'super_admin' ? (
                   <UsersManagementPage currentUserId={userId} />
+                ) : isCreatingProject ? (
+                  <NewProjectPage
+                    settings={settings}
+                    monitoredAccounts={monitoredAccounts}
+                    onBack={() => setIsCreatingProject(false)}
+                    onCreateProject={handleCreateProject}
+                  />
                 ) : !activeProject || !activeVersion ? (
                   <div className="h-full overflow-y-auto p-6 flex items-center justify-center">
                     <div className="max-w-lg w-full bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_12px_32px_rgba(18,18,36,0.08)] p-7 space-y-5">
@@ -3247,7 +3293,11 @@ export function SignalWorkspaceApp({
                       <div className="flex flex-wrap items-center gap-2.5 pt-1">
                         <button
                           type="button"
-                          onClick={() => setIsNewProjectOpen(true)}
+                          onClick={() => {
+                            setActiveAdminView(null);
+                            setIsReaderMode(false);
+                            setIsCreatingProject(true);
+                          }}
                           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm transition-colors cursor-pointer"
                         >
                           <Plus className="w-4 h-4" aria-hidden="true" />
@@ -4034,14 +4084,6 @@ export function SignalWorkspaceApp({
             />
           </>
         )}
-
-        <NewProjectModal
-          isOpen={isNewProjectOpen}
-          settings={settings}
-          monitoredAccounts={monitoredAccounts}
-          onClose={() => setIsNewProjectOpen(false)}
-          onCreateProject={handleCreateProject}
-        />
       </div>
     </MotionConfig>
   );
