@@ -57,6 +57,113 @@ const GENERIC_AVATAR_PATTERNS = [
   'abs.twimg.com/x-web/assets/og/default-og',
 ];
 
+const ALLOWED_AVATAR_CDN_DOMAINS = [
+  'tiktokcdn.com',
+  'tiktokcdn-us.com',
+  'tiktokv.com',
+  'cdninstagram.com',
+  'fbcdn.net',
+  'twimg.com',
+  'googleusercontent.com',
+];
+
+const INLINE_CDN_HOSTS = [
+  'tiktokcdn.com',
+  'tiktokcdn-us.com',
+  'tiktokv.com',
+  'cdninstagram.com',
+  'fbcdn.net',
+];
+
+export function isAllowedAvatarCdnUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (parsed.port && parsed.port !== '443') return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_AVATAR_CDN_DOMAINS.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+function shouldInlineCdnAvatar(rawUrl: string | undefined): boolean {
+  if (!isAllowedAvatarCdnUrl(rawUrl) || !rawUrl) return false;
+  try {
+    const host = new URL(rawUrl).hostname.toLowerCase();
+    return INLINE_CDN_HOSTS.some(
+      (domain) => host === domain || host.endsWith(`.${domain}`)
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchAvatarBuffer(
+  rawUrl: string,
+  timeoutMs = 2000,
+  maxBytes = 250 * 1024
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  if (!isAllowedAvatarCdnUrl(rawUrl)) return null;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(rawUrl, {
+      method: 'GET',
+      redirect: 'follow',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': DEFAULT_USER_AGENT,
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      },
+    });
+    if (!res.ok) return null;
+
+    const rawCt = (res.headers.get('content-type') || '').toLowerCase();
+    const contentType = rawCt.split(';')[0].trim();
+    if (!contentType.startsWith('image/')) return null;
+
+    const contentLength = Number(res.headers.get('content-length') || '0');
+    if (contentLength > maxBytes) return null;
+
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length === 0 || buf.length > maxBytes) return null;
+
+    return { buffer: buf, contentType };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function resolveStableAvatarUrl(
+  rawUrl: string | undefined
+): Promise<string | undefined> {
+  if (!rawUrl) return undefined;
+  if (rawUrl.startsWith('data:image/')) return rawUrl;
+  if (!shouldInlineCdnAvatar(rawUrl)) {
+    return rawUrl;
+  }
+
+  // Inline CDN thumbnails up to 150 KB as permanent data URIs so hotlinking / URL expiration never break UI
+  const fetched = await fetchAvatarBuffer(rawUrl, 2000, 150 * 1024);
+  if (fetched) {
+    return `data:${fetched.contentType};base64,${fetched.buffer.toString('base64')}`;
+  }
+
+  if (isAllowedAvatarCdnUrl(rawUrl)) {
+    return `/config/avatar-proxy?url=${encodeURIComponent(rawUrl)}`;
+  }
+
+  return rawUrl;
+}
+
 function decodeHtmlEntities(input: string): string {
   return input
     .replace(/&amp;/g, '&')
@@ -356,6 +463,200 @@ function cleanProfileOgTitle(
   return stripped;
 }
 
+function parseTikTokProfileFromHtml(
+  html: string,
+  safeHandle: string
+): { displayName?: string; avatarUrl?: string; verified?: boolean } {
+  if (!html) return {};
+
+  // 1. Parse <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" ...> JSON cleanly
+  const univMatch = html.match(
+    /<script[^>]*id=["']__UNIVERSAL_DATA_FOR_REHYDRATION__["'][^>]*>([\s\S]*?)<\/script>/i
+  );
+  if (univMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(univMatch[1]) as {
+        __DEFAULT_SCOPE__?: {
+          'webapp.user-detail'?: {
+            userInfo?: {
+              user?: {
+                nickname?: string;
+                avatarMedium?: string;
+                avatarLarger?: string;
+                avatarThumb?: string;
+                verified?: boolean;
+              };
+            };
+          };
+        };
+      };
+      const user =
+        parsed?.__DEFAULT_SCOPE__?.['webapp.user-detail']?.userInfo?.user;
+      if (user) {
+        const displayName = user.nickname?.trim() || undefined;
+        const avatarUrl = sanitizeAvatarUrl(
+          user.avatarMedium || user.avatarLarger || user.avatarThumb
+        );
+        if (displayName || avatarUrl) {
+          return {
+            displayName,
+            avatarUrl,
+            verified: Boolean(user.verified),
+          };
+        }
+      }
+    } catch {
+      // Fall through to SIGI_STATE / OG meta tags
+    }
+  }
+
+  // 2. Fallback: <script id="SIGI_STATE">
+  const sigiMatch = html.match(
+    /<script[^>]*id=["']SIGI_STATE["'][^>]*>([\s\S]*?)<\/script>/i
+  );
+  if (sigiMatch?.[1]) {
+    try {
+      const parsed = JSON.parse(sigiMatch[1]) as {
+        UserModule?: {
+          users?: Record<
+            string,
+            {
+              nickname?: string;
+              avatarMedium?: string;
+              avatarLarger?: string;
+              avatarThumb?: string;
+              verified?: boolean;
+            }
+          >;
+        };
+      };
+      const usersMap = parsed?.UserModule?.users;
+      const userObj =
+        usersMap?.[safeHandle] ||
+        usersMap?.[safeHandle.toLowerCase()] ||
+        (usersMap ? Object.values(usersMap)[0] : undefined);
+      if (userObj) {
+        const displayName = userObj.nickname?.trim() || undefined;
+        const avatarUrl = sanitizeAvatarUrl(
+          userObj.avatarMedium || userObj.avatarLarger || userObj.avatarThumb
+        );
+        if (displayName || avatarUrl) {
+          return {
+            displayName,
+            avatarUrl,
+            verified: Boolean(userObj.verified),
+          };
+        }
+      }
+    } catch {
+      // Fall through to OG meta tags
+    }
+  }
+
+  // 3. Fallback: OG meta tags
+  const ogTitle = extractMetaContent(html, 'og:title');
+  const ogImage = extractMetaContent(html, 'og:image');
+  const displayName =
+    cleanProfileOgTitle(ogTitle, safeHandle, 'TikTok') || undefined;
+  const avatarUrl = sanitizeAvatarUrl(ogImage);
+  return { displayName, avatarUrl };
+}
+
+async function lookupTikTokProfileLayered(
+  safeHandle: string,
+  rawCookie: string | undefined,
+  signal: AbortSignal
+): Promise<MonitoredAccountSearchCandidate | null> {
+  const profileUrl = `https://www.tiktok.com/@${encodeURIComponent(safeHandle)}`;
+
+  let displayName: string | undefined;
+  let avatarUrl: string | undefined;
+  let verified = false;
+
+  // Run desktop browser fetch + SSR crawler fetch + TikTok oEmbed in parallel within shared 4000ms timeout
+  const [browserRes, ssrRes, oembedRes] = await Promise.allSettled([
+    fetch(profileUrl, {
+      method: 'GET',
+      signal,
+      headers: {
+        ...(rawCookie ? { Cookie: rawCookie } : {}),
+        'User-Agent': DEFAULT_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+      },
+    }).then(async (r) => (r.ok ? r.text() : '')),
+    fetch(profileUrl, {
+      method: 'GET',
+      signal,
+      headers: {
+        'User-Agent': TIKTOK_SSR_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
+      },
+    }).then(async (r) => (r.ok ? r.text() : '')),
+    fetch(
+      `https://www.tiktok.com/oembed?url=${encodeURIComponent(profileUrl)}`,
+      {
+        method: 'GET',
+        signal,
+        headers: {
+          'User-Agent': DEFAULT_USER_AGENT,
+          Accept: 'application/json',
+        },
+      }
+    ).then(async (r) =>
+      r.ok
+        ? ((await r.json().catch(() => null)) as {
+            author_name?: string;
+            thumbnail_url?: string;
+          } | null)
+        : null
+    ),
+  ]);
+
+  if (browserRes.status === 'fulfilled' && browserRes.value) {
+    const parsed = parseTikTokProfileFromHtml(browserRes.value, safeHandle);
+    displayName = parsed.displayName || displayName;
+    avatarUrl = parsed.avatarUrl || avatarUrl;
+    verified = Boolean(parsed.verified);
+  }
+
+  if (ssrRes.status === 'fulfilled' && ssrRes.value) {
+    const parsedSsr = parseTikTokProfileFromHtml(ssrRes.value, safeHandle);
+    displayName = displayName || parsedSsr.displayName;
+    avatarUrl = avatarUrl || parsedSsr.avatarUrl;
+    verified = verified || Boolean(parsedSsr.verified);
+  }
+
+  if (oembedRes.status === 'fulfilled' && oembedRes.value) {
+    const oembedName = oembedRes.value.author_name?.trim();
+    if (
+      oembedName &&
+      oembedName.toLowerCase() !== 'tiktok' &&
+      (!displayName ||
+        displayName.toLowerCase() === `@${safeHandle}`.toLowerCase())
+    ) {
+      displayName = oembedName;
+    }
+    if (!avatarUrl && oembedRes.value.thumbnail_url) {
+      avatarUrl = sanitizeAvatarUrl(oembedRes.value.thumbnail_url);
+    }
+  }
+
+  if (!displayName && !avatarUrl) {
+    return null;
+  }
+
+  return {
+    identifier: `@${safeHandle}`,
+    displayName: displayName || `@${safeHandle}`,
+    subtitle: 'TikTok',
+    avatarUrl,
+    verified,
+    resolved: true,
+  };
+}
+
 export async function lookupPublicSocialProfileMeta(
   platform: SocialPlatformKey,
   cleanHandle: string,
@@ -365,9 +666,17 @@ export async function lookupPublicSocialProfileMeta(
   if (!safeHandle) return null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3500);
+  const timer = setTimeout(() => controller.abort(), 4000);
 
   try {
+    if (platform === 'tiktok') {
+      return await lookupTikTokProfileLayered(
+        safeHandle,
+        rawCookie,
+        controller.signal
+      );
+    }
+
     if (platform === 'instagram') {
       const profileUrl = `https://www.instagram.com/${encodeURIComponent(
         safeHandle
@@ -376,9 +685,10 @@ export async function lookupPublicSocialProfileMeta(
         method: 'GET',
         signal: controller.signal,
         headers: {
+          ...(rawCookie ? { Cookie: rawCookie } : {}),
           'User-Agent': METADATA_CRAWLER_USER_AGENT,
           Accept: 'text/html,application/xhtml+xml',
-          'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
         },
       });
       if (!res.ok) return null;
@@ -414,9 +724,10 @@ export async function lookupPublicSocialProfileMeta(
           method: 'GET',
           signal: controller.signal,
           headers: {
+            ...(rawCookie ? { Cookie: rawCookie } : {}),
             'User-Agent': METADATA_CRAWLER_USER_AGENT,
             Accept: 'text/html,application/xhtml+xml',
-            'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
           },
         }
       );
@@ -452,7 +763,7 @@ export async function lookupPublicSocialProfileMeta(
             ...(rawCookie ? { Cookie: rawCookie } : {}),
             'User-Agent': METADATA_CRAWLER_USER_AGENT,
             Accept: 'text/html,application/xhtml+xml',
-            'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+            'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8',
           },
         }
       );
@@ -479,56 +790,8 @@ export async function lookupPublicSocialProfileMeta(
         resolved: true,
       };
     }
-
-    if (platform === 'tiktok') {
-      const profileUrl = `https://www.tiktok.com/@${encodeURIComponent(
-        safeHandle
-      )}`;
-      const res = await fetch(profileUrl, {
-        method: 'GET',
-        signal: controller.signal,
-        headers: rawCookie
-          ? {
-              Cookie: rawCookie,
-              'User-Agent': DEFAULT_USER_AGENT,
-              Accept: 'text/html,application/xhtml+xml',
-              'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
-            }
-          : {
-              'User-Agent': TIKTOK_SSR_USER_AGENT,
-              Accept: 'text/html,application/xhtml+xml',
-              'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
-            },
-      });
-      if (!res.ok) return null;
-      const html = (await res.text().catch(() => '')).slice(0, 220000);
-      if (!html) return null;
-
-      const nicknameMatch = html.match(/"nickname"\s*:\s*"([^"]{1,80})"/);
-      const avatarJsonMatch = html.match(
-        /"(?:avatarLarger|avatarMedium|avatarThumb)"\s*:\s*"(https:[^"]+)"/
-      );
-      const ogTitle = extractMetaContent(html, 'og:title');
-      const ogImage = extractMetaContent(html, 'og:image');
-
-      const displayName = nicknameMatch?.[1]
-        ? decodeHtmlEntities(nicknameMatch[1].replace(/\\u002F/g, '/'))
-        : cleanProfileOgTitle(ogTitle, safeHandle, 'TikTok');
-      const avatarUrl = sanitizeAvatarUrl(avatarJsonMatch?.[1] || ogImage);
-
-      if (!displayName && !avatarUrl) return null;
-
-      return {
-        identifier: `@${safeHandle}`,
-        displayName: displayName || `@${safeHandle}`,
-        subtitle: 'TikTok',
-        avatarUrl,
-        verified: false,
-        resolved: true,
-      };
-    }
   } catch {
-    // Strict 3.5s timeout / blocked fallback
+    // Strict 4.0s timeout / blocked fallback
   } finally {
     clearTimeout(timer);
   }

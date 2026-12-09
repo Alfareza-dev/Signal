@@ -1,14 +1,18 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Delete,
   Get,
+  NotFoundException,
   Param,
   Patch,
   Post,
   Query,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import {
   CreateAccountDto,
@@ -136,5 +140,28 @@ export class ConfigController {
   @Delete('monitored-accounts/:id')
   deleteMonitoredAccount(@Param('id') id: string) {
     return this.configService.deleteMonitoredAccount(id);
+  }
+}
+
+@Controller('config/avatar-proxy')
+export class AvatarProxyController {
+  constructor(private readonly configService: ConfigService) {}
+
+  @Get()
+  async proxyAvatar(
+    @Query('url') url: string | undefined,
+    @Res() res: Response
+  ) {
+    if (!url) {
+      throw new BadRequestException('Parameter url wajib diisi.');
+    }
+    const result = await this.configService.proxyAvatarImage(url);
+    if (!result) {
+      throw new NotFoundException('Avatar tidak tersedia atau domain tidak diizinkan.');
+    }
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.send(result.buffer);
   }
 }

@@ -34,10 +34,13 @@ import {
   cleanSocialHandle,
   extractPlayStorePackageId,
   extractSocialHandlesFromFindings,
+  fetchAvatarBuffer,
   getPlatformDisplayName,
+  isAllowedAvatarCdnUrl,
   lookupPublicSocialProfileMeta,
   normalizeSearchablePlatform,
   normalizeSocialQuery,
+  resolveStableAvatarUrl,
   searchPlayStoreCandidates,
   searchSocialSessionCandidates,
 } from './monitored-account-search.util';
@@ -1345,7 +1348,25 @@ export class ConfigService implements OnModuleInit {
       });
     }
 
-    return Array.from(byIdentifier.values()).slice(0, 8);
+    const finalCandidates = Array.from(byIdentifier.values()).slice(0, 8);
+    return Promise.all(
+      finalCandidates.map(async (cand) => {
+        if (!cand.avatarUrl) return cand;
+        const stableAvatar = await resolveStableAvatarUrl(cand.avatarUrl);
+        return stableAvatar === cand.avatarUrl
+          ? cand
+          : { ...cand, avatarUrl: stableAvatar };
+      })
+    );
+  }
+
+  async proxyAvatarImage(
+    rawUrl: string | undefined
+  ): Promise<{ buffer: Buffer; contentType: string } | null> {
+    if (!rawUrl || !isAllowedAvatarCdnUrl(rawUrl)) {
+      return null;
+    }
+    return fetchAvatarBuffer(rawUrl, 2500, 350 * 1024);
   }
 
   async createMonitoredAccount(dto: CreateAccountDto) {

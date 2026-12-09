@@ -12,7 +12,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { apiFetch, DATA_MODE } from '@/lib/apiClient';
+import { API_BASE_URL, apiFetch, DATA_MODE } from '@/lib/apiClient';
 import {
   Finding,
   MonitoredAccount,
@@ -183,18 +183,26 @@ function ProfileAvatar({
 }) {
   const [failed, setFailed] = useState(false);
 
+  const resolvedSrc = useMemo(() => {
+    if (!avatarUrl) return undefined;
+    if (avatarUrl.startsWith('/config/avatar-proxy')) {
+      return `${API_BASE_URL}${avatarUrl}`;
+    }
+    return avatarUrl;
+  }, [avatarUrl]);
+
   useEffect(() => {
     setFailed(false);
-  }, [avatarUrl]);
+  }, [resolvedSrc]);
 
   const shapeCls = isSocial ? 'rounded-full' : 'rounded-lg';
 
   return (
     <div className="relative w-9 h-9 shrink-0">
-      {avatarUrl && !failed ? (
+      {resolvedSrc && !failed ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img
-          src={avatarUrl}
+          src={resolvedSrc}
           alt={label}
           width={36}
           height={36}
@@ -724,6 +732,15 @@ export function MonitoredAccountsView({
                         <div className="max-h-72 overflow-y-auto divide-y divide-[#EFE9DA]">
                           {candidates.map((cand, idx) => {
                             const highlighted = highlightedIndex === idx;
+                            const trimmedDisplay = cand.displayName?.trim() || '';
+                            const hasDistinctDisplay =
+                              Boolean(trimmedDisplay) &&
+                              trimmedDisplay.toLowerCase() !==
+                                cand.identifier.trim().toLowerCase();
+                            const primaryName = hasDistinctDisplay
+                              ? trimmedDisplay
+                              : cand.identifier;
+
                             return (
                               <button
                                 key={`${cand.identifier}-${idx}`}
@@ -735,7 +752,9 @@ export function MonitoredAccountsView({
                                 onClick={() =>
                                   handleQuickAddCandidate({
                                     identifier: cand.identifier,
-                                    displayName: cand.displayName,
+                                    displayName: hasDistinctDisplay
+                                      ? trimmedDisplay
+                                      : undefined,
                                     avatarUrl: cand.avatarUrl,
                                   })
                                 }
@@ -747,14 +766,14 @@ export function MonitoredAccountsView({
                               >
                                 <ProfileAvatar
                                   avatarUrl={cand.avatarUrl}
-                                  label={cand.displayName || cand.identifier}
+                                  label={primaryName}
                                   platform={platform}
                                   isSocial={isSocial}
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 min-w-0">
                                     <span className="font-semibold text-sm text-[#121224] truncate">
-                                      {cand.displayName || cand.identifier}
+                                      {primaryName}
                                     </span>
                                     {cand.verified && (
                                       <BadgeCheck
@@ -764,10 +783,18 @@ export function MonitoredAccountsView({
                                     )}
                                   </div>
                                   <p className="text-xs text-[#6B645C] truncate">
-                                    <span className="font-mono">
-                                      {cand.identifier}
-                                    </span>
-                                    {cand.subtitle ? ` · ${cand.subtitle}` : ''}
+                                    {hasDistinctDisplay ? (
+                                      <>
+                                        <span className="font-mono">
+                                          {cand.identifier}
+                                        </span>
+                                        {cand.subtitle
+                                          ? ` · ${cand.subtitle}`
+                                          : ''}
+                                      </>
+                                    ) : (
+                                      cand.subtitle || platform
+                                    )}
                                   </p>
                                 </div>
                                 <span className="text-xs font-semibold text-[#1D28F2] shrink-0">
@@ -917,10 +944,14 @@ export function MonitoredAccountsView({
                 const accIsSocial =
                   acc.platform !== 'Play Store' &&
                   acc.platform !== 'Jurnal (OpenAlex)';
-                const primaryLabel =
-                  acc.displayName && acc.displayName.trim()
-                    ? acc.displayName.trim()
-                    : acc.handle;
+                const trimmedDisplay = acc.displayName?.trim() || '';
+                const hasDistinctDisplay =
+                  Boolean(trimmedDisplay) &&
+                  trimmedDisplay.toLowerCase() !==
+                    acc.handle.trim().toLowerCase();
+                const primaryLabel = hasDistinctDisplay
+                  ? trimmedDisplay
+                  : acc.handle;
 
                 return (
                   <div
@@ -940,10 +971,14 @@ export function MonitoredAccountsView({
                           {primaryLabel}
                         </p>
                         <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#6B645C]">
-                          <span className="font-mono text-[11.5px] truncate">
-                            {acc.handle}
-                          </span>
-                          <span>·</span>
+                          {hasDistinctDisplay && (
+                            <>
+                              <span className="font-mono text-[11.5px] truncate">
+                                {acc.handle}
+                              </span>
+                              <span>·</span>
+                            </>
+                          )}
                           <span>{acc.platform}</span>
                           {onInspectAccountFindings && matchCount > 0 && (
                             <>
