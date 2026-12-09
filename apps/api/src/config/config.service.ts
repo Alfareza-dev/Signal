@@ -1385,19 +1385,46 @@ export class ConfigService implements OnModuleInit {
       normalizedHandle = token.startsWith('@') ? token : `@${token}`;
     }
 
-    const created = await this.prisma.monitoredAccount.create({
-      data: {
-        handle: normalizedHandle,
+    if (!normalizedHandle || normalizedHandle === '@') {
+      throw new BadRequestException(
+        'Username atau Package ID aplikasi wajib diisi dengan format yang valid.'
+      );
+    }
+
+    const existing = await this.prisma.monitoredAccount.findFirst({
+      where: {
         platform: dto.platform,
-        category: (dto.category || '').trim() || 'own',
-        displayName: dto.displayName?.trim() || null,
-        avatarUrl: dto.avatarUrl?.trim() || null,
-        active: dto.active ?? true,
-        lastChecked: new Date().toISOString().slice(0, 10),
+        handle: { equals: normalizedHandle, mode: 'insensitive' },
       },
     });
-    await this.rescoreAllFindings();
-    return this.toMonitoredAccountDto(created);
+    if (existing) {
+      throw new ConflictException(
+        `"${normalizedHandle}" pada ${dto.platform} sudah terdaftar di Daftar Mention.`
+      );
+    }
+
+    try {
+      const created = await this.prisma.monitoredAccount.create({
+        data: {
+          handle: normalizedHandle,
+          platform: dto.platform,
+          category: (dto.category || '').trim() || 'own',
+          displayName: dto.displayName?.trim() || null,
+          avatarUrl: dto.avatarUrl?.trim() || null,
+          active: dto.active ?? true,
+          lastChecked: new Date().toISOString().slice(0, 10),
+        },
+      });
+      await this.rescoreAllFindings();
+      return this.toMonitoredAccountDto(created);
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        throw new ConflictException(
+          `"${normalizedHandle}" pada ${dto.platform} sudah terdaftar di Daftar Mention.`
+        );
+      }
+      throw err;
+    }
   }
 
   async updateMonitoredAccount(id: string, dto: UpdateAccountDto) {
@@ -1408,26 +1435,35 @@ export class ConfigService implements OnModuleInit {
       throw new NotFoundException(`Akun pantauan ${id} tidak ditemukan.`);
     }
 
-    const updated = await this.prisma.monitoredAccount.update({
-      where: { id },
-      data: {
-        handle: dto.handle,
-        platform: dto.platform,
-        category: dto.category,
-        displayName:
-          dto.displayName !== undefined
-            ? dto.displayName.trim() || null
-            : undefined,
-        avatarUrl:
-          dto.avatarUrl !== undefined
-            ? dto.avatarUrl.trim() || null
-            : undefined,
-        active: dto.active,
-        lastChecked: dto.lastChecked,
-      },
-    });
-    await this.rescoreAllFindings();
-    return this.toMonitoredAccountDto(updated);
+    try {
+      const updated = await this.prisma.monitoredAccount.update({
+        where: { id },
+        data: {
+          handle: dto.handle,
+          platform: dto.platform,
+          category: dto.category,
+          displayName:
+            dto.displayName !== undefined
+              ? dto.displayName.trim() || null
+              : undefined,
+          avatarUrl:
+            dto.avatarUrl !== undefined
+              ? dto.avatarUrl.trim() || null
+              : undefined,
+          active: dto.active,
+          lastChecked: dto.lastChecked,
+        },
+      });
+      await this.rescoreAllFindings();
+      return this.toMonitoredAccountDto(updated);
+    } catch (err) {
+      if ((err as { code?: string })?.code === 'P2002') {
+        throw new ConflictException(
+          `Akun atau aplikasi tersebut sudah terdaftar pada platform ini.`
+        );
+      }
+      throw err;
+    }
   }
 
   async deleteMonitoredAccount(id: string) {

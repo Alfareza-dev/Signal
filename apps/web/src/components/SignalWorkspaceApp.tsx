@@ -3023,16 +3023,17 @@ export function SignalWorkspaceApp({
                               void refreshProjectsFromApi();
                               showToast(`Mention "${created.handle}" ditambahkan`);
                             } catch (err) {
+                              const friendlyMsg = extractApiErrorMessage(
+                                err,
+                                'Gagal menambahkan akun atau aplikasi deteksi mention.'
+                              );
                               notify({
                                 type: 'error',
                                 title: 'Gagal Menambah Deteksi Mention',
                                 source: 'Deteksi Mention',
-                                message: extractApiErrorMessage(
-                                  err,
-                                  'Gagal menambahkan akun atau aplikasi deteksi mention.'
-                                ),
+                                message: friendlyMsg,
                               });
-                              throw err;
+                              throw new Error(friendlyMsg);
                             }
                           }
                         : undefined

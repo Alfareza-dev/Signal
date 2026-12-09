@@ -97,7 +97,7 @@ model ThresholdConfig {
 
 model MonitoredAccount {
   id          String   @id @default(cuid())
-  handle      String   @unique
+  handle      String
   platform    String
   category    String
   displayName String?
@@ -106,6 +106,8 @@ model MonitoredAccount {
   lastChecked String   @default("")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+
+  @@unique([platform, handle])
 }
 
 model SocialScraperAccount {
