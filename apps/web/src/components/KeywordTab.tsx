@@ -631,7 +631,7 @@ export function KeywordTab({
         {hasKeywords && activeSyncCount > 0 && (
           <div
             aria-hidden="true"
-            className="h-[3px] w-full bg-[#1D28F2]/15 overflow-hidden"
+            className="h-[2px] w-full bg-[#1D28F2]/15 overflow-hidden"
           >
             <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-indeterminate" />
           </div>
@@ -708,9 +708,9 @@ export function KeywordTab({
                 <div
                   key={kw.id}
                   onClick={(e) => handleRowClick(e, kw.id)}
-                  className={`relative px-4 py-3.5 transition-all duration-150 cursor-pointer grid grid-cols-1 lg:grid-cols-[1.5fr_1.2fr_auto] gap-3 items-center ${
+                  className={`relative px-4 py-3.5 transition-colors duration-150 cursor-pointer grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_255px_auto] gap-3 items-center ${
                     isRowSyncing
-                      ? 'bg-[#F7F6FF] border-y border-[#1D28F2]/25 -my-px z-[1]'
+                      ? 'border-l-2 border-l-[#1D28F2] bg-[#FAF9FF]'
                       : 'hover:bg-[#F4EFE2]'
                   }`}
                 >
@@ -718,20 +718,6 @@ export function KeywordTab({
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 overflow-hidden"
                   >
-                    {isRowSyncing && (
-                      <>
-                        <div
-                          className="h-full w-full animate-signal-shimmer-sweep"
-                          style={{
-                            background:
-                              'linear-gradient(90deg, transparent, rgba(29, 40, 242, 0.065), rgba(220, 219, 255, 0.25), transparent)',
-                          }}
-                        />
-                        <div className="absolute inset-x-0 bottom-0 h-[3px] bg-[#1D28F2]/15 overflow-hidden">
-                          <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-indeterminate" />
-                        </div>
-                      </>
-                    )}
                     {rowRipples.map((r) => (
                       <span
                         key={r.id}
@@ -743,11 +729,11 @@ export function KeywordTab({
 
                   {/* Left: Query, Operator, Sources, Schedule */}
                   <div className="relative z-[1] space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="px-1.5 py-0.5 rounded-md bg-[#EAE5D6] text-zinc-700 font-mono text-[10px] font-semibold">
+                    <div className="flex items-center gap-2 min-w-0 flex-nowrap">
+                      <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-[#EAE5D6] text-zinc-700 font-mono text-[10px] font-semibold">
                         {kw.operator || 'QUERY'}
                       </span>
-                      <span className="font-mono text-[13px] font-semibold text-[#121224] truncate">
+                      <span className="font-mono text-[13px] font-semibold text-[#121224] truncate min-w-0">
                         {kw.query}
                       </span>
                       {isRowSyncing && (() => {
@@ -760,38 +746,34 @@ export function KeywordTab({
                           readySources.length === 1 &&
                           readySources[0] === 'Play Store';
                         const stages = [
-                          'Menghubungkan ke kanal aktif…',
+                          'Menghubungkan…',
                           isPlayStoreOnly
-                            ? 'Memindai ulasan Play Store…'
-                            : 'Memindai postingan & komentar…',
-                          'Menyaring kata kunci & mention…',
-                          'Menghitung skor prioritas…',
+                            ? 'Memindai ulasan…'
+                            : 'Memindai kanal…',
+                          'Menyaring sinyal…',
+                          'Menghitung skor…',
                         ];
                         const currentStage = stages[stageTick % stages.length];
                         return (
-                          <div className="inline-flex flex-wrap items-center gap-2">
-                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#FCFBF7] text-[#1D28F2] border border-[#1D28F2]/30">
-                              <span
-                                className="relative flex h-1.5 w-1.5"
-                                aria-hidden="true"
-                              >
-                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
-                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#1D28F2]" />
-                              </span>
+                          <div className="inline-flex items-center gap-2 min-w-0 flex-nowrap shrink-0 max-w-[290px]">
+                            <span className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#FCFBF7] text-[#1D28F2] border border-[#1D28F2]/30">
                               <Loader2
-                                className="w-3 h-3 animate-spin"
+                                className="w-3 h-3 animate-spin shrink-0"
                                 aria-hidden="true"
                               />
                               <span>Mengambil Data...</span>
                             </span>
-                            <span className="text-[11px] font-medium text-[#1D28F2]/85">
+                            <span className="text-[11px] font-medium text-[#1D28F2]/85 truncate min-w-0">
                               {currentStage}
                             </span>
                           </div>
                         );
                       })()}
                       {hasSyncError && (
-                        <Badge variant="warning" className="font-mono text-[10px]">
+                        <Badge
+                          variant="warning"
+                          className="shrink-0 font-mono text-[10px] whitespace-nowrap"
+                        >
                           Perlu Tinjauan
                         </Badge>
                       )}
@@ -947,18 +929,12 @@ export function KeywordTab({
                   </div>
 
                   {/* Middle: Compact Funnel & Breakdown */}
-                  <div
-                    className={`relative z-[1] space-y-1 ${
-                      isRowSyncing && kwFindings.length === 0
-                        ? 'rounded-lg px-2 py-1 animate-signal-shimmer'
-                        : ''
-                    }`}
-                  >
+                  <div className="relative z-[1] space-y-1 lg:w-[255px] shrink-0">
                     <div className="flex flex-wrap items-center gap-2 text-xs">
                       <span
                         className={`font-mono font-semibold tabular-nums ${
                           isRowSyncing && kwFindings.length === 0
-                            ? 'text-[#1D28F2]/80 animate-pulse'
+                            ? 'rounded px-1 -mx-1 animate-signal-shimmer text-[#1D28F2]/85'
                             : 'text-[#121224]'
                         }`}
                       >

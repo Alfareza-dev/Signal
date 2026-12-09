@@ -69,10 +69,7 @@
     scroll-behavior: auto !important;
   }
 
-  .animate-signal-splash-ring,
-  .animate-signal-shimmer-sweep,
   .animate-signal-shimmer,
-  .animate-signal-progress-bar,
   .animate-signal-indeterminate {
     animation: none !important;
     opacity: 0 !important;
@@ -133,26 +130,6 @@
   animation: fade-slide-up 0.2s ease-out;
 }
 
-@keyframes signal-splash-ring {
-  0% {
-    transform: scale(0.8);
-    opacity: 0.65;
-  }
-  100% {
-    transform: scale(2.4);
-    opacity: 0;
-  }
-}
-
-@keyframes signal-shimmer-sweep {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(100%);
-  }
-}
-
 @keyframes signal-click-ripple {
   0% {
     transform: translate(-50%, -50%) scale(0);
@@ -191,15 +168,6 @@
   }
 }
 
-@keyframes signal-progress-bar {
-  0% {
-    transform: translateX(-100%);
-  }
-  100% {
-    transform: translateX(350%);
-  }
-}
-
 @keyframes signal-indeterminate {
   0% {
     transform: translateX(-100%);
@@ -216,14 +184,6 @@
   100% {
     background-position: 200% 0;
   }
-}
-
-.animate-signal-splash-ring {
-  animation: signal-splash-ring 1.8s ease-out infinite;
-}
-
-.animate-signal-shimmer-sweep {
-  animation: signal-shimmer-sweep 2.4s ease-in-out infinite;
 }
 
 .animate-signal-shimmer {
@@ -247,10 +207,6 @@
 
 .animate-signal-channel-wave {
   animation: signal-channel-wave 1.35s ease-in-out infinite;
-}
-
-.animate-signal-progress-bar {
-  animation: signal-progress-bar 1.6s ease-in-out infinite;
 }
 
 .animate-signal-indeterminate {
