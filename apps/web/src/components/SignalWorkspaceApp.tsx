@@ -323,47 +323,91 @@ export function SignalWorkspaceApp({
 
   const reportChannelSyncIssues = useCallback(
     (queryLabel: string, reports: KeywordChannelSyncReport[] = []) => {
+      const socialSet = new Set<string>([
+        'X / Twitter',
+        'Instagram',
+        'TikTok',
+        'Threads',
+      ]);
+      const unconfiguredSources: KeywordChannelSyncReport['source'][] = [];
+      const sessionExpiredSources: KeywordChannelSyncReport['source'][] = [];
+      const rateLimitedSources: KeywordChannelSyncReport['source'][] = [];
+      const timeoutSources: KeywordChannelSyncReport['source'][] = [];
+
+      const pushUnique = (
+        list: KeywordChannelSyncReport['source'][],
+        source: KeywordChannelSyncReport['source']
+      ) => {
+        if (!list.includes(source)) list.push(source);
+      };
+
       for (const rep of reports) {
-        const isSocial =
-          rep.source === 'X / Twitter' ||
-          rep.source === 'Instagram' ||
-          rep.source === 'TikTok' ||
-          rep.source === 'Threads';
-        if (rep.status === 'session_expired') {
-          notify({
-            type: 'error',
-            title: `Sesi ${rep.source} Berakhir`,
-            source: rep.source,
-            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
-            actionLabel: 'Buka Pengaturan Sumber Data',
-            actionTarget: 'settings_channels',
-          });
-        } else if (rep.status === 'timeout') {
-          notify({
-            type: 'warning',
-            title: `Batas Waktu ${rep.source}`,
-            source: rep.source,
-            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
-          });
+        if (rep.status === 'skipped_unauthenticated') {
+          pushUnique(unconfiguredSources, rep.source);
+        } else if (rep.status === 'session_expired') {
+          pushUnique(sessionExpiredSources, rep.source);
         } else if (rep.status === 'rate_limited' || rep.status === 'error') {
-          notify({
-            type: 'warning',
-            title: `Kendala ${rep.source}`,
-            source: rep.source,
-            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
-            actionLabel: isSocial ? 'Buka Pengaturan Sumber Data' : undefined,
-            actionTarget: isSocial ? 'settings_channels' : undefined,
-          });
-        } else if (rep.status === 'skipped_unauthenticated') {
-          notify({
-            type: 'warning',
-            title: `${rep.source} Dilewati`,
-            source: rep.source,
-            message: `${rep.message} (Kata kunci: "${queryLabel}")`,
-            actionLabel: isSocial ? 'Buka Pengaturan Sumber Data' : undefined,
-            actionTarget: isSocial ? 'settings_channels' : undefined,
-          });
+          pushUnique(rateLimitedSources, rep.source);
+        } else if (rep.status === 'timeout') {
+          pushUnique(timeoutSources, rep.source);
         }
+      }
+
+      if (sessionExpiredSources.length > 0) {
+        const hasSocial = sessionExpiredSources.some((s) => socialSet.has(s));
+        notify({
+          type: 'error',
+          title:
+            sessionExpiredSources.length === 1
+              ? `Sesi ${sessionExpiredSources[0]} Berakhir`
+              : `${sessionExpiredSources.length} Sesi Akun Berakhir`,
+          source: sessionExpiredSources.join(', '),
+          message: `Sesi login berakhir pada ${sessionExpiredSources.join(', ')} — silakan hubungkan ulang di Pengaturan Sumber Data.`,
+          actionLabel: hasSocial ? 'Buka Pengaturan Sumber Data' : undefined,
+          actionTarget: hasSocial ? 'settings_channels' : undefined,
+        });
+      }
+
+      if (unconfiguredSources.length > 0) {
+        const hasSocial = unconfiguredSources.some((s) => socialSet.has(s));
+        notify({
+          type: 'warning',
+          title:
+            unconfiguredSources.length === 1
+              ? `${unconfiguredSources[0]} Dilewati`
+              : `${unconfiguredSources.length} Platform Dilewati`,
+          source: unconfiguredSources.join(', '),
+          message: `${unconfiguredSources.length} platform dilewati (${unconfiguredSources.join(', ')}) — belum ada akun aktif di Pengaturan Sumber Data.`,
+          actionLabel: hasSocial ? 'Buka Pengaturan Sumber Data' : undefined,
+          actionTarget: hasSocial ? 'settings_channels' : undefined,
+        });
+      }
+
+      if (rateLimitedSources.length > 0) {
+        const hasSocial = rateLimitedSources.some((s) => socialSet.has(s));
+        notify({
+          type: 'warning',
+          title:
+            rateLimitedSources.length === 1
+              ? `Kendala ${rateLimitedSources[0]}`
+              : `Kendala ${rateLimitedSources.length} Platform`,
+          source: rateLimitedSources.join(', '),
+          message: `Kendala penarikan pada ${rateLimitedSources.join(', ')} — akun atau akses sedang dibatasi sementara oleh platform.`,
+          actionLabel: hasSocial ? 'Buka Pengaturan Sumber Data' : undefined,
+          actionTarget: hasSocial ? 'settings_channels' : undefined,
+        });
+      }
+
+      if (timeoutSources.length > 0) {
+        notify({
+          type: 'warning',
+          title:
+            timeoutSources.length === 1
+              ? `Batas Waktu ${timeoutSources[0]}`
+              : `Batas Waktu ${timeoutSources.length} Platform`,
+          source: timeoutSources.join(', '),
+          message: `Batas waktu penarikan terlampaui pada ${timeoutSources.join(', ')} (${queryLabel}).`,
+        });
       }
     },
     [notify]
@@ -1835,10 +1879,13 @@ export function SignalWorkspaceApp({
         if (!anyCancelled) {
           const aggregatedReports: KeywordChannelSyncReport[] = [];
           for (const kw of targetVer?.keywords || []) {
-            const kwReports = kw.lastSyncReport || [];
-            aggregatedReports.push(...kwReports);
-            reportChannelSyncIssues(kw.query, kwReports);
+            aggregatedReports.push(...(kw.lastSyncReport || []));
           }
+
+          reportChannelSyncIssues(
+            `${allKeywords.length} keyword`,
+            aggregatedReports
+          );
 
           reportScrapeOutcome({
             label: `${allKeywords.length} keyword`,

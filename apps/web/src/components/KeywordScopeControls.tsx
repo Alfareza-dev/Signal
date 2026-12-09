@@ -57,7 +57,10 @@ const ACCOUNT_CONTENT_PLATFORMS: SourcePlatform[] = [
   'Threads',
 ];
 
+type QuickSearchPlatform = 'Semua Medsos' | SourcePlatform;
+
 const PLATFORM_SEARCH_KEY: Record<string, string> = {
+  'Semua Medsos': 'all_social',
   'Play Store': 'playstore',
   TikTok: 'tiktok',
   'X / Twitter': 'twitter',
@@ -258,11 +261,9 @@ interface KeywordScopeSelectorProps {
 function TargetChipAvatar({
   avatarUrl,
   label,
-  platform,
 }: {
   avatarUrl?: string;
   label: string;
-  platform: SourcePlatform;
 }) {
   const [imgError, setImgError] = useState(false);
   const src = resolveAvatarSrc(avatarUrl);
@@ -282,17 +283,19 @@ function TargetChipAvatar({
       />
     );
   }
-  return <SourceIcon source={platform} className="w-3.5 h-3.5 shrink-0" />;
+  return null;
 }
 
 function CandidateAvatar({
   avatarUrl,
   label,
   isSocial,
+  platformBadge,
 }: {
   avatarUrl?: string;
   label: string;
   isSocial: boolean;
+  platformBadge?: SourcePlatform;
 }) {
   const [failed, setFailed] = useState(false);
   const resolvedSrc = resolveAvatarSrc(avatarUrl);
@@ -303,28 +306,36 @@ function CandidateAvatar({
 
   const shapeCls = isSocial ? 'rounded-full' : 'rounded-lg';
 
-  if (resolvedSrc && !failed) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={resolvedSrc}
-        alt={label}
-        width={32}
-        height={32}
-        referrerPolicy="no-referrer"
-        onError={() => setFailed(true)}
-        className={`w-8 h-8 object-cover border border-[#DFD7C5] bg-[#F4EFE2] shrink-0 ${shapeCls}`}
-      />
-    );
-  }
-
   return (
-    <div
-      className={`w-8 h-8 border flex items-center justify-center text-[11px] font-bold shrink-0 ${shapeCls} ${getAvatarTone(
-        label
-      )}`}
-    >
-      {getInitials(label)}
+    <div className="relative w-8 h-8 shrink-0">
+      {resolvedSrc && !failed ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={resolvedSrc}
+          alt={label}
+          width={32}
+          height={32}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className={`w-8 h-8 object-cover border border-[#DFD7C5] bg-[#F4EFE2] ${shapeCls}`}
+        />
+      ) : (
+        <div
+          className={`w-8 h-8 border flex items-center justify-center text-[11px] font-bold ${shapeCls} ${getAvatarTone(
+            label
+          )}`}
+        >
+          {getInitials(label)}
+        </div>
+      )}
+      {platformBadge && (
+        <span
+          title={platformBadge}
+          className="absolute -bottom-1 -right-1 w-4 h-4 rounded-full bg-[#FCFBF7] border border-[#DFD7C5] shadow-xs flex items-center justify-center"
+        >
+          <SourceIcon source={platformBadge} className="w-2.5 h-2.5" />
+        </span>
+      )}
     </div>
   );
 }
@@ -337,18 +348,8 @@ export function KeywordScopeSelector({
   selectedSources = [],
   disabled = false,
 }: KeywordScopeSelectorProps) {
-  const [quickPlatform, setQuickPlatform] = useState<SourcePlatform>(() => {
-    if (value.scopeType === 'account_mentions') {
-      return (
-        selectedSources.find((s) => SOCIAL_ONLY_PLATFORMS.includes(s)) ||
-        'TikTok'
-      );
-    }
-    return (
-      selectedSources.find((s) => ACCOUNT_CONTENT_PLATFORMS.includes(s)) ||
-      'Play Store'
-    );
-  });
+  const [quickPlatform, setQuickPlatform] =
+    useState<QuickSearchPlatform>('Semua Medsos');
   const [quickInput, setQuickInput] = useState('');
   const [quickError, setQuickError] = useState<string | null>(null);
 
@@ -366,14 +367,17 @@ export function KeywordScopeSelector({
   const skipNextSearchRef = useRef(false);
   const searchAbortRef = useRef<AbortController | null>(null);
 
-  const platformChoices =
+  const platformChoices: QuickSearchPlatform[] =
     value.scopeType === 'account_mentions'
-      ? SOCIAL_ONLY_PLATFORMS
-      : ACCOUNT_CONTENT_PLATFORMS;
+      ? ['Semua Medsos', ...SOCIAL_ONLY_PLATFORMS]
+      : ['Semua Medsos', ...ACCOUNT_CONTENT_PLATFORMS];
 
-  const activeQuickPlatform = platformChoices.includes(quickPlatform)
+  const activeQuickPlatform: QuickSearchPlatform = platformChoices.includes(
+    quickPlatform
+  )
     ? quickPlatform
-    : platformChoices[0];
+    : 'Semua Medsos';
+  const isAllSocial = activeQuickPlatform === 'Semua Medsos';
   const isPlayStore = activeQuickPlatform === 'Play Store';
   const isSocial = !isPlayStore;
 
@@ -384,6 +388,60 @@ export function KeywordScopeSelector({
         : candidates;
     return filtered.slice(0, 8);
   }, [candidates, isSocial, verifiedOnly]);
+
+  const multiPlatformBatchGroup = useMemo(() => {
+    if (!isAllSocial || visibleCandidates.length < 2) return null;
+    const grouped = new Map<
+      string,
+      Array<{
+        platform: SourcePlatform;
+        identifier: string;
+        displayName?: string;
+        avatarUrl?: string;
+      }>
+    >();
+    for (const cand of visibleCandidates) {
+      const plat = cand.platform;
+      if (!plat || !SOCIAL_ONLY_PLATFORMS.includes(plat)) continue;
+      const key = cand.identifier.toLowerCase();
+      const arr = grouped.get(key) || [];
+      if (!arr.some((x) => x.platform === plat)) {
+        const trimmedDisplay = cand.displayName?.trim() || '';
+        const hasDistinctDisplay =
+          Boolean(trimmedDisplay) &&
+          trimmedDisplay.toLowerCase() !== cand.identifier.trim().toLowerCase();
+        arr.push({
+          platform: plat,
+          identifier: cand.identifier,
+          displayName: hasDistinctDisplay ? trimmedDisplay : undefined,
+          avatarUrl: cand.avatarUrl,
+        });
+      }
+      grouped.set(key, arr);
+    }
+
+    let best: Array<{
+      platform: SourcePlatform;
+      identifier: string;
+      displayName?: string;
+      avatarUrl?: string;
+    }> | null = null;
+    for (const arr of grouped.values()) {
+      if (arr.length >= 2 && (!best || arr.length > best.length)) {
+        best = arr;
+      }
+    }
+    if (!best) return null;
+    const missing = best.filter(
+      (item) =>
+        !value.targetAccounts.some(
+          (t) =>
+            t.platform === item.platform &&
+            t.identifier.toLowerCase() === item.identifier.toLowerCase()
+        )
+    );
+    return missing.length >= 2 ? missing : null;
+  }, [isAllSocial, value.targetAccounts, visibleCandidates]);
 
   const directSocialPreview = useMemo(() => {
     if (!isSocial) return '';
@@ -572,6 +630,68 @@ export function KeywordScopeSelector({
     }
   };
 
+  const handleAddTargetItemsBatch = (
+    items: Array<{
+      platform: SourcePlatform;
+      identifier: string;
+      displayName?: string;
+      avatarUrl?: string;
+    }>
+  ) => {
+    if (disabled || items.length === 0) return;
+    const additions: KeywordScopeTargetAccount[] = [];
+    for (const candidate of items) {
+      const normalizedId = normalizeIdentifierForPlatform(
+        candidate.identifier,
+        candidate.platform
+      );
+      if (!normalizedId) continue;
+      const alreadyExists =
+        isTargetSelected(candidate.platform, normalizedId) ||
+        additions.some(
+          (a) =>
+            a.platform === candidate.platform &&
+            a.identifier.toLowerCase() === normalizedId.toLowerCase()
+        );
+      if (alreadyExists) continue;
+      const trimmedDisplay = candidate.displayName?.trim();
+      const hasDistinctDisplay =
+        Boolean(trimmedDisplay) &&
+        trimmedDisplay!.toLowerCase() !== normalizedId.toLowerCase();
+      additions.push({
+        platform: candidate.platform,
+        identifier: normalizedId,
+        ...(hasDistinctDisplay ? { displayName: trimmedDisplay } : {}),
+        ...(candidate.avatarUrl ? { avatarUrl: candidate.avatarUrl } : {}),
+      });
+    }
+
+    if (additions.length === 0) {
+      setQuickError('Semua target tersebut sudah masuk daftar.');
+      setIsDropdownOpen(false);
+      setHighlightedIndex(-1);
+      return;
+    }
+
+    skipNextSearchRef.current = true;
+    searchAbortRef.current?.abort();
+    setQuickError(null);
+    setQuickInput('');
+    setCandidates([]);
+    setHasSearched(false);
+    setIsSearching(false);
+    setIsDropdownOpen(false);
+    setHighlightedIndex(-1);
+
+    onChange({
+      ...value,
+      targetAccounts: [...value.targetAccounts, ...additions],
+    });
+    for (const added of additions) {
+      onEnsureChannelSelected?.(added.platform);
+    }
+  };
+
   const handleAddTargetItem = (candidate: {
     platform: SourcePlatform;
     identifier: string;
@@ -628,12 +748,35 @@ export function KeywordScopeSelector({
     if (disabled || !quickInput.trim()) return;
     const detectedPlatform = inferPlatformFromInput(
       quickInput,
-      activeQuickPlatform
+      isAllSocial ? 'TikTok' : (activeQuickPlatform as SourcePlatform)
     );
+    const hasExplicitUrlOrPkg =
+      isAllSocial &&
+      inferPlatformFromInput(quickInput, 'Play Store') !== 'Play Store'
+        ? true
+        : isValidPlayStorePackageId(quickInput.trim()) ||
+          /play\.google\.com/i.test(quickInput);
+
+    if (isAllSocial && !hasExplicitUrlOrPkg) {
+      const normalized = normalizeSocialHandleClient(quickInput);
+      if (!normalized) return;
+      if (multiPlatformBatchGroup && multiPlatformBatchGroup.length >= 2) {
+        handleAddTargetItemsBatch(multiPlatformBatchGroup);
+        return;
+      }
+      handleAddTargetItemsBatch(
+        SOCIAL_ONLY_PLATFORMS.map((sp) => ({
+          platform: sp,
+          identifier: normalized,
+        }))
+      );
+      return;
+    }
+
     const targetPlatform =
       value.scopeType === 'account_mentions' &&
       !SOCIAL_ONLY_PLATFORMS.includes(detectedPlatform)
-        ? activeQuickPlatform
+        ? 'TikTok'
         : detectedPlatform;
 
     const identifier = normalizeIdentifierForPlatform(quickInput, targetPlatform);
@@ -689,8 +832,11 @@ export function KeywordScopeSelector({
       if (isDropdownOpen && highlightedIndex >= 0) {
         if (highlightedIndex < visibleCandidates.length) {
           const picked = visibleCandidates[highlightedIndex];
+          const pickedPlatform: SourcePlatform =
+            picked.platform ||
+            (isAllSocial ? 'TikTok' : (activeQuickPlatform as SourcePlatform));
           handleAddTargetItem({
-            platform: activeQuickPlatform,
+            platform: pickedPlatform,
             identifier: picked.identifier,
             displayName: picked.displayName,
             avatarUrl: picked.avatarUrl,
@@ -698,10 +844,19 @@ export function KeywordScopeSelector({
           return;
         }
         if (showManualSocialOption && directSocialPreview) {
-          handleAddTargetItem({
-            platform: activeQuickPlatform,
-            identifier: directSocialPreview,
-          });
+          if (isAllSocial) {
+            handleAddTargetItemsBatch(
+              SOCIAL_ONLY_PLATFORMS.map((sp) => ({
+                platform: sp,
+                identifier: directSocialPreview,
+              }))
+            );
+          } else {
+            handleAddTargetItem({
+              platform: activeQuickPlatform as SourcePlatform,
+              identifier: directSocialPreview,
+            });
+          }
           return;
         }
       }
@@ -824,11 +979,21 @@ export function KeywordScopeSelector({
                           : 'border-[#DFD7C5] bg-[#F4EFE2]/70 text-[#121224] hover:border-[#BDB29E]'
                       }`}
                     >
-                      <TargetChipAvatar
-                        avatarUrl={acc.avatarUrl}
-                        label={hasDistinctDisplay ? trimmedDisplay : normalizedId}
-                        platform={acc.platform}
-                      />
+                      <span
+                        title={acc.platform}
+                        className="inline-flex items-center shrink-0"
+                      >
+                        <SourceIcon
+                          source={acc.platform}
+                          className="w-3.5 h-3.5 shrink-0"
+                        />
+                      </span>
+                      {acc.avatarUrl && (
+                        <TargetChipAvatar
+                          avatarUrl={acc.avatarUrl}
+                          label={hasDistinctDisplay ? trimmedDisplay : normalizedId}
+                        />
+                      )}
                       <span className="truncate max-w-[140px]">
                         {hasDistinctDisplay ? trimmedDisplay : normalizedId}
                       </span>
@@ -856,7 +1021,7 @@ export function KeywordScopeSelector({
                 onChange={(e) => {
                   searchAbortRef.current?.abort();
                   setQuickError(null);
-                  setQuickPlatform(e.target.value as SourcePlatform);
+                  setQuickPlatform(e.target.value as QuickSearchPlatform);
                   setCandidates([]);
                   setVerifiedOnly(false);
                   setHasSearched(false);
@@ -965,6 +1130,34 @@ export function KeywordScopeSelector({
                       </div>
                     )}
 
+                    {multiPlatformBatchGroup && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() =>
+                          handleAddTargetItemsBatch(multiPlatformBatchGroup)
+                        }
+                        className="w-full px-3.5 py-2 bg-[#EEF0FF] hover:bg-[#E1E5FF] border-b border-[#CFD6FF] flex items-center justify-between gap-2 text-left text-xs font-semibold text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-60"
+                      >
+                        <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                          <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span className="truncate">
+                            Tambah di Semua Medsos ({multiPlatformBatchGroup.length} platform)
+                          </span>
+                        </span>
+                        <span className="inline-flex items-center gap-1 shrink-0">
+                          {multiPlatformBatchGroup.map((item) => (
+                            <SourceIcon
+                              key={item.platform}
+                              source={item.platform}
+                              className="w-3.5 h-3.5"
+                            />
+                          ))}
+                        </span>
+                      </button>
+                    )}
+
                     {isSocial &&
                       candidates.length > 0 &&
                       visibleCandidates.length === 0 && (
@@ -987,6 +1180,11 @@ export function KeywordScopeSelector({
                       <div className="max-h-64 overflow-y-auto divide-y divide-[#EFE9DA]">
                         {visibleCandidates.map((cand, idx) => {
                           const highlighted = highlightedIndex === idx;
+                          const candPlatform: SourcePlatform =
+                            cand.platform ||
+                            (isAllSocial
+                              ? 'TikTok'
+                              : (activeQuickPlatform as SourcePlatform));
                           const trimmedDisplay = cand.displayName?.trim() || '';
                           const hasDistinctDisplay =
                             Boolean(trimmedDisplay) &&
@@ -998,7 +1196,7 @@ export function KeywordScopeSelector({
 
                           return (
                             <button
-                              key={`${cand.identifier}-${idx}`}
+                              key={`${candPlatform}:${cand.identifier}-${idx}`}
                               type="button"
                               role="option"
                               aria-selected={highlighted}
@@ -1006,7 +1204,7 @@ export function KeywordScopeSelector({
                               onMouseEnter={() => setHighlightedIndex(idx)}
                               onClick={() =>
                                 handleAddTargetItem({
-                                  platform: activeQuickPlatform,
+                                  platform: candPlatform,
                                   identifier: cand.identifier,
                                   displayName: hasDistinctDisplay
                                     ? trimmedDisplay
@@ -1024,6 +1222,7 @@ export function KeywordScopeSelector({
                                 avatarUrl={cand.avatarUrl}
                                 label={primaryName}
                                 isSocial={isSocial}
+                                platformBadge={isAllSocial ? candPlatform : undefined}
                               />
                               <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -1036,27 +1235,23 @@ export function KeywordScopeSelector({
                                       className="w-3.5 h-3.5 text-[#1D28F2] shrink-0"
                                     />
                                   )}
+                                  {isAllSocial && (
+                                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EFE9DA] border border-[#DFD7C5] text-[10px] font-medium text-[#4A463F] shrink-0">
+                                      <SourceIcon
+                                        source={candPlatform}
+                                        className="w-2.5 h-2.5"
+                                      />
+                                      <span>{candPlatform}</span>
+                                    </span>
+                                  )}
                                 </div>
                                 <p className="text-[11px] text-[#6B645C] truncate">
-                                  {hasDistinctDisplay ? (
-                                    <>
-                                      <span className="font-mono">
-                                        {cand.identifier}
-                                      </span>
-                                      {cand.subtitle
-                                        ? ` · ${cand.subtitle}`
-                                        : ''}
-                                    </>
-                                  ) : (
-                                    <>
-                                      <span className="font-mono">
-                                        {cand.identifier}
-                                      </span>
-                                      {cand.subtitle
-                                        ? ` · ${cand.subtitle}`
-                                        : ` · ${activeQuickPlatform}`}
-                                    </>
-                                  )}
+                                  <span className="font-mono">
+                                    {cand.identifier}
+                                  </span>
+                                  {cand.subtitle
+                                    ? ` · ${cand.subtitle}`
+                                    : ` · ${candPlatform}`}
                                 </p>
                               </div>
                               <span className="text-xs font-semibold text-[#1D28F2] shrink-0">
@@ -1088,12 +1283,21 @@ export function KeywordScopeSelector({
                         onMouseEnter={() =>
                           setHighlightedIndex(visibleCandidates.length)
                         }
-                        onClick={() =>
-                          handleAddTargetItem({
-                            platform: activeQuickPlatform,
-                            identifier: directSocialPreview,
-                          })
-                        }
+                        onClick={() => {
+                          if (isAllSocial) {
+                            handleAddTargetItemsBatch(
+                              SOCIAL_ONLY_PLATFORMS.map((sp) => ({
+                                platform: sp,
+                                identifier: directSocialPreview,
+                              }))
+                            );
+                          } else {
+                            handleAddTargetItem({
+                              platform: activeQuickPlatform as SourcePlatform,
+                              identifier: directSocialPreview,
+                            });
+                          }
+                        }}
                         className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-xs transition-colors cursor-pointer disabled:opacity-60 ${
                           visibleCandidates.length > 0 || verifiedOnly
                             ? 'border-t border-[#DFD7C5]'
@@ -1111,6 +1315,7 @@ export function KeywordScopeSelector({
                             <span className="font-mono">
                               &quot;{directSocialPreview}&quot;
                             </span>
+                            {isAllSocial ? ' ke semua medsos' : ''}
                           </span>
                         </span>
                       </button>
@@ -1146,11 +1351,21 @@ export function KeywordScopeSelector({
                     key={`${t.platform}:${t.identifier}`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11.5px] font-medium text-[#121224]"
                   >
-                    <TargetChipAvatar
-                      avatarUrl={t.avatarUrl}
-                      label={hasDistinctDisplay ? trimmedDisplay : t.identifier}
-                      platform={t.platform}
-                    />
+                    <span
+                      title={t.platform}
+                      className="inline-flex items-center shrink-0"
+                    >
+                      <SourceIcon
+                        source={t.platform}
+                        className="w-3.5 h-3.5 shrink-0"
+                      />
+                    </span>
+                    {t.avatarUrl && (
+                      <TargetChipAvatar
+                        avatarUrl={t.avatarUrl}
+                        label={hasDistinctDisplay ? trimmedDisplay : t.identifier}
+                      />
+                    )}
                     <span>
                       {hasDistinctDisplay
                         ? `${trimmedDisplay} (${t.identifier})`

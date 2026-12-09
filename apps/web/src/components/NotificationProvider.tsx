@@ -317,14 +317,23 @@ export function NotificationProvider({
         };
 
         const duration =
-          input.durationMs ??
-          (input.type === 'error' || input.type === 'warning' ? 8500 : 4500);
+          input.durationMs ?? (input.type === 'error' ? 7500 : 6000);
         const timer = setTimeout(() => {
           dismissToast(id);
         }, duration);
         timersRef.current.set(id, timer);
 
-        return [toastItem, ...prev].slice(0, 4);
+        const nextToasts = [toastItem, ...prev];
+        if (nextToasts.length > 3) {
+          for (const evicted of nextToasts.slice(3)) {
+            const evictedTimer = timersRef.current.get(evicted.id);
+            if (evictedTimer) {
+              clearTimeout(evictedTimer);
+              timersRef.current.delete(evicted.id);
+            }
+          }
+        }
+        return nextToasts.slice(0, 3);
       });
     },
     [dismissToast, scopeKey]

@@ -7,6 +7,7 @@ import {
   CalendarClock,
   ChevronDown,
   Hash,
+  Loader2,
   RefreshCw,
   Search,
   Square,
@@ -243,6 +244,15 @@ export function KeywordTab({
     });
   }, [keywords, findings, searchQuery, quickFilter, channelFilter]);
 
+  const activeSyncCount = useMemo(
+    () =>
+      keywords.filter((kw) => {
+        const st = kw.syncStatus as string | undefined;
+        return syncingKeywordIds.has(kw.id) || st === 'running' || st === 'queued';
+      }).length,
+    [keywords, syncingKeywordIds]
+  );
+
   const hasKeywords = keywords.length > 0;
 
   return (
@@ -259,7 +269,16 @@ export function KeywordTab({
               <AnimatedNumber value={keywords.length} />
             </span>
           </div>
-          <div className="px-2 space-y-1.5">
+          <div className="relative px-2 space-y-1.5">
+            {activeSyncCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-2 inline-flex h-2 w-2"
+              >
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#1D28F2]" />
+              </span>
+            )}
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Total Mentah
             </span>
@@ -270,9 +289,18 @@ export function KeywordTab({
           <button
             type="button"
             onClick={() => onSelectStatusFilter('Raw / Perlu Triage')}
-            className="px-2 text-left hover:bg-[#F4EFE2] rounded-xl transition-colors cursor-pointer space-y-1.5"
+            className="relative px-2 text-left hover:bg-[#F4EFE2] rounded-xl transition-colors cursor-pointer space-y-1.5"
             title="Klik untuk mulai pilah temuan mentah"
           >
+            {activeSyncCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-2 inline-flex h-2 w-2"
+              >
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#1D28F2]" />
+              </span>
+            )}
             <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               <span>Perlu Triage (Raw)</span>
               {rawCount > 0 && (
@@ -286,7 +314,16 @@ export function KeywordTab({
               <AnimatedNumber value={rawCount} />
             </span>
           </button>
-          <div className="px-2 space-y-1.5">
+          <div className="relative px-2 space-y-1.5">
+            {activeSyncCount > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-2 inline-flex h-2 w-2"
+              >
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
+                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#1D28F2]" />
+              </span>
+            )}
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Temuan Valid
             </span>
@@ -494,12 +531,18 @@ export function KeywordTab({
       <div className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-visible">
         {/* Search & Quick Filter Toolbar (hidden while empty) */}
         {hasKeywords && (
-          <div className="px-4 py-3 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/60">
-            <div className="flex items-center gap-2">
+          <div className="relative px-4 py-3 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/60">
+            <div className="flex flex-wrap items-center gap-2">
               <Hash className="w-4 h-4 text-[#5B5A6E] shrink-0" />
               <h3 className="text-sm font-semibold text-[#121224]">
                 Daftar Keyword Riset ({filteredKeywords.length})
               </h3>
+              {activeSyncCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2]">
+                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                  <span>Menarik {activeSyncCount} keyword...</span>
+                </span>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -563,6 +606,15 @@ export function KeywordTab({
           </div>
         )}
 
+        {hasKeywords && activeSyncCount > 0 && (
+          <div
+            aria-hidden="true"
+            className="h-1 w-full bg-[#1D28F2]/15 overflow-hidden"
+          >
+            <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-progress-bar" />
+          </div>
+        )}
+
         {/* List Rows */}
         {filteredKeywords.length === 0 ? (
           <div className="p-10 text-center space-y-3">
@@ -614,8 +666,11 @@ export function KeywordTab({
                   ).isMentionCollection
               ).length;
 
+              const kwStatus = kw.syncStatus as string | undefined;
               const isRowSyncing =
-                syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running';
+                syncingKeywordIds.has(kw.id) ||
+                kwStatus === 'running' ||
+                kwStatus === 'queued';
               const hasSyncError = kw.syncStatus === 'error' && !isRowSyncing;
               const deltaCount =
                 liveDeltas[kw.id] || keywordDeltas[kw.id] || 0;
@@ -633,7 +688,7 @@ export function KeywordTab({
                   onClick={(e) => handleRowClick(e, kw.id)}
                   className={`relative px-4 py-3.5 transition-all duration-150 cursor-pointer grid grid-cols-1 lg:grid-cols-[1.5fr_1.2fr_auto] gap-3 items-center ${
                     isRowSyncing
-                      ? 'bg-[#F4F6FF]/85 border-y border-[#1D28F2]/40 -my-px z-[1]'
+                      ? 'bg-[#F7F6FF] border-y border-[#1D28F2]/25 -my-px z-[1]'
                       : 'hover:bg-[#F4EFE2]'
                   }`}
                 >
@@ -674,8 +729,13 @@ export function KeywordTab({
                         {kw.query}
                       </span>
                       {isRowSyncing && (
-                        <span className="inline-flex items-center px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#FCFBF7] text-[#1D28F2] border border-[#1D28F2]/30">
-                          Mengambil Data...
+                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#FCFBF7] text-[#1D28F2] border border-[#1D28F2]/30">
+                          <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
+                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
+                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#1D28F2]" />
+                          </span>
+                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                          <span>Mengambil Data...</span>
                         </span>
                       )}
                       {hasSyncError && (
@@ -687,7 +747,11 @@ export function KeywordTab({
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-[#5B5A6E]">
                       <span>{kw.createdAt}</span>
                       <span>·</span>
-                      <div className="inline-flex items-center gap-1.5">
+                      <div
+                        className={`inline-flex items-center gap-1.5 ${
+                          isRowSyncing ? 'animate-pulse' : ''
+                        }`}
+                      >
                         {kw.sources.map((src, idx) => {
                           const readiness = getChannelReadiness(
                             src as SourcePlatform,

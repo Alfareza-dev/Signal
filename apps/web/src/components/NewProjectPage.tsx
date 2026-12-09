@@ -112,6 +112,18 @@ export function NewProjectPage({
   );
   const [autoSync, setAutoSync] = useState(true);
   const [targetPerChannel, setTargetPerChannel] = useState<number>(25);
+  const [isCustomTarget, setIsCustomTarget] = useState(false);
+  const [customTargetInput, setCustomTargetInput] = useState('75');
+
+  const clampCustomTarget = (raw: string): number => {
+    const parsed = Number.parseInt(raw, 10);
+    if (!Number.isFinite(parsed)) return targetPerChannel;
+    return Math.min(500, Math.max(5, parsed));
+  };
+
+  const effectiveTargetPerChannel = isCustomTarget
+    ? clampCustomTarget(customTargetInput)
+    : targetPerChannel;
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -262,7 +274,7 @@ export function NewProjectPage({
         initialKeywords: keywordsToSubmit,
         sources: effectiveSelectedSources,
         autoSync: shouldCreateKeyword && autoSync,
-        targetPerChannel,
+        targetPerChannel: effectiveTargetPerChannel,
         scopeType: scopeSubmission.scopeType,
         targetAccounts: scopeSubmission.targetAccounts,
         postUrls: scopeSubmission.postUrls,
@@ -637,24 +649,75 @@ export function NewProjectPage({
                       <span className="text-[11px] text-[#5B5A6E]">
                         Target kutipan per sumber:
                       </span>
-                      <div className="inline-flex rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-0.5">
-                        {TARGET_PRESETS.map((val) => {
-                          const active = targetPerChannel === val;
-                          return (
-                            <button
-                              key={val}
-                              type="button"
-                              onClick={() => setTargetPerChannel(val)}
-                              className={`px-3 py-1 rounded-[9px] font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
-                                active
-                                  ? 'bg-[#1D28F2] text-white shadow-xs'
-                                  : 'text-[#5B5A6E] hover:text-[#121224]'
-                              }`}
-                            >
-                              {val}
-                            </button>
-                          );
-                        })}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-0.5">
+                          {TARGET_PRESETS.map((val) => {
+                            const active = !isCustomTarget && targetPerChannel === val;
+                            return (
+                              <button
+                                key={val}
+                                type="button"
+                                onClick={() => {
+                                  setIsCustomTarget(false);
+                                  setTargetPerChannel(val);
+                                }}
+                                className={`px-3 py-1 rounded-[9px] font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#1D28F2] text-white shadow-xs'
+                                    : 'text-[#5B5A6E] hover:text-[#121224]'
+                                }`}
+                              >
+                                {val}
+                              </button>
+                            );
+                          })}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIsCustomTarget(true);
+                              const seed = TARGET_PRESETS.includes(
+                                targetPerChannel as (typeof TARGET_PRESETS)[number]
+                              )
+                                ? Number.parseInt(customTargetInput, 10) || 75
+                                : targetPerChannel;
+                              const clamped = Math.min(500, Math.max(5, seed));
+                              setCustomTargetInput(String(clamped));
+                              setTargetPerChannel(clamped);
+                            }}
+                            className={`px-3 py-1 rounded-[9px] text-[11px] font-semibold transition-colors cursor-pointer ${
+                              isCustomTarget
+                                ? 'bg-[#1D28F2] text-white shadow-xs'
+                                : 'text-[#5B5A6E] hover:text-[#121224]'
+                            }`}
+                          >
+                            Custom
+                          </button>
+                        </div>
+                        {isCustomTarget && (
+                          <input
+                            type="number"
+                            min={5}
+                            max={500}
+                            aria-label="Jumlah kutipan kustom per sumber"
+                            value={customTargetInput}
+                            onChange={(e) => {
+                              const nextRaw = e.target.value;
+                              setCustomTargetInput(nextRaw);
+                              const parsed = Number.parseInt(nextRaw, 10);
+                              if (Number.isFinite(parsed)) {
+                                setTargetPerChannel(
+                                  Math.min(500, Math.max(5, parsed))
+                                );
+                              }
+                            }}
+                            onBlur={() => {
+                              const clamped = clampCustomTarget(customTargetInput);
+                              setCustomTargetInput(String(clamped));
+                              setTargetPerChannel(clamped);
+                            }}
+                            className="w-20 h-8 px-2.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] font-mono text-xs font-semibold text-[#121224] focus:border-[#1D28F2] focus:outline-none"
+                          />
+                        )}
                       </div>
                     </div>
                   )}
@@ -855,8 +918,8 @@ export function NewProjectPage({
               </span>
               {willAutoSync && effectiveSelectedSources.length > 0 ? (
                 <p className="text-xs font-semibold text-[#1D28F2]">
-                  {effectiveSelectedSources.length} sumber × {targetPerChannel} kutipan = maks.{' '}
-                  {effectiveSelectedSources.length * targetPerChannel} data awal
+                  {effectiveSelectedSources.length} sumber × {effectiveTargetPerChannel} kutipan = maks.{' '}
+                  {effectiveSelectedSources.length * effectiveTargetPerChannel} data awal
                 </p>
               ) : (
                 <p className="text-xs text-[#5B5A6E]">

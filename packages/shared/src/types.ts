@@ -58,6 +58,7 @@ export interface MonitoredAccountSearchCandidate {
   identifier: string;
   displayName: string;
   subtitle: string;
+  platform?: SourcePlatform;
   avatarUrl?: string;
   verified: boolean;
   followerCount?: number;

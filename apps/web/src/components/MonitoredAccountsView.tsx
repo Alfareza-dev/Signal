@@ -39,7 +39,17 @@ interface MonitoredAccountsViewProps {
   onDeleteAccountApi?: (id: string) => Promise<void>;
 }
 
-const PLATFORMS: SourcePlatform[] = [
+type MentionSearchPlatform = 'Semua Medsos' | SourcePlatform;
+
+const SOCIAL_PLATFORMS: SourcePlatform[] = [
+  'TikTok',
+  'X / Twitter',
+  'Instagram',
+  'Threads',
+];
+
+const PLATFORMS: MentionSearchPlatform[] = [
+  'Semua Medsos',
   'Play Store',
   'TikTok',
   'X / Twitter',
@@ -48,6 +58,7 @@ const PLATFORMS: SourcePlatform[] = [
 ];
 
 const PLATFORM_SEARCH_KEY: Record<string, string> = {
+  'Semua Medsos': 'all_social',
   'Play Store': 'playstore',
   TikTok: 'tiktok',
   'X / Twitter': 'twitter',
@@ -252,8 +263,10 @@ export function MonitoredAccountsView({
   onDeleteAccountApi,
 }: MonitoredAccountsViewProps) {
   const [handle, setHandle] = useState('');
-  const [platform, setPlatform] = useState<SourcePlatform>('Play Store');
+  const [platform, setPlatform] =
+    useState<MentionSearchPlatform>('Semua Medsos');
   const [selectedCandidate, setSelectedCandidate] = useState<{
+    platform?: SourcePlatform;
     identifier: string;
     displayName?: string;
     avatarUrl?: string;
@@ -282,6 +295,7 @@ export function MonitoredAccountsView({
   const activeFindingsRef = useRef(activeFindings);
   activeFindingsRef.current = activeFindings;
 
+  const isAllSocial = platform === 'Semua Medsos';
   const isPlayStore = platform === 'Play Store';
   const isSocial = !isPlayStore && platform !== 'Jurnal (OpenAlex)';
 
@@ -292,6 +306,63 @@ export function MonitoredAccountsView({
         : candidates;
     return filtered.slice(0, 8);
   }, [candidates, isSocial, verifiedOnly]);
+
+  const multiPlatformBatchGroup = useMemo(() => {
+    if (!isAllSocial || visibleCandidates.length < 2) return null;
+    const grouped = new Map<
+      string,
+      Array<{
+        platform: SourcePlatform;
+        identifier: string;
+        displayName?: string;
+        avatarUrl?: string;
+        verified?: boolean;
+      }>
+    >();
+    for (const cand of visibleCandidates) {
+      const plat = cand.platform;
+      if (!plat || !SOCIAL_PLATFORMS.includes(plat)) continue;
+      const key = cand.identifier.toLowerCase();
+      const arr = grouped.get(key) || [];
+      if (!arr.some((x) => x.platform === plat)) {
+        const trimmedDisplay = cand.displayName?.trim() || '';
+        const hasDistinctDisplay =
+          Boolean(trimmedDisplay) &&
+          trimmedDisplay.toLowerCase() !== cand.identifier.trim().toLowerCase();
+        arr.push({
+          platform: plat,
+          identifier: cand.identifier,
+          displayName: hasDistinctDisplay ? trimmedDisplay : undefined,
+          avatarUrl: cand.avatarUrl,
+          verified: cand.verified,
+        });
+      }
+      grouped.set(key, arr);
+    }
+
+    let best: Array<{
+      platform: SourcePlatform;
+      identifier: string;
+      displayName?: string;
+      avatarUrl?: string;
+      verified?: boolean;
+    }> | null = null;
+    for (const arr of grouped.values()) {
+      if (arr.length >= 2 && (!best || arr.length > best.length)) {
+        best = arr;
+      }
+    }
+    if (!best) return null;
+    const missing = best.filter(
+      (item) =>
+        !accounts.some(
+          (acc) =>
+            acc.platform === item.platform &&
+            acc.handle.trim().toLowerCase() === item.identifier.toLowerCase()
+        )
+    );
+    return missing.length >= 2 ? missing : null;
+  }, [accounts, isAllSocial, visibleCandidates]);
 
   const directSocialPreview = useMemo(() => {
     if (!isSocial) return '';
@@ -373,7 +444,8 @@ export function MonitoredAccountsView({
           const qLower = trimmed.replace(/^@+/, '').toLowerCase();
           const localMap = new Map<string, MonitoredAccountSearchCandidate>();
           for (const f of activeFindingsRef.current) {
-            if (f.source !== platform) continue;
+            if (!isAllSocial && f.source !== platform) continue;
+            if (isAllSocial && !SOCIAL_PLATFORMS.includes(f.source)) continue;
             if (isPlayStore) {
               const id = extractPlayStoreIdClient(f.referenceUrl);
               if (
@@ -589,15 +661,96 @@ export function MonitoredAccountsView({
     setHasSearched(false);
   };
 
+  const submitAccountsBatch = async (
+    items: Array<{
+      platform: SourcePlatform;
+      identifier: string;
+      displayName?: string;
+      avatarUrl?: string;
+      verified?: boolean;
+    }>
+  ) => {
+    if (isSubmitting || items.length === 0) return;
+    searchAbortRef.current?.abort();
+    setIsDropdownOpen(false);
+    setIsSearching(false);
+    setHighlightedIndex(-1);
+    setIsSubmitting(true);
+    setActionError(null);
+
+    try {
+      const localAdded: MonitoredAccount[] = [];
+      for (const item of items) {
+        const normalizedHandle =
+          normalizeSocialHandleClient(item.identifier) ||
+          `@${item.identifier.replace(/^@+/, '')}`;
+        const dup =
+          accounts.some(
+            (acc) =>
+              acc.platform === item.platform &&
+              acc.handle.trim().toLowerCase() === normalizedHandle.toLowerCase()
+          ) ||
+          localAdded.some(
+            (acc) =>
+              acc.platform === item.platform &&
+              acc.handle.trim().toLowerCase() === normalizedHandle.toLowerCase()
+          );
+        if (dup) continue;
+        const payload = {
+          handle: normalizedHandle,
+          platform: item.platform,
+          category: 'own',
+          displayName: item.displayName,
+          avatarUrl: item.avatarUrl,
+          verified: item.verified,
+        };
+        if (onAddAccountApi) {
+          await onAddAccountApi(payload);
+        } else {
+          localAdded.push({
+            id: `acc-${Date.now()}-${item.platform}`,
+            handle: normalizedHandle,
+            platform: item.platform,
+            category: 'own',
+            displayName: payload.displayName,
+            avatarUrl: payload.avatarUrl,
+            verified: Boolean(payload.verified),
+            active: true,
+            lastChecked: new Date().toISOString().slice(0, 10),
+          });
+        }
+      }
+      if (!onAddAccountApi && localAdded.length > 0) {
+        onUpdateAccounts([...localAdded, ...accounts]);
+      }
+      skipNextSearchRef.current = true;
+      setHandle('');
+      setSelectedCandidate(null);
+      setCandidates([]);
+      setHasSearched(false);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Gagal menambahkan akun deteksi mention.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleQuickAddCandidate = (candidate: {
+    platform?: SourcePlatform;
     identifier: string;
     displayName?: string;
     avatarUrl?: string;
     verified?: boolean;
   }) => {
+    const resolvedPlatform: SourcePlatform =
+      candidate.platform || (isAllSocial ? 'TikTok' : (platform as SourcePlatform));
     void submitAccount({
       handle: candidate.identifier,
-      platform,
+      platform: resolvedPlatform,
       displayName: candidate.displayName,
       avatarUrl: candidate.avatarUrl,
       verified: candidate.verified,
@@ -606,7 +759,46 @@ export function MonitoredAccountsView({
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    await submitAccount({ handle, platform });
+    const raw = handle.trim();
+    if (!raw) return;
+    if (isAllSocial) {
+      if (isValidPlayStorePackageId(raw) || /play\.google\.com/i.test(raw)) {
+        await submitAccount({ handle: raw, platform: 'Play Store' });
+        return;
+      }
+      const lower = raw.toLowerCase();
+      if (lower.includes('tiktok.com')) {
+        await submitAccount({ handle: raw, platform: 'TikTok' });
+        return;
+      }
+      if (lower.includes('instagram.com')) {
+        await submitAccount({ handle: raw, platform: 'Instagram' });
+        return;
+      }
+      if (lower.includes('threads.net') || lower.includes('threads.com')) {
+        await submitAccount({ handle: raw, platform: 'Threads' });
+        return;
+      }
+      if (lower.includes('x.com') || lower.includes('twitter.com')) {
+        await submitAccount({ handle: raw, platform: 'X / Twitter' });
+        return;
+      }
+      if (multiPlatformBatchGroup && multiPlatformBatchGroup.length >= 2) {
+        await submitAccountsBatch(multiPlatformBatchGroup);
+        return;
+      }
+      const normalized = normalizeSocialHandleClient(raw);
+      if (normalized) {
+        await submitAccountsBatch(
+          SOCIAL_PLATFORMS.map((sp) => ({
+            platform: sp,
+            identifier: normalized,
+          }))
+        );
+      }
+      return;
+    }
+    await submitAccount({ handle, platform: platform as SourcePlatform });
   };
 
   const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -636,13 +828,23 @@ export function MonitoredAccountsView({
       if (highlightedIndex < visibleCandidates.length) {
         const cand = visibleCandidates[highlightedIndex];
         handleQuickAddCandidate({
+          platform: cand.platform,
           identifier: cand.identifier,
           displayName: cand.displayName,
           avatarUrl: cand.avatarUrl,
           verified: cand.verified,
         });
       } else if (showManualSocialOption && directSocialPreview) {
-        handleQuickAddCandidate({ identifier: directSocialPreview });
+        if (isAllSocial) {
+          void submitAccountsBatch(
+            SOCIAL_PLATFORMS.map((sp) => ({
+              platform: sp,
+              identifier: directSocialPreview,
+            }))
+          );
+        } else {
+          handleQuickAddCandidate({ identifier: directSocialPreview });
+        }
       }
     }
   };
@@ -695,7 +897,7 @@ export function MonitoredAccountsView({
                 <select
                   value={platform}
                   onChange={(e) => {
-                    const nextPlatform = e.target.value as SourcePlatform;
+                    const nextPlatform = e.target.value as MentionSearchPlatform;
                     searchAbortRef.current?.abort();
                     setPlatform(nextPlatform);
                     setActionError(null);
@@ -817,6 +1019,34 @@ export function MonitoredAccountsView({
                         </div>
                       )}
 
+                      {multiPlatformBatchGroup && (
+                        <button
+                          type="button"
+                          disabled={isSubmitting}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() =>
+                            void submitAccountsBatch(multiPlatformBatchGroup)
+                          }
+                          className="w-full px-3.5 py-2 bg-[#EEF0FF] hover:bg-[#E1E5FF] border-b border-[#CFD6FF] flex items-center justify-between gap-2 text-left text-xs font-semibold text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-60"
+                        >
+                          <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                            <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                            <span className="truncate">
+                              Tambah di Semua Medsos ({multiPlatformBatchGroup.length} platform)
+                            </span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 shrink-0">
+                            {multiPlatformBatchGroup.map((item) => (
+                              <SourceIcon
+                                key={item.platform}
+                                source={item.platform}
+                                className="w-3.5 h-3.5"
+                              />
+                            ))}
+                          </span>
+                        </button>
+                      )}
+
                       {isSocial &&
                         candidates.length > 0 &&
                         visibleCandidates.length === 0 && (
@@ -839,6 +1069,11 @@ export function MonitoredAccountsView({
                         <div className="max-h-72 overflow-y-auto divide-y divide-[#EFE9DA]">
                           {visibleCandidates.map((cand, idx) => {
                             const highlighted = highlightedIndex === idx;
+                            const candPlatform: SourcePlatform =
+                              cand.platform ||
+                              (isAllSocial
+                                ? 'TikTok'
+                                : (platform as SourcePlatform));
                             const trimmedDisplay = cand.displayName?.trim() || '';
                             const hasDistinctDisplay =
                               Boolean(trimmedDisplay) &&
@@ -850,7 +1085,7 @@ export function MonitoredAccountsView({
 
                             return (
                               <button
-                                key={`${cand.identifier}-${idx}`}
+                                key={`${candPlatform}:${cand.identifier}-${idx}`}
                                 type="button"
                                 role="option"
                                 aria-selected={highlighted}
@@ -858,6 +1093,7 @@ export function MonitoredAccountsView({
                                 onMouseEnter={() => setHighlightedIndex(idx)}
                                 onClick={() =>
                                   handleQuickAddCandidate({
+                                    platform: candPlatform,
                                     identifier: cand.identifier,
                                     displayName: hasDistinctDisplay
                                       ? trimmedDisplay
@@ -875,9 +1111,10 @@ export function MonitoredAccountsView({
                                 <ProfileAvatar
                                   avatarUrl={cand.avatarUrl}
                                   label={primaryName}
-                                  platform={platform}
+                                  platform={candPlatform}
                                   isSocial={isSocial}
                                   size="sm"
+                                  showPlatformCornerBadge={isAllSocial}
                                 />
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-center gap-1.5 min-w-0">
@@ -890,6 +1127,15 @@ export function MonitoredAccountsView({
                                         className="w-3.5 h-3.5 text-[#1D28F2] shrink-0"
                                       />
                                     )}
+                                    {isAllSocial && (
+                                      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#EFE9DA] border border-[#DFD7C5] text-[10px] font-medium text-[#4A463F] shrink-0">
+                                        <SourceIcon
+                                          source={candPlatform}
+                                          className="w-2.5 h-2.5"
+                                        />
+                                        <span>{candPlatform}</span>
+                                      </span>
+                                    )}
                                   </div>
                                   <p className="text-[11px] text-[#6B645C] truncate">
                                     <span className="font-mono">
@@ -897,7 +1143,7 @@ export function MonitoredAccountsView({
                                     </span>
                                     {cand.subtitle
                                       ? ` · ${cand.subtitle}`
-                                      : ` · ${platform}`}
+                                      : ` · ${candPlatform}`}
                                   </p>
                                 </div>
                                 <span className="text-xs font-semibold text-[#1D28F2] shrink-0">
@@ -929,11 +1175,20 @@ export function MonitoredAccountsView({
                           onMouseEnter={() =>
                             setHighlightedIndex(visibleCandidates.length)
                           }
-                          onClick={() =>
-                            handleQuickAddCandidate({
-                              identifier: directSocialPreview,
-                            })
-                          }
+                          onClick={() => {
+                            if (isAllSocial) {
+                              void submitAccountsBatch(
+                                SOCIAL_PLATFORMS.map((sp) => ({
+                                  platform: sp,
+                                  identifier: directSocialPreview,
+                                }))
+                              );
+                            } else {
+                              handleQuickAddCandidate({
+                                identifier: directSocialPreview,
+                              });
+                            }
+                          }}
                           className={`w-full px-3.5 py-2.5 flex items-center justify-between gap-2.5 text-left text-xs transition-colors cursor-pointer disabled:opacity-60 ${
                             visibleCandidates.length > 0 || verifiedOnly
                               ? 'border-t border-[#DFD7C5]'
@@ -951,6 +1206,7 @@ export function MonitoredAccountsView({
                               <span className="font-mono">
                                 &quot;{directSocialPreview}&quot;
                               </span>
+                              {isAllSocial ? ' ke semua medsos' : ''}
                             </span>
                           </span>
                         </button>

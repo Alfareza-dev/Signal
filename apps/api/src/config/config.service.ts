@@ -1205,6 +1205,103 @@ export class ConfigService implements OnModuleInit {
       return [];
     }
 
+    const needleLower = (cleanHandle || searchTerm).toLowerCase();
+
+    const sortCandidates = (list: MonitoredAccountSearchCandidate[]) =>
+      [...list].sort((a, b) => {
+        const verifiedDiff = (b.verified ? 1 : 0) - (a.verified ? 1 : 0);
+        if (verifiedDiff !== 0) return verifiedDiff;
+
+        const followersDiff = (b.followerCount ?? -1) - (a.followerCount ?? -1);
+        if (followersDiff !== 0) return followersDiff;
+
+        const aHandle = a.identifier.replace(/^@+/, '').toLowerCase();
+        const bHandle = b.identifier.replace(/^@+/, '').toLowerCase();
+        const prefixDiff =
+          (bHandle.startsWith(needleLower) ? 1 : 0) -
+          (aHandle.startsWith(needleLower) ? 1 : 0);
+        if (prefixDiff !== 0) return prefixDiff;
+
+        const exactDiff =
+          (bHandle === needleLower ? 1 : 0) - (aHandle === needleLower ? 1 : 0);
+        if (exactDiff !== 0) return exactDiff;
+
+        return (b.resolved ? 1 : 0) - (a.resolved ? 1 : 0);
+      });
+
+    let finalCandidates: MonitoredAccountSearchCandidate[];
+
+    if (platform === 'all_social') {
+      const socialPlatforms: SocialPlatformKey[] = [
+        'tiktok',
+        'instagram',
+        'twitter',
+        'threads',
+      ];
+      const settled = await Promise.race([
+        Promise.allSettled(
+          socialPlatforms.map((sp) =>
+            this.searchSingleSocialPlatform(sp, trimmed, 4300)
+          )
+        ),
+        new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
+      ]);
+
+      const mergedByPlatformKey = new Map<
+        string,
+        MonitoredAccountSearchCandidate
+      >();
+      if (Array.isArray(settled)) {
+        for (const res of settled) {
+          if (res.status !== 'fulfilled') continue;
+          for (const cand of res.value) {
+            const platKey = cand.platform || 'TikTok';
+            const dedupKey = `${platKey}:${cand.identifier.toLowerCase()}`;
+            const existing = mergedByPlatformKey.get(dedupKey);
+            if (!existing) {
+              mergedByPlatformKey.set(dedupKey, cand);
+            } else {
+              mergedByPlatformKey.set(
+                dedupKey,
+                mergeSocialCandidate(existing, cand, [platKey])
+              );
+            }
+          }
+        }
+      }
+      finalCandidates = sortCandidates(
+        Array.from(mergedByPlatformKey.values())
+      ).slice(0, 8);
+    } else {
+      const single = await this.searchSingleSocialPlatform(
+        platform,
+        trimmed,
+        4500
+      );
+      finalCandidates = sortCandidates(single).slice(0, 8);
+    }
+
+    return Promise.all(
+      finalCandidates.map(async (cand) => {
+        if (!cand.avatarUrl) return cand;
+        const stableAvatar = await resolveStableAvatarUrl(cand.avatarUrl);
+        return stableAvatar === cand.avatarUrl
+          ? cand
+          : { ...cand, avatarUrl: stableAvatar };
+      })
+    );
+  }
+
+  private async searchSingleSocialPlatform(
+    platform: SocialPlatformKey,
+    trimmed: string,
+    overallBudgetMs = 4500
+  ): Promise<MonitoredAccountSearchCandidate[]> {
+    const { searchTerm, cleanHandle } = normalizeSocialQuery(trimmed);
+    if (searchTerm.length < 2 && cleanHandle.length < 2) {
+      return [];
+    }
+
     const sourceDisplay = getPlatformDisplayName(platform);
     const activeSocialAccount = await this.prisma.socialScraperAccount.findFirst(
       {
@@ -1237,7 +1334,7 @@ export class ConfigService implements OnModuleInit {
     }
 
     const startedAt = Date.now();
-    const OVERALL_BUDGET_MS = 4500;
+    const OVERALL_BUDGET_MS = overallBudgetMs;
     const needle = cleanHandle || searchTerm;
     const shouldLookupHandle =
       cleanHandle.length >= 2 && cleanHandle.length <= 35;
@@ -1365,6 +1462,7 @@ export class ConfigService implements OnModuleInit {
       const normalizedId = safeId ? `@${safeId}` : c.identifier;
       const normalizedCandidate: MonitoredAccountSearchCandidate = {
         ...c,
+        platform: c.platform || sourceDisplay,
         identifier: normalizedId,
         displayName: c.displayName?.trim() || normalizedId,
         verified: Boolean(c.verified),
@@ -1467,38 +1565,7 @@ export class ConfigService implements OnModuleInit {
       });
     }
 
-    const needleLower = needle.toLowerCase();
-    const sortedCandidates = Array.from(byIdentifier.values()).sort((a, b) => {
-      const verifiedDiff = (b.verified ? 1 : 0) - (a.verified ? 1 : 0);
-      if (verifiedDiff !== 0) return verifiedDiff;
-
-      const followersDiff = (b.followerCount ?? -1) - (a.followerCount ?? -1);
-      if (followersDiff !== 0) return followersDiff;
-
-      const aHandle = a.identifier.replace(/^@+/, '').toLowerCase();
-      const bHandle = b.identifier.replace(/^@+/, '').toLowerCase();
-      const prefixDiff =
-        (bHandle.startsWith(needleLower) ? 1 : 0) -
-        (aHandle.startsWith(needleLower) ? 1 : 0);
-      if (prefixDiff !== 0) return prefixDiff;
-
-      const exactDiff =
-        (bHandle === needleLower ? 1 : 0) - (aHandle === needleLower ? 1 : 0);
-      if (exactDiff !== 0) return exactDiff;
-
-      return (b.resolved ? 1 : 0) - (a.resolved ? 1 : 0);
-    });
-
-    const finalCandidates = sortedCandidates.slice(0, 8);
-    return Promise.all(
-      finalCandidates.map(async (cand) => {
-        if (!cand.avatarUrl) return cand;
-        const stableAvatar = await resolveStableAvatarUrl(cand.avatarUrl);
-        return stableAvatar === cand.avatarUrl
-          ? cand
-          : { ...cand, avatarUrl: stableAvatar };
-      })
-    );
+    return Array.from(byIdentifier.values());
   }
 
   async proxyAvatarImage(

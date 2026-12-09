@@ -5,9 +5,10 @@ import {
   SourcePlatform,
 } from '@signal/shared';
 
-export type SearchablePlatformKey = 'playstore' | SocialPlatformKey;
+export type SingleSearchablePlatformKey = 'playstore' | SocialPlatformKey;
+export type SearchablePlatformKey = 'all_social' | SingleSearchablePlatformKey;
 
-const PLATFORM_DISPLAY_NAMES: Record<SearchablePlatformKey, SourcePlatform> = {
+const PLATFORM_DISPLAY_NAMES: Record<SingleSearchablePlatformKey, SourcePlatform> = {
   playstore: 'Play Store',
   tiktok: 'TikTok',
   twitter: 'X / Twitter',
@@ -325,6 +326,14 @@ export function normalizeSearchablePlatform(
 ): SearchablePlatformKey | null {
   const clean = (rawPlatform || '').trim().toLowerCase();
   if (
+    clean === 'all_social' ||
+    clean === 'all-social' ||
+    clean === 'semua medsos' ||
+    clean === 'semua_medsos'
+  ) {
+    return 'all_social';
+  }
+  if (
     clean === 'playstore' ||
     clean === 'play store' ||
     clean === 'google play' ||
@@ -342,7 +351,7 @@ export function normalizeSearchablePlatform(
 }
 
 export function getPlatformDisplayName(
-  platform: SearchablePlatformKey
+  platform: SingleSearchablePlatformKey
 ): SourcePlatform {
   return PLATFORM_DISPLAY_NAMES[platform];
 }
@@ -430,6 +439,7 @@ export async function searchPlayStoreCandidates(
       identifier: app.appId,
       displayName: app.title || app.appId,
       subtitle: app.developer || 'Google Play Store',
+      platform: 'Play Store',
       avatarUrl: app.icon || undefined,
       verified: true,
       resolved: true,
@@ -447,6 +457,7 @@ export async function searchPlayStoreCandidates(
         identifier: app.appId,
         displayName: app.title || app.appId,
         subtitle: app.developer || 'Google Play Store',
+        platform: 'Play Store',
         avatarUrl: app.icon || undefined,
         verified: true,
         resolved: true,
@@ -459,6 +470,7 @@ export async function searchPlayStoreCandidates(
       identifier: extractedId,
       displayName: extractedId,
       subtitle: 'Google Play Store',
+      platform: 'Play Store',
       verified: false,
       resolved: false,
     });
@@ -759,6 +771,7 @@ export function mergeSocialCandidate(
 
   return {
     ...existing,
+    platform: existing.platform || incoming.platform,
     displayName:
       existing.displayName === existing.identifier &&
       incoming.displayName !== incoming.identifier
