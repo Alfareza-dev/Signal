@@ -26,6 +26,7 @@ interface PenguinAnalystBarProps {
   thresholdConfig: ThresholdConfig;
   monitoredAccounts: MonitoredAccount[];
   isReaderMode: boolean;
+  syncingCount?: number;
   onAction: (actionType: PenguinActionType, payload?: string) => void;
 }
 
@@ -36,6 +37,7 @@ export function PenguinAnalystBar({
   thresholdConfig,
   monitoredAccounts,
   isReaderMode,
+  syncingCount = 0,
   onAction,
 }: PenguinAnalystBarProps) {
   const [minimized, setMinimized] = useState(false);
@@ -66,9 +68,17 @@ export function PenguinAnalystBar({
         version,
         settings,
         thresholdConfig,
-        monitoredAccounts
+        monitoredAccounts,
+        syncingCount
       ),
-    [activeTab, version, settings, thresholdConfig, monitoredAccounts]
+    [
+      activeTab,
+      version,
+      settings,
+      thresholdConfig,
+      monitoredAccounts,
+      syncingCount,
+    ]
   );
 
   // Reset stepper index when switching tabs

@@ -3136,6 +3136,16 @@ export function SignalWorkspaceApp({
               thresholdConfig={thresholdConfig}
               monitoredAccounts={monitoredAccounts}
               isReaderMode={isReaderMode}
+              syncingCount={
+                (activeVersion.keywords || []).filter((kw) => {
+                  const st = kw.syncStatus as string | undefined;
+                  return (
+                    syncingKeywordIds.has(kw.id) ||
+                    st === 'running' ||
+                    st === 'queued'
+                  );
+                }).length
+              }
               onAction={(actionType: PenguinActionType) => {
                 if (actionType === 'open_intake') setIsIntakeOpen(true);
                 else if (actionType === 'go_findings_raw') {

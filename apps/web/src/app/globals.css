@@ -71,7 +71,9 @@
 
   .animate-signal-splash-ring,
   .animate-signal-shimmer-sweep,
-  .animate-signal-progress-bar {
+  .animate-signal-shimmer,
+  .animate-signal-progress-bar,
+  .animate-signal-indeterminate {
     animation: none !important;
     opacity: 0 !important;
   }
@@ -198,12 +200,41 @@
   }
 }
 
+@keyframes signal-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(350%);
+  }
+}
+
+@keyframes signal-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
 .animate-signal-splash-ring {
   animation: signal-splash-ring 1.8s ease-out infinite;
 }
 
 .animate-signal-shimmer-sweep {
   animation: signal-shimmer-sweep 2.4s ease-in-out infinite;
+}
+
+.animate-signal-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(239, 233, 218, 0.35) 25%,
+    rgba(29, 40, 242, 0.12) 50%,
+    rgba(239, 233, 218, 0.35) 75%
+  );
+  background-size: 200% 100%;
+  animation: signal-shimmer 1.7s ease-in-out infinite;
 }
 
 .animate-signal-click-ripple {
@@ -220,6 +251,10 @@
 
 .animate-signal-progress-bar {
   animation: signal-progress-bar 1.6s ease-in-out infinite;
+}
+
+.animate-signal-indeterminate {
+  animation: signal-indeterminate 1.6s ease-in-out infinite;
 }
 
 /* Crisp Editorial Scrollbars */

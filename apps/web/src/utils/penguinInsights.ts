@@ -39,7 +39,8 @@ export function generateTabInsights(
   version: ResearchVersion,
   settings: WorkspaceSettings,
   thresholdConfig: ThresholdConfig,
-  monitoredAccounts: MonitoredAccount[] = []
+  monitoredAccounts: MonitoredAccount[] = [],
+  syncingCount = 0
 ): PenguinInsight[] {
   const keywords = version.keywords || [];
   const findings = version.findings || [];
@@ -71,6 +72,23 @@ export function generateTabInsights(
 
   // 1. TAB KEYWORD
   if (activeTab === 'Keyword') {
+    if (syncingCount > 0) {
+      return [
+        {
+          id: 'kw-syncing',
+          mood: 'curious',
+          statusLabel: 'ANALISIS SIGNAL · MENARIK DATA AKTIF',
+          parts: [
+            { text: 'Sedang menarik dan menilai sinyal dari ' },
+            { text: `${syncingCount} keyword aktif`, bold: true },
+            {
+              text: '. Hasil temuan akan muncul otomatis di tab Hasil Temuan begitu selesai.',
+            },
+          ],
+        },
+      ];
+    }
+
     if (keywords.length === 0) {
       return [
         {

@@ -96,6 +96,7 @@ export function KeywordTab({
     Array<{ id: number; keywordId: string; x: number; y: number }>
   >([]);
   const [liveDeltas, setLiveDeltas] = useState<Record<string, number>>({});
+  const [stageTick, setStageTick] = useState(0);
 
   const prevTotalScrapedRef = useRef<Record<string, number>>({});
   const wasRunningRef = useRef<Set<string>>(new Set());
@@ -104,6 +105,26 @@ export function KeywordTab({
 
   const findings = version.findings;
   const keywords = version.keywords || [];
+
+  const hasActiveSync = useMemo(
+    () =>
+      keywords.some((kw) => {
+        const st = kw.syncStatus as string | undefined;
+        return syncingKeywordIds.has(kw.id) || st === 'running' || st === 'queued';
+      }),
+    [keywords, syncingKeywordIds]
+  );
+
+  useEffect(() => {
+    if (!hasActiveSync) {
+      setStageTick(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setStageTick((prev) => (prev + 1) % 4);
+    }, 2500);
+    return () => window.clearInterval(timer);
+  }, [hasActiveSync]);
 
   useEffect(() => {
     for (const kw of keywords) {
@@ -609,9 +630,9 @@ export function KeywordTab({
         {hasKeywords && activeSyncCount > 0 && (
           <div
             aria-hidden="true"
-            className="h-1 w-full bg-[#1D28F2]/15 overflow-hidden"
+            className="h-[3px] w-full bg-[#1D28F2]/15 overflow-hidden"
           >
-            <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-progress-bar" />
+            <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-indeterminate" />
           </div>
         )}
 
@@ -705,8 +726,8 @@ export function KeywordTab({
                               'linear-gradient(90deg, transparent, rgba(29, 40, 242, 0.065), rgba(220, 219, 255, 0.25), transparent)',
                           }}
                         />
-                        <div className="absolute inset-x-0 bottom-0 h-[2px] bg-[#DCDBFF]/70 overflow-hidden">
-                          <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-progress-bar" />
+                        <div className="absolute inset-x-0 bottom-0 h-[3px] bg-[#1D28F2]/15 overflow-hidden">
+                          <div className="h-full w-2/5 rounded-full bg-[#1D28F2] animate-signal-indeterminate" />
                         </div>
                       </>
                     )}
@@ -728,16 +749,46 @@ export function KeywordTab({
                       <span className="font-mono text-[13px] font-semibold text-[#121224] truncate">
                         {kw.query}
                       </span>
-                      {isRowSyncing && (
-                        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#FCFBF7] text-[#1D28F2] border border-[#1D28F2]/30">
-                          <span className="relative flex h-1.5 w-1.5" aria-hidden="true">
-                            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
-                            <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#1D28F2]" />
-                          </span>
-                          <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                          <span>Mengambil Data...</span>
-                        </span>
-                      )}
+                      {isRowSyncing && (() => {
+                        const readySources = kw.sources.filter(
+                          (src) =>
+                            getChannelReadiness(src as SourcePlatform, settings)
+                              .ready
+                        );
+                        const isPlayStoreOnly =
+                          readySources.length === 1 &&
+                          readySources[0] === 'Play Store';
+                        const stages = [
+                          'Menghubungkan ke kanal aktif…',
+                          isPlayStoreOnly
+                            ? 'Memindai ulasan Play Store…'
+                            : 'Memindai postingan & komentar…',
+                          'Menyaring kata kunci & mention…',
+                          'Menghitung skor prioritas…',
+                        ];
+                        const currentStage = stages[stageTick % stages.length];
+                        return (
+                          <div className="inline-flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#FCFBF7] text-[#1D28F2] border border-[#1D28F2]/30">
+                              <span
+                                className="relative flex h-1.5 w-1.5"
+                                aria-hidden="true"
+                              >
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
+                                <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-[#1D28F2]" />
+                              </span>
+                              <Loader2
+                                className="w-3 h-3 animate-spin"
+                                aria-hidden="true"
+                              />
+                              <span>Mengambil Data...</span>
+                            </span>
+                            <span className="text-[11px] font-medium text-[#1D28F2]/85">
+                              {currentStage}
+                            </span>
+                          </div>
+                        );
+                      })()}
                       {hasSyncError && (
                         <Badge variant="warning" className="font-mono text-[10px]">
                           Perlu Tinjauan
@@ -815,13 +866,43 @@ export function KeywordTab({
                           excludeKeywords: kw.excludeKeywords,
                           keywordFilter: kw.keywordFilter,
                         });
-                        const targetsLabel = (scope.targetAccounts || [])
+                        const groupedTargets: Array<{
+                          label: string;
+                          count: number;
+                        }> = [];
+                        const targetGroupMap = new Map<
+                          string,
+                          { label: string; platforms: Set<string> }
+                        >();
+                        for (const t of scope.targetAccounts || []) {
+                          const rawLabel = (
+                            t.displayName?.trim() ||
+                            t.identifier ||
+                            ''
+                          ).trim();
+                          if (!rawLabel) continue;
+                          const key = rawLabel.toLowerCase();
+                          let entry = targetGroupMap.get(key);
+                          if (!entry) {
+                            entry = { label: rawLabel, platforms: new Set() };
+                            targetGroupMap.set(key, entry);
+                            groupedTargets.push({ label: rawLabel, count: 1 });
+                          }
+                          entry.platforms.add(t.platform || t.identifier);
+                        }
+                        const formattedTargets = Array.from(
+                          targetGroupMap.values()
+                        ).map((g) =>
+                          g.platforms.size > 1
+                            ? `${g.label} (${g.platforms.size} platform)`
+                            : g.label
+                        );
+                        const targetsLabel = formattedTargets
                           .slice(0, 2)
-                          .map((t) => t.displayName || t.identifier)
                           .join(', ');
                         const extraTargets =
-                          (scope.targetAccounts?.length || 0) > 2
-                            ? ` +${(scope.targetAccounts?.length || 0) - 2}`
+                          formattedTargets.length > 2
+                            ? ` +${formattedTargets.length - 2}`
                             : '';
                         return (
                           <>
@@ -865,9 +946,21 @@ export function KeywordTab({
                   </div>
 
                   {/* Middle: Compact Funnel & Breakdown */}
-                  <div className="relative z-[1] space-y-1">
+                  <div
+                    className={`relative z-[1] space-y-1 ${
+                      isRowSyncing && kwFindings.length === 0
+                        ? 'rounded-lg px-2 py-1 animate-signal-shimmer'
+                        : ''
+                    }`}
+                  >
                     <div className="flex flex-wrap items-center gap-2 text-xs">
-                      <span className="font-mono font-semibold text-[#121224] tabular-nums">
+                      <span
+                        className={`font-mono font-semibold tabular-nums ${
+                          isRowSyncing && kwFindings.length === 0
+                            ? 'text-[#1D28F2]/80 animate-pulse'
+                            : 'text-[#121224]'
+                        }`}
+                      >
                         {kwFindings.length} Mentah → {kwValidCount} Valid
                       </span>
                       {deltaCount > 0 && (
