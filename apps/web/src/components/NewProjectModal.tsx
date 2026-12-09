@@ -30,12 +30,12 @@ interface NewProjectModalProps {
 }
 
 const SOURCE_OPTIONS: Array<{ value: SourcePlatform; label: string }> = [
-  { value: 'Play Store', label: 'Google Play Store' },
+  { value: 'Play Store', label: 'Play Store' },
   { value: 'TikTok', label: 'TikTok' },
   { value: 'X / Twitter', label: 'X / Twitter' },
   { value: 'Instagram', label: 'Instagram' },
   { value: 'Threads', label: 'Threads' },
-  { value: 'Jurnal (OpenAlex)', label: 'Jurnal OpenAlex' },
+  { value: 'Jurnal (OpenAlex)', label: 'Jurnal (OpenAlex)' },
 ];
 
 const TARGET_PRESETS = [25, 50, 100] as const;
@@ -87,12 +87,18 @@ export function NewProjectModal({
   const keywordInputRef = useRef<HTMLInputElement>(null);
 
   const defaultReadySources = useMemo<SourcePlatform[]>(() => {
-    const ready = SOURCE_OPTIONS.filter(
-      (opt) => getChannelReadiness(opt.value, settings).ready
-    ).map((opt) => opt.value);
+    const ready = SOURCE_OPTIONS.filter((opt) => {
+      const readiness = getChannelReadiness(opt.value, settings);
+      return (
+        readiness.ready &&
+        (readiness.reason === 'free_ready' ||
+          readiness.reason === 'session_active')
+      );
+    }).map((opt) => opt.value);
     return ready.length > 0 ? ready : ['Play Store', 'Jurnal (OpenAlex)'];
   }, [settings]);
 
+  // Reset form state & seed ready channels only when modal opens/closes
   useEffect(() => {
     if (!isOpen) {
       setStep(1);
@@ -108,13 +114,17 @@ export function NewProjectModal({
     }
 
     setSelectedSources(defaultReadySources);
+  }, [defaultReadySources, isOpen]);
 
+  // Escape handler
+  useEffect(() => {
+    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !isSubmitting) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [defaultReadySources, isOpen, isSubmitting, onClose]);
+  }, [isOpen, isSubmitting, onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -179,7 +189,11 @@ export function NewProjectModal({
     if (isSubmitting) return;
 
     const finalKeywords = skipKeywords ? [] : resolvedKeywords;
-    if (!skipKeywords && finalKeywords.length > 0 && selectedSources.length === 0) {
+    if (
+      !skipKeywords &&
+      finalKeywords.length > 0 &&
+      selectedSources.length === 0
+    ) {
       setSubmitError('Pilih minimal 1 sumber data penarikan.');
       return;
     }
@@ -248,12 +262,18 @@ export function NewProjectModal({
             }`}
           >
             {step === 2 && (
-              <Check className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+              <Check
+                className="w-3.5 h-3.5 text-emerald-700"
+                aria-hidden="true"
+              />
             )}
             <span>1. Identitas Project</span>
           </button>
 
-          <ChevronRight className="w-3.5 h-3.5 text-[#8C857B] shrink-0" aria-hidden="true" />
+          <ChevronRight
+            className="w-3.5 h-3.5 text-[#8C857B] shrink-0"
+            aria-hidden="true"
+          />
 
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg font-semibold ${
@@ -409,7 +429,7 @@ export function NewProjectModal({
               )}
             </div>
 
-            {/* Grid Simetris Sumber Data Penarikan */}
+            {/* Grid 2x3 Sumber Data Penarikan */}
             <div className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#121224]">
@@ -419,7 +439,7 @@ export function NewProjectModal({
                   {selectedSources.length} dipilih
                 </span>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {SOURCE_OPTIONS.map((opt) => {
                   const selected = selectedSources.includes(opt.value);
                   const readiness = getChannelReadiness(opt.value, settings);
@@ -428,23 +448,23 @@ export function NewProjectModal({
                       key={opt.value}
                       type="button"
                       onClick={() => toggleSource(opt.value)}
-                      className={`w-full px-3 py-2.5 rounded-xl border text-left flex items-start justify-between gap-2 transition-colors cursor-pointer ${
+                      className={`w-full min-h-[52px] px-3.5 py-2.5 rounded-xl border text-left flex items-center justify-between gap-2.5 transition-colors cursor-pointer ${
                         selected
                           ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2] font-medium'
                           : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#4A463F] hover:border-[#BDB29E]'
                       }`}
                     >
-                      <div className="flex items-start gap-2 min-w-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
                         <SourceIcon
                           source={opt.value}
-                          className="w-4 h-4 shrink-0 mt-0.5"
+                          className="w-4 h-4 shrink-0"
                         />
                         <div className="min-w-0">
-                          <span className="block text-xs leading-tight truncate">
+                          <span className="block text-xs leading-tight">
                             {opt.label}
                           </span>
                           {!readiness.ready && (
-                            <span className="block text-[10px] text-[#8A5A00] mt-0.5 truncate font-normal">
+                            <span className="block text-[10.5px] text-[#8A5A00] mt-0.5 font-normal">
                               {readiness.badgeLabel}
                             </span>
                           )}
@@ -453,7 +473,7 @@ export function NewProjectModal({
 
                       <span
                         aria-hidden="true"
-                        className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
+                        className={`w-4 h-4 rounded-full flex items-center justify-center shrink-0 ${
                           selected
                             ? 'bg-[#1D28F2] text-white'
                             : 'border border-[#D5CBB8] bg-[#FCFBF7]'
@@ -468,63 +488,59 @@ export function NewProjectModal({
             </div>
 
             {/* Opsi Langsung Tarik Data */}
-            <div className="space-y-1.5">
-              <div
-                className={`rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] p-3.5 space-y-2.5 transition-opacity ${
-                  !hasAnyKeyword ? 'opacity-50 pointer-events-none' : ''
-                }`}
-              >
-                <label className="flex items-center justify-between gap-3 cursor-pointer">
-                  <div className="flex items-center gap-2.5">
-                    <input
-                      type="checkbox"
-                      disabled={!hasAnyKeyword}
-                      checked={autoSync}
-                      onChange={(e) => {
-                        setSubmitError(null);
-                        setAutoSync(e.target.checked);
-                      }}
-                      className="w-4 h-4 rounded border-[#D5CCB8] accent-[#1D28F2] cursor-pointer"
-                    />
-                    <span className="text-xs font-semibold text-[#121224]">
-                      Langsung tarik data setelah project dibuat
+            <div
+              className={`rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] p-3.5 space-y-2.5 transition-opacity ${
+                !hasAnyKeyword ? 'opacity-50 pointer-events-none' : ''
+              }`}
+            >
+              <label className="flex items-start gap-2.5 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!hasAnyKeyword}
+                  checked={autoSync}
+                  onChange={(e) => {
+                    setSubmitError(null);
+                    setAutoSync(e.target.checked);
+                  }}
+                  className="mt-0.5 w-4 h-4 rounded border-[#D5CCB8] accent-[#1D28F2] cursor-pointer"
+                />
+                <div className="space-y-0.5">
+                  <span className="block text-xs font-semibold text-[#121224]">
+                    Langsung tarik data setelah project dibuat
+                  </span>
+                  {!hasAnyKeyword && (
+                    <span className="block text-[11px] text-[#6B645C]">
+                      Isi minimal 1 keyword di atas untuk mengaktifkan penarikan otomatis.
                     </span>
-                  </div>
-                </label>
+                  )}
+                </div>
+              </label>
 
-                {autoSync && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 pl-6 pt-2 border-t border-[#EFE9DA]">
-                    <span className="text-[11px] text-[#5B5A6E]">
-                      Target kutipan per sumber:
-                    </span>
-                    <div className="inline-flex rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] p-0.5">
-                      {TARGET_PRESETS.map((val) => {
-                        const active = targetPerChannel === val;
-                        return (
-                          <button
-                            key={val}
-                            type="button"
-                            disabled={!hasAnyKeyword}
-                            onClick={() => setTargetPerChannel(val)}
-                            className={`px-3 py-1 rounded-[9px] font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
-                              active
-                                ? 'bg-[#1D28F2] text-white shadow-xs'
-                                : 'text-[#5B5A6E] hover:text-[#121224]'
-                            }`}
-                          >
-                            {val}
-                          </button>
-                        );
-                      })}
-                    </div>
+              {hasAnyKeyword && autoSync && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pl-6 pt-2 border-t border-[#EFE9DA]">
+                  <span className="text-[11px] text-[#5B5A6E]">
+                    Target kutipan per sumber:
+                  </span>
+                  <div className="inline-flex rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] p-0.5">
+                    {TARGET_PRESETS.map((val) => {
+                      const active = targetPerChannel === val;
+                      return (
+                        <button
+                          key={val}
+                          type="button"
+                          onClick={() => setTargetPerChannel(val)}
+                          className={`px-3 py-1 rounded-[9px] font-mono text-[11px] font-semibold transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[#1D28F2] text-white shadow-xs'
+                              : 'text-[#5B5A6E] hover:text-[#121224]'
+                          }`}
+                        >
+                          {val}
+                        </button>
+                      );
+                    })}
                   </div>
-                )}
-              </div>
-
-              {!hasAnyKeyword && (
-                <p className="text-[11px] text-[#6B645C] pl-1">
-                  Tambahkan minimal 1 keyword untuk langsung menarik data.
-                </p>
+                </div>
               )}
             </div>
 
