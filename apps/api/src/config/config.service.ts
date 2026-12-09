@@ -1229,8 +1229,8 @@ export class ConfigService implements OnModuleInit {
     }
 
     const needle = cleanHandle || searchTerm;
-    const isSingleHandleLookup =
-      cleanHandle.length >= 2 && !searchTerm.includes(' ');
+    const shouldLookupHandle =
+      cleanHandle.length >= 2 && cleanHandle.length <= 35;
 
     const [sessionRes, publicMetaRes, connectedAccounts, findingRows] =
       await Promise.all([
@@ -1242,10 +1242,12 @@ export class ConfigService implements OnModuleInit {
               rawCookie
             ).catch(() => [])
           : Promise.resolve([]),
-        isSingleHandleLookup
-          ? lookupPublicSocialProfileMeta(platform, cleanHandle).catch(
-              () => null
-            )
+        shouldLookupHandle
+          ? lookupPublicSocialProfileMeta(
+              platform,
+              cleanHandle,
+              rawCookie || undefined
+            ).catch(() => null)
           : Promise.resolve(null),
         this.prisma.socialScraperAccount
           .findMany({
@@ -1328,6 +1330,20 @@ export class ConfigService implements OnModuleInit {
     if (publicMetaRes) addCandidate(publicMetaRes);
     for (const candidate of connectedCandidates) addCandidate(candidate);
     for (const candidate of findingCandidates) addCandidate(candidate);
+
+    if (
+      cleanHandle.length >= 2 &&
+      !searchTerm.includes(' ') &&
+      !byIdentifier.has(`@${cleanHandle.toLowerCase()}`)
+    ) {
+      addCandidate({
+        identifier: `@${cleanHandle}`,
+        displayName: `@${cleanHandle}`,
+        subtitle: sourceDisplay,
+        verified: false,
+        resolved: false,
+      });
+    }
 
     return Array.from(byIdentifier.values()).slice(0, 8);
   }

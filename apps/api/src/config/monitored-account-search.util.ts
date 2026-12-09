@@ -48,6 +48,14 @@ const DEFAULT_USER_AGENT =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const METADATA_CRAWLER_USER_AGENT =
   'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discordapp.com)';
+const TIKTOK_SSR_USER_AGENT = 'facebookexternalhit/1.1';
+
+const GENERIC_AVATAR_PATTERNS = [
+  'static.cdninstagram.com/rsrc.php',
+  'tiktok-logo/logo.png',
+  'lf16-tiktok-common',
+  'abs.twimg.com/x-web/assets/og/default-og',
+];
 
 function decodeHtmlEntities(input: string): string {
   return input
@@ -66,22 +74,42 @@ function decodeHtmlEntities(input: string): string {
     .trim();
 }
 
+function getHeadSection(html: string): string {
+  const headEnd = html.indexOf('</head>');
+  if (headEnd !== -1) {
+    return html.slice(0, headEnd + 7);
+  }
+  return html.slice(0, 350000);
+}
+
 function extractMetaContent(html: string, key: string): string | undefined {
+  const scope = getHeadSection(html);
   const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m1 = html.match(
+  const m1 = scope.match(
     new RegExp(
       `<meta[^>]+(?:property|name)=["']${escaped}["'][^>]+content=["']([^"']+)["']`,
       'i'
     )
   );
   if (m1?.[1]) return decodeHtmlEntities(m1[1]);
-  const m2 = html.match(
+  const m2 = scope.match(
     new RegExp(
       `<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']${escaped}["']`,
       'i'
     )
   );
   return m2?.[1] ? decodeHtmlEntities(m2[1]) : undefined;
+}
+
+function sanitizeAvatarUrl(rawUrl: string | undefined): string | undefined {
+  if (!rawUrl) return undefined;
+  const trimmed = decodeHtmlEntities(rawUrl.replace(/\\u002F/g, '/')).trim();
+  if (!trimmed.startsWith('http')) return undefined;
+  const lower = trimmed.toLowerCase();
+  if (GENERIC_AVATAR_PATTERNS.some((p) => lower.includes(p))) {
+    return undefined;
+  }
+  return trimmed;
 }
 
 export function normalizeSearchablePlatform(
@@ -294,124 +322,213 @@ function cleanProfileOgTitle(
   platformName: string
 ): string | null {
   if (!rawTitle) return null;
-  const trimmed = rawTitle.trim();
+  const trimmed = decodeHtmlEntities(rawTitle).trim();
   if (!trimmed) return null;
 
   const lower = trimmed.toLowerCase();
   if (
     lower === platformName.toLowerCase() ||
+    lower === 'x' ||
+    lower === 'twitter' ||
+    lower === 'instagram' ||
+    lower === 'threads' ||
+    lower === 'tiktok' ||
+    lower.includes('log in') ||
     lower.includes('login') ||
     lower.includes('masuk') ||
     lower.includes('make your day') ||
+    lower.includes('visit tiktok') ||
     lower.includes('page not found')
   ) {
     return null;
   }
 
   const stripped = trimmed
+    .replace(/\s*[•·|]\s*.*$/u, '')
     .replace(new RegExp(`\\(@?${handle}\\)`, 'i'), '')
     .replace(/\(@[^)]+\)/g, '')
-    .replace(/\s*[•·|]\s*(Instagram|Threads|TikTok|X|Twitter).*$/i, '')
-    .replace(/\s+on\s+(Instagram|Threads|TikTok|X|Twitter).*$/i, '')
+    .replace(/\s+(?:on|di)\s+(?:Instagram|Threads|TikTok|X|Twitter)\b.*$/i, '')
     .trim();
 
-  return stripped || null;
+  if (!stripped || stripped.toLowerCase() === platformName.toLowerCase()) {
+    return null;
+  }
+  return stripped;
 }
 
 export async function lookupPublicSocialProfileMeta(
   platform: SocialPlatformKey,
-  cleanHandle: string
+  cleanHandle: string,
+  rawCookie?: string
 ): Promise<MonitoredAccountSearchCandidate | null> {
   const safeHandle = cleanSocialHandle(cleanHandle);
   if (!safeHandle) return null;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), 3500);
 
   try {
-    if (platform === 'instagram' || platform === 'threads') {
-      const profileUrl =
-        platform === 'instagram'
-          ? `https://www.instagram.com/${encodeURIComponent(safeHandle)}/`
-          : `https://www.threads.net/@${encodeURIComponent(safeHandle)}`;
-      const platformLabel = platform === 'instagram' ? 'Instagram' : 'Threads';
+    if (platform === 'instagram') {
+      const profileUrl = `https://www.instagram.com/${encodeURIComponent(
+        safeHandle
+      )}/`;
       const res = await fetch(profileUrl, {
         method: 'GET',
         signal: controller.signal,
         headers: {
           'User-Agent': METADATA_CRAWLER_USER_AGENT,
           Accept: 'text/html,application/xhtml+xml',
+          'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
         },
       });
       if (!res.ok) return null;
-      const html = (await res.text().catch(() => '')).slice(0, 80000);
+      const html = await res.text().catch(() => '');
       if (!html || html.toLowerCase().includes('"require_login":true')) {
         return null;
       }
 
       const ogTitle = extractMetaContent(html, 'og:title');
-      const ogImage = extractMetaContent(html, 'og:image');
+      const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
       const displayName = cleanProfileOgTitle(
         ogTitle,
         safeHandle,
-        platformLabel
+        'Instagram'
       );
 
-      if (!displayName && !ogImage) return null;
+      if (!displayName && !avatarUrl) return null;
 
       return {
         identifier: `@${safeHandle}`,
         displayName: displayName || `@${safeHandle}`,
-        subtitle: platformLabel,
-        avatarUrl: ogImage || undefined,
+        subtitle: 'Instagram',
+        avatarUrl,
+        verified: false,
+        resolved: true,
+      };
+    }
+
+    if (platform === 'threads') {
+      const res = await fetch(
+        `https://www.threads.net/@${encodeURIComponent(safeHandle)}`,
+        {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            'User-Agent': METADATA_CRAWLER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+          },
+        }
+      );
+      if (!res.ok) return null;
+      const html = await res.text().catch(() => '');
+      if (!html || html.toLowerCase().includes('"require_login":true')) {
+        return null;
+      }
+
+      const ogTitle = extractMetaContent(html, 'og:title');
+      const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
+      const displayName = cleanProfileOgTitle(ogTitle, safeHandle, 'Threads');
+
+      if (!displayName && !avatarUrl) return null;
+
+      return {
+        identifier: `@${safeHandle}`,
+        displayName: displayName || `@${safeHandle}`,
+        subtitle: 'Threads',
+        avatarUrl,
+        verified: false,
+        resolved: true,
+      };
+    }
+
+    if (platform === 'twitter') {
+      const res = await fetch(
+        `https://x.com/${encodeURIComponent(safeHandle)}`,
+        {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            ...(rawCookie ? { Cookie: rawCookie } : {}),
+            'User-Agent': METADATA_CRAWLER_USER_AGENT,
+            Accept: 'text/html,application/xhtml+xml',
+            'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+          },
+        }
+      );
+      if (!res.ok) return null;
+      const html = await res.text().catch(() => '');
+      if (!html) return null;
+
+      const ogTitle = extractMetaContent(html, 'og:title');
+      const avatarUrl = sanitizeAvatarUrl(extractMetaContent(html, 'og:image'));
+      const displayName = cleanProfileOgTitle(
+        ogTitle,
+        safeHandle,
+        'X / Twitter'
+      );
+
+      if (!displayName && !avatarUrl) return null;
+
+      return {
+        identifier: `@${safeHandle}`,
+        displayName: displayName || `@${safeHandle}`,
+        subtitle: 'X / Twitter',
+        avatarUrl,
         verified: false,
         resolved: true,
       };
     }
 
     if (platform === 'tiktok') {
-      const res = await fetch(
-        `https://www.tiktok.com/@${encodeURIComponent(safeHandle)}`,
-        {
-          method: 'GET',
-          signal: controller.signal,
-          headers: {
-            'User-Agent': DEFAULT_USER_AGENT,
-            Accept: 'text/html,application/xhtml+xml',
-          },
-        }
-      );
+      const profileUrl = `https://www.tiktok.com/@${encodeURIComponent(
+        safeHandle
+      )}`;
+      const res = await fetch(profileUrl, {
+        method: 'GET',
+        signal: controller.signal,
+        headers: rawCookie
+          ? {
+              Cookie: rawCookie,
+              'User-Agent': DEFAULT_USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml',
+              'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+            }
+          : {
+              'User-Agent': TIKTOK_SSR_USER_AGENT,
+              Accept: 'text/html,application/xhtml+xml',
+              'Accept-Language': 'id-ID,id;q=0.9,en;q=0.8',
+            },
+      });
       if (!res.ok) return null;
-      const html = (await res.text().catch(() => '')).slice(0, 120000);
+      const html = (await res.text().catch(() => '')).slice(0, 220000);
       if (!html) return null;
 
       const nicknameMatch = html.match(/"nickname"\s*:\s*"([^"]{1,80})"/);
-      const avatarMatch = html.match(
+      const avatarJsonMatch = html.match(
         /"(?:avatarLarger|avatarMedium|avatarThumb)"\s*:\s*"(https:[^"]+)"/
       );
       const ogTitle = extractMetaContent(html, 'og:title');
       const ogImage = extractMetaContent(html, 'og:image');
 
-      const rawNickname = nicknameMatch?.[1]
+      const displayName = nicknameMatch?.[1]
         ? decodeHtmlEntities(nicknameMatch[1].replace(/\\u002F/g, '/'))
         : cleanProfileOgTitle(ogTitle, safeHandle, 'TikTok');
-      const rawAvatar = avatarMatch?.[1]
-        ? avatarMatch[1].replace(/\\u002F/g, '/')
-        : ogImage;
+      const avatarUrl = sanitizeAvatarUrl(avatarJsonMatch?.[1] || ogImage);
 
-      if (!rawNickname && !rawAvatar) return null;
+      if (!displayName && !avatarUrl) return null;
 
       return {
         identifier: `@${safeHandle}`,
-        displayName: rawNickname || `@${safeHandle}`,
+        displayName: displayName || `@${safeHandle}`,
         subtitle: 'TikTok',
-        avatarUrl: rawAvatar || undefined,
+        avatarUrl,
         verified: false,
         resolved: true,
       };
     }
   } catch {
-    // Strict 3s timeout / blocked fallback
+    // Strict 3.5s timeout / blocked fallback
   } finally {
     clearTimeout(timer);
   }
@@ -430,7 +547,7 @@ export async function searchSocialSessionCandidates(
   if (query.length < 2) return [];
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 3000);
+  const timer = setTimeout(() => controller.abort(), 3500);
   const candidates: MonitoredAccountSearchCandidate[] = [];
   const seen = new Set<string>();
 
@@ -443,24 +560,67 @@ export async function searchSocialSessionCandidates(
 
   try {
     if (platform === 'instagram') {
-      const res = await fetch(
-        `https://www.instagram.com/api/v1/web/search/topsearch/?context=user&query=${encodeURIComponent(
-          searchTerm
-        )}`,
-        {
-          method: 'GET',
-          signal: controller.signal,
-          headers: {
-            Cookie: rawCookie,
-            'X-IG-App-ID': '936619743392459',
-            Referer: 'https://www.instagram.com/',
-            'User-Agent': DEFAULT_USER_AGENT,
-            Accept: 'application/json',
-          },
+      const igHeaders = {
+        Cookie: rawCookie,
+        'X-IG-App-ID': '936619743392459',
+        Referer: 'https://www.instagram.com/',
+        'User-Agent': DEFAULT_USER_AGENT,
+        Accept: 'application/json',
+      };
+
+      const [topSearchRes, exactProfileRes] = await Promise.allSettled([
+        fetch(
+          `https://www.instagram.com/api/v1/web/search/topsearch/?context=user&query=${encodeURIComponent(
+            searchTerm
+          )}`,
+          { method: 'GET', signal: controller.signal, headers: igHeaders }
+        ),
+        cleanHandle.length >= 2
+          ? fetch(
+              `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(
+                cleanHandle
+              )}`,
+              { method: 'GET', signal: controller.signal, headers: igHeaders }
+            )
+          : Promise.resolve(null),
+      ]);
+
+      if (
+        exactProfileRes.status === 'fulfilled' &&
+        exactProfileRes.value &&
+        exactProfileRes.value.ok
+      ) {
+        const pJson = (await exactProfileRes.value
+          .json()
+          .catch(() => null)) as {
+          data?: {
+            user?: {
+              username?: string;
+              full_name?: string;
+              profile_pic_url?: string;
+              profile_pic_url_hd?: string;
+              is_verified?: boolean;
+            };
+          };
+        } | null;
+        const u = pJson?.data?.user;
+        const handle = cleanSocialHandle(u?.username);
+        if (handle) {
+          push({
+            identifier: `@${handle}`,
+            displayName: u?.full_name?.trim() || `@${handle}`,
+            subtitle: 'Instagram',
+            avatarUrl: sanitizeAvatarUrl(
+              u?.profile_pic_url_hd || u?.profile_pic_url
+            ),
+            verified: Boolean(u?.is_verified),
+            resolved: true,
+          });
         }
-      );
-      if (res.ok) {
-        const json = (await res.json().catch(() => null)) as {
+      }
+
+      if (topSearchRes.status === 'fulfilled' && topSearchRes.value.ok) {
+        const json = (await topSearchRes.value.json().catch(() => null)) as {
           users?: Array<{
             user?: {
               username?: string;
@@ -478,7 +638,7 @@ export async function searchSocialSessionCandidates(
             identifier: `@${handle}`,
             displayName: entry.user?.full_name?.trim() || `@${handle}`,
             subtitle: 'Instagram',
-            avatarUrl: entry.user?.profile_pic_url || undefined,
+            avatarUrl: sanitizeAvatarUrl(entry.user?.profile_pic_url),
             verified: Boolean(entry.user?.is_verified),
             resolved: true,
           });
@@ -529,7 +689,7 @@ export async function searchSocialSessionCandidates(
             identifier: `@${handle}`,
             displayName: u.name?.trim() || `@${handle}`,
             subtitle: 'X / Twitter',
-            avatarUrl: u.profile_image_url_https || undefined,
+            avatarUrl: sanitizeAvatarUrl(u.profile_image_url_https),
             verified: Boolean(u.verified || u.ext_is_blue_verified),
             resolved: true,
           });
@@ -574,7 +734,7 @@ export async function searchSocialSessionCandidates(
             identifier: `@${handle}`,
             displayName: info?.nickname?.trim() || `@${handle}`,
             subtitle: 'TikTok',
-            avatarUrl: info?.avatar_thumb?.url_list?.[0] || undefined,
+            avatarUrl: sanitizeAvatarUrl(info?.avatar_thumb?.url_list?.[0]),
             verified: Number(info?.verification_type || 0) > 0,
             resolved: true,
           });
@@ -598,33 +758,37 @@ export async function searchSocialSessionCandidates(
         }
       );
       if (res.status >= 200 && res.status < 300) {
-        const html = (await res.text().catch(() => '')).slice(0, 80000);
+        const html = await res.text().catch(() => '');
         if (
           html &&
           !html.toLowerCase().includes('"require_login":true') &&
           html.toLowerCase().includes(cleanHandle.toLowerCase())
         ) {
           const ogTitle = extractMetaContent(html, 'og:title');
-          const ogImage = extractMetaContent(html, 'og:image');
+          const avatarUrl = sanitizeAvatarUrl(
+            extractMetaContent(html, 'og:image')
+          );
           const displayName = cleanProfileOgTitle(
             ogTitle,
             cleanHandle,
             'Threads'
           );
-          push({
-            identifier: `@${cleanHandle}`,
-            displayName: displayName || `@${cleanHandle}`,
-            subtitle: 'Threads',
-            avatarUrl: ogImage || undefined,
-            verified: true,
-            resolved: true,
-          });
+          if (displayName || avatarUrl) {
+            push({
+              identifier: `@${cleanHandle}`,
+              displayName: displayName || `@${cleanHandle}`,
+              subtitle: 'Threads',
+              avatarUrl,
+              verified: true,
+              resolved: true,
+            });
+          }
         }
       }
       return candidates;
     }
   } catch {
-    // Aborted on 3s timeout or blocked by platform
+    // Aborted on 3.5s timeout or blocked by platform
   } finally {
     clearTimeout(timer);
   }
