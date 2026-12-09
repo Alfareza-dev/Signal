@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   Archive,
@@ -90,14 +90,17 @@ interface FindingsTabProps {
   onGoToEmpathyMap: () => void;
 }
 
-const SOURCE_FILTERS: ('All' | SourcePlatform)[] = [
-  'All',
-  'X / Twitter',
-  'Instagram',
-  'TikTok',
-  'Threads',
-  'Play Store',
-  'Jurnal (OpenAlex)',
+const SOURCE_CHANNEL_OPTIONS: Array<{
+  value: SourcePlatform;
+  shortLabel: string;
+}> = [
+  { value: 'Play Store', shortLabel: 'Play Store' },
+  { value: 'TikTok', shortLabel: 'TikTok' },
+  { value: 'Instagram', shortLabel: 'Instagram' },
+  { value: 'X / Twitter', shortLabel: 'X' },
+  { value: 'Threads', shortLabel: 'Threads' },
+  { value: 'Jurnal (OpenAlex)', shortLabel: 'OpenAlex' },
+  { value: 'CSV / Manual', shortLabel: 'Manual' },
 ];
 
 const STATUS_GROUPS: FindingStatus[] = [
@@ -199,7 +202,10 @@ export function FindingsTab({
   const [selectedFindingIds, setSelectedFindingIds] = useState<Set<string>>(
     new Set()
   );
+  const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
+  const actionsMenuRef = useRef<HTMLDivElement>(null);
 
   const triggerTriageUpdate = (id: string, status: FindingStatus) => {
     onUpdateFinding(id, { status });
@@ -215,6 +221,27 @@ export function FindingsTab({
     window.addEventListener('click', closeMenu);
     return () => window.removeEventListener('click', closeMenu);
   }, [statusMenuForId]);
+
+  useEffect(() => {
+    if (!isActionsMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        actionsMenuRef.current &&
+        !actionsMenuRef.current.contains(e.target as Node)
+      ) {
+        setIsActionsMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsActionsMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [isActionsMenuOpen]);
 
   const keywords = useMemo(
     () => getActiveKeywords(thresholdConfig),
@@ -300,12 +327,42 @@ export function FindingsTab({
     [findings, thresholdConfig, monitoredHandles, authorFreqMap]
   );
 
-  const filteredFindings = useMemo(() => {
-    const base = findings.filter((f) => {
+  const baseFindingsForChannels = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
+    return findings.filter((f) => {
       const matchesKeyword =
         selectedKeywordId === 'All' || f.keywordId === selectedKeywordId;
       const matchesStatus =
         statusFilter === 'All' || f.status === statusFilter;
+      const matchesQuery =
+        !q ||
+        f.quote.toLowerCase().includes(q) ||
+        f.id.toLowerCase().includes(q) ||
+        f.author.toLowerCase().includes(q) ||
+        (f.mentionedAccount && f.mentionedAccount.toLowerCase().includes(q)) ||
+        f.labels.some((l) => l.toLowerCase().includes(q));
+      return matchesKeyword && matchesStatus && matchesQuery;
+    });
+  }, [findings, selectedKeywordId, statusFilter, searchQuery]);
+
+  const sourceCounts = useMemo(() => {
+    const counts = new Map<SourcePlatform, number>();
+    for (const f of baseFindingsForChannels) {
+      counts.set(f.source, (counts.get(f.source) ?? 0) + 1);
+    }
+    return counts;
+  }, [baseFindingsForChannels]);
+
+  const visibleChannelOptions = useMemo(
+    () =>
+      SOURCE_CHANNEL_OPTIONS.filter(
+        (opt) => (sourceCounts.get(opt.value) ?? 0) > 0 || sourceFilter === opt.value
+      ),
+    [sourceCounts, sourceFilter]
+  );
+
+  const filteredFindings = useMemo(() => {
+    const base = baseFindingsForChannels.filter((f) => {
       const matchesSource = sourceFilter === 'All' || f.source === sourceFilter;
       const scoreInfo = calculateFindingScore(
         f,
@@ -316,21 +373,7 @@ export function FindingsTab({
       const matchesMention =
         !mentionCollectionOnly ||
         (f.status !== 'Noise / Archived' && scoreInfo.isMentionCollection);
-      const q = searchQuery.toLowerCase().trim();
-      const matchesQuery =
-        !q ||
-        f.quote.toLowerCase().includes(q) ||
-        f.id.toLowerCase().includes(q) ||
-        f.author.toLowerCase().includes(q) ||
-        (f.mentionedAccount && f.mentionedAccount.toLowerCase().includes(q)) ||
-        f.labels.some((l) => l.toLowerCase().includes(q));
-      return (
-        matchesKeyword &&
-        matchesStatus &&
-        matchesSource &&
-        matchesMention &&
-        matchesQuery
-      );
+      return matchesSource && matchesMention;
     });
 
     if (sortBy === 'newest') return base;
@@ -371,15 +414,12 @@ export function FindingsTab({
       );
     });
   }, [
-    selectedKeywordId,
-    statusFilter,
-    findings,
+    baseFindingsForChannels,
     sourceFilter,
     thresholdConfig,
     monitoredHandles,
     authorFreqMap,
     mentionCollectionOnly,
-    searchQuery,
     sortBy,
   ]);
 
@@ -562,47 +602,49 @@ export function FindingsTab({
 
   return (
     <div className="flex flex-col h-full bg-[#F4EFE2]">
-      {/* Row 1: Keyword Pill Filter Bar + Tambah Manual & Triage Cepat */}
-      <div className="px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/80 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] mr-1">
-            Keyword:
-          </span>
-          <button
-            type="button"
-            onClick={() => onSelectKeywordId('All')}
-            className={`px-2.5 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
-              selectedKeywordId === 'All'
-                ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
-                : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
-            }`}
-          >
-            Semua Keyword ({findings.length})
-          </button>
-          {versionKeywords.map((kw) => {
-            const count = findings.filter((f) => f.keywordId === kw.id).length;
-            const active = selectedKeywordId === kw.id;
-            return (
-              <button
-                key={kw.id}
-                type="button"
-                onClick={() => onSelectKeywordId(kw.id)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors cursor-pointer max-w-[240px] truncate ${
-                  active
-                    ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
-                    : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
-                }`}
-                title={kw.query}
-              >
-                {kw.query} ({count})
-              </button>
-            );
-          })}
+      {/* Row 1: Search, Keyword Select & Main Actions */}
+      <div className="px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/85 flex flex-wrap items-center justify-between gap-2.5">
+        {/* Left: Search + Compact Keyword Select */}
+        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
+          <div className="relative w-full sm:w-64">
+            <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => onSearchQueryChange(e.target.value)}
+              placeholder="Cari temuan atau penulis..."
+              className="w-full h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-3 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2]"
+            />
+          </div>
+
+          <div className="relative shrink-0">
+            <select
+              value={selectedKeywordId}
+              onChange={(e) => onSelectKeywordId(e.target.value)}
+              aria-label="Filter keyword"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[230px] truncate"
+            >
+              <option value="All">Semua Keyword ({findings.length})</option>
+              {versionKeywords.map((kw) => {
+                const count = findings.filter((f) => f.keywordId === kw.id).length;
+                return (
+                  <option key={kw.id} value={kw.id}>
+                    {kw.query} ({count})
+                  </option>
+                );
+              })}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+            />
+          </div>
+
           {statusFilter !== 'All' && onStatusFilterChange && (
             <button
               type="button"
               onClick={() => onStatusFilterChange('All')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-medium bg-[#EFE9DA] text-[#121224] border border-[#DFD7C5] hover:bg-[#E7E0D0] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg text-xs font-medium bg-[#FCFBF7] text-[#121224] border border-[#DFD7C5] hover:bg-[#F4EFE2] transition-colors cursor-pointer"
             >
               <span>Filter: {statusFilter}</span>
               <X className="w-3 h-3" />
@@ -610,85 +652,157 @@ export function FindingsTab({
           )}
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
+        {/* Right: Pilih + Aksi & AI Dropdown + Triage Cepat CTA */}
+        <div className="flex items-center gap-2 shrink-0">
           {filteredFindings.length > 0 && (
             <button
               type="button"
-              onClick={toggleSelectAllVisible}
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors ${
-                allVisibleSelected
+              onClick={() => {
+                if (isSelectionMode || selectedFindingIds.size > 0) {
+                  setIsSelectionMode(false);
+                  setSelectedFindingIds(new Set());
+                } else {
+                  setIsSelectionMode(true);
+                }
+              }}
+              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
+                isSelectionMode || selectedFindingIds.size > 0
                   ? 'bg-[#EEF0FF] border-[#1D28F2] text-[#1D28F2]'
-                  : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#4A4754] hover:bg-[#F4EFE2]'
+                  : 'bg-[#FCFBF7] border-[#D5CCB8] text-[#4A4754] hover:bg-[#F4EFE2] hover:text-[#121224]'
               }`}
             >
-              {allVisibleSelected ? (
-                <CheckSquare className="w-3.5 h-3.5" />
+              {isSelectionMode || selectedFindingIds.size > 0 ? (
+                <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
               ) : (
-                <Square className="w-3.5 h-3.5" />
+                <Square className="w-3.5 h-3.5" aria-hidden="true" />
               )}
-              <span>
-                {allVisibleSelected ? 'Batal Pilih' : `Pilih Tampak (${filteredFindings.length})`}
-              </span>
+              <span>Pilih</span>
             </button>
           )}
-          {highConfidenceSuggestionCount > 0 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={isBulkProcessing}
-              leadingIcon={<Check className="w-3.5 h-3.5 text-[#1D28F2]" />}
-              onClick={() => void handleAutoTriageAction('apply_suggestions')}
-              title="Konfirmasi seluruh saran kategori AI lokal berkeyakinan tinggi"
+
+          {/* Dropdown Aksi & AI */}
+          <div className="relative" ref={actionsMenuRef}>
+            <button
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={isActionsMenuOpen}
+              onClick={() => setIsActionsMenuOpen((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
             >
-              Terapkan Saran AI Lokal ({highConfidenceSuggestionCount})
-            </Button>
-          )}
-          {genericNoiseCount > 0 && (
-            <Button
-              variant="secondary"
-              size="sm"
-              disabled={isBulkProcessing}
-              leadingIcon={<Archive className="w-3.5 h-3.5 text-[#5B5A6E]" />}
-              onClick={() => void handleAutoTriageAction('archive_generic_noise')}
-              title="Pindahkan pujian generik 5 bintang dan abstrak metode teknis ke Noise"
-            >
-              Arsipkan Noise Generik ({genericNoiseCount})
-            </Button>
-          )}
-          <label
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#FCFBF7] border border-[#DFD7C5] text-[11px] font-semibold text-[#4A4754] cursor-pointer hover:bg-[#F4EFE2]"
-            title="Ganti username/penulis dengan alias HMAC konsisten di file CSV"
-          >
-            <input
-              type="checkbox"
-              checked={anonymizeExport}
-              onChange={(e) => setAnonymizeExport(e.target.checked)}
-              className="accent-[#1D28F2] cursor-pointer"
-            />
-            <EyeOff className="w-3 h-3 text-[#5B5A6E]" />
-            <span>Samarkan Penulis</span>
-          </label>
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={isExportingCsv || filteredFindings.length === 0}
-            leadingIcon={<Download className="w-3.5 h-3.5" />}
-            onClick={() => void handleExportCsv()}
-          >
-            {isExportingCsv ? 'Menyiapkan...' : `Ekspor CSV (${filteredFindings.length})`}
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
-            leadingIcon={<Plus className="w-3.5 h-3.5" />}
-            onClick={() => setIsManualModalOpen(true)}
-          >
-            Tambah Manual
-          </Button>
+              <span>Aksi &amp; AI</span>
+              <ChevronDown
+                aria-hidden="true"
+                className={`w-3.5 h-3.5 text-[#5B5A6E] transition-transform ${
+                  isActionsMenuOpen ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {isActionsMenuOpen && (
+              <div
+                role="menu"
+                className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_14px_34px_rgba(18,18,36,0.16)] p-1.5 space-y-0.5"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isBulkProcessing || highConfidenceSuggestionCount === 0}
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    void handleAutoTriageAction('apply_suggestions');
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Check className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
+                    <span className="truncate">Terapkan Saran AI Lokal</span>
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
+                    ({highConfidenceSuggestionCount})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isBulkProcessing || genericNoiseCount === 0}
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    void handleAutoTriageAction('archive_generic_noise');
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Archive className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
+                    <span className="truncate">Arsipkan Noise Generik</span>
+                  </span>
+                  <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
+                    ({genericNoiseCount})
+                  </span>
+                </button>
+
+                <div className="my-1 border-t border-[#EFE9DA]" />
+
+                <label
+                  role="menuitemcheckbox"
+                  aria-checked={anonymizeExport}
+                  className="w-full px-2.5 py-2 rounded-lg text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 cursor-pointer"
+                  title="Ganti username/penulis dengan alias HMAC konsisten di file CSV"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <EyeOff className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
+                    <span>Samarkan Penulis</span>
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={anonymizeExport}
+                    onChange={(e) => setAnonymizeExport(e.target.checked)}
+                    className="accent-[#1D28F2] cursor-pointer"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={isExportingCsv || filteredFindings.length === 0}
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    void handleExportCsv();
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Download className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
+                    <span>{isExportingCsv ? 'Menyiapkan...' : 'Ekspor CSV'}</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-[#5B5A6E] tabular-nums">
+                    ({filteredFindings.length})
+                  </span>
+                </button>
+
+                <div className="my-1 border-t border-[#EFE9DA]" />
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    setIsManualModalOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-semibold text-[#1D28F2] hover:bg-[#EEF0FF] flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Tambah Manual</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           {rawCount > 0 && (
             <Button
               variant="primary"
               size="sm"
+              className="h-9"
               leadingIcon={<Zap className="w-3.5 h-3.5" />}
               onClick={() => setIsQuickTriageOpen(true)}
             >
@@ -698,33 +812,60 @@ export function FindingsTab({
         </div>
       </div>
 
-      {/* Filter Bar + View Mode Toggle (Kartu | Daftar) */}
-      <div className="px-6 py-2.5 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3 bg-[#EFE9DA]/50">
-        <div className="flex items-center gap-1 flex-wrap">
-          {SOURCE_FILTERS.map((src) => {
-            const active = sourceFilter === src;
+      {/* Row 2: Channel Filter Pills with Counts + Sort & View Toggle */}
+      <div className="px-6 py-2 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-2.5 bg-[#EFE9DA]/50">
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setSourceFilter('All')}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              sourceFilter === 'All'
+                ? 'bg-[#1D28F2] text-white shadow-xs'
+                : 'bg-[#FCFBF7] text-[#4A4754] border border-[#DFD7C5] hover:text-[#121224] hover:bg-[#F4EFE2]'
+            }`}
+          >
+            <span>Semua</span>
+            <span
+              className={`font-mono text-[10.5px] tabular-nums ${
+                sourceFilter === 'All' ? 'text-white/90' : 'text-[#5B5A6E]'
+              }`}
+            >
+              {baseFindingsForChannels.length}
+            </span>
+          </button>
+
+          {visibleChannelOptions.map((opt) => {
+            const active = sourceFilter === opt.value;
+            const count = sourceCounts.get(opt.value) ?? 0;
             return (
               <button
-                key={src}
-                onClick={() => setSourceFilter(src)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors cursor-pointer ${
+                key={opt.value}
+                type="button"
+                onClick={() => setSourceFilter(opt.value)}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   active
                     ? 'bg-[#1D28F2] text-white shadow-xs'
-                    : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#F4EFE2]'
+                    : 'bg-[#FCFBF7] text-[#4A4754] border border-[#DFD7C5] hover:text-[#121224] hover:bg-[#F4EFE2]'
                 }`}
               >
-                {src !== 'All' && (
-                  <SourceIcon source={src} className="w-3.5 h-3.5 shrink-0" />
-                )}
-                <span>{src}</span>
+                <SourceIcon source={opt.value} className="w-3.5 h-3.5 shrink-0" />
+                <span>{opt.shortLabel}</span>
+                <span
+                  className={`font-mono text-[10.5px] tabular-nums ${
+                    active ? 'text-white/90' : 'text-[#5B5A6E]'
+                  }`}
+                >
+                  {count}
+                </span>
               </button>
             );
           })}
+
           {/* Mention & Priority Pill */}
           <button
             type="button"
             onClick={() => setMentionCollectionOnly((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold border transition-colors cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
               mentionCollectionOnly
                 ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
                 : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
@@ -733,10 +874,8 @@ export function FindingsTab({
             <AtSign className="w-3.5 h-3.5" />
             <span>Prioritas &amp; Mention</span>
             <span
-              className={`px-1.5 py-0.2 rounded-md text-[10px] font-bold tabular-nums ${
-                mentionCollectionOnly
-                  ? 'bg-[#FCFBF7]/20 text-white'
-                  : 'bg-[#F4EFE2] text-[#121224]'
+              className={`font-mono text-[10.5px] tabular-nums ${
+                mentionCollectionOnly ? 'text-white/90' : 'text-[#5B5A6E]'
               }`}
             >
               {mentionCollectionCount}
@@ -744,7 +883,7 @@ export function FindingsTab({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 shrink-0">
           {/* Sort Dropdown */}
           <div className="relative flex items-center">
             <ArrowUpDown className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 pointer-events-none" />
@@ -756,24 +895,16 @@ export function FindingsTab({
                 )
               }
               aria-label="Urutkan Temuan"
-              className="bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-6 py-1.5 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer"
+              className="appearance-none h-8 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-7 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer"
             >
-              <option value="newest">Urut: Terbaru</option>
-              <option value="score">Urut: Skor Poin Tertinggi</option>
-              <option value="likes">Urut: Likes Terbanyak</option>
-              <option value="interactions">Urut: Total Interaksi Tertinggi</option>
+              <option value="newest">Terbaru</option>
+              <option value="score">Skor Tertinggi</option>
+              <option value="likes">Likes Terbanyak</option>
+              <option value="interactions">Interaksi Tertinggi</option>
             </select>
-          </div>
-
-          {/* Search Input */}
-          <div className="relative w-48">
-            <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchQueryChange(e.target.value)}
-              placeholder="Filter temuan..."
-              className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2]"
+            <ChevronDown
+              aria-hidden="true"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
             />
           </div>
 
@@ -782,7 +913,7 @@ export function FindingsTab({
             <button
               type="button"
               onClick={() => setViewMode('cards')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'cards'
                   ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
                   : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
@@ -794,7 +925,7 @@ export function FindingsTab({
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'list'
                   ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
                   : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
@@ -806,6 +937,40 @@ export function FindingsTab({
           </div>
         </div>
       </div>
+
+      {/* Contextual Selection Helper Bar (only when Pilih mode is active or items selected) */}
+      {(isSelectionMode || selectedFindingIds.size > 0) && (
+        <div className="px-6 py-2 border-b border-[#DFD7C5] bg-[#EEF0FF]/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2.5">
+            <span className="font-semibold text-[#121224] tabular-nums">
+              {selectedFindingIds.size > 0
+                ? `${selectedFindingIds.size} temuan dipilih`
+                : 'Mode pilih aktif — klik kotak pada kartu atau daftar'}
+            </span>
+            {filteredFindings.length > 0 && (
+              <button
+                type="button"
+                onClick={toggleSelectAllVisible}
+                className="font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+              >
+                {allVisibleSelected
+                  ? 'Batal Pilih Semua'
+                  : `Pilih Tampak (${filteredFindings.length})`}
+              </button>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedFindingIds(new Set());
+              setIsSelectionMode(false);
+            }}
+            className="text-xs font-medium text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
+          >
+            Selesai
+          </button>
+        </div>
+      )}
 
       {/* Main Content: Cards (Default) OR List */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -849,22 +1014,24 @@ export function FindingsTab({
                       className="relative flex items-center gap-2 flex-wrap"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      <button
-                        type="button"
-                        onClick={() => toggleSelectFinding(finding.id)}
-                        aria-label={`Pilih ${finding.id}`}
-                        className={`p-0.5 rounded cursor-pointer transition-colors ${
-                          selectedFindingIds.has(finding.id)
-                            ? 'text-[#1D28F2]'
-                            : 'text-[#8C8798] hover:text-[#121224]'
-                        }`}
-                      >
-                        {selectedFindingIds.has(finding.id) ? (
-                          <CheckSquare className="w-4 h-4" />
-                        ) : (
-                          <Square className="w-4 h-4" />
-                        )}
-                      </button>
+                      {(isSelectionMode || selectedFindingIds.size > 0) && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSelectFinding(finding.id)}
+                          aria-label={`Pilih ${finding.id}`}
+                          className={`p-0.5 rounded cursor-pointer transition-colors ${
+                            selectedFindingIds.has(finding.id)
+                              ? 'text-[#1D28F2]'
+                              : 'text-[#8C8798] hover:text-[#121224]'
+                          }`}
+                        >
+                          {selectedFindingIds.has(finding.id) ? (
+                            <CheckSquare className="w-4 h-4" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
                       <SourceIcon source={finding.source} className="w-4 h-4 shrink-0" />
                       <span
                         onClick={() => onSelectFinding(finding)}
@@ -1264,25 +1431,27 @@ export function FindingsTab({
                               className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-[#F4EFE2] cursor-pointer transition-colors"
                             >
                               <div className="flex items-center gap-3 min-w-0 flex-1">
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    toggleSelectFinding(finding.id);
-                                  }}
-                                  aria-label={`Pilih ${finding.id}`}
-                                  className={`p-0.5 rounded cursor-pointer shrink-0 ${
-                                    selectedFindingIds.has(finding.id)
-                                      ? 'text-[#1D28F2]'
-                                      : 'text-[#8C8798] hover:text-[#121224]'
-                                  }`}
-                                >
-                                  {selectedFindingIds.has(finding.id) ? (
-                                    <CheckSquare className="w-4 h-4" />
-                                  ) : (
-                                    <Square className="w-4 h-4" />
-                                  )}
-                                </button>
+                                {(isSelectionMode || selectedFindingIds.size > 0) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleSelectFinding(finding.id);
+                                    }}
+                                    aria-label={`Pilih ${finding.id}`}
+                                    className={`p-0.5 rounded cursor-pointer shrink-0 ${
+                                      selectedFindingIds.has(finding.id)
+                                        ? 'text-[#1D28F2]'
+                                        : 'text-[#8C8798] hover:text-[#121224]'
+                                    }`}
+                                  >
+                                    {selectedFindingIds.has(finding.id) ? (
+                                      <CheckSquare className="w-4 h-4" />
+                                    ) : (
+                                      <Square className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                )}
                                 <SourceIcon
                                   source={finding.source}
                                   className="w-4 h-4 shrink-0"
@@ -1525,15 +1694,18 @@ export function FindingsTab({
             type="button"
             disabled={isBulkProcessing}
             onClick={() => void handleBulkStatus('Noise / Archived')}
-            className="px-2.5 py-1 rounded-lg bg-[#FCFBF7]/15 hover:bg-[#FCFBF7]/25 text-[#FCFBF7] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+            className="px-2.5 py-1 rounded-lg bg-[#E5DDD0] hover:bg-[#D8CEBE] text-[#121224] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
           >
             Jadikan Noise
           </button>
           <button
             type="button"
             disabled={isBulkProcessing}
-            onClick={() => setSelectedFindingIds(new Set())}
-            className="px-2 py-1 rounded-lg text-[11px] font-medium text-[#DFD7C5] hover:text-white cursor-pointer"
+            onClick={() => {
+              setSelectedFindingIds(new Set());
+              setIsSelectionMode(false);
+            }}
+            className="px-2 py-1 rounded-lg text-[11px] font-medium text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
           >
             Batal
           </button>

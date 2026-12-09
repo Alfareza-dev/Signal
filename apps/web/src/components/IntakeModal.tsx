@@ -580,6 +580,14 @@ export function IntakeModal({
               value={scopeDraft}
               onChange={(next) => {
                 setSubmitError(null);
+                if (
+                  next.scopeType === 'account_content' &&
+                  scopeDraft.scopeType !== 'account_content'
+                ) {
+                  setSelectedChannels((prev) =>
+                    prev.filter((src) => src !== 'Jurnal (OpenAlex)')
+                  );
+                }
                 setScopeDraft(next);
                 if (next.scopeType === 'account_mentions' && sourceTab === 'openalex') {
                   setSourceTab('all');
