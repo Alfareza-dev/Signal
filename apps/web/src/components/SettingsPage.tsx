@@ -501,11 +501,6 @@ export function SettingsPage({
     };
   }, [draft, settings]);
 
-  const dirtyTabCount = useMemo(
-    () => Object.values(dirtySections).filter(Boolean).length,
-    [dirtySections]
-  );
-
   const handleSelectTab = (id: SettingsSectionId) => {
     setActiveSection(id);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -543,22 +538,16 @@ export function SettingsPage({
 
           <div className="flex flex-wrap items-center gap-2.5">
             {isDirty && (
-              <>
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#FDF6E7] border border-[#E6C685] text-[#5C3B09] text-[11px] font-semibold">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#B47814]" />
-                  Perubahan belum disimpan
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraft(settings);
-                    setPingResult({ status: 'idle' });
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
-                >
-                  Batalkan
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={() => {
+                  setDraft(settings);
+                  setPingResult({ status: 'idle' });
+                }}
+                className="px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+              >
+                Batalkan
+              </button>
             )}
             <button
               type="button"
@@ -583,7 +572,7 @@ export function SettingsPage({
       </div>
 
       {/* Spacious Single-Column + Top Horizontal Tab Layout */}
-      <div className="max-w-5xl mx-auto px-6 py-6 pb-28 space-y-5">
+      <div className="max-w-5xl mx-auto px-6 py-6 pb-12 space-y-5">
         {/* Horizontal Tab Navigation + Inline Status Pill */}
         <div className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-2.5 flex flex-wrap items-center justify-between gap-2.5">
           <nav
@@ -611,11 +600,9 @@ export function SettingsPage({
                     }`}
                   />
                   <span>{sec.label}</span>
-                  {sectionDirty && (
+                  {!active && sectionDirty && (
                     <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
-                        active ? 'bg-amber-400' : 'bg-amber-500'
-                      }`}
+                      className="w-1.5 h-1.5 rounded-full shrink-0 bg-amber-500/80"
                       title="Belum disimpan"
                     />
                   )}
@@ -712,52 +699,6 @@ export function SettingsPage({
                         <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
                           Ekstraksi otomatis Problem Brief, saran kandidat MoSCoW, &amp; asisten chat di Human Talk.
                         </p>
-                      </div>
-                    </div>
-                  </section>
-
-                  <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
-                    <div className="border-b border-[#DFD7C5] pb-3.5">
-                      <h2 className="text-sm font-bold text-[#121224]">
-                        Pengelompokan Topik Lokal
-                      </h2>
-                      <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Atur tingkat kemiripan kutipan saat dikelompokkan otomatis menjadi topik masalah.
-                      </p>
-                    </div>
-
-                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="font-semibold text-[#121224]">
-                          Ambang Kemiripan Topik
-                        </span>
-                        <span className="font-mono font-bold text-[#1D28F2] bg-[#FCFBF7] px-2 py-0.5 rounded border border-[#DFD7C5] tabular-nums">
-                          {draft.clusteringSimilarityThreshold.toFixed(2)}
-                        </span>
-                      </div>
-                      <input
-                        type="range"
-                        min={0.4}
-                        max={0.75}
-                        step={0.01}
-                        value={Math.min(
-                          0.75,
-                          Math.max(0.4, draft.clusteringSimilarityThreshold)
-                        )}
-                        onChange={(e) =>
-                          setDraft((p) => ({
-                            ...p,
-                            clusteringSimilarityThreshold: parseFloat(
-                              e.target.value
-                            ),
-                          }))
-                        }
-                        className="w-full accent-[#1D28F2] cursor-pointer"
-                      />
-                      <div className="flex flex-wrap justify-between gap-2 text-[11px] text-[#5B5A6E]">
-                        <span>0.40 (Lebih menyatu)</span>
-                        <span>Rekomendasi: 0.52 (0.40 – 0.75)</span>
-                        <span>0.75 (Sangat spesifik)</span>
                       </div>
                     </div>
                   </section>
@@ -2423,64 +2364,6 @@ export function SettingsPage({
           </AnimatePresence>
         </div>
       </div>
-
-      {/* Floating Bottom Save Bar when scrolled */}
-      <AnimatePresence>
-        {isDirty && (
-          <div className="sticky bottom-5 z-40 px-6 pb-5 pointer-events-none">
-            <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 12 }}
-              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-              className="pointer-events-auto max-w-2xl mx-auto bg-[#EFE9DA] text-[#121224] rounded-2xl px-4 py-3 shadow-[0_14px_34px_rgba(18,18,36,0.14)] border border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-                <span className="text-xs font-medium truncate">
-                  Perubahan pengaturan belum disimpan
-                  {dirtyTabCount > 0 && (
-                    <span className="text-[#5B5A6E] ml-1.5 font-mono text-[11px]">
-                      ({dirtyTabCount} kategori)
-                    </span>
-                  )}
-                </span>
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDraft(settings);
-                    setPingResult({ status: 'idle' });
-                  }}
-                  className="px-3 py-1.5 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
-                >
-                  Batalkan
-                </button>
-                <button
-                  type="button"
-                  disabled={isSaving}
-                  onClick={() => onSaveSettings(draft)}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:opacity-60 text-white text-xs font-semibold transition-colors cursor-pointer disabled:cursor-not-allowed"
-                >
-                  {isSaving ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Menyimpan...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Save className="w-3.5 h-3.5" />
-                      <span>Simpan Pengaturan</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </motion.div>
-          </div>
-        )}
-      </AnimatePresence>
 
       <ConnectSocialAccountModal
         isOpen={socialConnectTarget !== null}
