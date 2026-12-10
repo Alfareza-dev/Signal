@@ -83,8 +83,15 @@ export function createScrapeWorker(
     {
       connection,
       concurrency: 2,
+      lockDuration: 180_000,
+      stalledInterval: 120_000,
+      maxStalledCount: 2,
     }
   );
+
+  worker.on('error', (err) => {
+    console.warn('[scrape-queue] Worker error:', err.message);
+  });
 
   worker.on('completed', (job) => {
     console.log(`[scrape-queue] Job ${job.id} completed.`);

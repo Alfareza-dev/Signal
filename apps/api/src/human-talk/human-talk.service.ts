@@ -53,11 +53,9 @@ export class HumanTalkService {
     });
 
     if (point.validationStatus === 'rejected') {
-      if (existingMoscow) {
-        await this.prisma.moscowItem.delete({
-          where: { id: existingMoscow.id },
-        });
-      }
+      await this.prisma.moscowItem.deleteMany({
+        where: { versionId: point.versionId, sourcePointId: point.id },
+      });
       return;
     }
 

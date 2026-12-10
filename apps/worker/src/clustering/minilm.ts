@@ -72,9 +72,13 @@ export async function computeEmbeddings(
   try {
     const extractor = await getMiniLmExtractor();
     const vectors: number[][] = [];
-    for (const text of texts) {
-      const out = await extractor(text, { pooling: 'mean', normalize: true });
+    for (let i = 0; i < texts.length; i++) {
+      const out = await extractor(texts[i], { pooling: 'mean', normalize: true });
       vectors.push(l2Normalize(Array.from(out.data)));
+      // Yield between embeddings so BullMQ lock renewal timers can fire
+      if (i + 1 < texts.length) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
     }
     return { vectors, engine: 'paraphrase-multilingual-MiniLM-L12-v2' };
   } catch (err) {

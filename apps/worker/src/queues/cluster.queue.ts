@@ -27,8 +27,15 @@ export function createClusterWorker(connection: IORedis) {
     {
       connection,
       concurrency: 1,
+      lockDuration: 180_000,
+      stalledInterval: 120_000,
+      maxStalledCount: 2,
     }
   );
+
+  worker.on('error', (err) => {
+    console.warn('[cluster-queue] Worker error:', err.message);
+  });
 
   worker.on('completed', (job) => {
     console.log(`[cluster-queue] Job ${job.id} completed.`);

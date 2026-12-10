@@ -24,8 +24,14 @@ export function createSocialAuthWorker(connection: IORedis) {
     {
       connection,
       concurrency: 1,
+      lockDuration: 180_000,
+      stalledInterval: 120_000,
     }
   );
+
+  worker.on('error', (err) => {
+    console.warn('[social-auth-queue] Worker error:', err.message);
+  });
 
   worker.on('completed', (job) => {
     console.log(

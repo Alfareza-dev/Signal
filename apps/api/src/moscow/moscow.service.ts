@@ -86,7 +86,7 @@ export class MoscowService {
       where: { id },
       select: { sourcePointId: true },
     });
-    await this.prisma.moscowItem.delete({ where: { id } });
+    await this.prisma.moscowItem.deleteMany({ where: { id } });
 
     if (existing?.sourcePointId) {
       await this.prisma.extractedPoint.updateMany({

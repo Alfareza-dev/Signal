@@ -81,19 +81,26 @@ async function bootstrap() {
   }
 
   let stopScheduler: (() => void) | null = null;
+  const activeWorkers: { close: (force?: boolean) => Promise<void> }[] = [];
 
   if (redis) {
     const clusterQueue = createClusterQueue(redis);
     const scrapeQueue = createScrapeQueue(redis);
-    createClusterWorker(redis);
-    createScrapeWorker(redis, clusterQueue);
-    createSocialAuthWorker(redis);
+    activeWorkers.push(
+      createClusterWorker(redis),
+      createScrapeWorker(redis, clusterQueue),
+      createSocialAuthWorker(redis)
+    );
     stopScheduler = startKeywordScheduler(scrapeQueue);
   }
 
+  let shuttingDown = false;
   const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     console.log('[worker] Shutting down gracefully...');
     if (stopScheduler) stopScheduler();
+    await Promise.allSettled(activeWorkers.map((w) => w.close(true)));
     await closeEventsPublisher();
     if (redis) {
       try {
