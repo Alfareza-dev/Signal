@@ -496,8 +496,6 @@ export class SynthesisService {
     const provider =
       resolvedConfig.mode === 'local_heuristic'
         ? 'local_heuristic'
-        : resolvedConfig.mode === 'local_ollama'
-        ? 'ollama'
         : resolvedConfig.cloudVendor;
     const modelName = resolvedConfig.model;
 
@@ -506,8 +504,8 @@ export class SynthesisService {
       !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
     ) {
       throw new BadRequestException(
-        resolvedConfig.mode === 'local_ollama'
-          ? 'Server URL Ollama belum diisi. Buka Pengaturan > AI Engine untuk melengkapi konfigurasi.'
+        resolvedConfig.cloudVendor === 'custom'
+          ? 'Endpoint Base URL AI Eksternal belum diisi. Buka Pengaturan > AI Engine untuk melengkapi konfigurasi.'
           : 'API Key AI Eksternal belum diisi. Buka Pengaturan > AI Engine untuk mengisi API Key atau pilih mode AI Lokal.'
       );
     }

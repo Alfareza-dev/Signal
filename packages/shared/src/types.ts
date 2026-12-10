@@ -359,10 +359,7 @@ export interface FinalReport {
   tokensUsed: number;
 }
 
-export type AiProviderMode =
-  | 'local_heuristic'
-  | 'local_ollama'
-  | 'cloud_token';
+export type AiProviderMode = 'local_heuristic' | 'cloud_token';
 
 export type AiExecutionOverrideMode = 'local' | 'external';
 

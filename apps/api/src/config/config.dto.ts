@@ -18,7 +18,7 @@ import {
 } from '@signal/shared';
 
 export class AiConfigInputDto {
-  @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) mode?: AiProviderMode;
+  @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) mode?: AiProviderMode | 'local_ollama';
   @IsOptional() @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']) cloudVendor?: CloudAiVendor;
   @IsOptional() @IsString() apiKey?: string;
   @IsOptional() @IsString() localApiKey?: string;
@@ -34,7 +34,7 @@ export class UpdateSettingsDto {
   @IsOptional() @IsIn(['minilm-l12-v2', 'tfidf-fast']) localClusteringModel?: string;
   @IsOptional() @IsNumber() @Min(0.4) @Max(0.75) clusteringSimilarityThreshold?: number;
   @IsOptional() @IsInt() @Min(1) @Max(2) clusteringConcurrency?: number;
-  @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) aiProviderMode?: AiProviderMode;
+  @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) aiProviderMode?: AiProviderMode | 'local_ollama';
   @IsOptional() @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']) cloudAiVendor?: CloudAiVendor;
   @IsOptional() @IsInt() @Min(10) @Max(500) aiMaxQuotesPerRun?: number;
   @IsOptional() @IsBoolean() aiIncludeRawFindings?: boolean;
@@ -156,7 +156,7 @@ export class UpdateAccountDto {
 export class TestLlmDto {
   @IsOptional()
   @IsIn(['local_heuristic', 'local_ollama', 'cloud_token'])
-  mode?: AiProviderMode;
+  mode?: AiProviderMode | 'local_ollama';
 
   @IsOptional()
   @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom'])
@@ -206,7 +206,7 @@ export class TestLlmDto {
 export class ListLlmModelsDto {
   @IsOptional()
   @IsIn(['local_heuristic', 'local_ollama', 'cloud_token'])
-  mode?: AiProviderMode;
+  mode?: AiProviderMode | 'local_ollama';
 
   @IsOptional()
   @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom'])

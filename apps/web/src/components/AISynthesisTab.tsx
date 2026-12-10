@@ -866,10 +866,8 @@ export function AISynthesisTab({
                       ? aiEngine.shortBadge
                       : hasExternalCredentials
                       ? 'AI Eksternal'
-                      : 'AI Eksternal · Perlu API Key'
-                    : settings.aiProviderMode === 'local_ollama'
-                    ? aiEngine.shortBadge
-                    : 'AI Lokal'}
+                      : 'Atur API di Pengaturan'
+                    : 'Heuristik UXR (Gratis)'}
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">

@@ -24,7 +24,8 @@ import {
   StickyNote,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import { getActiveAiEngineDisplay } from '@/lib/workspaceDefaults';
+import { extractHttpErrorMessage } from '@/lib/apiClient';
+import { getSelectedAiModelBadge } from '@/lib/workspaceDefaults';
 import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
@@ -185,8 +186,8 @@ export function EmpathyMapTab({
   const [autoMapError, setAutoMapError] = useState<string | null>(null);
   const [isAutoPopulating, setIsAutoPopulating] = useState(false);
 
-  const aiDisplay = useMemo(
-    () => getActiveAiEngineDisplay(settings),
+  const selectedExternalBadge = useMemo(
+    () => getSelectedAiModelBadge(settings, 'external'),
     [settings]
   );
 
@@ -253,7 +254,7 @@ export function EmpathyMapTab({
       } catch (err) {
         setAutoMapError(
           err instanceof Error
-            ? err.message
+            ? extractHttpErrorMessage(err.message)
             : 'Gagal menjalankan Auto-Isi Empathy Map.'
         );
       } finally {
@@ -500,10 +501,8 @@ export function EmpathyMapTab({
           <span>
             Menganalisis {Math.min(targetEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan{' '}
             {effectiveAiMode === 'external'
-              ? 'AI Eksternal'
-              : settings?.aiProviderMode === 'local_ollama'
-              ? aiDisplay.shortBadge
-              : 'AI Lokal'}
+              ? selectedExternalBadge.label
+              : 'Heuristik UXR (Gratis)'}
             …
           </span>
         </div>

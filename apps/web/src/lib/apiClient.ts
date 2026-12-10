@@ -86,6 +86,32 @@ export function setAuthToken(
   }
 }
 
+export function extractHttpErrorMessage(
+  rawText: string,
+  status?: number
+): string {
+  const trimmed = (rawText || '').trim();
+  if (!trimmed) return status ? `API Error ${status}` : 'Terjadi kesalahan pada server.';
+  try {
+    const parsed = JSON.parse(trimmed) as {
+      message?: string | string[];
+      error?: string;
+    };
+    if (Array.isArray(parsed.message) && parsed.message.length > 0) {
+      return String(parsed.message[0]);
+    }
+    if (typeof parsed.message === 'string' && parsed.message.trim()) {
+      return parsed.message.trim();
+    }
+    if (typeof parsed.error === 'string' && parsed.error.trim()) {
+      return parsed.error.trim();
+    }
+  } catch {
+    // Plain text error body
+  }
+  return trimmed;
+}
+
 export class ApiHttpError extends Error {
   status: number;
 
@@ -116,7 +142,7 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new ApiHttpError(res.status, errText || `API Error ${res.status}`);
+    throw new ApiHttpError(res.status, extractHttpErrorMessage(errText, res.status));
   }
 
   return res.json() as Promise<T>;

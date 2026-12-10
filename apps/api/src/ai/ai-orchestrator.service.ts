@@ -150,8 +150,7 @@ export function normalizeCloudVendor(raw?: string | null): CloudAiVendor {
 }
 
 export function normalizeAiProviderMode(raw?: string | null): AiProviderMode {
-  if (raw === 'local_ollama') return 'local_ollama';
-  if (raw === 'cloud_token') return 'cloud_token';
+  if (raw === 'cloud_token' || raw === 'local_ollama') return 'cloud_token';
   return 'local_heuristic';
 }
 
@@ -177,7 +176,7 @@ export function defaultModelForCloudVendor(vendor: CloudAiVendor): string {
     case 'openrouter':
       return 'anthropic/claude-3.5-sonnet';
     case 'custom':
-      return 'gpt-4o-mini';
+      return '';
   }
 }
 
@@ -235,7 +234,7 @@ export class AiOrchestratorService {
   resolveConfig(
     saved: WorkspaceSetting | null,
     override?: Partial<TestLlmRequestDto> & {
-      mode?: AiProviderMode;
+      mode?: AiProviderMode | 'local_ollama';
       providerMode?: AiExecutionOverrideMode;
       cloudVendor?: CloudAiVendor;
       baseUrl?: string;
@@ -246,33 +245,19 @@ export class AiOrchestratorService {
       rawLocalApiKey?: string;
     }
   ): ResolvedAiExecutionConfig {
-    let mode = normalizeAiProviderMode(override?.mode ?? saved?.aiProviderMode);
+    const isLegacyOllamaSaved = saved?.aiProviderMode === 'local_ollama';
+    const isLegacyOllamaOverride =
+      (override?.mode as string | undefined) === 'local_ollama';
+
+    let mode: AiProviderMode = normalizeAiProviderMode(
+      override?.mode ?? saved?.aiProviderMode
+    );
     if (!override?.mode && !saved?.aiProviderMode) {
       mode = 'local_heuristic';
     }
 
     if (override?.providerMode === 'local') {
-      const savedOllamaUrl = (saved?.ollamaBaseUrl || '').trim();
-      const savedModel = (saved?.llmModelName || '').trim();
-      const hasLocalKey = Boolean(
-        override?.rawLocalApiKey?.trim() || decryptSecret(saved?.localApiKey).trim()
-      );
-      const hasCustomOllamaUrl =
-        Boolean(savedOllamaUrl) &&
-        savedOllamaUrl !== 'http://localhost:11434' &&
-        savedOllamaUrl !== 'http://localhost:11434/v1';
-      const hasLocalModelConfigured =
-        Boolean(savedModel) &&
-        saved?.aiProviderMode !== 'cloud_token' &&
-        !/^(gemini|gpt|claude|anthropic\/|openai\/|google\/)/i.test(savedModel);
-
-      mode =
-        saved?.aiProviderMode === 'local_ollama' ||
-        hasLocalKey ||
-        hasCustomOllamaUrl ||
-        hasLocalModelConfigured
-          ? 'local_ollama'
-          : 'local_heuristic';
+      mode = 'local_heuristic';
     } else if (override?.providerMode === 'external') {
       mode = 'cloud_token';
     }
@@ -281,7 +266,7 @@ export class AiOrchestratorService {
     const inferredVendorFromLegacy =
       legacyProvider === 'openrouter'
         ? 'openrouter'
-        : legacyProvider === 'custom-openai'
+        : legacyProvider === 'custom-openai' || legacyProvider === 'ollama'
         ? 'custom'
         : legacyProvider === 'openai'
         ? 'openai'
@@ -289,20 +274,26 @@ export class AiOrchestratorService {
         ? 'gemini'
         : legacyProvider === 'claude' || legacyProvider === 'anthropic'
         ? 'anthropic'
-        : 'gemini';
+        : 'custom';
 
-    const cloudVendor = normalizeCloudVendor(
-      override?.cloudVendor ?? saved?.cloudAiVendor ?? inferredVendorFromLegacy
-    );
+    const cloudVendor: CloudAiVendor = isLegacyOllamaOverride
+      ? override?.cloudVendor ?? 'custom'
+      : isLegacyOllamaSaved && !override?.cloudVendor
+      ? 'custom'
+      : normalizeCloudVendor(
+          override?.cloudVendor ?? saved?.cloudAiVendor ?? inferredVendorFromLegacy
+        );
 
+    const savedCloudApiKey = decryptSecret(saved?.apiKey);
+    const savedLocalApiKey = decryptSecret(saved?.localApiKey);
     const apiKey =
-      override?.rawApiKey !== undefined
+      mode === 'local_heuristic'
+        ? ''
+        : override?.rawApiKey !== undefined
         ? override.rawApiKey
-        : decryptSecret(saved?.apiKey);
-    const localApiKey =
-      override?.rawLocalApiKey !== undefined
-        ? override.rawLocalApiKey
-        : decryptSecret(saved?.localApiKey);
+        : savedCloudApiKey ||
+          (isLegacyOllamaSaved || isLegacyOllamaOverride ? savedLocalApiKey : '') ||
+          (override?.rawLocalApiKey ?? '');
 
     let llmProvider: string;
     let baseUrl: string;
@@ -312,32 +303,28 @@ export class AiOrchestratorService {
       llmProvider = 'local_heuristic';
       baseUrl = '';
       model = 'signal-local-heuristic-v1';
-    } else if (mode === 'local_ollama') {
-      llmProvider = 'ollama';
-      const rawOllama =
-        override?.baseUrl?.trim() ||
-        override?.ollamaBaseUrl?.trim() ||
-        override?.llmBaseUrl?.trim() ||
-        saved?.ollamaBaseUrl ||
-        'http://localhost:11434/v1';
-      baseUrl = normalizeOllamaOpenAiBase(rawOllama);
-      model =
-        override?.model?.trim() ||
-        override?.llmModelName?.trim() ||
-        (saved?.aiProviderMode === 'cloud_token' ? '' : saved?.llmModelName?.trim()) ||
-        'qwen2.5:7b';
     } else {
       llmProvider = cloudVendor;
+      const migratedLegacyOllamaBase =
+        isLegacyOllamaSaved || isLegacyOllamaOverride
+          ? saved?.llmBaseUrl?.trim() ||
+            normalizeOllamaOpenAiBase(override?.ollamaBaseUrl || saved?.ollamaBaseUrl)
+          : '';
       baseUrl =
         override?.baseUrl?.trim() ||
         override?.llmBaseUrl?.trim() ||
+        migratedLegacyOllamaBase ||
         saved?.llmBaseUrl?.trim() ||
         defaultBaseUrlForCloudVendor(cloudVendor);
+      const savedModel = (saved?.llmModelName || '').trim();
+      const cleanSavedModel = savedModel.startsWith('signal-local')
+        ? ''
+        : savedModel;
       model =
         override?.model?.trim() ||
         override?.llmModelName?.trim() ||
-        (saved?.aiProviderMode === 'local_ollama' ? '' : saved?.llmModelName?.trim()) ||
-        defaultModelForCloudVendor(cloudVendor);
+        cleanSavedModel ||
+        (isLegacyOllamaSaved ? 'qwen2.5:7b' : defaultModelForCloudVendor(cloudVendor));
     }
 
     const maxQuotesPerRun = normalizeMaxQuotesPerRun(
@@ -348,7 +335,7 @@ export class AiOrchestratorService {
 
     const runtimeConfig: LlmRuntimeConfig = {
       llmProvider,
-      apiKey: mode === 'local_ollama' ? localApiKey : apiKey,
+      apiKey,
       llmBaseUrl: baseUrl,
       llmModelName: model,
       ollamaBaseUrl: saved?.ollamaBaseUrl || 'http://localhost:11434/v1',
@@ -363,7 +350,7 @@ export class AiOrchestratorService {
       model,
       baseUrl,
       apiKey,
-      localApiKey,
+      localApiKey: '',
       maxQuotesPerRun,
       includeRawFindings,
       runtimeConfig,
@@ -372,7 +359,11 @@ export class AiOrchestratorService {
 
   async testConnection(
     saved: WorkspaceSetting | null,
-    override?: TestLlmRequestDto & { rawApiKey?: string; rawLocalApiKey?: string }
+    override?: Partial<TestLlmRequestDto> & {
+      mode?: AiProviderMode | 'local_ollama';
+      rawApiKey?: string;
+      rawLocalApiKey?: string;
+    }
   ): Promise<TestLlmResponseDto> {
     if (!override?.mode && override?.llmProvider) {
       // Backward compatibility for callers calling /settings/test-llm directly
@@ -382,8 +373,10 @@ export class AiOrchestratorService {
         (override.llmBaseUrl || '').includes('11434');
       const resolved = this.resolveConfig(saved, {
         ...override,
-        mode: isLegacyOllama ? 'local_ollama' : 'cloud_token',
-        cloudVendor: normalizeCloudVendor(legacyProvider),
+        mode: 'cloud_token',
+        cloudVendor: isLegacyOllama
+          ? 'custom'
+          : normalizeCloudVendor(legacyProvider),
         rawApiKey: override.rawApiKey,
       });
       return this.llmClient.testConnection(resolved.runtimeConfig);
@@ -433,9 +426,9 @@ export class AiOrchestratorService {
 
     if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
       throw new Error(
-        config.mode === 'local_ollama'
-          ? 'Server URL Ollama belum diisi pada Pengaturan AI.'
-          : 'API Key penyedia AI Cloud belum diisi pada Pengaturan AI.'
+        config.cloudVendor === 'custom'
+          ? 'Endpoint Base URL AI Eksternal belum diisi pada Pengaturan AI.'
+          : 'API Key penyedia AI Eksternal belum diisi pada Pengaturan AI.'
       );
     }
 
@@ -617,9 +610,9 @@ export class AiOrchestratorService {
 
     if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
       throw new Error(
-        config.mode === 'local_ollama'
-          ? 'Server URL Ollama belum diisi di Pengaturan > AI Engine.'
-          : 'API Key / Endpoint AI Cloud belum diatur di Pengaturan > AI Engine.'
+        config.cloudVendor === 'custom'
+          ? 'Endpoint Base URL AI Eksternal belum diisi di Pengaturan > AI Engine.'
+          : 'API Key AI Eksternal belum diatur di Pengaturan > AI Engine.'
       );
     }
 
@@ -689,8 +682,7 @@ export class AiOrchestratorService {
       tokensUsed: llmRes.tokensUsed,
       providerLabel: llmRes.provider,
       model: llmRes.model,
-      modeLabel:
-        config.mode === 'local_ollama' ? 'local-ollama' : 'live-llm',
+      modeLabel: 'live-llm',
     };
   }
 
@@ -726,8 +718,8 @@ export class AiOrchestratorService {
         .join('; ');
       const replyText =
         lang === 'en'
-          ? `Based on ${evidenceFindings.length} linked quote(s) for "${point.title}" (${point.currentMoscow}), keep the focus on the core friction shown in the evidence.${evidenceSummary ? ` Key quotes: ${evidenceSummary}.` : ''} You can switch AI Mode to Ollama or Cloud Token in Settings for deeper generative analysis.`
-          : `Berdasarkan ${evidenceFindings.length} kutipan bukti untuk "${point.title}" (${point.currentMoscow}), pertahankan fokus pada friksi utama yang muncul di data.${evidenceSummary ? ` Kutipan kunci: ${evidenceSummary}.` : ''} Untuk analisis generatif lebih mendalam, Anda dapat mengaktifkan AI Lokal (Ollama) atau AI Token di Pengaturan.`;
+          ? `Based on ${evidenceFindings.length} linked quote(s) for "${point.title}" (${point.currentMoscow}), keep the focus on the core friction shown in the evidence.${evidenceSummary ? ` Key quotes: ${evidenceSummary}.` : ''} You can switch to External AI (API / Endpoint) in Settings for deeper generative analysis.`
+          : `Berdasarkan ${evidenceFindings.length} kutipan bukti untuk "${point.title}" (${point.currentMoscow}), pertahankan fokus pada friksi utama yang muncul di data.${evidenceSummary ? ` Kutipan kunci: ${evidenceSummary}.` : ''} Untuk analisis generatif lebih mendalam, Anda dapat mengaktifkan AI Eksternal (API / Endpoint) di Pengaturan.`;
       return {
         replyText,
         suggestedRevision: null,
@@ -737,9 +729,9 @@ export class AiOrchestratorService {
 
     if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
       throw new Error(
-        config.mode === 'local_ollama'
-          ? 'Server URL Ollama belum diisi di Pengaturan AI.'
-          : 'API Key penyedia AI belum diatur di Pengaturan AI. Gunakan tombol Simpan Catatan atau aktifkan AI Lokal.'
+        config.cloudVendor === 'custom'
+          ? 'Endpoint Base URL AI Eksternal belum diisi di Pengaturan AI.'
+          : 'API Key AI Eksternal belum diatur di Pengaturan AI. Gunakan tombol Simpan Catatan atau aktifkan AI Lokal.'
       );
     }
 

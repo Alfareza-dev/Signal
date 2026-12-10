@@ -22,6 +22,14 @@ export const CLOUD_AI_VENDOR_OPTIONS: {
   recommendedModels: string[];
 }[] = [
   {
+    id: 'custom',
+    label: 'Custom Endpoint (OpenAI-Compatible)',
+    defaultModel: '',
+    defaultBaseUrl: '',
+    keyPlaceholder: 'sk-... atau token API',
+    recommendedModels: [],
+  },
+  {
     id: 'gemini',
     label: 'Google Gemini',
     defaultModel: 'gemini-2.5-flash',
@@ -65,14 +73,6 @@ export const CLOUD_AI_VENDOR_OPTIONS: {
       'openai/gpt-4o-mini',
     ],
   },
-  {
-    id: 'custom',
-    label: 'Custom Endpoint',
-    defaultModel: 'gpt-4o-mini',
-    defaultBaseUrl: '',
-    keyPlaceholder: 'sk-... atau token API',
-    recommendedModels: ['gpt-4o-mini', 'deepseek-chat', 'llama-3.3-70b-versatile'],
-  },
 ];
 
 export function formatFriendlyAiModelName(rawModel?: string): string {
@@ -91,48 +91,75 @@ export function formatFriendlyAiModelName(rawModel?: string): string {
   return clean;
 }
 
+function resolveActualExternalConfig(settings?: WorkspaceSettings): {
+  vendor: CloudAiVendor;
+  model: string;
+  baseUrl: string;
+  hasKey: boolean;
+  isConfigured: boolean;
+} {
+  const vendor: CloudAiVendor =
+    settings?.aiConfig?.cloudVendor || settings?.cloudAiVendor || 'custom';
+  const vendorMeta =
+    CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === vendor) ||
+    CLOUD_AI_VENDOR_OPTIONS[0];
+  const rawModel = (
+    settings?.aiConfig?.model ||
+    settings?.llmModelName ||
+    ''
+  ).trim();
+  const model =
+    rawModel && !rawModel.startsWith('signal-local') ? rawModel : '';
+  const baseUrl = (
+    settings?.aiConfig?.baseUrl ??
+    settings?.llmBaseUrl ??
+    vendorMeta.defaultBaseUrl ??
+    ''
+  ).trim();
+  const hasKey = Boolean(
+    settings?.aiConfig?.hasApiKey ||
+      settings?.hasApiKey ||
+      settings?.apiKey?.trim()
+  );
+  const isConfigured =
+    vendor === 'custom'
+      ? Boolean(baseUrl && model)
+      : Boolean(hasKey && model);
+
+  return { vendor, model, baseUrl, hasKey, isConfigured };
+}
+
 export function getActiveAiEngineDisplay(settings?: WorkspaceSettings): {
   mode: AiProviderMode;
   shortBadge: string;
   needsCredentials: boolean;
 } {
   if (!settings || settings.strictZeroAI) {
-    return { mode: 'local_heuristic', shortBadge: 'AI Lokal', needsCredentials: false };
-  }
-  const mode: AiProviderMode =
-    settings.aiConfig?.mode || settings.aiProviderMode || 'local_heuristic';
-  if (mode === 'local_heuristic') {
-    return { mode, shortBadge: 'AI Lokal', needsCredentials: false };
-  }
-  if (mode === 'local_ollama') {
-    const model =
-      settings.aiConfig?.model || settings.llmModelName?.trim() || 'qwen2.5:7b';
-    const base =
-      settings.aiConfig?.baseUrl || settings.ollamaBaseUrl?.trim() || '';
     return {
-      mode,
-      shortBadge: `Ollama · ${model}`,
-      needsCredentials: !base,
+      mode: 'local_heuristic',
+      shortBadge: 'Heuristik UXR (Gratis)',
+      needsCredentials: false,
     };
   }
-  const vendor =
-    settings.aiConfig?.cloudVendor || settings.cloudAiVendor || 'gemini';
-  const vendorMeta =
-    CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === vendor) ||
-    CLOUD_AI_VENDOR_OPTIONS[0];
-  const model =
-    settings.aiConfig?.model || settings.llmModelName?.trim() || vendorMeta.defaultModel;
-  const hasKey = Boolean(
-    settings.aiConfig?.hasApiKey || settings.hasApiKey || settings.apiKey?.trim()
-  );
-  const baseUrl =
-    settings.aiConfig?.baseUrl ?? settings.llmBaseUrl ?? vendorMeta.defaultBaseUrl;
-  const needsCredentials =
-    vendor === 'custom' ? !baseUrl?.trim() : !hasKey;
+  const rawMode = (settings.aiConfig?.mode || settings.aiProviderMode || 'local_heuristic') as string;
+  const mode: AiProviderMode =
+    rawMode === 'cloud_token' || rawMode === 'local_ollama'
+      ? 'cloud_token'
+      : 'local_heuristic';
+
+  if (mode === 'local_heuristic') {
+    return {
+      mode: 'local_heuristic',
+      shortBadge: 'Heuristik UXR (Gratis)',
+      needsCredentials: false,
+    };
+  }
+
+  const ext = resolveActualExternalConfig(settings);
   return {
-    mode,
-    shortBadge: formatFriendlyAiModelName(model),
-    needsCredentials,
+    mode: 'cloud_token',
+    shortBadge: ext.isConfigured ? ext.model : 'Atur API di Pengaturan',
+    needsCredentials: !ext.isConfigured,
   };
 }
 
@@ -140,83 +167,27 @@ export function getAiModeTooltips(settings?: WorkspaceSettings): {
   local: string;
   external: string;
 } {
-  const ollamaUrl = (
-    settings?.aiConfig?.mode === 'local_ollama'
-      ? settings.aiConfig.baseUrl || settings.ollamaBaseUrl || ''
-      : settings?.ollamaBaseUrl || ''
-  ).trim();
-  const hasLocalKey = Boolean(
-    settings?.hasLocalApiKey || settings?.aiConfig?.hasLocalApiKey
-  );
-  const savedModel = (settings?.llmModelName || '').trim();
-  const hasCustomOllama =
-    settings?.aiProviderMode === 'local_ollama' ||
-    hasLocalKey ||
-    (Boolean(ollamaUrl) &&
-      ollamaUrl !== 'http://localhost:11434' &&
-      ollamaUrl !== 'http://localhost:11434/v1') ||
-    (Boolean(savedModel) &&
-      settings?.aiProviderMode !== 'cloud_token' &&
-      !/^(signal-local-heuristic|gemini|gpt|claude|anthropic\/|openai\/|google\/)/i.test(
-        savedModel
-      ));
-
-  const localModel =
-    hasCustomOllama && savedModel
-      ? savedModel
-      : settings?.aiProviderMode === 'local_ollama'
-      ? 'qwen2.5:7b'
-      : 'AI Lokal Bawaan';
-
-  const cloudVendor =
-    settings?.aiConfig?.cloudVendor || settings?.cloudAiVendor || 'gemini';
-  const vendorMeta =
-    CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === cloudVendor) ||
-    CLOUD_AI_VENDOR_OPTIONS[0];
-  const extModel =
-    (settings?.aiProviderMode !== 'local_ollama'
-      ? settings?.aiConfig?.model || savedModel
-      : '') || vendorMeta.defaultModel;
-  const hasCloudKey = Boolean(
-    settings?.aiConfig?.hasApiKey ||
-      settings?.hasApiKey ||
-      settings?.apiKey?.trim()
-  );
-
+  const ext = resolveActualExternalConfig(settings);
   return {
-    local: hasCustomOllama
-      ? `AI Lokal · ${localModel}`
-      : 'AI Lokal Bawaan (Tanpa Token)',
-    external: hasCloudKey || cloudVendor === 'custom'
-      ? `AI Eksternal · ${formatFriendlyAiModelName(extModel)}`
-      : `AI Eksternal · ${formatFriendlyAiModelName(extModel)} (Atur API Key di Pengaturan)`,
+    local: 'Heuristik UXR (Gratis) — Rule-based NLP di CPU server (<50 ms)',
+    external: ext.isConfigured
+      ? `AI Eksternal · ${ext.model}`
+      : 'Atur API di Pengaturan > AI Engine',
   };
 }
 
 export function getSelectedAiModelBadge(
   settings: WorkspaceSettings | undefined,
   mode: 'local' | 'external'
-): string {
-  if (mode === 'external') {
-    const cloudVendor =
-      settings?.aiConfig?.cloudVendor || settings?.cloudAiVendor || 'gemini';
-    const vendorMeta =
-      CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === cloudVendor) ||
-      CLOUD_AI_VENDOR_OPTIONS[0];
-    const savedModel = (settings?.llmModelName || '').trim();
-    const extModel =
-      (settings?.aiProviderMode !== 'local_ollama'
-        ? settings?.aiConfig?.model ||
-          (savedModel && !savedModel.startsWith('signal-local') ? savedModel : '')
-        : '') || vendorMeta.defaultModel;
-    return formatFriendlyAiModelName(extModel);
+): { label: string; isUnconfigured: boolean } {
+  if (mode === 'local') {
+    return { label: 'Heuristik UXR (Gratis)', isUnconfigured: false };
   }
-  if (settings?.aiProviderMode === 'local_ollama') {
-    const model =
-      settings?.aiConfig?.model || settings?.llmModelName?.trim() || 'qwen2.5:7b';
-    return model.startsWith('signal-local') ? 'Ollama' : `Ollama · ${model}`;
+  const ext = resolveActualExternalConfig(settings);
+  if (!ext.isConfigured) {
+    return { label: 'Atur API di Pengaturan', isUnconfigured: true };
   }
-  return 'AI Lokal';
+  return { label: ext.model, isUnconfigured: false };
 }
 
 export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
@@ -291,20 +262,20 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   aiIncludeRawFindings: true,
   aiConfig: {
     mode: 'local_heuristic',
-    cloudVendor: 'gemini',
+    cloudVendor: 'custom',
     apiKey: '',
     hasApiKey: false,
     localApiKey: '',
     hasLocalApiKey: false,
-    baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    model: 'gemini-2.5-flash',
+    baseUrl: '',
+    model: '',
     maxQuotesPerRun: 100,
     includeRawFindings: true,
   },
-  llmProvider: 'gemini',
+  llmProvider: 'custom-openai',
   apiKey: '',
   llmBaseUrl: '',
-  llmModelName: 'gemini-2.5-flash',
+  llmModelName: '',
   ollamaBaseUrl: 'http://localhost:11434/v1',
   temperature: 0.2,
   synthesisLanguage: 'id',

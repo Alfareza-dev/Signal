@@ -8,8 +8,10 @@ import {
 } from '@nestjs/common';
 import { Prisma, SocialScraperAccount, WorkspaceSetting } from '@prisma/client';
 import {
+  AiProviderMode,
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  CloudAiVendor,
   ListLlmModelsResponseDto,
   MonitoredAccount,
   MonitoredAccountSearchCandidate,
@@ -520,33 +522,38 @@ export class ConfigService implements OnModuleInit {
       process.env.SIGNAL_ENFORCE_TOKEN_BUDGET === 'true' &&
       Boolean(row.blockOnQuotaFull);
 
-    const plainApiKey = decryptSecret(row.apiKey);
+    const resolvedAi = this.aiOrchestrator.resolveConfig(row);
+    const externalSnapshot = this.aiOrchestrator.resolveConfig(row, {
+      mode: 'cloud_token',
+    });
+    const plainApiKey =
+      decryptSecret(row.apiKey) ||
+      (row.aiProviderMode === 'local_ollama' ? decryptSecret(row.localApiKey) : '');
     const hasApiKey = Boolean(plainApiKey && plainApiKey.trim().length > 0);
     const maskedApiKey = formatMaskedApiKey(plainApiKey);
-    const plainLocalKey = decryptSecret(row.localApiKey);
-    const hasLocalApiKey = Boolean(plainLocalKey && plainLocalKey.trim().length > 0);
-    const maskedLocalKey = formatMaskedApiKey(plainLocalKey);
-    const resolvedAi = this.aiOrchestrator.resolveConfig(row);
 
     return {
       ...(row as unknown as WorkspaceSettings),
       llmProvider: normalizedProvider,
       aiProviderMode: resolvedAi.mode,
-      cloudAiVendor: resolvedAi.cloudVendor,
+      cloudAiVendor: externalSnapshot.cloudVendor,
+      llmBaseUrl: externalSnapshot.baseUrl,
+      llmModelName: externalSnapshot.model,
+      synthesisLanguage: row.synthesisLanguage === 'en' ? 'en' : 'id',
       hasApiKey,
-      localApiKey: maskedLocalKey,
-      hasLocalApiKey,
+      localApiKey: '',
+      hasLocalApiKey: false,
       aiMaxQuotesPerRun: resolvedAi.maxQuotesPerRun,
       aiIncludeRawFindings: resolvedAi.includeRawFindings,
       aiConfig: {
         mode: resolvedAi.mode,
-        cloudVendor: resolvedAi.cloudVendor,
+        cloudVendor: externalSnapshot.cloudVendor,
         apiKey: maskedApiKey,
         hasApiKey,
-        localApiKey: maskedLocalKey,
-        hasLocalApiKey,
-        baseUrl: resolvedAi.baseUrl,
-        model: resolvedAi.model,
+        localApiKey: '',
+        hasLocalApiKey: false,
+        baseUrl: externalSnapshot.baseUrl,
+        model: externalSnapshot.model,
         maxQuotesPerRun: resolvedAi.maxQuotesPerRun,
         includeRawFindings: resolvedAi.includeRawFindings,
       },
@@ -638,9 +645,24 @@ export class ConfigService implements OnModuleInit {
       ...restDto
     } = dto;
 
-    const effectiveAiMode = incomingAiConfig?.mode ?? incomingAiMode;
+    const rawIncomingMode = incomingAiConfig?.mode ?? incomingAiMode;
+    const isMigratedLegacyOllama =
+      (rawIncomingMode as string | undefined) === 'local_ollama' ||
+      existing.aiProviderMode === 'local_ollama';
+    const effectiveAiMode: AiProviderMode | undefined =
+      rawIncomingMode === undefined
+        ? isMigratedLegacyOllama
+          ? 'cloud_token'
+          : undefined
+        : (rawIncomingMode as string) === 'local_ollama'
+        ? 'cloud_token'
+        : (rawIncomingMode as AiProviderMode);
     const effectiveCloudVendor =
-      incomingAiConfig?.cloudVendor ?? incomingCloudVendor;
+      incomingAiConfig?.cloudVendor ??
+      incomingCloudVendor ??
+      ((rawIncomingMode as string | undefined) === 'local_ollama'
+        ? 'custom'
+        : undefined);
     const effectiveApiKey =
       incomingAiConfig?.apiKey !== undefined
         ? incomingAiConfig.apiKey
@@ -653,8 +675,8 @@ export class ConfigService implements OnModuleInit {
       incomingAiConfig?.maxQuotesPerRun ?? incomingMaxQuotesPerRun;
     const effectiveIncludeRaw =
       incomingAiConfig?.includeRawFindings ?? incomingIncludeRaw;
-    const effectiveBaseUrl = incomingAiConfig?.baseUrl;
-    const effectiveModel = incomingAiConfig?.model;
+    const effectiveBaseUrl = incomingAiConfig?.baseUrl ?? restDto.llmBaseUrl;
+    const effectiveModel = incomingAiConfig?.model ?? restDto.llmModelName;
 
     const mappedLegacyProvider =
       effectiveCloudVendor !== undefined
@@ -664,6 +686,14 @@ export class ConfigService implements OnModuleInit {
           ? 'custom-openai'
           : effectiveCloudVendor
         : restDto.llmProvider;
+
+    const existingPlainApiKey = decryptSecret(existing.apiKey);
+    const existingPlainLocalKey = decryptSecret(existing.localApiKey);
+    const shouldMigrateLocalKeyToApiKey =
+      isMigratedLegacyOllama &&
+      !existingPlainApiKey.trim() &&
+      Boolean(existingPlainLocalKey.trim()) &&
+      (effectiveApiKey === undefined || isMaskedValue(effectiveApiKey));
 
     const data: Prisma.WorkspaceSettingUpdateInput = {
       ...restDto,
@@ -682,12 +712,7 @@ export class ConfigService implements OnModuleInit {
       ...(effectiveIncludeRaw !== undefined
         ? { aiIncludeRawFindings: Boolean(effectiveIncludeRaw) }
         : {}),
-      ...(effectiveBaseUrl !== undefined
-        ? effectiveAiMode === 'local_ollama' ||
-          (!effectiveAiMode && existing.aiProviderMode === 'local_ollama')
-          ? { ollamaBaseUrl: effectiveBaseUrl }
-          : { llmBaseUrl: effectiveBaseUrl }
-        : {}),
+      ...(effectiveBaseUrl !== undefined ? { llmBaseUrl: effectiveBaseUrl } : {}),
       ...(effectiveModel !== undefined ? { llmModelName: effectiveModel } : {}),
       maxQuotesPerCall: restDto.maxQuotesPerCall ?? existing.maxQuotesPerCall ?? 35,
       maxOutputTokens: restDto.maxOutputTokens ?? existing.maxOutputTokens ?? 1500,
@@ -695,6 +720,8 @@ export class ConfigService implements OnModuleInit {
       strictStructuredJson: true,
       ...(effectiveApiKey !== undefined && !isMaskedValue(effectiveApiKey)
         ? { apiKey: effectiveApiKey ? encryptSecret(effectiveApiKey) : '' }
+        : shouldMigrateLocalKeyToApiKey
+        ? { apiKey: existing.localApiKey }
         : {}),
       ...(effectiveLocalApiKey !== undefined && !isMaskedValue(effectiveLocalApiKey)
         ? {
@@ -1828,21 +1855,30 @@ export class ConfigService implements OnModuleInit {
       // Allow testing credentials even when DB is unreachable
     }
 
+    const savedApiKey =
+      decryptSecret(saved?.apiKey) ||
+      (saved?.aiProviderMode === 'local_ollama'
+        ? decryptSecret(saved?.localApiKey)
+        : '');
     const resolvedApiKey =
       dto.apiKey !== undefined && !isMaskedValue(dto.apiKey)
         ? dto.apiKey
-        : decryptSecret(saved?.apiKey);
-    const resolvedLocalApiKey =
-      dto.localApiKey !== undefined && !isMaskedValue(dto.localApiKey)
-        ? dto.localApiKey
-        : decryptSecret(saved?.localApiKey);
+        : savedApiKey;
+    const resolvedMode: AiProviderMode | undefined =
+      (dto.mode as string | undefined) === 'local_ollama'
+        ? 'cloud_token'
+        : (dto.mode as AiProviderMode | undefined);
+    const resolvedVendor: CloudAiVendor | undefined =
+      (dto.mode as string | undefined) === 'local_ollama'
+        ? dto.cloudVendor || 'custom'
+        : dto.cloudVendor;
 
     return this.aiOrchestrator.testConnection(saved, {
-      mode: dto.mode,
-      cloudVendor: dto.cloudVendor,
+      mode: resolvedMode,
+      cloudVendor: resolvedVendor,
       llmProvider: dto.llmProvider as WorkspaceSettings['llmProvider'] | undefined,
       rawApiKey: resolvedApiKey,
-      rawLocalApiKey: resolvedLocalApiKey,
+      rawLocalApiKey: resolvedApiKey,
       baseUrl: dto.baseUrl,
       model: dto.model,
       llmBaseUrl: dto.llmBaseUrl,
@@ -1863,37 +1899,39 @@ export class ConfigService implements OnModuleInit {
       // Allow querying models even when DB is unreachable
     }
 
+    const savedApiKey =
+      decryptSecret(saved?.apiKey) ||
+      (saved?.aiProviderMode === 'local_ollama'
+        ? decryptSecret(saved?.localApiKey)
+        : '');
     const resolvedApiKey =
       dto.apiKey !== undefined && !isMaskedValue(dto.apiKey)
         ? dto.apiKey
-        : decryptSecret(saved?.apiKey);
-    const resolvedLocalApiKey =
-      dto.localApiKey !== undefined && !isMaskedValue(dto.localApiKey)
+        : dto.localApiKey !== undefined && !isMaskedValue(dto.localApiKey)
         ? dto.localApiKey
-        : decryptSecret(saved?.localApiKey);
+        : savedApiKey;
 
     const effectiveProvider =
-      dto.mode === 'local_ollama'
-        ? 'ollama'
+      (dto.mode as string | undefined) === 'local_ollama'
+        ? dto.cloudVendor || 'custom'
         : dto.cloudVendor ||
           dto.llmProvider ||
-          saved?.cloudAiVendor ||
+          (saved?.aiProviderMode === 'local_ollama' ? 'custom' : saved?.cloudAiVendor) ||
           saved?.llmProvider ||
-          'gemini';
+          'custom';
 
     const effectiveBaseUrl =
       dto.baseUrl !== undefined
         ? dto.baseUrl
         : dto.llmBaseUrl !== undefined
         ? dto.llmBaseUrl
-        : dto.mode === 'local_ollama'
-        ? saved?.ollamaBaseUrl || 'http://localhost:11434/v1'
-        : saved?.llmBaseUrl || '';
+        : saved?.llmBaseUrl ||
+          (saved?.aiProviderMode === 'local_ollama' ? saved?.ollamaBaseUrl : '') ||
+          '';
 
     return this.llmClient.listModels({
       llmProvider: effectiveProvider,
-      apiKey:
-        effectiveProvider === 'ollama' ? resolvedLocalApiKey : resolvedApiKey,
+      apiKey: resolvedApiKey,
       llmBaseUrl: effectiveBaseUrl,
       ollamaBaseUrl: saved?.ollamaBaseUrl || 'http://localhost:11434/v1',
     });
