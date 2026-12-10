@@ -84,6 +84,13 @@ export class ResolvePointDto {
 }
 
 export class ResolveMessageDto {
+  @IsOptional()
   @IsBoolean()
-  resolved!: boolean;
+  resolved?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @MinLength(1)
+  @MaxLength(4000)
+  text?: string;
 }

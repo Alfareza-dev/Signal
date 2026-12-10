@@ -614,6 +614,19 @@ export interface ChangePasswordRequestDto {
   confirmPassword?: string;
 }
 
+export interface UserSessionDto {
+  id: string;
+  deviceLabel: string;
+  deviceType: 'desktop' | 'mobile';
+  browser: string;
+  os: string;
+  ipAddress: string;
+  createdAt: string;
+  lastActiveAt: string;
+  revokedAt?: string | null;
+  isCurrent: boolean;
+}
+
 export interface CreateAdminUserRequestDto {
   email: string;
   password: string;

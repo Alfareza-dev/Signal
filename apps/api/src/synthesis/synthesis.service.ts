@@ -1011,8 +1011,13 @@ export class SynthesisService {
       evidenceIds: string[];
     }[]
   ) {
+    // Keep pending AI points that already hold user notes/discussions so Generate / Perbarui never erases saved Catatan
     const existingPending = await this.prisma.extractedPoint.findMany({
-      where: { versionId, validationStatus: 'pending' },
+      where: {
+        versionId,
+        validationStatus: 'pending',
+        discussions: { none: {} },
+      },
       select: { id: true },
     });
     if (existingPending.length > 0) {
@@ -1023,7 +1028,7 @@ export class SynthesisService {
         },
       });
       await this.prisma.extractedPoint.deleteMany({
-        where: { versionId, validationStatus: 'pending' },
+        where: { id: { in: existingPending.map((p) => p.id) } },
       });
     }
 

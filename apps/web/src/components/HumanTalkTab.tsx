@@ -9,10 +9,12 @@ import {
   ChevronDown,
   ChevronUp,
   FilePlus2,
+  Loader2,
   MessageSquare,
   NotebookPen,
   Pencil,
   Plus,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -70,6 +72,12 @@ interface HumanTalkTabProps {
     messageId: string,
     resolved: boolean
   ) => Promise<void>;
+  onUpdateCommentApi?: (
+    pointId: string,
+    messageId: string,
+    text: string
+  ) => Promise<void>;
+  onDeleteCommentApi?: (pointId: string, messageId: string) => Promise<void>;
   onAppendResearchNote: (noteLine: string) => void;
   onGoToMoscow: () => void;
 }
@@ -105,11 +113,17 @@ export function HumanTalkTab({
   onSendMessageApi,
   onApplyRevisionApi,
   onToggleCommentResolveApi,
+  onUpdateCommentApi,
+  onDeleteCommentApi,
   onAppendResearchNote,
   onGoToMoscow,
 }: HumanTalkTabProps) {
   const [aiError, setAiError] = useState<string | null>(null);
   const [isSavingPoint, setIsSavingPoint] = useState(false);
+  const [isSavingNote, setIsSavingNote] = useState(false);
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState('');
+  const [deletingNoteId, setDeletingNoteId] = useState<string | null>(null);
   const [applyingRevisionId, setApplyingRevisionId] = useState<string | null>(
     null
   );
@@ -318,6 +332,21 @@ export function HumanTalkTab({
     setIsAddingManual(false);
   };
 
+  const pointTabCounts = useMemo(() => {
+    const list = humanComments.filter((c) =>
+      effectiveSelectedId ? c.pointId === effectiveSelectedId : true
+    );
+    let aiCount = 0;
+    let noteCount = 0;
+    for (const c of list) {
+      const entryKind =
+        c.kind || (c.replies.some((r) => r.isAI) ? 'ai_discussion' : 'note');
+      if (entryKind === 'note') noteCount += 1;
+      else aiCount += 1;
+    }
+    return { total: list.length, aiCount, noteCount };
+  }, [humanComments, effectiveSelectedId]);
+
   const visibleEntries = useMemo(() => {
     const filtered = humanComments.filter((c) => {
       if (effectiveSelectedId && c.pointId !== effectiveSelectedId) return false;
@@ -331,6 +360,9 @@ export function HumanTalkTab({
 
   useEffect(() => {
     setShowHeaderEvidence(false);
+    setEditingNoteId(null);
+    setEditingNoteText('');
+    setAiError(null);
   }, [effectiveSelectedId]);
 
   useEffect(() => {
@@ -347,20 +379,24 @@ export function HumanTalkTab({
   }, [draftMessage]);
 
   const handleSaveNote = async () => {
-    if (!draftMessage.trim() || !effectiveSelectedId) return;
     const text = draftMessage.trim();
-    setDraftMessage('');
+    if (!text || !effectiveSelectedId || isSavingNote) return;
+    setAiError(null);
 
     if (onSendMessageApi) {
+      setIsSavingNote(true);
       try {
         await onSendMessageApi(effectiveSelectedId, {
           messageType: 'note',
           text,
         });
+        setDraftMessage('');
       } catch (err) {
         setAiError(
-          err instanceof Error ? err.message : 'Gagal menyimpan catatan ke server'
+          err instanceof Error ? err.message : 'Gagal menyimpan catatan ke server.'
         );
+      } finally {
+        setIsSavingNote(false);
       }
       return;
     }
@@ -380,6 +416,56 @@ export function HumanTalkTab({
       replies: [],
     };
     onUpdateHumanComments([noteEntry, ...humanComments]);
+    setDraftMessage('');
+  };
+
+  const handleSaveEditedNote = async (entry: HumanTalkComment) => {
+    const nextText = editingNoteText.trim();
+    if (!nextText) return;
+    if (nextText === entry.text.trim()) {
+      setEditingNoteId(null);
+      setEditingNoteText('');
+      return;
+    }
+    const prevComments = humanComments;
+    onUpdateHumanComments(
+      humanComments.map((c) =>
+        c.id === entry.id ? { ...c, text: nextText } : c
+      )
+    );
+    setEditingNoteId(null);
+    setEditingNoteText('');
+    if (onUpdateCommentApi) {
+      try {
+        await onUpdateCommentApi(entry.pointId, entry.id, nextText);
+      } catch (err) {
+        onUpdateHumanComments(prevComments);
+        setAiError(
+          err instanceof Error ? err.message : 'Gagal memperbarui catatan.'
+        );
+      }
+    }
+  };
+
+  const handleDeleteNote = async (entry: HumanTalkComment) => {
+    if (deletingNoteId) return;
+    const prevComments = humanComments;
+    setDeletingNoteId(entry.id);
+    onUpdateHumanComments(humanComments.filter((c) => c.id !== entry.id));
+    if (onDeleteCommentApi) {
+      try {
+        await onDeleteCommentApi(entry.pointId, entry.id);
+      } catch (err) {
+        onUpdateHumanComments(prevComments);
+        setAiError(
+          err instanceof Error ? err.message : 'Gagal menghapus catatan.'
+        );
+      } finally {
+        setDeletingNoteId(null);
+      }
+    } else {
+      setDeletingNoteId(null);
+    }
   };
 
   const handleAskAI = async (overridePrompt?: string) => {
@@ -971,9 +1057,27 @@ export function HumanTalkTab({
                 value={panelFilter}
                 onChange={setPanelFilter}
                 options={[
-                  { id: 'all', label: 'Semua' },
-                  { id: 'ai_discussion', label: 'Chat AI' },
-                  { id: 'note', label: 'Catatan' },
+                  {
+                    id: 'all',
+                    label:
+                      pointTabCounts.total > 0
+                        ? `Semua (${pointTabCounts.total})`
+                        : 'Semua',
+                  },
+                  {
+                    id: 'ai_discussion',
+                    label:
+                      pointTabCounts.aiCount > 0
+                        ? `Chat AI (${pointTabCounts.aiCount})`
+                        : 'Chat AI',
+                  },
+                  {
+                    id: 'note',
+                    label:
+                      pointTabCounts.noteCount > 0
+                        ? `Catatan (${pointTabCounts.noteCount})`
+                        : 'Catatan',
+                  },
                 ]}
               />
 
@@ -1060,62 +1164,170 @@ export function HumanTalkTab({
             className="flex-1 overflow-y-auto px-4 py-4 space-y-3.5"
           >
             {visibleEntries.length === 0 && !isAIThinking ? (
-              <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10 space-y-2.5">
-                <DotMatrixPenguin
-                  mode={isAIDisabled ? 'outline' : 'filled'}
-                  size={34}
-                />
-                <p className="text-xs text-[#5B5A6E] max-w-sm leading-relaxed">
-                  Tanyakan alasan prioritas, minta pertajam solusi, atau simpan catatan untuk poin ini.
-                </p>
-              </div>
+              panelFilter === 'note' ? (
+                <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10 space-y-2.5">
+                  <div className="w-10 h-10 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] flex items-center justify-center text-[#121224]">
+                    <NotebookPen className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <p className="text-xs font-semibold text-[#121224]">
+                    Belum ada catatan untuk poin ini.
+                  </p>
+                  <p className="text-xs text-[#5B5A6E] max-w-sm leading-relaxed">
+                    Simpan catatan tim, keputusan diskusi, atau tindak lanjut di sini (tersimpan permanen, 0 token AI).
+                  </p>
+                </div>
+              ) : (
+                <div className="h-full flex flex-col items-center justify-center text-center px-6 py-10 space-y-2.5">
+                  <DotMatrixPenguin
+                    mode={isAIDisabled ? 'outline' : 'filled'}
+                    size={34}
+                  />
+                  <p className="text-xs text-[#5B5A6E] max-w-sm leading-relaxed">
+                    Tanyakan alasan prioritas, minta pertajam solusi, atau simpan catatan untuk poin ini.
+                  </p>
+                </div>
+              )
             ) : (
               visibleEntries.map((entry) => {
                 const isNote =
                   entry.kind === 'note' ||
                   (!entry.kind && !entry.replies.some((r) => r.isAI));
 
+                if (isNote) {
+                  const isEditingThisNote = editingNoteId === entry.id;
+                  return (
+                    <motion.div
+                      key={entry.id}
+                      initial={{ opacity: 0, y: 6 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      className={`w-full rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] border-l-4 px-4 py-3 text-[#121224] space-y-2.5 shadow-[0_1px_4px_rgba(18,18,36,0.04)] ${
+                        entry.resolved
+                          ? 'border-l-emerald-500'
+                          : 'border-l-[#1D28F2]'
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] text-[10.5px] font-semibold text-[#121224]">
+                            <NotebookPen className="w-3 h-3 text-[#1D28F2]" aria-hidden="true" />
+                            <span>Catatan</span>
+                          </span>
+                          <span className="text-[11px] font-mono text-[#6B645C]">
+                            {entry.timestamp || 'Baru saja'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleResolve(entry.id)}
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-semibold border cursor-pointer transition-colors ${
+                              entry.resolved
+                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                : 'bg-[#F4EFE2] border-[#DFD7C5] text-[#5B5A6E] hover:text-[#121224]'
+                            }`}
+                          >
+                            <Check className="w-2.5 h-2.5" />
+                            <span>
+                              {entry.resolved ? 'Selesai' : 'Tandai Selesai'}
+                            </span>
+                          </button>
+
+                          {!isEditingThisNote && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteId(entry.id);
+                                setEditingNoteText(entry.text);
+                              }}
+                              title="Edit catatan"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EFE9DA] cursor-pointer transition-colors"
+                            >
+                              <Pencil className="w-3 h-3" />
+                              <span>Edit</span>
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={deletingNoteId === entry.id}
+                            onClick={() => handleDeleteNote(entry)}
+                            title="Hapus catatan"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium text-[#5B5A6E] hover:text-rose-700 hover:bg-rose-50 disabled:opacity-50 cursor-pointer transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+                      </div>
+
+                      {isEditingThisNote ? (
+                        <div className="space-y-2">
+                          <Textarea
+                            rows={2}
+                            value={editingNoteText}
+                            onChange={(e) => setEditingNoteText(e.target.value)}
+                            className="text-xs"
+                          />
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingNoteId(null);
+                                setEditingNoteText('');
+                              }}
+                              className="px-2.5 py-1 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] text-[11px] font-medium text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
+                            >
+                              Batal
+                            </button>
+                            <button
+                              type="button"
+                              disabled={!editingNoteText.trim()}
+                              onClick={() => handleSaveEditedNote(entry)}
+                              className="px-3 py-1 rounded-lg bg-[#121224] hover:bg-[#1D28F2] text-[11px] font-semibold text-white disabled:opacity-50 cursor-pointer"
+                            >
+                              Simpan
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <p className="text-xs leading-relaxed text-[#121224] whitespace-pre-line">
+                          {entry.text}
+                        </p>
+                      )}
+
+                      <div className="pt-1.5 border-t border-[#EFE9DA] flex items-center justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onAppendResearchNote(
+                              `[${selectedPointCode || 'PT'}] ${entry.text}`
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer transition-colors"
+                        >
+                          <NotebookPen className="w-3 h-3" />
+                          <span>Kirim ke Catatan Riset</span>
+                        </button>
+                      </div>
+                    </motion.div>
+                  );
+                }
+
                 return (
                   <div key={entry.id} className="space-y-2.5">
-                    {/* User Message / Note Bubble (Right-aligned) */}
+                    {/* User Message Bubble (Right-aligned) */}
                     <motion.div
                       initial={{ opacity: 0, y: 6 }}
                       animate={{ opacity: 1, y: 0 }}
                       transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-                      className={
-                        isNote
-                          ? 'ml-auto max-w-[82%] rounded-2xl rounded-br-sm bg-[#EFE9DA] border border-[#D4C9B4] px-3.5 py-2.5 text-[#121224] space-y-1.5'
-                          : 'ml-auto max-w-[82%] rounded-2xl rounded-br-sm bg-[#EEF0FF] border border-[#CFD6FF] px-3.5 py-2.5 text-[#121224] space-y-1'
-                      }
+                      className="ml-auto max-w-[82%] rounded-2xl rounded-br-sm bg-[#EEF0FF] border border-[#CFD6FF] px-3.5 py-2.5 text-[#121224] space-y-1"
                     >
-                      {isNote && (
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="px-1.5 py-0.5 rounded bg-[#FCFBF7] border border-[#D4C9B4] text-[10px] font-semibold text-[#5B5A6E]">
-                            Catatan Internal
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleResolve(entry.id)}
-                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold border cursor-pointer transition-colors ${
-                              entry.resolved
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                                : 'bg-[#FCFBF7] border-[#D4C9B4] text-[#5B5A6E] hover:text-[#121224]'
-                            }`}
-                          >
-                            <Check className="w-2.5 h-2.5" />
-                            <span>{entry.resolved ? 'Selesai' : 'Tandai Selesai'}</span>
-                          </button>
-                        </div>
-                      )}
-
                       <p className="text-xs leading-relaxed whitespace-pre-line">
                         {entry.text}
                       </p>
-                      <p
-                        className={`text-[10px] text-right ${
-                          isNote ? 'text-[#5B5A6E]' : 'text-[#5B6399]'
-                        }`}
-                      >
+                      <p className="text-[10px] text-right text-[#5B6399]">
                         {entry.timestamp}
                       </p>
                     </motion.div>
@@ -1261,24 +1473,26 @@ export function HumanTalkTab({
             <div ref={chatBottomRef} />
           </div>
 
-          {/* Chat Input Dock */}
+          {/* Chat / Notes Input Dock */}
           {selectedPoint && (
             <div className="bg-[#FCFBF7] border-t border-[#DFD7C5] px-3.5 py-3 shrink-0 space-y-2">
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                {quickPrompts.map((qp) => (
-                  <button
-                    key={qp}
-                    type="button"
-                    disabled={isAIDisabled || isAIThinking}
-                    onClick={() => handleAskAI(qp)}
-                    className="px-2.5 py-1 rounded-full bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#121224] whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
-                  >
-                    {qp}
-                  </button>
-                ))}
-              </div>
+              {panelFilter !== 'note' && (
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                  {quickPrompts.map((qp) => (
+                    <button
+                      key={qp}
+                      type="button"
+                      disabled={isAIDisabled || isAIThinking}
+                      onClick={() => handleAskAI(qp)}
+                      className="px-2.5 py-1 rounded-full bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#121224] whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                    >
+                      {qp}
+                    </button>
+                  ))}
+                </div>
+              )}
 
-              {isAIDisabled && (
+              {panelFilter !== 'note' && isAIDisabled && (
                 <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
                   <span>
                     Mode Lokal Penuh aktif: hanya + Catatan yang tersedia.
@@ -1302,32 +1516,67 @@ export function HumanTalkTab({
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
-                      if (draftMessage.trim() && !isAIDisabled && !isAIThinking) {
+                      if (!draftMessage.trim()) return;
+                      if (panelFilter === 'note' || isAIDisabled) {
+                        void handleSaveNote();
+                      } else if (!isAIThinking) {
                         void handleAskAI();
                       }
                     }
                   }}
-                  placeholder="Tulis pesan untuk AI atau catatan poin..."
+                  placeholder={
+                    panelFilter === 'note'
+                      ? 'Tulis catatan tim atau tindak lanjut untuk poin ini...'
+                      : panelFilter === 'ai_discussion'
+                      ? 'Tanyakan analisis atau minta revisi ke Signal AI...'
+                      : 'Tulis pesan untuk AI atau catatan poin...'
+                  }
                   className="flex-1 min-w-0 bg-transparent text-xs text-[#121224] placeholder:text-[#5B5A6E] resize-none focus:outline-none leading-relaxed max-h-[96px] py-1"
                 />
 
-                <button
-                  type="button"
-                  disabled={!draftMessage.trim()}
-                  onClick={handleSaveNote}
-                  className="px-2.5 py-1.5 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
-                >
-                  + Catatan
-                </button>
+                {panelFilter === 'note' ? (
+                  <button
+                    type="button"
+                    disabled={!draftMessage.trim() || isSavingNote}
+                    onClick={handleSaveNote}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#121224] hover:bg-[#1D28F2] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                  >
+                    {isSavingNote ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                        <span>Menyimpan...</span>
+                      </>
+                    ) : (
+                      <span>Simpan Catatan</span>
+                    )}
+                  </button>
+                ) : (
+                  <>
+                    {panelFilter === 'all' && (
+                      <button
+                        type="button"
+                        disabled={!draftMessage.trim() || isSavingNote}
+                        onClick={handleSaveNote}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                      >
+                        {isSavingNote ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <span>+ Catatan</span>
+                        )}
+                      </button>
+                    )}
 
-                <button
-                  type="button"
-                  disabled={!draftMessage.trim() || isAIDisabled || isAIThinking}
-                  onClick={() => handleAskAI()}
-                  className="px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
-                >
-                  Kirim
-                </button>
+                    <button
+                      type="button"
+                      disabled={!draftMessage.trim() || isAIDisabled || isAIThinking}
+                      onClick={() => handleAskAI()}
+                      className="px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer shrink-0"
+                    >
+                      Kirim
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}

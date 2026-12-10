@@ -43,9 +43,25 @@ model User {
   passwordResetRequestedAt   DateTime?
   passwordResetCodeHash      String?
   passwordResetCodeExpiresAt DateTime?
-  createdAt                  DateTime  @default(now())
-  updatedAt                  DateTime  @updatedAt
+  createdAt                  DateTime      @default(now())
+  updatedAt                  DateTime      @updatedAt
   projects                   Project[]
+  sessions                   UserSession[]
+}
+
+model UserSession {
+  id           String    @id @default(cuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceLabel  String
+  userAgent    String    @default("")
+  ipAddress    String    @default("unknown")
+  createdAt    DateTime  @default(now())
+  lastActiveAt DateTime  @default(now())
+  revokedAt    DateTime?
+
+  @@index([userId, lastActiveAt])
+  @@index([userId, revokedAt])
 }
 
 model WorkspaceSetting {

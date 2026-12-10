@@ -14,15 +14,27 @@ export function extractClientIp(req: {
   socket?: { remoteAddress?: string };
   headers?: Record<string, string | string[] | undefined>;
 }): string {
+  const cfIp = req.headers?.['cf-connecting-ip'];
+  const cfRaw = Array.isArray(cfIp) ? cfIp[0] : cfIp?.split(',')[0]?.trim();
   const forwarded = req.headers?.['x-forwarded-for'];
+  const forwardedRaw = Array.isArray(forwarded)
+    ? forwarded[0]
+    : forwarded?.split(',')[0]?.trim();
   const raw =
-    (Array.isArray(forwarded)
-      ? forwarded[0]
-      : forwarded?.split(',')[0]?.trim()) ||
+    cfRaw ||
+    forwardedRaw ||
     req.ip ||
     req.socket?.remoteAddress ||
     'unknown';
   return raw.replace(/^::ffff:/, '');
+}
+
+export function extractUserAgent(req: {
+  headers?: Record<string, string | string[] | undefined>;
+}): string {
+  const ua = req.headers?.['user-agent'];
+  if (Array.isArray(ua)) return (ua[0] || '').trim().slice(0, 500);
+  return (ua || '').trim().slice(0, 500);
 }
 
 @Injectable()

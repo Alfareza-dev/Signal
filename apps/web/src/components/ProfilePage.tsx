@@ -10,8 +10,11 @@ import {
   EyeOff,
   KeyRound,
   Loader2,
+  LogOut,
+  Monitor,
   Save,
   Shield,
+  Smartphone,
   User,
   X,
 } from 'lucide-react';
@@ -19,7 +22,10 @@ import { UserProfileDto, UserRole } from '@signal/shared';
 import {
   extractApiErrorMessage,
   useChangePasswordMutation,
+  useRevokeOtherSessionsMutation,
+  useRevokeSessionMutation,
   useUpdateProfileMutation,
+  useUserSessionsQuery,
 } from '@/lib/signalRepository';
 
 interface ProfilePageProps {
@@ -34,9 +40,54 @@ interface ProfilePageProps {
   onProfileUpdated: (updated: UserProfileDto) => void;
 }
 
+function formatRelativeActivity(iso: string): string {
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return '-';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'Baru saja';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} menit lalu`;
+  const diffHours = Math.floor(diffMin / 60);
+  if (diffHours < 24) return `${diffHours} jam lalu`;
+  const diffDays = Math.floor(diffHours / 24);
+  if (diffDays < 7) return `${diffDays} hari lalu`;
+  return new Date(ts).toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function formatSessionLoginDate(iso: string): string {
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return '-';
+  const datePart = dt.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  const timePart = dt.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+  return `${datePart} · ${timePart}`;
+}
+
 export function ProfilePage({ user, onProfileUpdated }: ProfilePageProps) {
   const updateProfileMutation = useUpdateProfileMutation();
   const changePasswordMutation = useChangePasswordMutation();
+  const sessionsQuery = useUserSessionsQuery(true);
+  const revokeSessionMutation = useRevokeSessionMutation();
+  const revokeOtherSessionsMutation = useRevokeOtherSessionsMutation();
+
+  const [revokingSessionId, setRevokingSessionId] = useState<string | null>(
+    null
+  );
+  const [sessionFeedback, setSessionFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
 
   const [displayName, setDisplayName] = useState(user.name);
   const [profileFeedback, setProfileFeedback] = useState<{
@@ -531,6 +582,202 @@ export function ProfilePage({ user, onProfileUpdated }: ProfilePageProps) {
             </div>
           </form>
         </div>
+
+        {/* Kartu Full-Width: Perangkat & Sesi Aktif */}
+        <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#DFD7C5] pb-3.5">
+            <div>
+              <h2 className="text-sm font-bold text-[#121224] flex items-center gap-2">
+                <Monitor className="w-4 h-4 text-[#1D28F2]" aria-hidden="true" />
+                <span>Perangkat &amp; Sesi Aktif</span>
+              </h2>
+              <p className="text-xs text-[#5B5A6E] mt-0.5">
+                Daftar perangkat dan browser yang sedang mengakses akun ini.
+              </p>
+            </div>
+
+            {(() => {
+              const sessions = sessionsQuery.data || [];
+              const otherCount = sessions.filter((s) => !s.isCurrent).length;
+              return (
+                <button
+                  type="button"
+                  disabled={
+                    otherCount === 0 || revokeOtherSessionsMutation.isPending
+                  }
+                  onClick={async () => {
+                    setSessionFeedback(null);
+                    try {
+                      const res =
+                        await revokeOtherSessionsMutation.mutateAsync();
+                      setSessionFeedback({
+                        type: 'success',
+                        message:
+                          res.revokedCount > 0
+                            ? `${res.revokedCount} perangkat lain berhasil di-logout.`
+                            : 'Tidak ada perangkat lain yang aktif.',
+                      });
+                    } catch (err) {
+                      setSessionFeedback({
+                        type: 'error',
+                        message: extractApiErrorMessage(
+                          err,
+                          'Gagal memutus sesi perangkat lain.'
+                        ),
+                      });
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 disabled:pointer-events-none text-xs font-semibold text-[#121224] transition-colors cursor-pointer shrink-0"
+                >
+                  {revokeOtherSessionsMutation.isPending ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Memutus Sesi...</span>
+                    </>
+                  ) : (
+                    <>
+                      <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        Logout Perangkat Lain
+                        {otherCount > 0 ? ` (${otherCount})` : ''}
+                      </span>
+                    </>
+                  )}
+                </button>
+              );
+            })()}
+          </div>
+
+          {sessionFeedback && (
+            <div
+              role="status"
+              className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-xs ${
+                sessionFeedback.type === 'success'
+                  ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                  : 'bg-rose-50 border-rose-200 text-rose-800'
+              }`}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {sessionFeedback.type === 'success' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                )}
+                <span>{sessionFeedback.message}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSessionFeedback(null)}
+                aria-label="Tutup pemberitahuan sesi"
+                className="p-0.5 rounded hover:bg-black/5 cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {sessionsQuery.isLoading ? (
+            <div className="py-6 flex items-center justify-center gap-2 text-xs text-[#5B5A6E]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#1D28F2]" />
+              <span>Memuat daftar perangkat...</span>
+            </div>
+          ) : (sessionsQuery.data || []).length === 0 ? (
+            <div className="py-6 text-center text-xs text-[#5B5A6E] rounded-xl bg-[#F4EFE2]/60 border border-[#DFD7C5]">
+              Belum ada riwayat sesi perangkat aktif yang tercatat.
+            </div>
+          ) : (
+            <div className="space-y-2.5">
+              {(sessionsQuery.data || []).map((session) => (
+                <div
+                  key={session.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#F4EFE2]/70 border border-[#E6DEC8] px-4 py-3"
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <div className="w-9 h-9 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] flex items-center justify-center shrink-0">
+                      {session.deviceType === 'mobile' ? (
+                        <Smartphone
+                          className="w-4 h-4 text-[#121224]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Monitor
+                          className="w-4 h-4 text-[#121224]"
+                          aria-hidden="true"
+                        />
+                      )}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-[#121224]">
+                          {session.deviceLabel}
+                        </span>
+                        {session.isCurrent && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-semibold bg-emerald-50 border-emerald-200 text-emerald-700">
+                            Perangkat Ini
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-[11px] text-[#5B5A6E]">
+                        <span className="font-mono">
+                          IP {session.ipAddress || 'unknown'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Login {formatSessionLoginDate(session.createdAt)}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>
+                          Aktif {formatRelativeActivity(session.lastActiveAt)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {!session.isCurrent && (
+                    <button
+                      type="button"
+                      disabled={
+                        revokingSessionId === session.id ||
+                        revokeOtherSessionsMutation.isPending
+                      }
+                      onClick={async () => {
+                        setSessionFeedback(null);
+                        setRevokingSessionId(session.id);
+                        try {
+                          await revokeSessionMutation.mutateAsync(session.id);
+                          setSessionFeedback({
+                            type: 'success',
+                            message: `Sesi ${session.deviceLabel} berhasil di-logout.`,
+                          });
+                        } catch (err) {
+                          setSessionFeedback({
+                            type: 'error',
+                            message: extractApiErrorMessage(
+                              err,
+                              'Gagal memutus sesi perangkat.'
+                            ),
+                          });
+                        } finally {
+                          setRevokingSessionId(null);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700 disabled:opacity-50 text-[11px] font-semibold text-[#121224] transition-colors cursor-pointer shrink-0"
+                    >
+                      {revokingSessionId === session.id ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <LogOut className="w-3 h-3" aria-hidden="true" />
+                      )}
+                      <span>Logout</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

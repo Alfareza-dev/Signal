@@ -96,7 +96,20 @@ export class HumanTalkController {
       id,
       messageId,
       requireActorId(req),
-      dto.resolved
+      { resolved: dto.resolved, text: dto.text }
+    );
+  }
+
+  @Delete('points/:id/messages/:messageId')
+  deleteMessage(
+    @Param('id') id: string,
+    @Param('messageId') messageId: string,
+    @Req() req: AuthenticatedRequest
+  ) {
+    return this.humanTalkService.deleteMessage(
+      id,
+      messageId,
+      requireActorId(req)
     );
   }
 }

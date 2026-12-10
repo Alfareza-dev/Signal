@@ -4,6 +4,7 @@ import {
   HttpStatus,
   Injectable,
   Logger,
+  NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -15,6 +16,7 @@ import {
   ForgotPasswordResponseDto,
   UserProfileDto,
   UserRole,
+  UserSessionDto,
 } from '@signal/shared';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -23,6 +25,68 @@ const MAX_FAILED_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
 const DUMMY_BCRYPT_HASH =
   '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
+
+export function parseUserAgent(userAgent?: string): {
+  browser: string;
+  os: string;
+  deviceType: 'desktop' | 'mobile';
+  deviceLabel: string;
+} {
+  const ua = (userAgent || '').trim();
+  if (!ua) {
+    return {
+      browser: 'Browser',
+      os: 'Perangkat Tidak Dikenal',
+      deviceType: 'desktop',
+      deviceLabel: 'Perangkat Tidak Dikenal',
+    };
+  }
+
+  let os = 'Sistem Lainnya';
+  let deviceType: 'desktop' | 'mobile' = 'desktop';
+  if (/iphone|ipod/i.test(ua)) {
+    os = 'iOS';
+    deviceType = 'mobile';
+  } else if (/ipad/i.test(ua)) {
+    os = 'iPadOS';
+    deviceType = 'mobile';
+  } else if (/android/i.test(ua)) {
+    os = 'Android';
+    deviceType = 'mobile';
+  } else if (/windows nt/i.test(ua)) {
+    os = 'Windows';
+  } else if (/macintosh|mac os x/i.test(ua)) {
+    os = 'macOS';
+  } else if (/cros/i.test(ua)) {
+    os = 'ChromeOS';
+  } else if (/linux/i.test(ua)) {
+    os = 'Linux';
+  }
+
+  let browser = 'Browser';
+  if (/edg(?:a|ios)?\//i.test(ua)) {
+    browser = 'Edge';
+  } else if (/opr\/|opera/i.test(ua)) {
+    browser = 'Opera';
+  } else if (/samsungbrowser\//i.test(ua)) {
+    browser = 'Samsung Internet';
+  } else if (/firefox|fxios/i.test(ua)) {
+    browser = 'Firefox';
+  } else if (/chrome|crios/i.test(ua)) {
+    browser = 'Chrome';
+  } else if (/safari\//i.test(ua)) {
+    browser = 'Safari';
+  } else if (/curl\//i.test(ua)) {
+    browser = 'cURL';
+  }
+
+  return {
+    browser,
+    os,
+    deviceType,
+    deviceLabel: `${browser} · ${os}`,
+  };
+}
 
 @Injectable()
 export class AuthService {
@@ -153,8 +217,9 @@ export class AuthService {
   async login(
     email: string,
     password: string,
-    _clientIp = 'unknown',
-    rememberDevice = true
+    clientIp = 'unknown',
+    rememberDevice = true,
+    userAgent = ''
   ): Promise<AuthResponseDto> {
     const normalizedEmail = email.trim().toLowerCase();
 
@@ -198,11 +263,22 @@ export class AuthService {
     }
 
     const role = this.normalizeRole(user.role);
+    const parsedUa = parseUserAgent(userAgent);
+    const session = await this.prisma.userSession.create({
+      data: {
+        userId: user.id,
+        deviceLabel: parsedUa.deviceLabel,
+        userAgent,
+        ipAddress: (clientIp || 'unknown').slice(0, 120),
+      },
+    });
+
     const payload = {
       sub: user.id,
       email: user.email,
       name: user.name,
       role,
+      sid: session.id,
     };
 
     const accessToken = await this.jwtService.signAsync(payload, {
@@ -458,5 +534,75 @@ export class AuthService {
     });
 
     return this.toProfile(updated);
+  }
+
+  async listSessions(
+    userId: string,
+    currentSid?: string
+  ): Promise<UserSessionDto[]> {
+    const rows = await this.prisma.userSession.findMany({
+      where: { userId, revokedAt: null },
+      orderBy: [{ lastActiveAt: 'desc' }, { createdAt: 'desc' }],
+      take: 30,
+    });
+
+    return rows.map((row) => {
+      const parsed = parseUserAgent(row.userAgent);
+      return {
+        id: row.id,
+        deviceLabel: row.deviceLabel || parsed.deviceLabel,
+        deviceType: parsed.deviceType,
+        browser: parsed.browser,
+        os: parsed.os,
+        ipAddress: row.ipAddress || 'unknown',
+        createdAt: row.createdAt.toISOString(),
+        lastActiveAt: row.lastActiveAt.toISOString(),
+        revokedAt: row.revokedAt?.toISOString() ?? null,
+        isCurrent: Boolean(currentSid && row.id === currentSid),
+      };
+    });
+  }
+
+  async revokeSession(
+    userId: string,
+    sessionId: string,
+    currentSid?: string
+  ): Promise<{ ok: boolean; revokedCount: number; revokedCurrent: boolean }> {
+    const existing = await this.prisma.userSession.findFirst({
+      where: { id: sessionId, userId },
+      select: { id: true, revokedAt: true },
+    });
+    if (!existing) {
+      throw new NotFoundException('Sesi perangkat tidak ditemukan.');
+    }
+    if (!existing.revokedAt) {
+      await this.prisma.userSession.update({
+        where: { id: existing.id },
+        data: { revokedAt: new Date() },
+      });
+    }
+    return {
+      ok: true,
+      revokedCount: existing.revokedAt ? 0 : 1,
+      revokedCurrent: Boolean(currentSid && existing.id === currentSid),
+    };
+  }
+
+  async revokeOtherSessions(
+    userId: string,
+    currentSid?: string
+  ): Promise<{ ok: boolean; revokedCount: number }> {
+    const res = await this.prisma.userSession.updateMany({
+      where: {
+        userId,
+        revokedAt: null,
+        ...(currentSid ? { id: { not: currentSid } } : {}),
+      },
+      data: { revokedAt: new Date() },
+    });
+    return {
+      ok: true,
+      revokedCount: res.count,
+    };
   }
 }

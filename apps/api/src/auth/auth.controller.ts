@@ -1,13 +1,19 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
+  Param,
   Patch,
   Post,
   Req,
   UseGuards,
 } from '@nestjs/common';
-import { AuthResponseDto, UserProfileDto } from '@signal/shared';
+import {
+  AuthResponseDto,
+  UserProfileDto,
+  UserSessionDto,
+} from '@signal/shared';
 import {
   ChangePasswordDto,
   ForgotPasswordDto,
@@ -19,6 +25,7 @@ import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
 import {
   extractClientIp,
+  extractUserAgent,
   LoginRateLimitGuard,
 } from './login-rate-limit.guard';
 
@@ -36,7 +43,8 @@ export class AuthController {
       dto.email,
       dto.password,
       extractClientIp(req),
-      dto.rememberDevice ?? true
+      dto.rememberDevice ?? true,
+      extractUserAgent(req)
     );
   }
 
@@ -87,6 +95,35 @@ export class AuthController {
       dto.currentPassword,
       dto.newPassword,
       dto.confirmPassword
+    );
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Get('sessions')
+  listSessions(
+    @Req() req: { user: { sub: string; sid?: string } }
+  ): Promise<UserSessionDto[]> {
+    return this.authService.listSessions(req.user.sub, req.user.sid);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('sessions/revoke-others')
+  revokeOtherSessions(
+    @Req() req: { user: { sub: string; sid?: string } }
+  ): Promise<{ ok: boolean; revokedCount: number }> {
+    return this.authService.revokeOtherSessions(req.user.sub, req.user.sid);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Delete('sessions/:id')
+  revokeSession(
+    @Req() req: { user: { sub: string; sid?: string } },
+    @Param('id') sessionId: string
+  ): Promise<{ ok: boolean; revokedCount: number; revokedCurrent: boolean }> {
+    return this.authService.revokeSession(
+      req.user.sub,
+      sessionId,
+      req.user.sid
     );
   }
 }

@@ -16,6 +16,7 @@ import {
   ThresholdConfig,
   UpdateProfileRequestDto,
   UserProfileDto,
+  UserSessionDto,
   WorkspaceSettings,
 } from '@signal/shared';
 import {
@@ -314,6 +315,73 @@ export function useChangePasswordMutation() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['auth-me'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
+export function useUserSessionsQuery(enabled = true) {
+  return useQuery({
+    queryKey: ['auth-sessions', DATA_MODE],
+    enabled,
+    queryFn: async (): Promise<UserSessionDto[]> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<UserSessionDto[]>('/auth/sessions');
+      }
+      const nowIso = new Date().toISOString();
+      return [
+        {
+          id: 'local-current-session',
+          deviceLabel: 'Browser Lokal',
+          deviceType: 'desktop',
+          browser: 'Browser',
+          os: 'Lokal',
+          ipAddress: '127.0.0.1',
+          createdAt: nowIso,
+          lastActiveAt: nowIso,
+          revokedAt: null,
+          isCurrent: true,
+        },
+      ];
+    },
+  });
+}
+
+export function useRevokeSessionMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      sessionId: string
+    ): Promise<{ ok: boolean; revokedCount: number }> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<{ ok: boolean; revokedCount: number }>(
+          `/auth/sessions/${encodeURIComponent(sessionId)}`,
+          { method: 'DELETE' }
+        );
+      }
+      return { ok: true, revokedCount: 0 };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
+    },
+  });
+}
+
+export function useRevokeOtherSessionsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (): Promise<{ ok: boolean; revokedCount: number }> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<{ ok: boolean; revokedCount: number }>(
+          '/auth/sessions/revoke-others',
+          { method: 'POST' }
+        );
+      }
+      return { ok: true, revokedCount: 0 };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['auth-sessions'] });
     },
   });
 }

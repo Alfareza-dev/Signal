@@ -24,7 +24,13 @@ export class JwtAuthGuard implements CanActivate {
     }
 
     const token = authHeader.slice(7).trim();
-    let payload: { sub?: string; email?: string; name?: string; role?: string };
+    let payload: {
+      sub?: string;
+      email?: string;
+      name?: string;
+      role?: string;
+      sid?: string;
+    };
     try {
       payload = await this.jwtService.verifyAsync(token, {
         secret: getRequiredJwtSecret(),
@@ -58,6 +64,28 @@ export class JwtAuthGuard implements CanActivate {
         throw new UnauthorizedException(
           'Akun ini telah dinonaktifkan oleh Admin.'
         );
+      }
+
+      if (payload.sid) {
+        const session = await this.prisma.userSession.findFirst({
+          where: { id: String(payload.sid), userId: user.id },
+          select: { id: true, revokedAt: true, lastActiveAt: true },
+        });
+        if (!session || session.revokedAt !== null) {
+          throw new UnauthorizedException(
+            'Sesi perangkat ini telah berakhir atau dicabut. Silakan login kembali.'
+          );
+        }
+
+        const FIVE_MINUTES_MS = 5 * 60 * 1000;
+        if (Date.now() - session.lastActiveAt.getTime() >= FIVE_MINUTES_MS) {
+          this.prisma.userSession
+            .update({
+              where: { id: session.id },
+              data: { lastActiveAt: new Date() },
+            })
+            .catch(() => undefined);
+        }
       }
     }
 

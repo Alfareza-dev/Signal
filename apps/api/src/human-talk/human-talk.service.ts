@@ -7,6 +7,7 @@ import {
 import {
   DiscussionMessageTypeEnum,
   DiscussionSenderEnum,
+  FindingStatusEnum,
   Prisma,
 } from '@prisma/client';
 import { HumanTalkRevision } from '@signal/shared';
@@ -254,16 +255,47 @@ export class HumanTalkService {
     const evidenceCodes = Array.isArray(point.evidenceIds)
       ? (point.evidenceIds as string[])
       : [];
-    const evidenceFindings =
+    const [evidenceFindings, candidateVersionFindings] = await Promise.all([
       evidenceCodes.length > 0
-        ? await this.prisma.finding.findMany({
+        ? this.prisma.finding.findMany({
             where: {
               versionId: point.versionId,
               code: { in: evidenceCodes },
             },
-            select: { code: true, quote: true, source: true, author: true },
+            select: {
+              code: true,
+              quote: true,
+              source: true,
+              author: true,
+              score: true,
+              status: true,
+              interactions: true,
+            },
           })
-        : [];
+        : Promise.resolve([]),
+      resolvedConfig.mode === 'local_heuristic'
+        ? this.prisma.finding.findMany({
+            where: {
+              versionId: point.versionId,
+              status: { not: FindingStatusEnum.noise },
+              ...(evidenceCodes.length > 0
+                ? { code: { notIn: evidenceCodes } }
+                : {}),
+            },
+            select: {
+              code: true,
+              quote: true,
+              source: true,
+              author: true,
+              score: true,
+              status: true,
+              interactions: true,
+            },
+            orderBy: [{ score: 'desc' }, { interactions: 'desc' }],
+            take: 40,
+          })
+        : Promise.resolve([]),
+    ]);
 
     const baseTitle = point.editedTitle || point.title;
     const baseDesc = point.editedDescription || point.description;
@@ -299,6 +331,7 @@ export class HumanTalkService {
           validationStatus: point.validationStatus,
         },
         evidenceFindings,
+        candidateVersionFindings,
         chatHistory: history,
         researcherMessage: dto.text.trim(),
       });
@@ -428,7 +461,7 @@ export class HumanTalkService {
     pointId: string,
     messageId: string,
     userId: string,
-    resolved: boolean
+    updates: { resolved?: boolean; text?: string }
   ) {
     const owned = await this.ownership.assertPointOwner(pointId, userId);
     const messages = await this.prisma.discussionMessage.findMany({
@@ -443,6 +476,7 @@ export class HumanTalkService {
     const current = messages[idx];
     const nextMsg = messages[idx + 1];
     if (
+      updates.resolved !== undefined &&
       current.sender === 'user' &&
       nextMsg &&
       nextMsg.sender === 'ai' &&
@@ -451,9 +485,63 @@ export class HumanTalkService {
       targetIds.push(nextMsg.id);
     }
 
-    await this.prisma.discussionMessage.updateMany({
+    if (updates.resolved !== undefined) {
+      await this.prisma.discussionMessage.updateMany({
+        where: { id: { in: targetIds } },
+        data: { resolved: updates.resolved },
+      });
+    }
+
+    if (typeof updates.text === 'string') {
+      const cleaned = updates.text.trim();
+      if (!cleaned) {
+        throw new BadRequestException('Isi catatan tidak boleh kosong.');
+      }
+      await this.prisma.discussionMessage.update({
+        where: { id: messageId },
+        data: { text: cleaned },
+      });
+    }
+
+    await this.events.emitWorkspaceEvent({
+      type: 'point-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId: owned.versionId,
+    });
+    return {
+      id: messageId,
+      resolved: updates.resolved ?? current.resolved,
+      ...(typeof updates.text === 'string' ? { text: updates.text.trim() } : {}),
+    };
+  }
+
+  async deleteMessage(pointId: string, messageId: string, userId: string) {
+    const owned = await this.ownership.assertPointOwner(pointId, userId);
+    const messages = await this.prisma.discussionMessage.findMany({
+      where: { pointId },
+      orderBy: { createdAt: 'asc' },
+    });
+    const idx = messages.findIndex((m) => m.id === messageId);
+    if (idx === -1) {
+      throw new NotFoundException(`Catatan atau pesan ${messageId} tidak ditemukan.`);
+    }
+
+    const targetIds = [messageId];
+    const current = messages[idx];
+    const nextMsg = messages[idx + 1];
+    if (
+      current.sender === 'user' &&
+      current.messageType === 'ai_chat' &&
+      nextMsg &&
+      nextMsg.sender === 'ai' &&
+      nextMsg.messageType === 'ai_chat'
+    ) {
+      targetIds.push(nextMsg.id);
+    }
+
+    await this.prisma.discussionMessage.deleteMany({
       where: { id: { in: targetIds } },
-      data: { resolved },
     });
 
     await this.events.emitWorkspaceEvent({
@@ -462,6 +550,6 @@ export class HumanTalkService {
       projectId: owned.projectId,
       versionId: owned.versionId,
     });
-    return { id: messageId, resolved };
+    return { deleted: true, id: messageId };
   }
 }

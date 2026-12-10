@@ -174,3 +174,48 @@ export async function scoreQuadrantsWithMiniLm(
 
   return Promise.race([computePromise, timeoutPromise]);
 }
+
+/**
+ * Computes cosine similarity [0..1] between a query string and each candidate text
+ * using MiniLM-L12-v2, returning null on timeout or runtime unavailability.
+ */
+export async function rankTextsWithMiniLm(
+  queryText: string,
+  candidates: string[],
+  timeoutMs = 4000
+): Promise<number[] | null> {
+  if (!queryText.trim() || candidates.length === 0) return [];
+
+  const timeoutPromise = new Promise<null>((resolve) => {
+    setTimeout(() => resolve(null), timeoutMs);
+  });
+
+  const computePromise = (async (): Promise<number[] | null> => {
+    try {
+      const extractor = await getMiniLmExtractor();
+      const cleanQuery = queryText.trim().slice(0, 480);
+      const qOut = await extractor(cleanQuery, {
+        pooling: 'mean',
+        normalize: true,
+      });
+      const qVec = l2Normalize(Array.from(qOut.data));
+
+      const scores: number[] = [];
+      for (const item of candidates) {
+        const clean = (item || '').trim().slice(0, 480);
+        if (!clean) {
+          scores.push(0);
+          continue;
+        }
+        const out = await extractor(clean, { pooling: 'mean', normalize: true });
+        const vec = l2Normalize(Array.from(out.data));
+        scores.push(dotProduct(qVec, vec));
+      }
+      return scores;
+    } catch {
+      return null;
+    }
+  })();
+
+  return Promise.race([computePromise, timeoutPromise]);
+}

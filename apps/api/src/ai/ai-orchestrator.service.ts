@@ -4,8 +4,10 @@ import {
   AiExecutionOverrideMode,
   AiProviderMode,
   CloudAiVendor,
+  decodeHtmlEntities,
   EmpathyQuadrant,
   HumanTalkRevision,
+  MoscowCategory,
   TestLlmRequestDto,
   TestLlmResponseDto,
 } from '@signal/shared';
@@ -17,6 +19,7 @@ import {
 } from './llm-client.service';
 import {
   LOCAL_MINILM_MODEL_ID,
+  rankTextsWithMiniLm,
   scoreQuadrantsWithMiniLm,
 } from './local-minilm';
 
@@ -844,6 +847,18 @@ export class AiOrchestratorService {
       quote: string;
       source: string;
       author: string;
+      score?: number;
+      status?: string;
+      interactions?: number;
+    }[];
+    candidateVersionFindings?: {
+      code: string;
+      quote: string;
+      source: string;
+      author: string;
+      score?: number;
+      status?: string;
+      interactions?: number;
     }[];
     chatHistory: { sender: string; type: string; text: string }[];
     researcherMessage: string;
@@ -852,23 +867,24 @@ export class AiOrchestratorService {
     suggestedRevision: HumanTalkRevision | null;
     tokensUsed: number;
   }> {
-    const { config, lang, point, evidenceFindings, chatHistory, researcherMessage } =
-      input;
+    const {
+      config,
+      lang,
+      point,
+      evidenceFindings,
+      candidateVersionFindings = [],
+      chatHistory,
+      researcherMessage,
+    } = input;
 
     if (config.mode === 'local_heuristic') {
-      const evidenceSummary = evidenceFindings
-        .slice(0, 3)
-        .map((e) => `${e.code} (${e.source}): "${e.quote.slice(0, 110)}"`)
-        .join('; ');
-      const replyText =
-        lang === 'en'
-          ? `Based on ${evidenceFindings.length} linked quote(s) for "${point.title}" (${point.currentMoscow}), keep the focus on the core friction shown in the evidence.${evidenceSummary ? ` Key quotes: ${evidenceSummary}.` : ''} You can switch to External AI (API / Endpoint) in Settings for deeper generative analysis.`
-          : `Berdasarkan ${evidenceFindings.length} kutipan bukti untuk "${point.title}" (${point.currentMoscow}), pertahankan fokus pada friksi utama yang muncul di data.${evidenceSummary ? ` Kutipan kunci: ${evidenceSummary}.` : ''} Untuk analisis generatif lebih mendalam, Anda dapat mengaktifkan AI Eksternal (API / Endpoint) di Pengaturan.`;
-      return {
-        replyText,
-        suggestedRevision: null,
-        tokensUsed: 0,
-      };
+      return this.buildLocalHumanTalkReply({
+        lang,
+        point,
+        evidenceFindings,
+        candidateVersionFindings,
+        researcherMessage,
+      });
     }
 
     if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
@@ -914,5 +930,443 @@ export class AiOrchestratorService {
     }
 
     throw new Error('Model AI mengembalikan respons kosong. Silakan coba ulangi.');
+  }
+
+  private async buildLocalHumanTalkReply(input: {
+    lang: 'id' | 'en';
+    point: {
+      title: string;
+      description: string;
+      currentMoscow: string;
+      validationStatus: string;
+    };
+    evidenceFindings: {
+      code: string;
+      quote: string;
+      source: string;
+      author: string;
+      score?: number;
+      status?: string;
+      interactions?: number;
+    }[];
+    candidateVersionFindings: {
+      code: string;
+      quote: string;
+      source: string;
+      author: string;
+      score?: number;
+      status?: string;
+      interactions?: number;
+    }[];
+    researcherMessage: string;
+  }): Promise<{
+    replyText: string;
+    suggestedRevision: HumanTalkRevision | null;
+    tokensUsed: number;
+  }> {
+    const {
+      lang,
+      point,
+      evidenceFindings,
+      candidateVersionFindings,
+      researcherMessage,
+    } = input;
+    const msg = researcherMessage.trim();
+    const lowerMsg = msg.toLowerCase();
+
+    const STOPWORDS = new Set([
+      'yang',
+      'dan',
+      'di',
+      'ke',
+      'dari',
+      'untuk',
+      'pada',
+      'ini',
+      'itu',
+      'dengan',
+      'tidak',
+      'tak',
+      'gak',
+      'nggak',
+      'ga',
+      'bisa',
+      'ada',
+      'juga',
+      'sudah',
+      'lagi',
+      'tapi',
+      'kalau',
+      'karena',
+      'atau',
+      'saya',
+      'aku',
+      'kamu',
+      'kita',
+      'mereka',
+      'nya',
+      'sih',
+      'deh',
+      'kok',
+      'dong',
+      'coba',
+      'kasih',
+      'bukti',
+      'nyata',
+      'kenapa',
+      'prioritas',
+      'fitur',
+      'solusi',
+      'kendala',
+      'the',
+      'and',
+      'for',
+      'with',
+      'that',
+      'this',
+      'from',
+      'are',
+      'was',
+      'have',
+      'not',
+      'but',
+    ]);
+
+    const extractKeywords = (texts: string[], max = 6): string[] => {
+      const counts = new Map<string, number>();
+      for (const raw of texts) {
+        const clean = decodeHtmlEntities(raw || '')
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ');
+        for (const w of clean.split(/\s+/)) {
+          if (w.length < 4 || STOPWORDS.has(w) || /^\d+$/.test(w)) continue;
+          counts.set(w, (counts.get(w) || 0) + 1);
+        }
+      }
+      return Array.from(counts.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, max)
+        .map(([w]) => w);
+    };
+
+    const formatQuoteLine = (item: {
+      code: string;
+      quote: string;
+      source: string;
+      score?: number;
+    }) => {
+      const cleanQuote = decodeHtmlEntities(item.quote).replace(/\s+/g, ' ').trim();
+      const snippet =
+        cleanQuote.length > 150 ? `${cleanQuote.slice(0, 147)}...` : cleanQuote;
+      const scoreTag =
+        typeof item.score === 'number' ? ` · Skor ${item.score}` : '';
+      return `• ${item.code} (${item.source}${scoreTag}): "${snippet}"`;
+    };
+
+    const rankCandidates = async (
+      query: string,
+      pool: typeof candidateVersionFindings
+    ) => {
+      if (pool.length === 0) return [];
+      const qTokens = extractKeywords([query], 12);
+      const mlScores = await rankTextsWithMiniLm(
+        query,
+        pool.map((c) => decodeHtmlEntities(c.quote))
+      );
+      return pool
+        .map((c, i) => {
+          const lowerQ = decodeHtmlEntities(c.quote).toLowerCase();
+          const kwHits = qTokens.filter((t) => lowerQ.includes(t)).length;
+          const ml = mlScores ? (mlScores[i] ?? 0) : 0;
+          const rankScore = ml + kwHits * 0.14 + Math.min((c.score || 0) / 100, 0.1);
+          return { item: c, rankScore, ml, kwHits };
+        })
+        .filter((x) => x.ml >= 0.24 || x.kwHits > 0)
+        .sort((a, b) => b.rankScore - a.rankScore);
+    };
+
+    // Detect requested count e.g. "5 bukti nyata"
+    const countMatch = lowerMsg.match(
+      /(\d+)\s*(?:bukti|kutipan|contoh|temuan|quotes?|examples?|items?)/
+    );
+    const requestedCount = countMatch
+      ? Math.min(10, Math.max(1, Number.parseInt(countMatch[1], 10)))
+      : 5;
+
+    const isEvidenceIntent =
+      Boolean(countMatch) ||
+      /\b(cek\s*bukti|daftar\s*bukti|bukti|kutipan|contoh|check\s+linked\s+evidence|evidence|quotes?)\b/i.test(
+        lowerMsg
+      );
+    const isSplitIntent =
+      /\b(pecah|sub[\s-]?fitur|fitur\s+baru|split|feature\s+idea|breakdown|turunan)\b/i.test(
+        lowerMsg
+      );
+    const isSharpenIntent =
+      /\b(pertajam|perjelas|solusi|perbaik|rekomendasi|rumus|sharpen|solution|improve)\b/i.test(
+        lowerMsg
+      );
+    const isPriorityIntent =
+      /(?:\b(?:kenapa|mengapa|alasan)\b.*\b(?:prioritas|moscow|must|should|could|ini)\b|\b(?:why\b.*\bpriority|urgensi|prioritas|moscow)\b)/i.test(
+        lowerMsg
+      );
+
+    const keywords = extractKeywords(
+      evidenceFindings.map((e) => e.quote),
+      5
+    );
+    const totalLinked = evidenceFindings.length;
+    const scores = evidenceFindings.map((e) => e.score ?? 0);
+    const maxScore = scores.length > 0 ? Math.max(...scores) : 0;
+    const avgScore =
+      scores.length > 0
+        ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) /
+          10
+        : 0;
+
+    // 1. Evidence lookup / "cek bukti" / "kasih 5 bukti nyata"
+    if (isEvidenceIntent) {
+      const linkedShown = evidenceFindings.slice(0, requestedCount);
+      const remainingNeed = Math.max(0, requestedCount - linkedShown.length);
+      const relatedRanked =
+        remainingNeed > 0
+          ? (
+              await rankCandidates(
+                `${point.title}. ${point.description}. ${msg}`,
+                candidateVersionFindings
+              )
+            ).slice(0, remainingNeed)
+          : [];
+
+      const lines: string[] = [];
+      if (totalLinked === 0) {
+        lines.push(
+          lang === 'en'
+            ? `Point "${point.title}" currently has 0 linked evidence quotes.`
+            : `Poin "${point.title}" saat ini belum memiliki kutipan bukti tertaut (0 bukti).`
+        );
+      } else {
+        lines.push(
+          lang === 'en'
+            ? `Linked evidence on "${point.title}" (${totalLinked} quote(s)):`
+            : `Bukti yang tertaut langsung ke "${point.title}" (${totalLinked} kutipan):`
+        );
+        for (const item of linkedShown) {
+          lines.push(formatQuoteLine(item));
+        }
+      }
+
+      if (relatedRanked.length > 0) {
+        lines.push('');
+        lines.push(
+          lang === 'en'
+            ? `Related findings in this version (${relatedRanked.length} closest match(es)):`
+            : `Temuan relevan lain di versi ini untuk melengkapi permintaan ${requestedCount} bukti (${relatedRanked.length} temuan terdekat):`
+        );
+        for (const r of relatedRanked) {
+          lines.push(formatQuoteLine(r.item));
+        }
+      } else if (totalLinked < requestedCount) {
+        lines.push('');
+        lines.push(
+          lang === 'en'
+            ? `Only ${totalLinked} matching evidence quote(s) exist for this topic right now.`
+            : `Saat ini baru ditemukan ${totalLinked} bukti tertaut dan belum ada tambahan temuan non-arsip yang cocok untuk topik ini.`
+        );
+      }
+
+      return {
+        replyText: lines.join('\n'),
+        suggestedRevision: null,
+        tokensUsed: 0,
+      };
+    }
+
+    // 2. Priority reasoning / "Kenapa prioritas ini?"
+    if (isPriorityIntent) {
+      const sourceCounts = new Map<string, number>();
+      let painCount = 0;
+      let workCount = 0;
+      for (const e of evidenceFindings) {
+        sourceCounts.set(e.source, (sourceCounts.get(e.source) || 0) + 1);
+        if (e.status === 'pain') painCount++;
+        else if (e.status === 'workaround') workCount++;
+      }
+      const sourceSummary = Array.from(sourceCounts.entries())
+        .map(([src, n]) => `${n}x ${src}`)
+        .join(', ');
+
+      const lines: string[] = [];
+      if (lang === 'en') {
+        lines.push(
+          `Priority assessment for "${point.title}" (currently ${point.currentMoscow}):`
+        );
+        lines.push(`• Evidence volume: ${totalLinked} quote(s)${sourceSummary ? ` (${sourceSummary})` : ''}.`);
+        lines.push(`• Signal intensity: max score ${maxScore}, avg ${avgScore}; ${painCount} Pain Point, ${workCount} Workaround.`);
+        if (keywords.length > 0) {
+          lines.push(`• Recurring friction terms: ${keywords.join(', ')}.`);
+        }
+        lines.push(
+          totalLinked <= 1
+            ? 'Note: Evidence volume is still thin (<=1 quote). Verify with more user reports before locking as Must-Have.'
+            : maxScore >= 8 || painCount >= 2
+            ? `Recommendation: Strong pain density supports keeping ${point.currentMoscow} focus.`
+            : `Recommendation: Moderate urgency; compare against higher-volume blockers in MoSCoW.`
+        );
+      } else {
+        lines.push(
+          `Analisis alasan prioritas "${point.title}" (posisi saat ini: ${point.currentMoscow}):`
+        );
+        lines.push(`• Jumlah & kanal bukti: ${totalLinked} kutipan${sourceSummary ? ` (${sourceSummary})` : ''}.`);
+        lines.push(`• Kekuatan sinyal: skor tertinggi ${maxScore} (rata-rata ${avgScore}); terdiri dari ${painCount} Pain Point dan ${workCount} Workaround.`);
+        if (keywords.length > 0) {
+          lines.push(`• Kata kunci keluhan berulang: ${keywords.join(', ')}.`);
+        }
+        lines.push(
+          totalLinked <= 1
+            ? 'Catatan validasi: jumlah bukti masih minimal (<=1 kutipan), disarankan cek temuan terkait sebelum mengunci di Must-Have.'
+            : maxScore >= 8 || painCount >= 2
+            ? `Kesimpulan: kepadatan keluhan dan skor sinyal mendukung mempertahankan prioritas ${point.currentMoscow}.`
+            : 'Kesimpulan: urgensi berada di tingkat menengah — pertimbangkan urutan eksekusi bersama item berdampak tinggi lainnya.'
+        );
+      }
+
+      return {
+        replyText: lines.join('\n'),
+        suggestedRevision: null,
+        tokensUsed: 0,
+      };
+    }
+
+    // 3. Sharpen solution / "Pertajam solusi"
+    if (isSharpenIntent) {
+      const focusTerms = keywords.slice(0, 4).join(', ');
+      const sampleQuotes = evidenceFindings.slice(0, 2).map(formatQuoteLine);
+      const cleanTitle = point.title.replace(/^Kendala:\s*/i, '').trim();
+      const proposedDesc =
+        lang === 'en'
+          ? `Resolve user friction on "${cleanTitle}" surfaced across ${totalLinked} quote(s)${focusTerms ? ` (focus areas: ${focusTerms})` : ''}, ensuring clear error recovery and visible transaction/process status.`
+          : `Atasi hambatan pada "${cleanTitle}" berdasarkan ${totalLinked} bukti pengguna${focusTerms ? ` (fokus: ${focusTerms})` : ''}, dengan status proses yang transparan dan jalur pemulihan yang jelas saat terjadi kendala.`;
+
+      const lines = [
+        lang === 'en'
+          ? `Sharpened direction for "${point.title}":`
+          : `Penajaman fokus masalah & arah solusi untuk "${point.title}":`,
+        `• ${proposedDesc}`,
+        ...(focusTerms
+          ? [
+              lang === 'en'
+                ? `• Core terms to validate in UX flow: ${focusTerms}.`
+                : `• Titik friksi utama dari data: ${focusTerms}.`,
+            ]
+          : []),
+        ...sampleQuotes,
+      ];
+
+      return {
+        replyText: lines.join('\n'),
+        suggestedRevision:
+          totalLinked > 0
+            ? {
+                title: point.title,
+                description: proposedDesc,
+                suggestedMoscow: (point.currentMoscow || 'Must-Have') as MoscowCategory,
+                decisionSummary: proposedDesc,
+              }
+            : null,
+        tokensUsed: 0,
+      };
+    }
+
+    // 4. Split into sub-features / "Pecah jadi fitur"
+    if (isSplitIntent) {
+      const lines: string[] = [
+        lang === 'en'
+          ? `Feature breakdown candidates for "${point.title}" from ${totalLinked} linked quote(s):`
+          : `Opsi pemecahan fitur dari "${point.title}" berdasarkan ${totalLinked} bukti:`,
+      ];
+
+      const sliceNotes = evidenceFindings.slice(0, 3).map((ev, idx) => {
+        const terms = extractKeywords([ev.quote], 3).join(', ');
+        const q = decodeHtmlEntities(ev.quote).replace(/\s+/g, ' ').trim();
+        const shortQ = q.length > 95 ? `${q.slice(0, 92)}...` : q;
+        return lang === 'en'
+          ? `${idx + 1}. Scope from ${ev.code}${terms ? ` (${terms})` : ''}: "${shortQ}"`
+          : `${idx + 1}. Cakupan dari ${ev.code}${terms ? ` (${terms})` : ''}: "${shortQ}"`;
+      });
+      if (sliceNotes.length > 0) {
+        lines.push(...sliceNotes);
+      } else {
+        lines.push(
+          lang === 'en'
+            ? 'No linked quotes yet to split cleanly — attach evidence quotes first.'
+            : 'Belum ada kutipan bukti tertaut untuk dipecah menjadi sub-fitur spesifik.'
+        );
+      }
+
+      const secondEv = evidenceFindings[1];
+      const secondKeywords = secondEv
+        ? extractKeywords([secondEv.quote], 3)
+        : keywords.slice(0, 3);
+      const ideaTitle =
+        secondKeywords.length > 0
+          ? lang === 'en'
+            ? `Follow-up: ${secondKeywords.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')}`
+            : `Peningkatan Alur: ${secondKeywords.map((w) => w[0].toUpperCase() + w.slice(1)).join(' ')}`
+          : null;
+
+      return {
+        replyText: lines.join('\n'),
+        suggestedRevision:
+          ideaTitle && secondEv
+            ? {
+                newPointIdea: {
+                  title: ideaTitle,
+                  description: decodeHtmlEntities(secondEv.quote).slice(0, 220),
+                  suggestedMoscow: 'Should-Have',
+                },
+              }
+            : null,
+        tokensUsed: 0,
+      };
+    }
+
+    // 5. General / free-form query: semantic + keyword retrieval across linked + version findings
+    const combinedPool = [...evidenceFindings, ...candidateVersionFindings];
+    const rankedMatches = await rankCandidates(msg, combinedPool);
+    const queryWords = extractKeywords([msg], 5);
+
+    const lines: string[] = [];
+    if (rankedMatches.length > 0) {
+      lines.push(
+        lang === 'en'
+          ? `Top matching findings in your data for "${msg}" (${rankedMatches.length} match(es)):`
+          : `Temuan paling relevan untuk pertanyaan "${msg}" (${rankedMatches.length} kecocokan ditemukan):`
+      );
+      for (const m of rankedMatches.slice(0, requestedCount)) {
+        lines.push(formatQuoteLine(m.item));
+      }
+    } else if (evidenceFindings.length > 0) {
+      lines.push(
+        lang === 'en'
+          ? `Reviewing "${msg}" against ${totalLinked} quote(s) on "${point.title}"${queryWords.length ? ` (query terms: ${queryWords.join(', ')})` : ''}:`
+          : `Meninjau "${msg}" pada poin "${point.title}" (${totalLinked} bukti tertaut${keywords.length ? `; topik dominan: ${keywords.join(', ')}` : ''}):`
+      );
+      for (const ev of evidenceFindings.slice(0, 3)) {
+        lines.push(formatQuoteLine(ev));
+      }
+    } else {
+      lines.push(
+        lang === 'en'
+          ? `No evidence quotes are linked to "${point.title}" yet to answer "${msg}". Link findings or switch to External AI in Settings for generative brainstorming.`
+          : `Belum ada kutipan bukti tertaut pada "${point.title}" untuk menjawab "${msg}". Tambahkan bukti temuan atau aktifkan AI Eksternal di Pengaturan untuk diskusi generatif bebas.`
+      );
+    }
+
+    return {
+      replyText: lines.join('\n'),
+      suggestedRevision: null,
+      tokensUsed: 0,
+    };
   }
 }

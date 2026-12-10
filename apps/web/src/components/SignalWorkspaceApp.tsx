@@ -4185,19 +4185,77 @@ export function SignalWorkspaceApp({
                                   });
                                   await refreshProjectsFromApi();
                                 } catch (err) {
-                                  if (payload.messageType === 'ai_chat') {
-                                    notify({
-                                      type: 'error',
-                                      title: 'Respon AI Gagal',
-                                      source: 'Human Talk',
-                                      message: extractApiErrorMessage(
-                                        err,
-                                        'Gagal menghubungi AI Engine.'
-                                      ),
-                                      actionLabel: 'Cek AI Engine →',
-                                      actionTarget: 'settings_ai',
-                                    });
-                                  }
+                                  notify({
+                                    type: 'error',
+                                    title:
+                                      payload.messageType === 'ai_chat'
+                                        ? 'Respon AI Gagal'
+                                        : 'Gagal Menyimpan Catatan',
+                                    source: 'Human Talk',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      payload.messageType === 'ai_chat'
+                                        ? 'Gagal menghubungi AI Engine.'
+                                        : 'Gagal menyimpan catatan poin.'
+                                    ),
+                                    ...(payload.messageType === 'ai_chat'
+                                      ? {
+                                          actionLabel: 'Cek AI Engine →',
+                                          actionTarget: 'settings_ai',
+                                        }
+                                      : {}),
+                                  });
+                                  throw err;
+                                }
+                              }
+                            : undefined
+                        }
+                        onUpdateCommentApi={
+                          DATA_MODE === 'api'
+                            ? async (pointId, messageId, text) => {
+                                try {
+                                  await apiFetch(
+                                    `/points/${pointId}/messages/${messageId}`,
+                                    {
+                                      method: 'PATCH',
+                                      body: JSON.stringify({ text }),
+                                    }
+                                  );
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Memperbarui Catatan',
+                                    source: 'Human Talk',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menyimpan perubahan catatan.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
+                              }
+                            : undefined
+                        }
+                        onDeleteCommentApi={
+                          DATA_MODE === 'api'
+                            ? async (pointId, messageId) => {
+                                try {
+                                  await apiFetch(
+                                    `/points/${pointId}/messages/${messageId}`,
+                                    { method: 'DELETE' }
+                                  );
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Menghapus Catatan',
+                                    source: 'Human Talk',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal menghapus catatan poin.'
+                                    ),
+                                  });
                                   throw err;
                                 }
                               }

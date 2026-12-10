@@ -24,6 +24,19 @@ export class PrismaService
         await this.$executeRawUnsafe(
           'ALTER TABLE "ThresholdConfig" ADD COLUMN IF NOT EXISTS "noiseKeywords" JSONB NOT NULL DEFAULT \'[]\''
         ).catch(() => undefined);
+        await this.$executeRawUnsafe(`
+          CREATE TABLE IF NOT EXISTS "UserSession" (
+            "id" TEXT NOT NULL,
+            "userId" TEXT NOT NULL,
+            "deviceLabel" TEXT NOT NULL,
+            "userAgent" TEXT NOT NULL DEFAULT '',
+            "ipAddress" TEXT NOT NULL DEFAULT 'unknown',
+            "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "lastActiveAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            "revokedAt" TIMESTAMP(3),
+            CONSTRAINT "UserSession_pkey" PRIMARY KEY ("id")
+          )
+        `).catch(() => undefined);
       } catch (schemaErr) {
         const msg =
           schemaErr instanceof Error ? schemaErr.message : String(schemaErr);
