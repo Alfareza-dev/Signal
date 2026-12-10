@@ -377,6 +377,7 @@ export function SettingsPage({
   const [pingResult, setPingResult] = useState<{
     status: 'idle' | 'testing' | 'ok' | 'error' | 'local-fallback';
     latencyMs?: number;
+    model?: string;
     message?: string;
   }>({ status: 'idle' });
   const [availableModels, setAvailableModels] = useState<LlmModelOptionDto[]>(
@@ -414,8 +415,6 @@ export function SettingsPage({
   const activeVendorMeta = getVendorMeta(activeCloudVendor);
   const activeMaxQuotes =
     draft.aiConfig?.maxQuotesPerRun || draft.aiMaxQuotesPerRun || 100;
-  const activeIncludeRaw =
-    draft.aiConfig?.includeRawFindings ?? draft.aiIncludeRawFindings ?? true;
   const activeHasStoredKey = Boolean(
     draft.hasApiKey || draft.aiConfig?.hasApiKey || settings.hasApiKey
   );
@@ -598,6 +597,7 @@ export function SettingsPage({
       setPingResult({
         status: res.ok ? 'ok' : 'error',
         latencyMs: res.latencyMs,
+        model: res.model || currentModel,
         message: res.message,
       });
     } catch (err) {
@@ -606,7 +606,7 @@ export function SettingsPage({
           status: 'local-fallback',
           message:
             activeAiMode === 'local_heuristic'
-              ? 'AI Lokal Bawaan siap berjalan otomatis pada mode lokal.'
+              ? 'Ready · Model lokal aktif (mode luring)'
               : 'Mode luring aktif. Jalankan server API Signal untuk menguji koneksi AI Eksternal.',
         });
       } else {
@@ -799,7 +799,6 @@ export function SettingsPage({
         draft.aiProviderMode !== normalizedOriginal.aiProviderMode ||
         draft.cloudAiVendor !== normalizedOriginal.cloudAiVendor ||
         draft.aiMaxQuotesPerRun !== normalizedOriginal.aiMaxQuotesPerRun ||
-        draft.aiIncludeRawFindings !== normalizedOriginal.aiIncludeRawFindings ||
         draft.apiKey !== normalizedOriginal.apiKey ||
         (draft.llmBaseUrl || '') !== (normalizedOriginal.llmBaseUrl || '') ||
         (draft.llmModelName || '') !== (normalizedOriginal.llmModelName || '') ||
@@ -1258,7 +1257,7 @@ export function SettingsPage({
                                     : ''
                                 }`}
                               />
-                              <span>Muat Model</span>
+                              <span>Fetch Models</span>
                             </button>
                           </div>
                           {modelsStatus.state !== 'idle' &&
@@ -1278,45 +1277,11 @@ export function SettingsPage({
                     </div>
                   )}
 
-                  {/* 3. Kontrol Sumber & Batas Analisis */}
-                  <div className="pt-4 border-t border-[#DFD7C5] grid grid-cols-1 md:grid-cols-3 gap-4">
+                  {/* 3. Batas Analisis & Bahasa Output */}
+                  <div className="pt-4 border-t border-[#DFD7C5] grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div>
                       <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                        Sumber Data Analisis
-                      </label>
-                      <div className="grid grid-cols-1 gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateAiField({ includeRawFindings: false })
-                          }
-                          className={`px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer ${
-                            !activeIncludeRaw
-                              ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2] font-semibold'
-                              : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#4A4754] hover:bg-[#F4EFE2]'
-                          }`}
-                        >
-                          Temuan Valid saja
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateAiField({ includeRawFindings: true })
-                          }
-                          className={`px-3 py-2 rounded-xl border text-left text-xs font-medium transition-colors cursor-pointer ${
-                            activeIncludeRaw
-                              ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2] font-semibold'
-                              : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#4A4754] hover:bg-[#F4EFE2]'
-                          }`}
-                        >
-                          Valid + Raw jika Valid kosong
-                        </button>
-                      </div>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                        Batas Kutipan per Proses
+                        Max Kutipan per Proses
                       </label>
                       <div className="inline-flex rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] p-1 gap-1">
                         {([50, 100, 200] as const).map((limitVal) => (
@@ -1337,13 +1302,13 @@ export function SettingsPage({
                         ))}
                       </div>
                       <p className="text-[11px] text-[#5B5A6E] mt-1.5">
-                        Maksimal kutipan yang diproses dalam satu klik analisis.
+                        Batas kutipan yang diproses dalam satu kali run analisis.
                       </p>
                     </div>
 
                     <div>
                       <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                        Bahasa Output Sintesis
+                        Bahasa Output
                       </label>
                       <div className="relative">
                         <select
@@ -1370,63 +1335,60 @@ export function SettingsPage({
                     </div>
                   </div>
 
-                  {/* Feedback Hasil Uji Koneksi */}
-                  {pingResult.status === 'ok' && (
-                    <div className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
-                      <span className="inline-flex items-center gap-2 font-medium">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                        <span>Terhubung · {pingResult.message}</span>
-                      </span>
-                      {pingResult.latencyMs !== undefined && (
-                        <span className="font-mono font-bold">
-                          {pingResult.latencyMs} ms
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {pingResult.status === 'error' && (
-                    <div className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
-                      <span className="inline-flex items-center gap-2 font-medium">
-                        <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                        <span>Gagal · {pingResult.message}</span>
-                      </span>
-                      {Boolean(pingResult.latencyMs) && (
-                        <span className="font-mono font-bold shrink-0">
-                          {pingResult.latencyMs} ms
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {pingResult.status === 'local-fallback' && (
-                    <div className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
-                      <span>{pingResult.message}</span>
-                    </div>
-                  )}
-
-                  {/* 4. Baris Aksi & Uji Koneksi */}
+                  {/* 4. Baris Aksi & Test Connection */}
                   <div className="pt-4 border-t border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3">
-                    <button
-                      type="button"
-                      onClick={handleTestConnection}
-                      disabled={pingResult.status === 'testing'}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60"
-                    >
-                      <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
-                      <span>
-                        {pingResult.status === 'testing'
-                          ? 'Menguji Koneksi...'
-                          : 'Uji Koneksi AI'}
-                      </span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={handleTestConnection}
+                        disabled={pingResult.status === 'testing'}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60 shrink-0"
+                      >
+                        <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
+                        <span>
+                          {pingResult.status === 'testing'
+                            ? activeAiMode === 'local_heuristic'
+                              ? 'Memeriksa...'
+                              : 'Testing...'
+                            : activeAiMode === 'local_heuristic'
+                            ? 'Cek Runtime Lokal'
+                            : 'Test Connection'}
+                        </span>
+                      </button>
+
+                      {pingResult.status === 'ok' && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>
+                            {activeAiMode === 'local_heuristic'
+                              ? 'Ready · Model lokal aktif'
+                              : `Connected · ${pingResult.model || 'LLM'}${pingResult.latencyMs !== undefined ? ` (${pingResult.latencyMs}ms)` : ''}`}
+                          </span>
+                        </span>
+                      )}
+
+                      {pingResult.status === 'error' && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 max-w-md">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span className="break-words">
+                            Connection failed · {pingResult.message}
+                          </span>
+                        </span>
+                      )}
+
+                      {pingResult.status === 'local-fallback' && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>{pingResult.message}</span>
+                        </span>
+                      )}
+                    </div>
 
                     <button
                       type="button"
                       disabled={isSaving}
                       onClick={() => onSaveSettings(draft)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 shrink-0"
                     >
                       {isSaving ? (
                         <>
@@ -1436,7 +1398,7 @@ export function SettingsPage({
                       ) : (
                         <>
                           <Save className="w-3.5 h-3.5" />
-                          <span>Simpan Pengaturan AI</span>
+                          <span>Simpan Konfigurasi</span>
                         </>
                       )}
                     </button>

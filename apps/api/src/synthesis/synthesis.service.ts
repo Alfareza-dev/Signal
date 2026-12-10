@@ -818,32 +818,17 @@ export class SynthesisService {
         f.status === FindingStatusEnum.positive
     );
 
-    const hasAnyValid = version.findings.some(
-      (f) =>
-        (f.status === FindingStatusEnum.pain ||
-          f.status === FindingStatusEnum.workaround ||
-          f.status === FindingStatusEnum.positive) &&
-        (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
-    );
-
     const rawCandidates = eligibleNonNoise.filter(
       (f) => f.status === FindingStatusEnum.raw
     );
 
-    let candidates = validCandidates;
-    if (
-      candidates.length === 0 &&
-      resolvedConfig.includeRawFindings &&
-      !hasAnyValid
-    ) {
-      candidates = rawCandidates;
-    } else if (
-      candidates.length === 0 &&
-      resolvedConfig.includeRawFindings &&
-      rawCandidates.length > 0
-    ) {
-      candidates = rawCandidates;
-    }
+    // Smart fallback: always prioritize Valid (>0), automatically fall back to Raw when Valid === 0
+    const candidates =
+      validCandidates.length > 0
+        ? validCandidates
+        : resolvedConfig.includeRawFindings
+        ? rawCandidates
+        : [];
 
     const filteredCandidates = candidates.filter(
       (f) => !isTutorialOrPromoContent(f.quote)

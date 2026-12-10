@@ -191,11 +191,6 @@ export function EmpathyMapTab({
     [settings]
   );
 
-  const includeRawFindings =
-    settings?.aiConfig?.includeRawFindings ??
-    settings?.aiIncludeRawFindings ??
-    true;
-
   const { unmappedEligibleCount, aiMappedEligibleCount } = useMemo(() => {
     const eligibleBase = findings.filter(
       (f) =>
@@ -205,28 +200,20 @@ export function EmpathyMapTab({
     const unmappedPool = eligibleBase.filter((f) => !f.quadrant);
     const unmappedValid = unmappedPool.filter((f) => isValidForEmpathy(f));
     const unmappedCount =
-      unmappedValid.length > 0
-        ? unmappedValid.length
-        : includeRawFindings
-        ? unmappedPool.length
-        : 0;
+      unmappedValid.length > 0 ? unmappedValid.length : unmappedPool.length;
 
     const aiMappedPool = eligibleBase.filter(
       (f) => Boolean(f.quadrant) && f.empathySource !== 'manual'
     );
     const aiMappedValid = aiMappedPool.filter((f) => isValidForEmpathy(f));
     const aiMappedCount =
-      aiMappedValid.length > 0
-        ? aiMappedValid.length
-        : includeRawFindings
-        ? aiMappedPool.length
-        : 0;
+      aiMappedValid.length > 0 ? aiMappedValid.length : aiMappedPool.length;
 
     return {
       unmappedEligibleCount: unmappedCount,
       aiMappedEligibleCount: aiMappedCount,
     };
-  }, [findings, separateJournalFromEmpathy, includeRawFindings]);
+  }, [findings, separateJournalFromEmpathy]);
 
   const isRemapMode = unmappedEligibleCount === 0 && aiMappedEligibleCount > 0;
   const targetEligibleCount = isRemapMode

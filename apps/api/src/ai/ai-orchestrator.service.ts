@@ -335,8 +335,7 @@ export class AiOrchestratorService {
     const maxQuotesPerRun = normalizeMaxQuotesPerRun(
       override?.maxQuotesPerRun ?? saved?.aiMaxQuotesPerRun ?? 100
     );
-    const includeRawFindings =
-      override?.includeRawFindings ?? saved?.aiIncludeRawFindings ?? true;
+    const includeRawFindings = override?.includeRawFindings ?? true;
 
     const runtimeConfig: LlmRuntimeConfig = {
       llmProvider,
@@ -389,13 +388,17 @@ export class AiOrchestratorService {
 
     const resolved = this.resolveConfig(saved, override);
     if (resolved.mode === 'local_heuristic') {
+      const started = Date.now();
+      const probe = await scoreQuadrantsWithMiniLm(['test runtime lokal']);
+      const latencyMs = Math.max(1, Date.now() - started);
       return {
         ok: true,
         provider: 'local_heuristic',
         model: LOCAL_MINILM_MODEL_ID,
-        latencyMs: 1,
-        message:
-          'AI Lokal (MiniLM-L12-v2) aktif dan siap melakukan pemetaan serta sintesis secara otomatis tanpa API Key.',
+        latencyMs,
+        message: probe
+          ? 'Ready · Model lokal aktif'
+          : 'Ready · Model lokal aktif (fallback leksikal)',
       };
     }
 
