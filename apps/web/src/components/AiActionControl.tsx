@@ -92,7 +92,7 @@ export function AiActionControl({
       {showModelBadge && (
         <span
           title={mode === 'local' ? tooltips.local : tooltips.external}
-          className={`hidden sm:inline-flex items-center px-2 py-1 rounded-lg border font-mono text-[10.5px] font-medium max-w-[230px] truncate ${
+          className={`hidden sm:inline-flex items-center px-2 py-1 rounded-lg border font-mono text-[10.5px] font-medium max-w-[290px] truncate ${
             mode === 'external'
               ? modelBadge.isUnconfigured
                 ? 'bg-amber-50 border-amber-200 text-amber-800'

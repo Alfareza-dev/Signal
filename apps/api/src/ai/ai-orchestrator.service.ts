@@ -15,6 +15,10 @@ import {
   LlmRuntimeConfig,
   normalizeOllamaOpenAiBase,
 } from './llm-client.service';
+import {
+  LOCAL_MINILM_MODEL_ID,
+  scoreQuadrantsWithMiniLm,
+} from './local-minilm';
 
 export interface ResolvedAiExecutionConfig {
   mode: AiProviderMode;
@@ -87,9 +91,9 @@ const FEELS_RE =
   /(kesal|kecewa|frustrasi|frustasi|bingung|takut|cemas|panik|kesel|marah|jengkel|muak|capek|lelah|khawatir|keberatan|mengecewakan|parah\s+banget|tolong\s+lah|kok\s+jadi\s+gini|puas|senang|nyaman|terbantu|lega|emosi|nyebelin|annoying|frustrated|disappointed|worried|angry|happy)/i;
 const FEELS_EMOJI_RE = /[😭😢😡🤬😤😩😫😔😞😰😨💔🙏😒😓]/u;
 const THINKS_RE =
-  /(kira-kira|pikir|harusnya|seharusnya|mestinya|ekspektasi|berharap|semoga|kenapa\b|kok\s+bisa|apakah\b|pernah\s+(?:nggak|gak|ga)\s+sih|asumsi|menurutku|menurut\s+saya|sebaiknya|wajarnya|logikanya|butuh\s+fitur|perlu\s+fitur|takutnya|jangan-jangan|curiga|should|expected|wish|wonder|why\s+does)/i;
+  /(kira-kira|pikir|harusnya|seharusnya|mestinya|ekspektasi|berharap|semoga|kenapa\b|kok\s+bisa|apakah\b|kena\s+pm\??|kapan\s+bener|pernah\s+(?:nggak|gak|ga)\s+sih|asumsi|menurutku|menurut\s+saya|sebaiknya|wajarnya|logikanya|butuh\s+fitur|perlu\s+fitur|takutnya|jangan-jangan|curiga|should|expected|wish|wonder|why\s+does)/i;
 const ACTION_RE =
-  /(sudah\s+(?:coba|coba-coba|uninstall|hapus|reset|ganti|update|lapor)|coba\s+(?:login|daftar|install|hapus|restart|cara)|share\s+tips|minta\s+(?:tips|saran|solusi)|klik|pencet|buka\s+aplikasi|buka\s+lewat|transfer\s+lewat|bayar\s+pakai|daftar\s+ulang|verifikasi\s+ulang|login\s+ulang|masukkan\s+otp|kirim\s+tiket|chat\s+cs|ganti\s+(?:hp|akun|password|nomor))/i;
+  /(sudah\s+(?:coba|coba-coba|uninstall|hapus|reset|ganti|update|lapor)|coba\s+(?:aja|login|daftar|install|hapus|restart|cara|dtng|datang)|dtng\s+ke|datang\s+ke|share\s+tips|minta\s+(?:tips|saran|solusi)|klik|pencet|buka\s+aplikasi|buka\s+lewat|transfer\s+lewat|bayar\s+pakai|daftar\s+ulang|verifikasi\s+ulang|login\s+ulang|masukkan\s+otp|kirim\s+tiket|chat\s+cs|ganti\s+(?:hp|akun|password|nomor))/i;
 const TUTORIAL_OR_PROMO_RE =
   /(?:\bpanik\s+jangan\b|\bjangan\s+langsung\s+(?:reset|beli|ganti|bawa|panik)\b|\bbegini\s+cara\b|\bsimak\s+caranya\b|\bikuti\s+langkah|\bberikut\s+caranya\b|\bcaranya\s*:|\blangkah-langkah\b|\btips\s*(?:&|dan)?\s*trik\b|\bvideo\s+tutorial\b|\bsemoga\s+bermanfaat\b|#tips\w*|#tutorial\w*|#edukasi\w*|#diskon\w*|#promo\w*|#jual\w*|\bcek\s+keranjang\b|\bkeranjang\s+kuning\b|\blink\s+di\s+bio\b|\bpromo\s+terbatas\b|\bdiskon\s+\d+%|\border\s+sekarang\b|\bhubungi\s+wa\b|\bopen\s+order\b|\bready\s+stock\b|\bajakan\s+berlangganan\b|\bberlangganan\s+(?:hanya|mulai|sekarang)\b|\brp\s*\d[\d.,]*(?:\s*(?:rb|ribu|jt|juta|k))?\b)/i;
 const INSTRUCTION_STEP_RE =
@@ -302,7 +306,7 @@ export class AiOrchestratorService {
     if (mode === 'local_heuristic') {
       llmProvider = 'local_heuristic';
       baseUrl = '';
-      model = 'signal-local-heuristic-v1';
+      model = LOCAL_MINILM_MODEL_ID;
     } else {
       llmProvider = cloudVendor;
       const migratedLegacyOllamaBase =
@@ -317,9 +321,10 @@ export class AiOrchestratorService {
         saved?.llmBaseUrl?.trim() ||
         defaultBaseUrlForCloudVendor(cloudVendor);
       const savedModel = (saved?.llmModelName || '').trim();
-      const cleanSavedModel = savedModel.startsWith('signal-local')
-        ? ''
-        : savedModel;
+      const isLocalStubModel =
+        savedModel.startsWith('signal-local') ||
+        savedModel.includes('paraphrase-multilingual-MiniLM');
+      const cleanSavedModel = isLocalStubModel ? '' : savedModel;
       model =
         override?.model?.trim() ||
         override?.llmModelName?.trim() ||
@@ -387,10 +392,10 @@ export class AiOrchestratorService {
       return {
         ok: true,
         provider: 'local_heuristic',
-        model: 'signal-local-heuristic-v1',
+        model: LOCAL_MINILM_MODEL_ID,
         latencyMs: 1,
         message:
-          'AI Lokal Bawaan aktif dan siap melakukan pemetaan serta sintesis secara otomatis tanpa API Key.',
+          'AI Lokal (MiniLM-L12-v2) aktif dan siap melakukan pemetaan serta sintesis secara otomatis tanpa API Key.',
       };
     }
 
@@ -418,9 +423,52 @@ export class AiOrchestratorService {
     };
 
     if (config.mode === 'local_heuristic') {
-      for (const item of items) {
-        result.set(item.code, buildFallback(item));
-      }
+      const cleanedTexts = items.map((item) => cleanQuoteHashtags(item.quote));
+      const miniLmScores = await scoreQuadrantsWithMiniLm(cleanedTexts);
+
+      items.forEach((item, idx) => {
+        const cleaned = cleanedTexts[idx];
+        const simRow = miniLmScores?.[idx];
+
+        if (!simRow) {
+          result.set(item.code, buildFallback(item));
+          return;
+        }
+
+        const scores: Record<EmpathyQuadrant, number> = {
+          Says: simRow.Says,
+          Thinks: simRow.Thinks,
+          Feels: simRow.Feels,
+          Does: simRow.Does,
+        };
+
+        if (
+          item.status === FindingStatusEnum.workaround ||
+          STRONG_WORKAROUND_RE.test(cleaned) ||
+          ACTION_RE.test(cleaned)
+        ) {
+          scores.Does += 0.16;
+        }
+        if (FEELS_RE.test(cleaned) || FEELS_EMOJI_RE.test(cleaned)) {
+          scores.Feels += 0.16;
+        }
+        if (
+          THINKS_RE.test(cleaned) ||
+          (/\?/.test(cleaned) && /\b(kenapa|kok|gimana|apakah|apa)\b/i.test(cleaned))
+        ) {
+          scores.Thinks += 0.15;
+        }
+
+        const ranked = (['Says', 'Thinks', 'Feels', 'Does'] as EmpathyQuadrant[]).sort(
+          (a, b) => scores[b] - scores[a]
+        );
+        const bestQuad = ranked[0] || classifyQuadrantHeuristic(item);
+        result.set(item.code, {
+          quadrant: bestQuad,
+          insightSummary: buildHeuristicEmpathyInsight(cleaned, bestQuad, lang),
+          cleanedQuote: cleaned,
+        });
+      });
       return result;
     }
 
@@ -603,7 +651,7 @@ export class AiOrchestratorService {
         points,
         tokensUsed: 0,
         providerLabel: 'local_heuristic',
-        model: 'signal-local-heuristic-v1',
+        model: LOCAL_MINILM_MODEL_ID,
         modeLabel: 'local-heuristic',
       };
     }

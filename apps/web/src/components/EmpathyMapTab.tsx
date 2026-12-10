@@ -429,7 +429,7 @@ export function EmpathyMapTab({
   return (
     <div className="h-full overflow-y-auto p-6 space-y-5 bg-[#F4EFE2] animate-fade-slide">
       {/* Clean Header */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-[#DFD7C5]">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-[#DFD7C5]">
         <div>
           <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224]">
             Empathy Map
@@ -439,7 +439,7 @@ export function EmpathyMapTab({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
           <AiActionControl
             settings={settings}
             mode={effectiveAiMode}
@@ -502,7 +502,7 @@ export function EmpathyMapTab({
             Menganalisis {Math.min(targetEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan{' '}
             {effectiveAiMode === 'external'
               ? selectedExternalBadge.label
-              : 'Heuristik UXR (Gratis)'}
+              : 'paraphrase-multilingual-MiniLM-L12-v2'}
             …
           </span>
         </div>

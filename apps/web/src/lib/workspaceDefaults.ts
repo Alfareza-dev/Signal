@@ -91,6 +91,11 @@ export function formatFriendlyAiModelName(rawModel?: string): string {
   return clean;
 }
 
+export function isLocalStubModelId(model?: string | null): boolean {
+  const m = (model || '').trim();
+  return m.startsWith('signal-local') || m.includes('paraphrase-multilingual-MiniLM');
+}
+
 function resolveActualExternalConfig(settings?: WorkspaceSettings): {
   vendor: CloudAiVendor;
   model: string;
@@ -108,8 +113,7 @@ function resolveActualExternalConfig(settings?: WorkspaceSettings): {
     settings?.llmModelName ||
     ''
   ).trim();
-  const model =
-    rawModel && !rawModel.startsWith('signal-local') ? rawModel : '';
+  const model = rawModel && !isLocalStubModelId(rawModel) ? rawModel : '';
   const baseUrl = (
     settings?.aiConfig?.baseUrl ??
     settings?.llmBaseUrl ??
@@ -137,7 +141,7 @@ export function getActiveAiEngineDisplay(settings?: WorkspaceSettings): {
   if (!settings || settings.strictZeroAI) {
     return {
       mode: 'local_heuristic',
-      shortBadge: 'Heuristik UXR (Gratis)',
+      shortBadge: 'paraphrase-multilingual-MiniLM-L12-v2',
       needsCredentials: false,
     };
   }
@@ -150,7 +154,7 @@ export function getActiveAiEngineDisplay(settings?: WorkspaceSettings): {
   if (mode === 'local_heuristic') {
     return {
       mode: 'local_heuristic',
-      shortBadge: 'Heuristik UXR (Gratis)',
+      shortBadge: 'paraphrase-multilingual-MiniLM-L12-v2',
       needsCredentials: false,
     };
   }
@@ -169,7 +173,7 @@ export function getAiModeTooltips(settings?: WorkspaceSettings): {
 } {
   const ext = resolveActualExternalConfig(settings);
   return {
-    local: 'Heuristik UXR (Gratis) — Rule-based NLP di CPU server (<50 ms)',
+    local: 'AI Lokal — sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (384-dim, Gratis)',
     external: ext.isConfigured
       ? `AI Eksternal · ${ext.model}`
       : 'Atur API di Pengaturan > AI Engine',
@@ -181,7 +185,7 @@ export function getSelectedAiModelBadge(
   mode: 'local' | 'external'
 ): { label: string; isUnconfigured: boolean } {
   if (mode === 'local') {
-    return { label: 'Heuristik UXR (Gratis)', isUnconfigured: false };
+    return { label: 'paraphrase-multilingual-MiniLM-L12-v2', isUnconfigured: false };
   }
   const ext = resolveActualExternalConfig(settings);
   if (!ext.isConfigured) {

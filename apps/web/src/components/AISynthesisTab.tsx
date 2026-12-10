@@ -867,7 +867,7 @@ export function AISynthesisTab({
                       : hasExternalCredentials
                       ? 'AI Eksternal'
                       : 'Atur API di Pengaturan'
-                    : 'Heuristik UXR (Gratis)'}
+                    : 'paraphrase-multilingual-MiniLM-L12-v2'}
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">

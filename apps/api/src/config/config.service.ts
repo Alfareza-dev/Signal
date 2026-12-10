@@ -676,7 +676,17 @@ export class ConfigService implements OnModuleInit {
     const effectiveIncludeRaw =
       incomingAiConfig?.includeRawFindings ?? incomingIncludeRaw;
     const effectiveBaseUrl = incomingAiConfig?.baseUrl ?? restDto.llmBaseUrl;
-    const effectiveModel = incomingAiConfig?.model ?? restDto.llmModelName;
+    const rawEffectiveModel = incomingAiConfig?.model ?? restDto.llmModelName;
+    const isLocalModelStub =
+      typeof rawEffectiveModel === 'string' &&
+      (rawEffectiveModel.startsWith('signal-local') ||
+        rawEffectiveModel.includes('paraphrase-multilingual-MiniLM'));
+    const effectiveModel = isLocalModelStub ? undefined : rawEffectiveModel;
+    const {
+      llmBaseUrl: _ignoredBaseUrl,
+      llmModelName: _ignoredModelName,
+      ...cleanRestDto
+    } = restDto;
 
     const mappedLegacyProvider =
       effectiveCloudVendor !== undefined
@@ -685,7 +695,7 @@ export class ConfigService implements OnModuleInit {
           : effectiveCloudVendor === 'custom'
           ? 'custom-openai'
           : effectiveCloudVendor
-        : restDto.llmProvider;
+        : cleanRestDto.llmProvider;
 
     const existingPlainApiKey = decryptSecret(existing.apiKey);
     const existingPlainLocalKey = decryptSecret(existing.localApiKey);
@@ -696,7 +706,7 @@ export class ConfigService implements OnModuleInit {
       (effectiveApiKey === undefined || isMaskedValue(effectiveApiKey));
 
     const data: Prisma.WorkspaceSettingUpdateInput = {
-      ...restDto,
+      ...cleanRestDto,
       ...(mappedLegacyProvider !== undefined
         ? { llmProvider: mappedLegacyProvider }
         : {}),

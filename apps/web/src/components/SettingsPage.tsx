@@ -138,12 +138,11 @@ function hydrateAiDraft(s: WorkspaceSettings): WorkspaceSettings {
     ? s.aiConfig?.baseUrl || s.llmBaseUrl || s.ollamaBaseUrl || ''
     : s.aiConfig?.baseUrl ?? s.llmBaseUrl ?? vendorMeta.defaultBaseUrl;
   const rawModel = (s.aiConfig?.model || s.llmModelName || '').trim();
-  const cleanModel =
-    rawModel && !rawModel.startsWith('signal-local') ? rawModel : '';
-  const model =
-    mode === 'cloud_token'
-      ? cleanModel || vendorMeta.defaultModel
-      : 'signal-local-heuristic-v1';
+  const isLocalStub =
+    rawModel.startsWith('signal-local') ||
+    rawModel.includes('paraphrase-multilingual-MiniLM');
+  const cleanModel = rawModel && !isLocalStub ? rawModel : '';
+  const model = cleanModel || vendorMeta.defaultModel;
 
   return {
     ...s,
@@ -459,10 +458,10 @@ export function SettingsPage({
         if (patch.mode === 'cloud_token') {
           nextBaseUrl = prev.llmBaseUrl || vendorMeta.defaultBaseUrl;
           const prevClean = (prev.llmModelName || '').trim();
-          nextModel =
-            prevClean && !prevClean.startsWith('signal-local')
-              ? prevClean
-              : vendorMeta.defaultModel;
+          const isStub =
+            prevClean.startsWith('signal-local') ||
+            prevClean.includes('paraphrase-multilingual-MiniLM');
+          nextModel = prevClean && !isStub ? prevClean : vendorMeta.defaultModel;
         }
       }
 
@@ -549,12 +548,15 @@ export function SettingsPage({
       activeVendorMeta.defaultModel ??
       ''
     ).trim();
+    const isStubModel =
+      rawModel.startsWith('signal-local') ||
+      rawModel.includes('paraphrase-multilingual-MiniLM');
     const currentModel =
       activeAiMode === 'cloud_token'
-        ? rawModel && !rawModel.startsWith('signal-local')
+        ? rawModel && !isStubModel
           ? rawModel
           : activeVendorMeta.defaultModel
-        : 'signal-local-heuristic-v1';
+        : 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2';
 
     if (activeAiMode === 'cloud_token') {
       if (activeCloudVendor === 'custom' && !currentBaseUrl) {
@@ -667,6 +669,14 @@ export function SettingsPage({
       if (res.ok && res.models.length > 0) {
         setAvailableModels(res.models);
         setManualModelMode(false);
+        const currentModelVal = (
+          draft.aiConfig?.model ??
+          draft.llmModelName ??
+          ''
+        ).trim();
+        if (!currentModelVal) {
+          updateAiField({ model: res.models[0].id });
+        }
         setModelsStatus({
           state: 'ok',
           message: res.message || `${res.models.length} model tersedia.`,
@@ -960,11 +970,11 @@ export function SettingsPage({
                         [
                           {
                             id: 'local_heuristic' as AiProviderMode,
-                            title: 'AI Lokal Bawaan',
+                            title: 'AI Lokal (MiniLM-L12-v2)',
                             badge: 'Gratis · Tanpa API Key',
                             badgeCls:
                               'bg-emerald-50 border-emerald-200 text-emerald-800',
-                            desc: 'Mesin Heuristik & Leksikon UXR Bahasa Indonesia (Rule-Based NLP). Berjalan langsung di CPU server dalam <50 ms tanpa mengunduh model LLM dan tanpa token eksternal. Cocok untuk pemilahan cepat berbasis pola frasa, emosi, dan tindakan.',
+                            desc: 'Menggunakan model Hugging Face sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (multilingual embedding 384-dimensi) yang berjalan lokal di server tanpa token eksternal.',
                           },
                           {
                             id: 'cloud_token' as AiProviderMode,
@@ -1029,18 +1039,18 @@ export function SettingsPage({
                       <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
                       <div className="space-y-1 text-xs">
                         <p className="font-semibold text-[#121224]">
-                          Berjalan instan di CPU server tanpa API Key eksternal
+                          Berjalan lokal dengan <code className="font-mono">sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2</code>
                         </p>
                         <p className="text-[#5B5A6E] leading-relaxed">
-                          Pemetaan Empathy Map dan sintesis menggunakan leksikon UXR Bahasa Indonesia secara deterministik. Seluruh data riset tetap tersimpan di workspace Anda.
+                          Menghitung kemiripan semantik 384-dimensi di server untuk klasifikasi Empathy Map &amp; sintesis secara gratis tanpa token eksternal.
                         </p>
                       </div>
                     </div>
                   )}
 
                   {activeAiMode === 'cloud_token' && (
-                    <div className="p-5 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5]">
-                      <div className="space-y-4 max-w-2xl">
+                    <div className="p-5 sm:p-6 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5]">
+                      <div className="mx-auto w-full max-w-xl space-y-4">
                         {/* 1. Penyedia AI */}
                         <div>
                           <label className="block text-xs font-semibold text-[#121224] mb-1.5">
