@@ -119,4 +119,15 @@ export class SynthesisController {
       dto
     );
   }
+
+  @Delete('versions/:versionId/empathy-map/ai-drafts')
+  clearEmpathyAiDrafts(
+    @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest
+  ) {
+    return this.synthesisService.clearEmpathyAiDrafts(
+      versionId,
+      requireActorId(req)
+    );
+  }
 }

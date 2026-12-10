@@ -205,6 +205,8 @@ export class ProjectsService {
               : f.empathySource === 'manual'
               ? 'manual'
               : undefined,
+          empathyInsight: f.empathyInsight || undefined,
+          empathyCleanedQuote: f.empathyCleanedQuote || undefined,
           score: f.score ?? 0,
           isMentionCollection: Boolean(f.isMentionCollection),
           interactions: f.interactions ?? 0,

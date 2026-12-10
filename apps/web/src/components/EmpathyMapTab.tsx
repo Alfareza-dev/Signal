@@ -9,8 +9,10 @@ import {
   Cpu,
   Loader2,
   Plus,
+  RotateCcw,
   Search,
   StickyNote as StickyIcon,
+  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -47,8 +49,9 @@ interface EmpathyMapTabProps {
   onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
   onAutoPopulate?: (
     providerMode?: AiExecutionOverrideMode,
-    remapAiMapped?: boolean
+    replaceExistingAiDrafts?: boolean
   ) => Promise<AutoPopulateEmpathyMapResponseDto | void>;
+  onClearAiDrafts?: () => Promise<void>;
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
   onUpdateStickyNotes: (notes: StickyNote[]) => void;
   onSelectFinding: (finding: Finding) => void;
@@ -128,6 +131,7 @@ export function EmpathyMapTab({
   aiMode: controlledAiMode,
   onAiModeChange,
   onAutoPopulate,
+  onClearAiDrafts,
   onUpdateFinding,
   onUpdateStickyNotes,
   onSelectFinding,
@@ -229,17 +233,19 @@ export function EmpathyMapTab({
     : unmappedEligibleCount;
 
   const handleAutoMapToQuadrants = async (
-    overrideMode?: AiExecutionOverrideMode
+    overrideMode?: AiExecutionOverrideMode,
+    forceReplaceDrafts?: boolean
   ) => {
     if (isAutoPopulating) return;
     const modeToUse = overrideMode ?? effectiveAiMode;
+    const shouldReplaceDrafts = Boolean(forceReplaceDrafts || isRemapMode);
     setAutoMapError(null);
     setAutoMapMsg(null);
 
     if (onAutoPopulate) {
       setIsAutoPopulating(true);
       try {
-        const res = await onAutoPopulate(modeToUse, isRemapMode);
+        const res = await onAutoPopulate(modeToUse, shouldReplaceDrafts);
         if (res?.message) {
           setAutoMapMsg(res.message);
           setTimeout(() => setAutoMapMsg(null), 5000);
@@ -256,11 +262,10 @@ export function EmpathyMapTab({
       return;
     }
 
-    const targets = isRemapMode
+    const targets = shouldReplaceDrafts
       ? findings.filter(
           (f) =>
-            Boolean(f.quadrant) &&
-            f.empathySource !== 'manual' &&
+            (!f.quadrant || f.empathySource !== 'manual') &&
             f.status !== 'Noise / Archived' &&
             (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
         )
@@ -275,24 +280,30 @@ export function EmpathyMapTab({
     if (targets.length === 0) return;
 
     const STRONG_WORKAROUND_RE =
-      /(terpaksa|akhirnya\s+pakai|akhirnya\s+pindah|akalin|akal-akalan|cara\s+lain|pakai\s+aplikasi\s+lain|pindah\s+ke|manual\s+dulu|ganti\s+ke|uninstall)/i;
+      /(terpaksa|akhirnya\s+pakai|akhirnya\s+pindah|akalin|akal-akalan|cara\s+lain|pakai\s+aplikasi\s+lain|pindah\s+ke|manual\s+dulu|ganti\s+ke|uninstall|coba\s+(?:login|daftar|install|hapus)|sudah\s+(?:coba|uninstall|hapus|reset)|share\s+tips|minta\s+(?:tips|saran))/i;
     const FEELS_RE =
-      /(kesal|kecewa|frustrasi|frustasi|bingung|takut|cemas|panik|kesel|marah|jengkel|muak|capek|lelah|khawatir|keberatan|mengecewakan|parah\s+banget|puas|senang|nyaman|terbantu)/i;
+      /(kesal|kecewa|frustrasi|frustasi|bingung|takut|cemas|panik|kesel|marah|jengkel|muak|capek|lelah|khawatir|keberatan|mengecewakan|parah\s+banget|tolong\s+lah|puas|senang|nyaman|terbantu)/i;
+    const FEELS_EMOJI_RE = /[😭😢😡🤬😤😩😫😔😞😰😨💔🙏😒😓]/u;
     const THINKS_RE =
-      /(kira-kira|pikir|harusnya|seharusnya|mestinya|ekspektasi|berharap|semoga|kenapa\s+ya|kok\s+bisa|asumsi|menurutku|menurut\s+saya)/i;
+      /(kira-kira|pikir|harusnya|seharusnya|mestinya|ekspektasi|berharap|semoga|kenapa\b|kok\s+bisa|apakah\b|asumsi|menurutku|menurut\s+saya)/i;
     const ACTION_RE =
-      /(screenshot|instal|hapus|transfer\s+lewat|buka\s+lewat|hubungi\s+cs|laporkan)/i;
+      /(screenshot|instal|hapus|transfer\s+lewat|buka\s+lewat|hubungi\s+cs|laporkan|ganti\s+(?:hp|akun|password))/i;
 
     for (const f of targets.slice(0, 100)) {
       let targetQuad: EmpathyQuadrant = 'Says';
-      if (f.status === 'Workaround' || STRONG_WORKAROUND_RE.test(f.quote)) {
+      if (
+        f.status === 'Workaround' ||
+        STRONG_WORKAROUND_RE.test(f.quote) ||
+        ACTION_RE.test(f.quote)
+      ) {
         targetQuad = 'Does';
-      } else if (FEELS_RE.test(f.quote)) {
+      } else if (FEELS_RE.test(f.quote) || FEELS_EMOJI_RE.test(f.quote)) {
         targetQuad = 'Feels';
-      } else if (THINKS_RE.test(f.quote)) {
+      } else if (
+        THINKS_RE.test(f.quote) ||
+        (/\?/.test(f.quote) && /\b(kenapa|kok|gimana|apakah)\b/i.test(f.quote))
+      ) {
         targetQuad = 'Thinks';
-      } else if (ACTION_RE.test(f.quote)) {
-        targetQuad = 'Does';
       }
       onUpdateFinding(f.id, { quadrant: targetQuad, empathySource: 'ai' });
     }
@@ -375,6 +386,45 @@ export function EmpathyMapTab({
     onUpdateStickyNotes(stickyNotes.filter((n) => n.id !== noteId));
   };
 
+  const aiDraftCardCount = useMemo(
+    () =>
+      userVoiceFindings.filter(
+        (f) => Boolean(f.quadrant) && f.empathySource === 'ai'
+      ).length,
+    [userVoiceFindings]
+  );
+
+  const [isClearingDrafts, setIsClearingDrafts] = useState(false);
+
+  const handleClearDraftsClick = async () => {
+    if (isClearingDrafts || isAutoPopulating) return;
+    setAutoMapError(null);
+    setAutoMapMsg(null);
+    if (onClearAiDrafts) {
+      setIsClearingDrafts(true);
+      try {
+        await onClearAiDrafts();
+      } catch (err) {
+        setAutoMapError(
+          err instanceof Error ? err.message : 'Gagal menghapus draf AI.'
+        );
+      } finally {
+        setIsClearingDrafts(false);
+      }
+      return;
+    }
+    userVoiceFindings
+      .filter((f) => Boolean(f.quadrant) && f.empathySource !== 'manual')
+      .forEach((f) => {
+        onUpdateFinding(f.id, {
+          quadrant: undefined,
+          empathySource: undefined,
+          empathyInsight: undefined,
+          empathyCleanedQuote: undefined,
+        });
+      });
+  };
+
   return (
     <div className="h-full overflow-y-auto p-6 space-y-5 bg-[#F4EFE2] animate-fade-slide">
       {/* Clean Header */}
@@ -394,10 +444,11 @@ export function EmpathyMapTab({
             mode={effectiveAiMode}
             onModeChange={setEffectiveAiMode}
             onExecute={(mode) => handleAutoMapToQuadrants(mode)}
-            buttonLabel={isRemapMode ? 'Petakan Ulang AI' : 'Auto-Isi Kuadran'}
+            buttonLabel="Auto-Isi Kuadran"
             loadingLabel="Memetakan…"
             isLoading={isAutoPopulating}
-            disabled={targetEligibleCount === 0}
+            disabled={targetEligibleCount === 0 || isClearingDrafts}
+            showModelBadge
             title={
               targetEligibleCount === 0
                 ? 'Belum ada temuan aktif yang bisa dipetakan oleh AI.'
@@ -406,6 +457,32 @@ export function EmpathyMapTab({
                 : undefined
             }
             variant="secondary"
+            extraActions={
+              aiDraftCardCount > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={isAutoPopulating || isClearingDrafts}
+                    onClick={() => void handleAutoMapToQuadrants(effectiveAiMode, true)}
+                    title="Ganti seluruh Draf AI lama dengan analisis AI terbaru (catatan manual tetap aman)."
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <RotateCcw className="w-3 h-3 text-[#5B5A6E]" aria-hidden="true" />
+                    <span>Ulangi</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isAutoPopulating || isClearingDrafts}
+                    onClick={() => void handleClearDraftsClick()}
+                    title="Hapus seluruh kartu Draf AI dari 4 kuadran (penempatan manual tetap dipertahankan)."
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-rose-50 border border-[#DFD7C5] hover:border-rose-200 text-[11px] font-semibold text-[#5B5A6E] hover:text-rose-700 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <Trash2 className="w-3 h-3" aria-hidden="true" />
+                    <span>Hapus Draf</span>
+                  </button>
+                </>
+              ) : undefined
+            }
           />
           <Button
             variant="primary"
@@ -531,7 +608,7 @@ export function EmpathyMapTab({
                       exit={{ opacity: 0, scale: 0.96 }}
                       transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
                       onClick={() => onSelectFinding(f)}
-                      className="group p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] cursor-pointer transition-colors duration-150 space-y-1.5"
+                      className="group p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] cursor-pointer transition-colors duration-150 space-y-2"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
@@ -545,51 +622,79 @@ export function EmpathyMapTab({
                             </span>
                           )}
                         </div>
-                        <div className="flex items-center gap-1 shrink-0">
-                          <select
-                            aria-label={`Pindahkan ${f.id} ke kuadran`}
-                            value={f.quadrant || q.key}
-                            onClick={(e) => e.stopPropagation()}
-                            onChange={(e) => {
-                              e.stopPropagation();
-                              const nextQuad = e.target.value as EmpathyQuadrant;
-                              if (nextQuad !== f.quadrant) {
-                                onUpdateFinding(f.id, {
-                                  quadrant: nextQuad,
-                                  empathySource: 'manual',
-                                });
-                              }
-                            }}
-                            className="opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity bg-[#FCFBF7] border border-[#DFD7C5] rounded-md px-1.5 py-0.5 text-[10px] font-medium text-[#5B5A6E] cursor-pointer"
-                          >
-                            {QUADRANTS.map((opt) => (
-                              <option key={opt.key} value={opt.key}>
-                                {opt.key}
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onUpdateFinding(f.id, {
-                                quadrant: undefined,
-                                empathySource: undefined,
-                              });
-                            }}
-                            title={`Keluarkan dari ${q.key}`}
-                            className="opacity-60 group-hover:opacity-100 text-[#5B5A6E] hover:text-rose-600 transition-opacity cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onUpdateFinding(f.id, {
+                              quadrant: undefined,
+                              empathySource: undefined,
+                              empathyInsight: undefined,
+                              empathyCleanedQuote: undefined,
+                            });
+                          }}
+                          title={`Keluarkan dari ${q.key}`}
+                          className="opacity-60 group-hover:opacity-100 text-[#5B5A6E] hover:text-rose-600 transition-opacity cursor-pointer shrink-0"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
                       </div>
-                      <p className="text-xs text-[#121224] leading-relaxed">
-                        “{f.quote}”
-                      </p>
+
+                      {f.empathyInsight ? (
+                        <div className="space-y-1">
+                          <p className="text-xs font-medium text-[#121224] leading-snug">
+                            {f.empathyInsight}
+                          </p>
+                          <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
+                            “{f.empathyCleanedQuote || f.quote}”
+                          </p>
+                        </div>
+                      ) : (
+                        <p className="text-xs text-[#121224] leading-relaxed">
+                          “{f.empathyCleanedQuote || f.quote}”
+                        </p>
+                      )}
+
                       <div className="flex items-center justify-between text-[10.5px] text-[#5B5A6E]">
-                        <span>{f.author}</span>
-                        <span className="font-semibold">{f.status}</span>
+                        <span className="truncate">{f.author}</span>
+                        <span className="font-semibold shrink-0">{f.status}</span>
+                      </div>
+
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="pt-1.5 border-t border-[#DFD7C5]/80 flex items-center justify-between gap-1.5 flex-wrap"
+                      >
+                        <span className="text-[10px] font-medium text-[#5B5A6E]">
+                          Pindah:
+                        </span>
+                        <div className="inline-flex items-center gap-1 flex-wrap">
+                          {QUADRANTS.map((opt) => {
+                            const isCurrent = (f.quadrant || q.key) === opt.key;
+                            return (
+                              <button
+                                key={opt.key}
+                                type="button"
+                                disabled={isCurrent}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (!isCurrent) {
+                                    onUpdateFinding(f.id, {
+                                      quadrant: opt.key,
+                                      empathySource: 'manual',
+                                    });
+                                  }
+                                }}
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] border transition-colors ${
+                                  isCurrent
+                                    ? 'bg-[#EEF0FF] border-[#CFD6FF] text-[#1D28F2] font-semibold cursor-default'
+                                    : 'bg-[#FCFBF7] border-[#DFD7C5] text-[#5B5A6E] hover:text-[#121224] hover:border-[#C7BDA8] cursor-pointer'
+                                }`}
+                              >
+                                {opt.key}
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
                     </motion.div>
                   ))}
@@ -599,17 +704,17 @@ export function EmpathyMapTab({
                   <div className="py-7 px-4 flex flex-col items-center text-center gap-2.5">
                     <DotMatrixPenguin mode="outline" size={40} />
                     <p className="text-xs text-[#5B5A6E] max-w-[240px]">
-                      Belum ada kutipan di kuadran ini. Klik Tambah atau gunakan Auto-Isi dengan AI.
+                      Belum ada kutipan di kuadran ini. Klik Tambah atau jalankan Auto-Isi Kuadran.
                     </p>
-                    {unmappedEligibleCount > 0 && (
+                    {targetEligibleCount > 0 && (
                       <button
                         type="button"
-                        disabled={isAutoPopulating}
+                        disabled={isAutoPopulating || isClearingDrafts}
                         onClick={() => void handleAutoMapToQuadrants(effectiveAiMode)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EEF0FF] hover:bg-[#E1E5FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <Cpu className="w-3 h-3" />
-                        <span>Auto-Isi dengan AI ({unmappedEligibleCount})</span>
+                        <span>Auto-Isi Kuadran</span>
                       </button>
                     )}
                   </div>

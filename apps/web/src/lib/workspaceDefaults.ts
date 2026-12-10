@@ -193,6 +193,32 @@ export function getAiModeTooltips(settings?: WorkspaceSettings): {
   };
 }
 
+export function getSelectedAiModelBadge(
+  settings: WorkspaceSettings | undefined,
+  mode: 'local' | 'external'
+): string {
+  if (mode === 'external') {
+    const cloudVendor =
+      settings?.aiConfig?.cloudVendor || settings?.cloudAiVendor || 'gemini';
+    const vendorMeta =
+      CLOUD_AI_VENDOR_OPTIONS.find((v) => v.id === cloudVendor) ||
+      CLOUD_AI_VENDOR_OPTIONS[0];
+    const savedModel = (settings?.llmModelName || '').trim();
+    const extModel =
+      (settings?.aiProviderMode !== 'local_ollama'
+        ? settings?.aiConfig?.model ||
+          (savedModel && !savedModel.startsWith('signal-local') ? savedModel : '')
+        : '') || vendorMeta.defaultModel;
+    return formatFriendlyAiModelName(extModel);
+  }
+  if (settings?.aiProviderMode === 'local_ollama') {
+    const model =
+      settings?.aiConfig?.model || settings?.llmModelName?.trim() || 'qwen2.5:7b';
+    return model.startsWith('signal-local') ? 'Ollama' : `Ollama · ${model}`;
+  }
+  return 'AI Lokal';
+}
+
 export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
   enabled: true,
   autoArchiveBelowThreshold: false,

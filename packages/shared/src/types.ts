@@ -197,6 +197,8 @@ export interface Finding {
   labels: string[];
   quadrant?: EmpathyQuadrant;
   empathySource?: 'ai' | 'manual';
+  empathyInsight?: string;
+  empathyCleanedQuote?: string;
   interactions?: number;
   likes?: number;
   shares?: number;
@@ -671,6 +673,7 @@ export interface AutoPopulateEmpathyMapRequestDto {
   includeRawFindings?: boolean;
   providerMode?: AiExecutionOverrideMode;
   remapAiMapped?: boolean;
+  replaceExistingAiDrafts?: boolean;
 }
 
 export interface AutoPopulateEmpathyMapResponseDto {
@@ -681,6 +684,7 @@ export interface AutoPopulateEmpathyMapResponseDto {
   totalAdded: number;
   skippedTutorialCount?: number;
   clearedTutorialCount?: number;
+  clearedDraftsCount?: number;
   counts: {
     says: number;
     thinks: number;

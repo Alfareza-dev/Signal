@@ -220,6 +220,8 @@ export class FindingsService {
             : dto.empathyQuadrant === null
             ? null
             : dto.empathySource ?? 'manual',
+        empathyInsight: dto.empathyQuadrant === null ? null : undefined,
+        empathyCleanedQuote: dto.empathyQuadrant === null ? null : undefined,
       },
     });
 

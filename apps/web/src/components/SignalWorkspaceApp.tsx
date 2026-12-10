@@ -2350,7 +2350,7 @@ export function SignalWorkspaceApp({
 
   const handleAutoPopulateEmpathyMap = async (
     overrideMode?: AiExecutionOverrideMode,
-    remapAiMapped?: boolean
+    replaceExistingAiDrafts?: boolean
   ): Promise<AutoPopulateEmpathyMapResponseDto | void> => {
     if (!activeProject || !activeVersion) return;
     const modeToUse = overrideMode ?? aiExecutionMode;
@@ -2364,7 +2364,8 @@ export function SignalWorkspaceApp({
         settings.aiConfig?.maxQuotesPerRun ?? settings.aiMaxQuotesPerRun ?? 100;
       const unmapped = activeVersion.findings.filter(
         (f) =>
-          (!f.quadrant || (remapAiMapped && f.empathySource !== 'manual')) &&
+          (!f.quadrant ||
+            (replaceExistingAiDrafts && f.empathySource !== 'manual')) &&
           f.status !== 'Noise / Archived' &&
           (!settings.separateJournalFromEmpathy ||
             f.source !== 'Jurnal (OpenAlex)')
@@ -2384,11 +2385,17 @@ export function SignalWorkspaceApp({
       for (const f of targets) {
         const lower = f.quote.toLowerCase();
         const q: Finding['quadrant'] =
-          f.status === 'Workaround' || /(terpaksa|akalin|pindah ke)/i.test(lower)
+          f.status === 'Workaround' ||
+          /(terpaksa|akalin|pindah ke|coba\s+|sudah\s+(?:coba|uninstall|hapus)|share\s+tips|minta\s+(?:tips|saran)|uninstall|ganti\s+)/i.test(
+            lower
+          )
             ? 'Does'
-            : /(kesal|kecewa|frustrasi|bingung|cemas|marah|puas)/i.test(lower)
+            : /(kesal|kecewa|frustrasi|cemas|marah|puas|tolong\s+lah)/i.test(lower) ||
+              /[😭😢😡🤬😤😩😫😔😞😰😨💔🙏]/u.test(f.quote)
             ? 'Feels'
-            : /(seharusnya|harusnya|mestinya|berharap|menurut)/i.test(lower)
+            : /(seharusnya|harusnya|mestinya|berharap|menurut|kenapa|kok\s+bisa|apakah|kira-kira)/i.test(
+                lower
+              )
             ? 'Thinks'
             : 'Says';
         mappedById.set(f.id, q);
@@ -2423,7 +2430,9 @@ export function SignalWorkspaceApp({
           method: 'POST',
           body: JSON.stringify({
             providerMode: modeToUse,
-            ...(remapAiMapped ? { remapAiMapped: true } : {}),
+            ...(replaceExistingAiDrafts
+              ? { replaceExistingAiDrafts: true, remapAiMapped: true }
+              : {}),
           }),
         }
       );
@@ -2450,6 +2459,52 @@ export function SignalWorkspaceApp({
         message,
         actionLabel: 'Cek Pengaturan AI →',
         actionTarget: 'settings_ai',
+      });
+      throw err;
+    }
+  };
+
+  const handleClearEmpathyAiDrafts = async (): Promise<void> => {
+    if (!activeProject || !activeVersion) return;
+    if (DATA_MODE === 'local') {
+      updateActiveVersion((ver) => ({
+        ...ver,
+        findings: ver.findings.map((f) =>
+          f.empathySource !== 'manual' && f.quadrant
+            ? {
+                ...f,
+                quadrant: undefined,
+                empathySource: undefined,
+                empathyInsight: undefined,
+                empathyCleanedQuote: undefined,
+              }
+            : f
+        ),
+      }));
+      showToast('Draf AI di Empathy Map dibersihkan');
+      return;
+    }
+
+    try {
+      const res = await apiFetch<{ clearedCount: number }>(
+        `/versions/${activeVersion.id}/empathy-map/ai-drafts`,
+        { method: 'DELETE' }
+      );
+      await refreshProjectsFromApi();
+      showToast(
+        res.clearedCount > 0
+          ? `${res.clearedCount} draf AI di Empathy Map dibersihkan`
+          : 'Tidak ada draf AI untuk dihapus'
+      );
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Gagal Menghapus Draf AI',
+        source: 'Empathy Map',
+        message: extractApiErrorMessage(
+          err,
+          'Gagal membersihkan draf AI pada Empathy Map.'
+        ),
       });
       throw err;
     }
@@ -3643,6 +3698,7 @@ export function SignalWorkspaceApp({
                         aiMode={aiExecutionMode}
                         onAiModeChange={setAiExecutionMode}
                         onAutoPopulate={handleAutoPopulateEmpathyMap}
+                        onClearAiDrafts={handleClearEmpathyAiDrafts}
                         onUpdateFinding={handleUpdateFinding}
                         onUpdateStickyNotes={(notes: StickyNote[]) => {
                           updateActiveVersion((ver) => ({

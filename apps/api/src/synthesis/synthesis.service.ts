@@ -14,6 +14,7 @@ import {
 import { createHash } from 'crypto';
 import {
   AiOrchestratorService,
+  EmpathyClassificationResult,
   isTutorialOrPromoContent,
 } from '../ai/ai-orchestrator.service';
 import { LlmClientService } from '../ai/llm-client.service';
@@ -799,10 +800,15 @@ export class SynthesisService {
       );
     }
 
-    const remapAiMapped = Boolean(dto?.remapAiMapped);
+    const replaceDrafts = Boolean(
+      dto?.replaceExistingAiDrafts || dto?.remapAiMapped
+    );
+    const existingAiDrafts = version.findings.filter(
+      (f) => Boolean(f.empathyQuadrant) && f.empathySource !== 'manual'
+    );
     const eligibleNonNoise = version.findings.filter(
       (f) =>
-        (!f.empathyQuadrant || (remapAiMapped && f.empathySource !== 'manual')) &&
+        (!f.empathyQuadrant || (replaceDrafts && f.empathySource !== 'manual')) &&
         f.status !== FindingStatusEnum.noise &&
         (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
     );
@@ -848,21 +854,22 @@ export class SynthesisService {
       isTutorialOrPromoContent(f.quote)
     );
     const skippedTutorialCount = tutorialCandidates.length;
-    const tutorialToClear = tutorialCandidates.filter((f) =>
-      Boolean(f.empathyQuadrant)
-    );
     const toProcess = filteredCandidates.slice(0, resolvedConfig.maxQuotesPerRun);
+    const draftsToClear = replaceDrafts
+      ? existingAiDrafts
+      : tutorialCandidates.filter((f) => Boolean(f.empathyQuadrant));
 
     if (toProcess.length === 0) {
-      if (tutorialToClear.length > 0) {
-        await this.prisma.$transaction(
-          tutorialToClear.map((f) =>
-            this.prisma.finding.update({
-              where: { id: f.id },
-              data: { empathyQuadrant: null, empathySource: null },
-            })
-          )
-        );
+      if (draftsToClear.length > 0) {
+        await this.prisma.finding.updateMany({
+          where: { id: { in: draftsToClear.map((f) => f.id) } },
+          data: {
+            empathyQuadrant: null,
+            empathySource: null,
+            empathyInsight: null,
+            empathyCleanedQuote: null,
+          },
+        });
         await this.events.emitWorkspaceEvent({
           type: 'finding-updated',
           ownerId: userId,
@@ -877,11 +884,14 @@ export class SynthesisService {
         totalAnalyzed: 0,
         totalAdded: 0,
         skippedTutorialCount,
-        clearedTutorialCount: tutorialToClear.length,
+        clearedTutorialCount: tutorialCandidates.filter((f) =>
+          Boolean(f.empathyQuadrant)
+        ).length,
+        clearedDraftsCount: draftsToClear.length,
         counts: { says: 0, thinks: 0, feels: 0, does: 0 },
         message:
-          tutorialToClear.length > 0
-            ? `${tutorialToClear.length} kutipan tutorial/promosi dibersihkan dari Empathy Map.`
+          draftsToClear.length > 0
+            ? `${draftsToClear.length} draf AI lama dibersihkan (${skippedTutorialCount > 0 ? `${skippedTutorialCount} konten promo/tutorial disaring` : 'tidak ada temuan baru untuk dipetakan'}).`
             : skippedTutorialCount > 0
             ? `${skippedTutorialCount} kutipan dilewati karena terdeteksi konten tutorial/promosi. Tidak ada temuan pengalaman pengguna baru untuk dipetakan.`
             : validCandidates.length === 0 && !resolvedConfig.includeRawFindings
@@ -890,7 +900,7 @@ export class SynthesisService {
       };
     }
 
-    let quadrantMap: Map<string, 'Says' | 'Thinks' | 'Feels' | 'Does'>;
+    let quadrantMap: Map<string, EmpathyClassificationResult>;
     try {
       quadrantMap = await this.aiOrchestrator.classifyEmpathyQuadrants(
         toProcess.map((f) => ({
@@ -912,17 +922,23 @@ export class SynthesisService {
     const counts = { says: 0, thinks: 0, feels: 0, does: 0 };
     const updates: Prisma.PrismaPromise<unknown>[] = [];
 
-    for (const f of tutorialToClear) {
+    if (draftsToClear.length > 0) {
       updates.push(
-        this.prisma.finding.update({
-          where: { id: f.id },
-          data: { empathyQuadrant: null, empathySource: null },
+        this.prisma.finding.updateMany({
+          where: { id: { in: draftsToClear.map((f) => f.id) } },
+          data: {
+            empathyQuadrant: null,
+            empathySource: null,
+            empathyInsight: null,
+            empathyCleanedQuote: null,
+          },
         })
       );
     }
 
     for (const f of toProcess) {
-      const quad = quadrantMap.get(f.code) || 'Says';
+      const mapped = quadrantMap.get(f.code);
+      const quad = mapped?.quadrant || 'Says';
       if (quad === 'Says') counts.says += 1;
       else if (quad === 'Thinks') counts.thinks += 1;
       else if (quad === 'Feels') counts.feels += 1;
@@ -934,6 +950,8 @@ export class SynthesisService {
           data: {
             empathyQuadrant: quad,
             empathySource: 'ai',
+            empathyInsight: mapped?.insightSummary || null,
+            empathyCleanedQuote: mapped?.cleanedQuote || null,
           },
         })
       );
@@ -949,7 +967,7 @@ export class SynthesisService {
       });
     }
 
-    const actionWord = remapAiMapped ? 'dipetakan ulang' : 'dipetakan otomatis';
+    const actionWord = replaceDrafts ? 'dipetakan ulang' : 'dipetakan otomatis';
     return {
       versionId,
       mode: resolvedConfig.mode,
@@ -957,10 +975,42 @@ export class SynthesisService {
       totalAnalyzed: toProcess.length,
       totalAdded: toProcess.length,
       skippedTutorialCount,
-      clearedTutorialCount: tutorialToClear.length,
+      clearedTutorialCount: tutorialCandidates.filter((f) =>
+        Boolean(f.empathyQuadrant)
+      ).length,
+      clearedDraftsCount: draftsToClear.length,
       counts,
-      message: `${toProcess.length} kutipan ${actionWord} (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does})${skippedTutorialCount > 0 ? ` · ${skippedTutorialCount} tutorial/promo disaring` : ''}.`,
+      message: `${toProcess.length} kutipan ${actionWord} (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does})${skippedTutorialCount > 0 ? ` · ${skippedTutorialCount} promo/tutorial disaring` : ''}.`,
     };
+  }
+
+  async clearEmpathyAiDrafts(
+    versionId: string,
+    userId: string
+  ): Promise<{ clearedCount: number }> {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
+    const result = await this.prisma.finding.updateMany({
+      where: {
+        versionId,
+        empathyQuadrant: { not: null },
+        OR: [{ empathySource: 'ai' }, { empathySource: null }],
+      },
+      data: {
+        empathyQuadrant: null,
+        empathySource: null,
+        empathyInsight: null,
+        empathyCleanedQuote: null,
+      },
+    });
+    if (result.count > 0) {
+      await this.events.emitWorkspaceEvent({
+        type: 'finding-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId,
+      });
+    }
+    return { clearedCount: result.count };
   }
 
   private async persistExtractedPoints(

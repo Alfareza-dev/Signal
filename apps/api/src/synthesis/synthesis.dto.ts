@@ -31,6 +31,10 @@ export class AutoPopulateEmpathyMapDto {
   @IsOptional()
   @IsBoolean()
   remapAiMapped?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  replaceExistingAiDrafts?: boolean;
 }
 
 export class RunLocalClusteringDto {

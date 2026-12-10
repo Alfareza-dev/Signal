@@ -238,6 +238,8 @@ model Finding {
   labels              Json
   empathyQuadrant     String?
   empathySource       String?
+  empathyInsight      String?
+  empathyCleanedQuote String?
   isMentionCollection Boolean           @default(false)
   interactions        Int               @default(0)
   likes               Int               @default(0)
