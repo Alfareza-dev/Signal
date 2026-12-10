@@ -1,4 +1,5 @@
 import {
+  cleanThreadsLeadingPrefix,
   extractTargetSocialHandles,
   filterPostUrlsForPlatform,
   runPlaywrightSocialFallback,
@@ -7,13 +8,43 @@ import {
 import {
   AdapterScrapeResult,
   extractSubQueries,
-  fetchWithSessionCookie,
-  inspectSocialResponse,
-  isAbortOrTimeoutError,
   RawScrapedItem,
   ScrapeAdapterContext,
   SourceAdapter,
 } from './types';
+
+function isOfficialPromoOrGiveawayPost(
+  item: RawScrapedItem,
+  targetHandles: string[]
+): boolean {
+  if (targetHandles.length === 0) return false;
+  const cleanAuthor = (item.author || '').trim().replace(/^@+/, '').toLowerCase();
+  const isByTarget = targetHandles.some(
+    (h) => cleanAuthor === h.trim().replace(/^@+/, '').toLowerCase()
+  );
+  if (!isByTarget) return false;
+  const q = item.quote.toLowerCase();
+  return /\b(giveaway|bagi-bagi\s+hadiah|pemenang|repost|tag\s+\d*\s*teman|mention\s+\d*\s*teman|kode\s+promo|diskon\s*\d*%|cashback|voucher|undian|ikutan\s+sekarang|jangan\s+sampai\s+ketinggalan|periode\s+promo|syarat\s+(?:&|dan)\s+ketentuan)\b/i.test(
+    q
+  );
+}
+
+function sanitizeThreadsItems(
+  items: RawScrapedItem[],
+  targetHandles: string[]
+): RawScrapedItem[] {
+  const seen = new Set<string>();
+  const cleaned: RawScrapedItem[] = [];
+  for (const item of items) {
+    const cleanedQuote = cleanThreadsLeadingPrefix(item.quote);
+    if (!cleanedQuote || seen.has(cleanedQuote)) continue;
+    const nextItem: RawScrapedItem = { ...item, quote: cleanedQuote };
+    if (isOfficialPromoOrGiveawayPost(nextItem, targetHandles)) continue;
+    seen.add(cleanedQuote);
+    cleaned.push(nextItem);
+  }
+  return cleaned;
+}
 
 export class ThreadsAdapter implements SourceAdapter {
   readonly key = 'threads' as const;
@@ -41,6 +72,10 @@ export class ThreadsAdapter implements SourceAdapter {
 
     const scopeType = ctx.scopeType || 'global';
     const matchingPostUrls = filterPostUrlsForPlatform(ctx.postUrls, 'threads');
+    const targetHandles =
+      scopeType === 'global'
+        ? []
+        : extractTargetSocialHandles(ctx, this.platform);
     if (scopeType === 'post_urls') {
       if (matchingPostUrls.length === 0) {
         return {
@@ -49,13 +84,20 @@ export class ThreadsAdapter implements SourceAdapter {
           message: 'Tidak ada tautan postingan Threads pada cakupan ini.',
         };
       }
-      return runPlaywrightTargetedSocial('threads', cookie, ctx);
+      const targeted = await runPlaywrightTargetedSocial('threads', cookie, ctx);
+      const cleaned = sanitizeThreadsItems(targeted.items, targetHandles);
+      return {
+        ...targeted,
+        items: cleaned,
+        message:
+          cleaned.length > 0
+            ? `${cleaned.length} kiriman Threads ditemukan`
+            : targeted.status === 'success'
+            ? 'Tidak ada kiriman Threads baru yang cocok'
+            : targeted.message,
+      };
     }
 
-    const targetHandles =
-      scopeType === 'global'
-        ? []
-        : extractTargetSocialHandles(ctx, this.platform);
     if (scopeType === 'account_content') {
       if (targetHandles.length === 0 && matchingPostUrls.length === 0) {
         return {
@@ -64,7 +106,18 @@ export class ThreadsAdapter implements SourceAdapter {
           message: 'Tidak ada akun target Threads pada cakupan ini.',
         };
       }
-      return runPlaywrightTargetedSocial('threads', cookie, ctx);
+      const targeted = await runPlaywrightTargetedSocial('threads', cookie, ctx);
+      const cleaned = sanitizeThreadsItems(targeted.items, targetHandles);
+      return {
+        ...targeted,
+        items: cleaned,
+        message:
+          cleaned.length > 0
+            ? `${cleaned.length} kiriman Threads ditemukan`
+            : targeted.status === 'success'
+            ? 'Tidak ada kiriman Threads baru yang cocok'
+            : targeted.message,
+      };
     }
 
     const kwFilter =
@@ -85,102 +138,21 @@ export class ThreadsAdapter implements SourceAdapter {
           ? terms
           : [kwFilter || ctx.query];
     const limit = Math.max(1, ctx.limit);
-    const collected: RawScrapedItem[] = [];
-    const seenQuotes = new Set<string>();
-    let needsPlaywrightFallback = false;
-
-    for (const term of searchTerms) {
-      if (ctx.signal?.aborted || collected.length >= limit) break;
-      try {
-        const res = await fetchWithSessionCookie(
-          `https://www.threads.net/search?q=${encodeURIComponent(term)}`,
-          cookie,
-          ctx.userAgent,
-          ctx.proxyEndpoint,
-          Math.min(10000, ctx.timeoutMs ?? 10000),
-          undefined,
-          ctx.signal,
-          ctx.capturedSetCookies
-        );
-        const html = await res.text().catch(() => '');
-        const sessionIssue = inspectSocialResponse(res, this.platform, html);
-        if (sessionIssue) {
-          return { items: [], ...sessionIssue };
-        }
-        if (!res.ok) {
-          needsPlaywrightFallback = true;
-          break;
-        }
-
-        const captionMatches = Array.from(
-          html.matchAll(/"text":"([^"]{20,280})"/g)
-        );
-        for (const match of captionMatches) {
-          if (ctx.signal?.aborted || collected.length >= limit) break;
-          const text = match[1]?.trim();
-          if (!text || seenQuotes.has(text)) continue;
-          seenQuotes.add(text);
-          const item: RawScrapedItem = {
-            quote: text,
-            author: '@threads_member',
-            source: this.platform,
-            referenceUrl: `https://www.threads.net/search?q=${encodeURIComponent(term)}`,
-            likes: 0,
-            shares: 0,
-            comments: 0,
-            interactions: 0,
-            isDirectTag: scopeType !== 'global',
-            mentionedAccount:
-              targetHandles[0] ? `@${targetHandles[0]}` : undefined,
-          };
-          collected.push(item);
-          ctx.partialItems?.push(item);
-        }
-      } catch (err) {
-        if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
-          throw err;
-        }
-        const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
-        console.warn(`[scraper:threads] Direct cookie request gagal:`, msg);
-        needsPlaywrightFallback = true;
-        break;
-      }
-    }
-
-    if (
-      !ctx.signal?.aborted &&
-      (needsPlaywrightFallback || collected.length === 0)
-    ) {
-      const remaining = Math.max(1, limit - collected.length);
-      const fb = await runPlaywrightSocialFallback(
-        'threads',
-        cookie,
-        searchTerms,
-        { ...ctx, limit: remaining }
-      );
-      if (fb.items.length === 0 && collected.length === 0) {
-        return fb;
-      }
-      for (const item of fb.items) {
-        if (collected.length >= limit) break;
-        if (seenQuotes.has(item.quote)) continue;
-        seenQuotes.add(item.quote);
-        collected.push({
-          ...item,
-          isDirectTag: item.isDirectTag ?? scopeType !== 'global',
-          mentionedAccount:
-            item.mentionedAccount ||
-            (targetHandles[0] ? `@${targetHandles[0]}` : undefined),
-        });
-      }
+    const fb = await runPlaywrightSocialFallback('threads', cookie, searchTerms, {
+      ...ctx,
+      limit,
+    });
+    const cleaned = sanitizeThreadsItems(fb.items, targetHandles).slice(0, limit);
+    if (cleaned.length === 0 && fb.status !== 'success') {
+      return { ...fb, items: [] };
     }
 
     return {
-      items: collected.slice(0, limit),
+      items: cleaned,
       status: 'success',
       message:
-        collected.length > 0
-          ? `${collected.length} kiriman Threads ditemukan`
+        cleaned.length > 0
+          ? `${cleaned.length} kiriman Threads ditemukan`
           : 'Tidak ada kiriman Threads baru yang cocok',
     };
   }

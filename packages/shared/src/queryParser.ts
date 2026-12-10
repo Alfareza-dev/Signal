@@ -316,6 +316,97 @@ export function extractCoreQueryTerms(rawQuery: string): string[] {
   return terms;
 }
 
+const UXR_CONTEXT_SYNONYM_GROUPS: string[][] = [
+  [
+    'login',
+    'log in',
+    'signin',
+    'sign in',
+    'masuk',
+    'akses',
+    'autentikasi',
+    'otp',
+    'verifikasi',
+  ],
+  [
+    'susah',
+    'sulit',
+    'gagal',
+    'error',
+    'eror',
+    'kendala',
+    'masalah',
+    'bermasalah',
+    'gangguan',
+    'ribet',
+    'tidak bisa',
+    'tak bisa',
+    'ga bisa',
+    'gak bisa',
+    'gabisa',
+    'nggak bisa',
+    'macet',
+    'stuck',
+    'trouble',
+  ],
+  ['lemot', 'lambat', 'lama', 'lelet', 'ngelag', 'lag', 'loading', 'pending'],
+  ['bug', 'crash', 'force close', 'hang', 'macet', 'blank', 'mental'],
+  ['otp', 'kode', 'verifikasi', 'sms', 'email'],
+  [
+    'saldo',
+    'uang',
+    'dana',
+    'balance',
+    'topup',
+    'top up',
+    'refund',
+    'dompet',
+  ],
+  ['terpotong', 'kepotong', 'potong', 'hilang', 'berkurang', 'raib', 'kurang'],
+  ['bayar', 'pembayaran', 'transaksi', 'qris', 'checkout', 'transfer', 'payment'],
+  ['daftar', 'registrasi', 'register', 'signup', 'sign up', 'buat akun'],
+  ['mahal', 'biaya', 'tarif', 'ongkir', 'potongan', 'admin', 'harga'],
+  ['cs', 'customer service', 'bantuan', 'komplain', 'lapor', 'respon', 'support'],
+  ['update', 'pembaruan', 'upgrade', 'versi', 'terbaru'],
+];
+
+function stripIndonesianAffix(token: string): string {
+  let t = token.toLowerCase().trim();
+  if (t.length <= 4) return t;
+  t = t.replace(/^(?:meng|meny|mem|men|me|ter|ber|per|di|ke|se)/, '');
+  if (t.length > 4) {
+    t = t.replace(/(?:nya|kan|an)$/, '');
+  }
+  return t;
+}
+
+export function expandContextTermsWithSynonyms(coreTerms: string[]): string[] {
+  const expanded = new Set<string>();
+  for (const raw of coreTerms) {
+    const clean = (raw || '').trim().toLowerCase();
+    if (!clean) continue;
+    expanded.add(clean);
+    const stem = stripIndonesianAffix(clean);
+    if (stem.length >= 3) expanded.add(stem);
+
+    for (const group of UXR_CONTEXT_SYNONYM_GROUPS) {
+      if (
+        group.some(
+          (alias) =>
+            alias === clean ||
+            alias.replace(/\s+/g, '') === clean ||
+            (stem.length >= 3 && alias === stem)
+        )
+      ) {
+        for (const alias of group) {
+          expanded.add(alias);
+        }
+      }
+    }
+  }
+  return Array.from(expanded);
+}
+
 export function matchesCoreQueryTerms(
   content: string,
   coreTerms: string[]
@@ -324,6 +415,65 @@ export function matchesCoreQueryTerms(
   const normalized = (content || '').toLowerCase();
   if (!normalized) return false;
   return coreTerms.some((term) => normalized.includes(term));
+}
+
+/**
+ * Context relevance check combining exact tokens, Indonesian-English UXR synonyms,
+ * affixed stems, and target brand/account presence so valid user complaints are retained.
+ */
+export function matchesExpandedContext(
+  content: string,
+  coreTerms: string[],
+  targetBrands: string[] = []
+): boolean {
+  if (coreTerms.length === 0) return true;
+  const normalized = (content || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!normalized) return false;
+  if (matchesCoreQueryTerms(normalized, coreTerms)) return true;
+
+  const compact = normalized.replace(/\s+/g, '');
+  const expandedTerms = expandContextTermsWithSynonyms(coreTerms);
+  if (
+    expandedTerms.some(
+      (term) =>
+        normalized.includes(term) ||
+        (term.length >= 4 && compact.includes(term.replace(/\s+/g, '')))
+    )
+  ) {
+    return true;
+  }
+
+  // If text already mentions the target account/brand, allow relaxed UX complaint signals
+  const mentionsBrand = targetBrands.some((b) => {
+    const cleanBrand = (b || '').trim().toLowerCase().replace(/^@+/, '');
+    return cleanBrand.length >= 2 && normalized.includes(cleanBrand);
+  });
+  if (mentionsBrand) {
+    const uxIssueSignals = [
+      'keluhan',
+      'komplain',
+      'tolong',
+      'kenapa',
+      'mengapa',
+      'min',
+      'admin',
+      'bantu',
+      'perbaiki',
+      'aplikasi',
+      'app',
+      'akun',
+      'fitur',
+      'ribet',
+      'rusak',
+      'parah',
+      'kecewa',
+    ];
+    if (uxIssueSignals.some((sig) => normalized.includes(sig))) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 export interface ChannelReadinessInfo {

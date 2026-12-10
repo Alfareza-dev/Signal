@@ -3,6 +3,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
+  Ban,
   Check,
   CheckCircle2,
   Clock,
@@ -12,8 +13,10 @@ import {
   KeyRound,
   Lock,
   Mail,
+  Pencil,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   Shield,
   Trash2,
@@ -25,6 +28,7 @@ import { useNotifications } from '@/components/NotificationProvider';
 import {
   extractApiErrorMessage,
   useAdminResetPasswordMutation,
+  useAdminToggleBanUserMutation,
   useAdminUsersQuery,
   useCreateAdminUserMutation,
   useDeleteAdminUserMutation,
@@ -32,6 +36,7 @@ import {
 
 interface UsersManagementPageProps {
   currentUserId: string;
+  onEditProfile?: () => void;
 }
 
 function generateTempPassword(): string {
@@ -43,8 +48,35 @@ function generateTempPassword(): string {
   return `Sig#${suffix}9`;
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  if (!text) return false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below when Clipboard API is restricted
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = text;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.opacity = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
 export function UsersManagementPage({
   currentUserId,
+  onEditProfile,
 }: UsersManagementPageProps) {
   const { notify } = useNotifications();
   const [isCreateOpen, setIsCreateOpen] = useState(false);
@@ -54,11 +86,27 @@ export function UsersManagementPage({
   const [showPassword, setShowPassword] = useState(false);
   const [copiedPw, setCopiedPw] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusTab, setStatusTab] = useState<'all' | 'pending'>('all');
+  const [statusTab, setStatusTab] = useState<'all' | 'pending' | 'banned'>(
+    'all'
+  );
   const [formError, setFormError] = useState<string | null>(null);
 
-  const [resettingUserId, setResettingUserId] = useState<string | null>(null);
+  const [resetTarget, setResetTarget] = useState<{
+    id: string;
+    email: string;
+    name: string;
+  } | null>(null);
   const [resetPasswordInput, setResetPasswordInput] = useState('');
+  const [showResetPassword, setShowResetPassword] = useState(true);
+  const [copiedResetPw, setCopiedResetPw] = useState(false);
+  const [resetFormError, setResetFormError] = useState<string | null>(null);
+
+  const [banTarget, setBanTarget] = useState<{
+    id: string;
+    email: string;
+    name: string;
+    nextBanned: boolean;
+  } | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<{
     id: string;
     email: string;
@@ -68,21 +116,29 @@ export function UsersManagementPage({
   const createUserMutation = useCreateAdminUserMutation();
   const deleteUserMutation = useDeleteAdminUserMutation();
   const resetPasswordMutation = useAdminResetPasswordMutation();
+  const toggleBanMutation = useAdminToggleBanUserMutation();
 
   const users = usersQuery.data || [];
-  const activeCount = users.filter((u) => !u.mustChangePassword).length;
-  const pendingActionCount = users.filter(
-    (u) => u.mustChangePassword || Boolean(u.passwordResetRequestedAt)
+  const activeCount = users.filter(
+    (u) => !u.isBanned && !u.mustChangePassword
   ).length;
+  const pendingActionCount = users.filter(
+    (u) =>
+      !u.isBanned &&
+      (u.mustChangePassword || Boolean(u.passwordResetRequestedAt))
+  ).length;
+  const bannedCount = users.filter((u) => Boolean(u.isBanned)).length;
 
   const filteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return users.filter((u) => {
       if (
         statusTab === 'pending' &&
-        !u.mustChangePassword &&
-        !u.passwordResetRequestedAt
+        (u.isBanned || (!u.mustChangePassword && !u.passwordResetRequestedAt))
       ) {
+        return false;
+      }
+      if (statusTab === 'banned' && !u.isBanned) {
         return false;
       }
       if (!q) return true;
@@ -99,13 +155,9 @@ export function UsersManagementPage({
   };
 
   const handleCopyPassword = async () => {
-    if (!tempPassword) return;
-    try {
-      await navigator.clipboard.writeText(tempPassword);
+    if (await copyTextToClipboard(tempPassword)) {
       setCopiedPw(true);
       setTimeout(() => setCopiedPw(false), 1800);
-    } catch {
-      // ignore
     }
   };
 
@@ -141,56 +193,101 @@ export function UsersManagementPage({
       setIsCreateOpen(false);
       notify({
         type: 'success',
-        title: 'Anggota Tim Ditambahkan',
+        title: 'User Ditambahkan',
         source: 'Kelola User',
-        message: `Akun ${created.email} ditambahkan. Anggota diminta mengganti password saat login pertama.`,
+        message: `Akun ${created.email} ditambahkan. User diminta mengganti password saat login pertama.`,
       });
     } catch (err) {
-      const errMsg = extractApiErrorMessage(err, 'Gagal menambahkan anggota.');
+      const errMsg = extractApiErrorMessage(err, 'Gagal menambahkan user.');
       setFormError(errMsg);
       notify({
         type: 'error',
-        title: 'Gagal Menambahkan Anggota',
+        title: 'Gagal Menambahkan User',
         source: 'Kelola User',
         message: errMsg,
       });
     }
   };
 
-  const handleConfirmResetPassword = async (
-    targetId: string,
-    targetEmail: string
-  ) => {
-    if (resetPasswordInput.trim().length < 8) {
-      notify({
-        type: 'warning',
-        title: 'Password Terlalu Pendek',
-        source: 'Kelola User',
-        message: 'Password sementara baru minimal 8 karakter.',
-      });
+  const openResetModal = (u: { id: string; email: string; name: string }) => {
+    setResetFormError(null);
+    setCopiedResetPw(false);
+    setShowResetPassword(true);
+    setResetPasswordInput(generateTempPassword());
+    setResetTarget(u);
+  };
+
+  const handleCopyResetPassword = async () => {
+    if (await copyTextToClipboard(resetPasswordInput)) {
+      setCopiedResetPw(true);
+      setTimeout(() => setCopiedResetPw(false), 1800);
+    }
+  };
+
+  const handleConfirmResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setResetFormError(null);
+
+    const nextTemp = resetPasswordInput.trim();
+    if (nextTemp.length < 8) {
+      setResetFormError('Password sementara baru minimal 8 karakter.');
       return;
     }
+
     try {
-      await resetPasswordMutation.mutateAsync({
-        userId: targetId,
-        newTemporaryPassword: resetPasswordInput.trim(),
+      const updated = await resetPasswordMutation.mutateAsync({
+        userId: resetTarget.id,
+        newTemporaryPassword: nextTemp,
       });
-      setResettingUserId(null);
+      const targetEmail = resetTarget.email;
+      setResetTarget(null);
       setResetPasswordInput('');
       notify({
         type: 'success',
-        title: 'Password Anggota Direset',
+        title: 'Password User Direset',
         source: 'Kelola User',
-        message: `Password sementara untuk ${targetEmail} telah diperbarui.`,
+        message: `Password sementara (${updated.temporaryPassword}) untuk ${targetEmail} telah disimpan.`,
       });
     } catch (err) {
+      const msg = extractApiErrorMessage(
+        err,
+        'Gagal menyimpan password sementara.'
+      );
+      setResetFormError(msg);
       notify({
         type: 'error',
         title: 'Gagal Reset Password',
         source: 'Kelola User',
+        message: msg,
+      });
+    }
+  };
+
+  const handleConfirmToggleBan = async () => {
+    if (!banTarget) return;
+    try {
+      const updated = await toggleBanMutation.mutateAsync({
+        userId: banTarget.id,
+        isBanned: banTarget.nextBanned,
+      });
+      notify({
+        type: updated.isBanned ? 'warning' : 'success',
+        title: updated.isBanned ? 'Akun Dinonaktifkan' : 'Akun Diaktifkan',
+        source: 'Kelola User',
+        message: updated.isBanned
+          ? `Akses login ${updated.email} telah diblokir.`
+          : `Akses login ${updated.email} telah diaktifkan kembali.`,
+      });
+      setBanTarget(null);
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Gagal Memperbarui Status User',
+        source: 'Kelola User',
         message: extractApiErrorMessage(
           err,
-          'Gagal menyimpan password sementara.'
+          'Gagal mengubah status aktif akun user.'
         ),
       });
     }
@@ -203,7 +300,7 @@ export function UsersManagementPage({
       await deleteUserMutation.mutateAsync(deleteTarget.id);
       notify({
         type: 'info',
-        title: 'Anggota Tim Dihapus',
+        title: 'User Dihapus',
         source: 'Kelola User',
         message: `Akses ${removedEmail} telah dihapus.`,
       });
@@ -211,9 +308,9 @@ export function UsersManagementPage({
     } catch (err) {
       notify({
         type: 'error',
-        title: 'Gagal Menghapus Anggota',
+        title: 'Gagal Menghapus User',
         source: 'Kelola User',
-        message: extractApiErrorMessage(err, 'Gagal menghapus akun pengguna.'),
+        message: extractApiErrorMessage(err, 'Gagal menghapus akun user.'),
       });
     }
   };
@@ -229,10 +326,10 @@ export function UsersManagementPage({
               <span>Akses Tim</span>
             </div>
             <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
-              Kelola Pengguna
+              Kelola User
             </h1>
             <p className="text-xs text-[#5B5A6E]">
-              Tambah akun anggota tim dan atur ulang akses login workspace.
+              Tambah akun user dan atur ulang akses login workspace.
             </p>
           </div>
 
@@ -242,7 +339,7 @@ export function UsersManagementPage({
             className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer"
           >
             <Plus className="w-4 h-4" />
-            <span>Tambah Anggota</span>
+            <span>Tambah User</span>
           </button>
         </div>
 
@@ -284,7 +381,7 @@ export function UsersManagementPage({
         {/* Full-Width Directory */}
         <section className="bg-[#FCFBF7] border border-[#DFD7C5] rounded-xl shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
           <div className="px-5 py-4 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => setStatusTab('all')}
@@ -307,6 +404,17 @@ export function UsersManagementPage({
               >
                 Perlu Tindakan ({pendingActionCount})
               </button>
+              <button
+                type="button"
+                onClick={() => setStatusTab('banned')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                  statusTab === 'banned'
+                    ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
+                    : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
+                }`}
+              >
+                Banned ({bannedCount})
+              </button>
             </div>
 
             <div className="relative w-full sm:w-64">
@@ -315,7 +423,7 @@ export function UsersManagementPage({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari nama atau email..."
+                placeholder="Cari username atau email..."
                 className="w-full h-9 pl-8.5 pr-3 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
               />
             </div>
@@ -324,7 +432,7 @@ export function UsersManagementPage({
           <div className="divide-y divide-[#DFD7C5]">
             {filteredUsers.map((u) => {
               const isSelf = u.id === currentUserId;
-              const isResettingThis = resettingUserId === u.id;
+              const isBanned = Boolean(u.isBanned);
               const initials = u.name
                 .split(' ')
                 .map((w) => w[0])
@@ -363,11 +471,11 @@ export function UsersManagementPage({
                                 : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5]'
                             }`}
                           >
-                            {u.role === 'super_admin' ? 'Super Admin' : 'Anggota'}
+                            {u.role === 'super_admin' ? 'Super Admin' : 'User'}
                           </span>
                           {isSelf && (
                             <span className="font-mono text-[10px] text-[#5B5A6E]">
-                              (Akun Anda)
+                              (Akun Aktif)
                             </span>
                           )}
                         </div>
@@ -379,14 +487,19 @@ export function UsersManagementPage({
                     </div>
 
                     <div className="flex items-center gap-2 flex-wrap shrink-0 self-end sm:self-center">
-                      {u.passwordResetRequestedAt && (
+                      {!isBanned && u.passwordResetRequestedAt && (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-300 text-rose-800 text-[11px] font-semibold">
                           <AlertCircle className="w-3 h-3" />
                           <span>Minta Reset</span>
                         </span>
                       )}
 
-                      {u.mustChangePassword ? (
+                      {isBanned ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-semibold">
+                          <Ban className="w-3 h-3" />
+                          <span>Banned</span>
+                        </span>
+                      ) : u.mustChangePassword ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-300 text-amber-800 text-[11px] font-semibold">
                           <Clock className="w-3 h-3" />
                           <span>Wajib Ganti Password</span>
@@ -398,22 +511,61 @@ export function UsersManagementPage({
                         </span>
                       )}
 
+                      {isSelf && onEditProfile && (
+                        <button
+                          type="button"
+                          onClick={onEditProfile}
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] hover:border-[#1D28F2] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+                        >
+                          <Pencil className="w-3.5 h-3.5 text-[#1D28F2]" />
+                          <span>Edit Profil</span>
+                        </button>
+                      )}
+
                       {!isSelf && (
                         <>
                           <button
                             type="button"
-                            onClick={() => {
-                              if (isResettingThis) {
-                                setResettingUserId(null);
-                              } else {
-                                setResettingUserId(u.id);
-                                setResetPasswordInput(generateTempPassword());
-                              }
-                            }}
+                            onClick={() =>
+                              openResetModal({
+                                id: u.id,
+                                email: u.email,
+                                name: u.name,
+                              })
+                            }
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
                           >
                             <KeyRound className="w-3.5 h-3.5 text-[#1D28F2]" />
                             <span>Reset Password</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBanTarget({
+                                id: u.id,
+                                email: u.email,
+                                name: u.name,
+                                nextBanned: !isBanned,
+                              })
+                            }
+                            className={
+                              isBanned
+                                ? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EEF0FF] border border-[#DFD7C5] hover:border-[#1D28F2] text-xs font-semibold text-[#1D28F2] transition-colors cursor-pointer'
+                                : 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#FCFBF7] hover:bg-rose-50 border border-[#DFD7C5] hover:border-rose-300 text-xs font-semibold text-[#5B5A6E] hover:text-rose-700 transition-colors cursor-pointer'
+                            }
+                          >
+                            {isBanned ? (
+                              <>
+                                <RotateCcw className="w-3.5 h-3.5" />
+                                <span>Aktifkan</span>
+                              </>
+                            ) : (
+                              <>
+                                <Ban className="w-3.5 h-3.5" />
+                                <span>Ban</span>
+                              </>
+                            )}
                           </button>
 
                           <button
@@ -432,41 +584,6 @@ export function UsersManagementPage({
                       )}
                     </div>
                   </div>
-
-                  {isResettingThis && (
-                    <div className="p-3.5 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5] flex flex-wrap items-center justify-between gap-2.5">
-                      <div className="flex items-center gap-2 flex-1 min-w-[240px]">
-                        <span className="text-xs font-semibold text-[#121224] shrink-0">
-                          Password Sementara:
-                        </span>
-                        <input
-                          type="text"
-                          value={resetPasswordInput}
-                          onChange={(e) => setResetPasswordInput(e.target.value)}
-                          className="flex-1 min-w-0 h-8.5 px-3 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
-                        />
-                      </div>
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setResettingUserId(null)}
-                          className="px-3 h-8.5 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-medium text-[#121224] cursor-pointer"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          disabled={resetPasswordMutation.isPending}
-                          onClick={() =>
-                            handleConfirmResetPassword(u.id, u.email)
-                          }
-                          className="px-3.5 h-8.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                        >
-                          Simpan
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               );
             })}
@@ -488,20 +605,20 @@ export function UsersManagementPage({
 
             {!usersQuery.isLoading && !usersQuery.isError && filteredUsers.length === 0 && (
               <p className="px-5 py-12 text-center text-xs text-[#5B5A6E]">
-                Tidak ada akun yang cocok dengan pencarian Anda.
+                Tidak ada akun yang cocok dengan pencarian.
               </p>
             )}
           </div>
         </section>
       </div>
 
-      {/* Modal Tambah Anggota */}
+      {/* Modal Tambah User */}
       <Dialog
         open={isCreateOpen}
         onClose={() => setIsCreateOpen(false)}
         maxWidthClass="max-w-md"
-        title="Tambah Anggota Baru"
-        subtitle="Anggota baru wajib mengganti password sementara saat login pertama."
+        title="Tambah User Baru"
+        subtitle="User baru wajib mengganti password sementara saat login pertama."
         footer={
           <>
             <button
@@ -528,7 +645,7 @@ export function UsersManagementPage({
               htmlFor="new-user-email"
               className="block text-xs font-semibold text-[#121224]"
             >
-              Email Kerja <span className="text-rose-600">*</span>
+              Email <span className="text-rose-600">*</span>
             </label>
             <div className="flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
               <Mail className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
@@ -538,7 +655,7 @@ export function UsersManagementPage({
                 required
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="nama@domain.com"
+                placeholder="nama@email.com"
                 className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-xs text-[#121224] placeholder:text-[#5B5A6E]"
               />
             </div>
@@ -549,7 +666,7 @@ export function UsersManagementPage({
               htmlFor="new-user-name"
               className="block text-xs font-semibold text-[#121224]"
             >
-              Nama Lengkap{' '}
+              Username{' '}
               <span className="font-normal text-[#5B5A6E]">(opsional)</span>
             </label>
             <div className="flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
@@ -559,7 +676,7 @@ export function UsersManagementPage({
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
-                placeholder="Nama anggota"
+                placeholder="Masukkan username"
                 className="flex-1 min-w-0 bg-transparent border-0 outline-0 text-xs text-[#121224] placeholder:text-[#5B5A6E]"
               />
             </div>
@@ -631,12 +748,191 @@ export function UsersManagementPage({
         </form>
       </Dialog>
 
-      {/* Modal Konfirmasi Hapus Pengguna */}
+      {/* Modal Reset Password User */}
+      <Dialog
+        open={Boolean(resetTarget)}
+        onClose={() => setResetTarget(null)}
+        maxWidthClass="max-w-md"
+        title="Reset Password User"
+        subtitle={
+          resetTarget
+            ? `Atur password sementara baru untuk ${resetTarget.email}.`
+            : undefined
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setResetTarget(null)}
+              className="px-4 h-9.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              form="reset-user-password-form"
+              disabled={resetPasswordMutation.isPending}
+              className="px-4 h-9.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold transition-colors cursor-pointer disabled:opacity-60"
+            >
+              {resetPasswordMutation.isPending
+                ? 'Menyimpan...'
+                : 'Simpan Reset'}
+            </button>
+          </>
+        }
+      >
+        <form
+          id="reset-user-password-form"
+          onSubmit={handleConfirmResetPassword}
+          className="space-y-4"
+        >
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label
+                htmlFor="reset-temp-pass"
+                className="text-xs font-semibold text-[#121224]"
+              >
+                Password Sementara Baru <span className="text-rose-600">*</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => {
+                  setResetPasswordInput(generateTempPassword());
+                  setCopiedResetPw(false);
+                }}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>Acak Baru</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 h-10 px-3.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] focus-within:border-[#1D28F2] focus-within:ring-2 focus-within:ring-[#1D28F2]/15 transition-all">
+              <Lock className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
+              <input
+                id="reset-temp-pass"
+                type={showResetPassword ? 'text' : 'password'}
+                required
+                value={resetPasswordInput}
+                onChange={(e) => {
+                  setResetPasswordInput(e.target.value);
+                  if (resetFormError) setResetFormError(null);
+                }}
+                placeholder="Minimal 8 karakter"
+                className="flex-1 min-w-0 bg-transparent border-0 outline-0 font-mono text-xs text-[#121224] placeholder:font-sans placeholder:text-[#5B5A6E]"
+              />
+              {resetPasswordInput && (
+                <button
+                  type="button"
+                  onClick={handleCopyResetPassword}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer shrink-0"
+                >
+                  {copiedResetPw ? (
+                    <>
+                      <Check className="w-3 h-3 text-emerald-600" />
+                      <span>Disalin</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3 h-3" />
+                      <span>Copy</span>
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowResetPassword((v) => !v)}
+                className="p-1 text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
+                aria-label="Tampilkan password"
+              >
+                {showResetPassword ? (
+                  <EyeOff className="w-3.5 h-3.5" />
+                ) : (
+                  <Eye className="w-3.5 h-3.5" />
+                )}
+              </button>
+            </div>
+
+            <p className="text-[11px] text-[#5B5A6E] leading-relaxed">
+              User akan diminta mengganti password saat login berikutnya. Salin
+              password sementara sebelum menyimpan.
+            </p>
+          </div>
+
+          {resetFormError && (
+            <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+              {resetFormError}
+            </p>
+          )}
+        </form>
+      </Dialog>
+
+      {/* Modal Konfirmasi Ban / Aktifkan User */}
+      <Dialog
+        open={Boolean(banTarget)}
+        onClose={() => setBanTarget(null)}
+        maxWidthClass="max-w-sm"
+        title={
+          banTarget?.nextBanned
+            ? 'Nonaktifkan Akun User?'
+            : 'Aktifkan Kembali Akun?'
+        }
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setBanTarget(null)}
+              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={toggleBanMutation.isPending}
+              onClick={handleConfirmToggleBan}
+              className={
+                banTarget?.nextBanned
+                  ? 'px-4 h-9 rounded-xl border-[1.5px] border-rose-800 bg-rose-700 hover:bg-rose-800 text-white text-xs font-semibold cursor-pointer disabled:opacity-60'
+                  : 'px-4 h-9 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer disabled:opacity-60'
+              }
+            >
+              {toggleBanMutation.isPending
+                ? 'Memproses...'
+                : banTarget?.nextBanned
+                  ? 'Ban Akun'
+                  : 'Aktifkan Akun'}
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs text-[#5B5A6E] leading-relaxed">
+          {banTarget?.nextBanned ? (
+            <>
+              Nonaktifkan akses login{' '}
+              <span className="font-mono font-bold text-[#121224]">
+                {banTarget?.email}
+              </span>
+              ? Akun tetap tersimpan dan bisa diaktifkan kembali kapan saja.
+            </>
+          ) : (
+            <>
+              Pulihkan akses login{' '}
+              <span className="font-mono font-bold text-[#121224]">
+                {banTarget?.email}
+              </span>{' '}
+              ke workspace Signal?
+            </>
+          )}
+        </p>
+      </Dialog>
+
+      {/* Modal Konfirmasi Hapus User */}
       <Dialog
         open={Boolean(deleteTarget)}
         onClose={() => setDeleteTarget(null)}
         maxWidthClass="max-w-sm"
-        title="Hapus Akses Pengguna?"
+        title="Hapus Akses User?"
         footer={
           <>
             <button
@@ -658,7 +954,7 @@ export function UsersManagementPage({
         }
       >
         <p className="text-xs text-[#5B5A6E] leading-relaxed">
-          Apakah Anda yakin ingin mencabut akses{' '}
+          Cabut akses{' '}
           <span className="font-mono font-bold text-[#121224]">
             {deleteTarget?.email}
           </span>{' '}

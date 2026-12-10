@@ -486,7 +486,17 @@ export function EmpathyMapTab({
         <div className="px-4 py-2.5 rounded-xl bg-[#EEF0FF]/75 border border-[#CFD6FF] text-xs font-medium text-[#1D28F2] flex items-center gap-2.5">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           <span>
-            Menganalisis {Math.min(targetEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan{' '}
+            Menganalisis{' '}
+            {(() => {
+              const rawMax =
+                settings?.aiConfig?.maxQuotesPerRun ??
+                settings?.aiMaxQuotesPerRun ??
+                0;
+              return effectiveAiMode === 'local' || rawMax === 0
+                ? targetEligibleCount
+                : Math.min(targetEligibleCount, rawMax);
+            })()}{' '}
+            kutipan ke 4 kuadran menggunakan{' '}
             {effectiveAiMode === 'external'
               ? selectedExternalBadge.label
               : 'paraphrase-multilingual-MiniLM-L12-v2'}

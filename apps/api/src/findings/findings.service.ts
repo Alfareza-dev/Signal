@@ -341,19 +341,26 @@ export class FindingsService {
   ) {
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
-    const rawFindings = await this.prisma.finding.findMany({
-      where: { versionId, status: FindingStatusEnum.raw },
-      select: {
-        id: true,
-        code: true,
-        quote: true,
-        author: true,
-        source: true,
-        suggestedStatus: true,
-        suggestionConfidence: true,
-        suggestionReason: true,
-      },
-    });
+    const [rawFindings, thresholdRow] = await Promise.all([
+      this.prisma.finding.findMany({
+        where: { versionId, status: FindingStatusEnum.raw },
+        select: {
+          id: true,
+          code: true,
+          quote: true,
+          author: true,
+          source: true,
+          suggestedStatus: true,
+          suggestionConfidence: true,
+          suggestionReason: true,
+        },
+      }),
+      this.prisma.thresholdConfig.findUnique({ where: { id: 'default' } }),
+    ]);
+
+    const noiseKeywords = Array.isArray(thresholdRow?.noiseKeywords)
+      ? (thresholdRow?.noiseKeywords as string[])
+      : [];
 
     let updatedCount = 0;
 
@@ -371,6 +378,7 @@ export class FindingsService {
           quote: row.quote,
           author: row.author,
           source: row.source,
+          noiseKeywords,
         });
         if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
           targetIds.push(row.id);
@@ -393,6 +401,7 @@ export class FindingsService {
             quote: row.quote,
             author: row.author,
             source: row.source,
+            noiseKeywords,
           });
           targetStatus = toFindingStatusEnum(h.suggestedStatus);
           confidence = h.confidence;

@@ -565,6 +565,7 @@ export class KeywordsService {
       select: {
         id: true,
         code: true,
+        source: true,
         author: true,
         quote: true,
         referenceUrl: true,
@@ -774,11 +775,12 @@ export class KeywordsService {
 
     const existingAsShared: Finding[] = existingFindings.map((e) => ({
       id: e.code,
+      versionId: kw.versionId,
       keywordId: kw.id,
       keywordLabel: kw.query,
       quote: e.quote,
       author: e.author,
-      source: 'CSV / Manual',
+      source: (e.source as SourcePlatform) || 'CSV / Manual',
       referenceUrl: e.referenceUrl || '',
       createdAt: '',
       status: 'Raw / Perlu Triage',
@@ -788,7 +790,7 @@ export class KeywordsService {
     const existingCodeSet = new Set(existingFindings.map((e) => e.code));
     const dedupedAll = deduplicateFindings([
       ...existingAsShared,
-      ...realCandidates,
+      ...realCandidates.map((c) => ({ ...c, versionId: kw.versionId })),
     ]);
     const newUnique = dedupedAll.filter(
       (f) => !existingCodeSet.has(f.id) && f.quote.trim().length > 0
@@ -864,6 +866,22 @@ export class KeywordsService {
           })
         : { count: 0 };
 
+    const storedOpenAlexCount =
+      insertResult.count === 0 &&
+      channelReports.some(
+        (r) => r.source === 'Jurnal (OpenAlex)' && r.collectedCount > 0
+      )
+        ? await this.prisma.finding
+            .count({
+              where: {
+                versionId: kw.versionId,
+                keywordId: kw.id,
+                source: 'Jurnal (OpenAlex)',
+              },
+            })
+            .catch(() => 0)
+        : insertResult.count;
+
     const finalReports = channelReports.map((rep) => {
       if (rep.source === 'Jurnal (OpenAlex)' && rep.status === 'success') {
         return {
@@ -873,7 +891,9 @@ export class KeywordsService {
             insertResult.count > 0
               ? `Penarikan data selesai: ${insertResult.count} kutipan baru berhasil dikumpulkan.`
               : rep.collectedCount > 0
-              ? `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} studi sudah tersimpan sebelumnya).`
+              ? storedOpenAlexCount > 0
+                ? `Penarikan data selesai: 0 kutipan baru (${storedOpenAlexCount} kutipan relevan sudah tersimpan).`
+                : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} item dilewati karena duplikat/tidak valid).`
               : rep.message,
         };
       }

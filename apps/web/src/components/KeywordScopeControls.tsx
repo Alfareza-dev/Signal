@@ -891,36 +891,36 @@ export function KeywordScopeSelector({
   return (
     <div className="space-y-3">
       {/* 3-option scope segmented pill */}
-      <div className="space-y-1.5">
-        <div className="flex items-center justify-between gap-2">
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[#121224]">
             Cakupan Penarikan
           </span>
           <span className="text-[11px] text-[#6B645C]">
             {value.scopeType === 'global'
-              ? 'Cari di seluruh postingan & ulasan publik'
+              ? 'Cari postingan & ulasan publik berdasarkan kata kunci'
               : value.scopeType === 'account_content'
-                ? 'Tarik ulasan aplikasi atau komentar akun target'
-                : 'Tarik postingan publik yang menandai @akun'}
+                ? 'Tarik ulasan aplikasi Play Store atau komentar pada postingan akun resmi'
+                : 'Tarik postingan publik pengguna lain yang menyebut atau menandai @akun'}
           </span>
         </div>
 
-        <div className="grid grid-cols-3 gap-1 rounded-xl border border-[#DFD7C5] bg-[#EFE9DA] p-1">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-1 rounded-xl border border-[#DFD7C5] bg-[#EFE9DA] p-1">
           {(
             [
               {
                 id: 'global',
-                label: 'Semua Publik',
+                label: 'Keyword Publik',
                 icon: Globe,
               },
               {
                 id: 'account_content',
-                label: 'Akun / Aplikasi',
+                label: 'Akun & Aplikasi Target',
                 icon: MessageSquareQuote,
               },
               {
                 id: 'account_mentions',
-                label: 'Mention / Tag Akun',
+                label: 'Mention / Tag (@akun)',
                 icon: AtSign,
               },
             ] as const
@@ -983,6 +983,7 @@ export function KeywordScopeSelector({
                       type="button"
                       disabled={disabled}
                       onClick={() => toggleMonitoredAccount(acc)}
+                      title={`${hasDistinctDisplay ? `${trimmedDisplay} (${normalizedId})` : normalizedId} · ${acc.platform}`}
                       className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
                         selected
                           ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2]'
@@ -1004,14 +1005,9 @@ export function KeywordScopeSelector({
                           label={hasDistinctDisplay ? trimmedDisplay : normalizedId}
                         />
                       )}
-                      <span className="truncate max-w-[140px]">
-                        {hasDistinctDisplay ? trimmedDisplay : normalizedId}
+                      <span className="truncate max-w-[200px]">
+                        {hasDistinctDisplay ? trimmedDisplay : normalizedId} · {acc.platform}
                       </span>
-                      {hasDistinctDisplay && (
-                        <span className="text-[10.5px] opacity-70 truncate max-w-[96px]">
-                          {normalizedId}
-                        </span>
-                      )}
                       {selected && (
                         <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
                       )}
@@ -1359,6 +1355,7 @@ export function KeywordScopeSelector({
                 return (
                   <span
                     key={`${t.platform}:${t.identifier}`}
+                    title={`${hasDistinctDisplay ? `${trimmedDisplay} (${t.identifier})` : t.identifier} · ${t.platform}`}
                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11.5px] font-medium text-[#121224]"
                   >
                     <span
@@ -1376,16 +1373,14 @@ export function KeywordScopeSelector({
                         label={hasDistinctDisplay ? trimmedDisplay : t.identifier}
                       />
                     )}
-                    <span>
-                      {hasDistinctDisplay
-                        ? `${trimmedDisplay} (${t.identifier})`
-                        : t.identifier}
+                    <span className="truncate max-w-[220px]">
+                      {hasDistinctDisplay ? trimmedDisplay : t.identifier} · {t.platform}
                     </span>
                     <button
                       type="button"
                       disabled={disabled}
                       onClick={() => handleRemoveTarget(t)}
-                      aria-label={`Hapus target ${t.identifier}`}
+                      aria-label={`Hapus target ${t.identifier} pada ${t.platform}`}
                       className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
                     >
                       <X className="w-3 h-3" />
@@ -1609,7 +1604,7 @@ export function KeywordAdvancedFilters({
         <div className="space-y-1.5">
           <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[#121224]">
             <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" aria-hidden="true" />
-            <span>Tautan Postingan atau Aplikasi Spesifik</span>
+            <span>Link Postingan atau Aplikasi Spesifik</span>
           </label>
           <div className="flex items-center gap-2">
             <input
@@ -1699,7 +1694,11 @@ export function resolveScopeSubmission(
 
   return {
     scopeType: effectiveScope,
-    targetAccounts: scope.targetAccounts,
+    targetAccounts:
+      effectiveScope === 'account_content' ||
+      effectiveScope === 'account_mentions'
+        ? scope.targetAccounts
+        : [],
     postUrls: scope.postUrls,
     maxRating: scope.maxRating,
     dateRangeDays: scope.dateRangeDays,

@@ -358,7 +358,7 @@ export function ResumeTab({
                   onClick={toggle}
                   aria-expanded={open}
                 >
-                  Opsi Ekspor ({activeExportCount}/5)
+                  Opsi Export ({activeExportCount}/5)
                 </Button>
               )}
             >
@@ -366,7 +366,7 @@ export function ResumeTab({
                 <div className="w-72 p-3.5 space-y-3">
                   <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#DFD7C5]">
                     <span className="text-xs font-bold text-[#121224]">
-                      Bagian pada Ekspor &amp; PDF
+                      Bagian pada Export &amp; PDF
                     </span>
                     {activeExportCount < 5 && (
                       <button
@@ -461,7 +461,7 @@ export function ResumeTab({
               leadingIcon={<Download className="w-3.5 h-3.5" />}
               onClick={handleExportMarkdown}
             >
-              Unduh (.md)
+              Download (.md)
             </Button>
 
             <Button

@@ -76,12 +76,12 @@ export function ForceChangePasswordModal({
               Keamanan Akun Baru
             </span>
             <h1 className="disp text-2xl font-bold tracking-tight text-[#121224] pt-1">
-              Perbarui Password Anda
+              Perbarui Password
             </h1>
             <p className="text-xs text-[#5B5A6E] leading-relaxed">
               Halo <span className="font-semibold text-[#121224]">{userName}</span> (
               <span className="font-mono">{userEmail}</span>). Untuk membuka akses
-              workspace Signal, ganti password sementara Anda terlebih dahulu.
+              workspace Signal, ganti password sementara terlebih dahulu.
             </p>
           </div>
         </div>

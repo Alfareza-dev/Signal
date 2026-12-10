@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -35,6 +35,7 @@ import {
   DEFAULT_SETTINGS,
 } from '@/lib/workspaceDefaults';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
+import { subscribeWorkspaceEvents } from '@/lib/realtime';
 import {
   AiProviderMode,
   CloudAiVendor,
@@ -56,6 +57,7 @@ interface SettingsPageProps {
   settings: WorkspaceSettings;
   projects: Project[];
   initialSection?: SettingsSectionId;
+  onSectionChange?: (section: SettingsSectionId) => void;
   isSaving?: boolean;
   onSaveSettings: (next: WorkspaceSettings) => void;
   onSyncSavedSettings?: (saved: WorkspaceSettings) => void;
@@ -99,7 +101,7 @@ const SECTIONS: {
   {
     id: 'workspace-data',
     label: 'Backup & Reset',
-    desc: 'Ekspor JSON & pulihkan setelan',
+    desc: 'Export JSON & pulihkan setelan',
     icon: Database,
   },
 ];
@@ -122,8 +124,14 @@ function hydrateAiDraft(s: WorkspaceSettings): WorkspaceSettings {
     ? 'custom'
     : s.aiConfig?.cloudVendor || s.cloudAiVendor || 'custom';
   const vendorMeta = getVendorMeta(cloudVendor);
-  const maxQuotesPerRun =
-    s.aiConfig?.maxQuotesPerRun || s.aiMaxQuotesPerRun || 100;
+  const rawMaxQuotes =
+    s.aiConfig?.maxQuotesPerRun ?? s.aiMaxQuotesPerRun ?? 0;
+  const maxQuotesPerRun: 0 | 50 | 100 | 200 =
+    rawMaxQuotes === 0 || rawMaxQuotes === 200 || rawMaxQuotes === 100
+      ? 0
+      : rawMaxQuotes === 50
+      ? 50
+      : 0;
   const includeRawFindings =
     s.aiConfig?.includeRawFindings ?? s.aiIncludeRawFindings ?? true;
   const hasApiKey = Boolean(
@@ -297,6 +305,7 @@ export function SettingsPage({
   settings,
   projects,
   initialSection,
+  onSectionChange,
   isSaving = false,
   onSaveSettings,
   onSyncSavedSettings,
@@ -323,20 +332,48 @@ export function SettingsPage({
     }
   }, [settings]);
 
+  const refreshSocialAccounts = useCallback(async () => {
+    if (DATA_MODE !== 'api') return;
+    try {
+      const rows = await apiFetch<SocialScraperAccountDto[]>(
+        '/settings/social-accounts'
+      );
+      if (Array.isArray(rows)) {
+        setSocialAccounts(rows);
+      }
+    } catch {
+      // ignore transient network errors during background refresh
+    }
+  }, []);
+
   useEffect(() => {
     if (DATA_MODE !== 'api') return;
-    let active = true;
-    apiFetch<SocialScraperAccountDto[]>('/settings/social-accounts')
-      .then((rows) => {
-        if (active && Array.isArray(rows)) {
-          setSocialAccounts(rows);
-        }
-      })
-      .catch(() => undefined);
-    return () => {
-      active = false;
+    void refreshSocialAccounts();
+  }, [refreshSocialAccounts, settings.sessionCookies]);
+
+  useEffect(() => {
+    if (DATA_MODE !== 'api') return;
+    const unsubscribe = subscribeWorkspaceEvents((event) => {
+      if (event.type === 'settings-updated') {
+        void refreshSocialAccounts();
+      }
+    });
+    const onFocusOrVisible = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'visible'
+      ) {
+        void refreshSocialAccounts();
+      }
     };
-  }, []);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    return () => {
+      unsubscribe();
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+    };
+  }, [refreshSocialAccounts]);
 
   const [activeSection, setActiveSection] =
     useState<SettingsSectionId>(initialSection || 'ai-engine');
@@ -371,6 +408,9 @@ export function SettingsPage({
   >({});
   const [socialCardStatus, setSocialCardStatus] = useState<
     Record<string, { ok: boolean; message: string } | null>
+  >({});
+  const [socialRowTestStatus, setSocialRowTestStatus] = useState<
+    Record<string, 'Active' | 'Expired' | null>
   >({});
   const [editingAccountId, setEditingAccountId] = useState<string | null>(null);
   const [editingAccountLabel, setEditingAccountLabel] = useState('');
@@ -413,8 +453,6 @@ export function SettingsPage({
   const activeCloudVendor: CloudAiVendor =
     draft.aiConfig?.cloudVendor || draft.cloudAiVendor || 'custom';
   const activeVendorMeta = getVendorMeta(activeCloudVendor);
-  const activeMaxQuotes =
-    draft.aiConfig?.maxQuotesPerRun || draft.aiMaxQuotesPerRun || 100;
   const activeHasStoredKey = Boolean(
     draft.hasApiKey || draft.aiConfig?.hasApiKey || settings.hasApiKey
   );
@@ -426,7 +464,7 @@ export function SettingsPage({
       apiKey: string;
       baseUrl: string;
       model: string;
-      maxQuotesPerRun: 50 | 100 | 200;
+      maxQuotesPerRun: 0 | 50 | 100 | 200;
       includeRawFindings: boolean;
     }>
   ) => {
@@ -469,7 +507,7 @@ export function SettingsPage({
         patch.apiKey !== undefined
           ? Boolean(patch.apiKey.trim())
           : Boolean(prev.hasApiKey || prev.aiConfig?.hasApiKey);
-      const nextMaxQuotes = patch.maxQuotesPerRun ?? prev.aiMaxQuotesPerRun ?? 100;
+      const nextMaxQuotes = patch.maxQuotesPerRun ?? prev.aiMaxQuotesPerRun ?? 0;
       const nextIncludeRaw =
         patch.includeRawFindings ?? prev.aiIncludeRawFindings ?? true;
 
@@ -753,7 +791,7 @@ export function SettingsPage({
         setImportFeedback({
           type: 'error',
           message:
-            'Format file JSON tidak valid. Pastikan file berasal dari Ekspor Cadangan Signal dan memuat daftar project beserta versinya.',
+            'Format file JSON tidak valid. Pastikan file berasal dari Export Backup Signal dan memuat daftar project beserta versinya.',
         });
         return;
       }
@@ -825,6 +863,7 @@ export function SettingsPage({
 
   const handleSelectTab = (id: SettingsSectionId) => {
     setActiveSection(id);
+    onSectionChange?.(id);
     scrollContainerRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -856,39 +895,6 @@ export function SettingsPage({
             <p className="text-xs text-[#5B5A6E]">
               Kelola koneksi AI, sumber data, dan aturan metodologi riset.
             </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2.5">
-            {isDirty && (
-              <button
-                type="button"
-                onClick={() => {
-                  setDraft(settings);
-                  setPingResult({ status: 'idle' });
-                }}
-                className="px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
-              >
-                Batalkan
-              </button>
-            )}
-            <button
-              type="button"
-              disabled={!isDirty || isSaving}
-              onClick={() => onSaveSettings(draft)}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] text-white text-xs font-semibold border border-transparent transition-all cursor-pointer disabled:cursor-not-allowed"
-            >
-              {isSaving ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Menyimpan...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Simpan Perubahan</span>
-                </>
-              )}
-            </button>
           </div>
         </div>
       </div>
@@ -949,8 +955,8 @@ export function SettingsPage({
               {/* SECTION 1: AI ENGINE & MODEL ROUTING                      */}
               {/* ========================================================= */}
               {activeSection === 'ai-engine' && (
-                <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-6">
-                  <div className="border-b border-[#DFD7C5] pb-3.5">
+                <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 sm:p-6 space-y-4">
+                  <div className="border-b border-[#DFD7C5] pb-3">
                     <h2 className="text-sm font-bold text-[#121224]">
                       Mesin AI &amp; Analisis Otomatis
                     </h2>
@@ -973,7 +979,7 @@ export function SettingsPage({
                             badge: 'Gratis · Tanpa API Key',
                             badgeCls:
                               'bg-emerald-50 border-emerald-200 text-emerald-800',
-                            desc: 'Menggunakan model Hugging Face sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (multilingual embedding 384-dimensi) yang berjalan lokal di server tanpa token eksternal.',
+                            desc: 'Embedding 384-dimensi lokal di CPU server tanpa token eksternal.',
                           },
                           {
                             id: 'cloud_token' as AiProviderMode,
@@ -981,7 +987,7 @@ export function SettingsPage({
                             badge: 'LLM & Custom Endpoint',
                             badgeCls:
                               'bg-[#EEF0FF] border-[#CFD6FF] text-[#1D28F2]',
-                            desc: 'Hubungkan endpoint OpenAI-compatible lokal/VPS (seperti 9Router, Ollama, LiteLLM, vLLM) maupun API cloud (Gemini, OpenAI, Claude, OpenRouter).',
+                            desc: 'Hubungkan endpoint OpenAI-compatible (9Router, Ollama, LiteLLM) atau cloud API.',
                           },
                         ] as const
                       ).map((opt) => {
@@ -996,7 +1002,7 @@ export function SettingsPage({
                               setManualModelMode(false);
                               updateAiField({ mode: opt.id });
                             }}
-                            className={`text-left p-4 rounded-xl border transition-all cursor-pointer space-y-2 ${
+                            className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
                               selected
                                 ? 'border-[#1D28F2] bg-[#EEF0FF]/70 ring-2 ring-[#1D28F2]/15'
                                 : 'border-[#DFD7C5] bg-[#F4EFE2]/60 hover:bg-[#F4EFE2]'
@@ -1023,7 +1029,7 @@ export function SettingsPage({
                             >
                               {opt.badge}
                             </span>
-                            <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
+                            <p className="text-[11.5px] text-[#5B5A6E] leading-snug">
                               {opt.desc}
                             </p>
                           </button>
@@ -1034,23 +1040,72 @@ export function SettingsPage({
 
                   {/* 2. Form Konfigurasi Dinamis Sesuai Mode */}
                   {activeAiMode === 'local_heuristic' && (
-                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] flex items-start gap-3">
-                      <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                      <div className="space-y-1 text-xs">
-                        <p className="font-semibold text-[#121224]">
-                          Berjalan lokal dengan <code className="font-mono">sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2</code>
-                        </p>
-                        <p className="text-[#5B5A6E] leading-relaxed">
-                          Menghitung kemiripan semantik 384-dimensi di server untuk klasifikasi Empathy Map &amp; sintesis secara gratis tanpa token eksternal.
-                        </p>
+                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                          <div className="space-y-0.5 text-xs min-w-0">
+                            <p className="font-semibold text-[#121224] break-words">
+                              Model lokal aktif:{' '}
+                              <code className="font-mono">
+                                sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
+                              </code>
+                            </p>
+                            <p className="text-[#5B5A6E]">
+                              Memproses seluruh temuan di server secara lokal tanpa batas kuota token.
+                            </p>
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleTestConnection}
+                          disabled={pingResult.status === 'testing'}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60 shrink-0"
+                        >
+                          <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
+                          <span>
+                            {pingResult.status === 'testing'
+                              ? 'Memeriksa...'
+                              : 'Cek Runtime Lokal'}
+                          </span>
+                        </button>
                       </div>
+
+                      {pingResult.status === 'ok' && (
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                          <span>
+                            Ready · Model lokal aktif
+                            {pingResult.latencyMs !== undefined
+                              ? ` (${pingResult.latencyMs}ms)`
+                              : ''}
+                          </span>
+                        </div>
+                      )}
+
+                      {pingResult.status === 'error' && (
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                          <span className="break-words">
+                            Gagal · {pingResult.message}
+                          </span>
+                        </div>
+                      )}
+
+                      {pingResult.status === 'local-fallback' && (
+                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                          <span>{pingResult.message}</span>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {activeAiMode === 'cloud_token' && (
-                    <div className="p-5 sm:p-6 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5]">
-                      <div className="mx-auto w-full max-w-xl space-y-4">
-                        {/* 1. Penyedia AI */}
+                    <div className="p-4 sm:p-5 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5]">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                        {/* Baris 1 Kiri: Penyedia AI */}
                         <div>
                           <label className="block text-xs font-semibold text-[#121224] mb-1.5">
                             Penyedia AI
@@ -1081,7 +1136,7 @@ export function SettingsPage({
                           </div>
                         </div>
 
-                        {/* 2. Endpoint Base URL */}
+                        {/* Baris 1 Kanan: Endpoint Base URL */}
                         <div>
                           <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224] mb-1.5">
                             <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" />
@@ -1110,14 +1165,11 @@ export function SettingsPage({
                             }
                             className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                           />
-                          <p className="text-[11px] text-[#5B5A6E] mt-1">
-                            URL dasar endpoint AI (contoh: <code className="font-mono text-[#121224]">http://localhost:20128/v1</code> atau endpoint resmi penyedia).
-                          </p>
                         </div>
 
-                        {/* 3. API Key */}
+                        {/* Baris 2 Kiri: API Key */}
                         <div>
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <div className="flex items-center justify-between gap-2 mb-1.5 min-h-[22px]">
                             <label className="flex items-center gap-1.5 text-xs font-semibold text-[#121224]">
                               <KeyRound className="w-3.5 h-3.5 text-[#5B5A6E]" />
                               <span>API Key</span>
@@ -1152,29 +1204,37 @@ export function SettingsPage({
                               )}
                             </button>
                           </div>
-                          <p className="text-[11px] text-[#5B5A6E] mt-1">
-                            Terenkripsi di server. Biarkan apa adanya jika tidak ingin mengubah kunci.
-                          </p>
                         </div>
 
-                        {/* 4. Model + Muat Model */}
+                        {/* Baris 2 Kanan: Model + Fetch Models */}
                         <div>
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <label className="block text-xs font-semibold text-[#121224]">
+                          <div className="flex items-center justify-between gap-2 mb-1.5 min-h-[22px]">
+                            <label className="block text-xs font-semibold text-[#121224] shrink-0">
                               Model
                             </label>
-                            {(availableModels.length > 0 ||
-                              activeVendorMeta.recommendedModels.length > 0) && (
-                              <button
-                                type="button"
-                                onClick={() => setManualModelMode((v) => !v)}
-                                className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
-                              >
-                                {manualModelMode ? 'Pilih dari daftar' : 'Ketik manual'}
-                              </button>
-                            )}
+                            <div className="flex items-center gap-2.5 min-w-0 justify-end">
+                              {modelsStatus.state === 'ok' &&
+                                modelsStatus.message && (
+                                  <span
+                                    title={modelsStatus.message}
+                                    className="text-[11px] font-medium text-emerald-700 truncate"
+                                  >
+                                    {modelsStatus.message}
+                                  </span>
+                                )}
+                              {(availableModels.length > 0 ||
+                                activeVendorMeta.recommendedModels.length > 0) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setManualModelMode((v) => !v)}
+                                  className="text-[11px] font-semibold text-[#1D28F2] hover:underline cursor-pointer shrink-0"
+                                >
+                                  {manualModelMode ? 'Pilih dari daftar' : 'Ketik manual'}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap xl:flex-nowrap gap-2">
                             {!manualModelMode &&
                             (availableModels.length > 0 ||
                               activeVendorMeta.recommendedModels.length > 0) ? (
@@ -1248,7 +1308,7 @@ export function SettingsPage({
                               onClick={handleFetchModels}
                               disabled={modelsStatus.state === 'loading'}
                               title="Muat daftar model langsung dari endpoint"
-                              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] shrink-0 cursor-pointer transition-colors disabled:opacity-60"
+                              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-semibold text-[#121224] shrink-0 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60"
                             >
                               <RefreshCw
                                 className={`w-3.5 h-3.5 text-[#5B5A6E] ${
@@ -1259,58 +1319,75 @@ export function SettingsPage({
                               />
                               <span>Fetch Models</span>
                             </button>
+                            <button
+                              type="button"
+                              onClick={handleTestConnection}
+                              disabled={pingResult.status === 'testing'}
+                              title="Uji koneksi model ke endpoint AI"
+                              className="inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] shrink-0 whitespace-nowrap cursor-pointer transition-colors disabled:opacity-60"
+                            >
+                              <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
+                              <span>
+                                {pingResult.status === 'testing'
+                                  ? 'Testing...'
+                                  : 'Test Connection'}
+                              </span>
+                            </button>
                           </div>
-                          {modelsStatus.state !== 'idle' &&
+                          {modelsStatus.state === 'error' &&
                             modelsStatus.message && (
-                              <p
-                                className={`text-[11px] font-medium mt-1.5 ${
-                                  modelsStatus.state === 'error'
-                                    ? 'text-rose-700'
-                                    : 'text-emerald-700'
-                                }`}
-                              >
+                              <p className="text-[11px] font-medium mt-1.5 text-rose-700">
                                 {modelsStatus.message}
                               </p>
                             )}
+                          {pingResult.status === 'ok' && (
+                            <p
+                              title={`Connected · ${pingResult.model || 'LLM'}${
+                                pingResult.latencyMs !== undefined
+                                  ? ` · ${pingResult.latencyMs}ms`
+                                  : ''
+                              }`}
+                              className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-700 mt-1.5 truncate max-w-full"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span className="truncate">
+                                Connected
+                                {pingResult.latencyMs !== undefined
+                                  ? ` · ${pingResult.latencyMs}ms`
+                                  : pingResult.model
+                                    ? ` · ${pingResult.model}`
+                                    : ''}
+                              </span>
+                            </p>
+                          )}
+                          {pingResult.status === 'error' && (
+                            <p className="inline-flex items-start gap-1.5 text-[11px] font-medium text-rose-700 mt-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                              <span className="break-words">
+                                Connection failed · {pingResult.message}
+                              </span>
+                            </p>
+                          )}
+                          {pingResult.status === 'local-fallback' && (
+                            <p className="inline-flex items-start gap-1.5 text-[11px] font-medium text-amber-800 mt-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                              <span className="break-words">
+                                {pingResult.message}
+                              </span>
+                            </p>
+                          )}
                         </div>
                       </div>
                     </div>
                   )}
 
-                  {/* 3. Batas Analisis & Bahasa Output */}
-                  <div className="pt-4 border-t border-[#DFD7C5] grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                        Max Kutipan per Proses
-                      </label>
-                      <div className="inline-flex rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] p-1 gap-1">
-                        {([50, 100, 200] as const).map((limitVal) => (
-                          <button
-                            key={limitVal}
-                            type="button"
-                            onClick={() =>
-                              updateAiField({ maxQuotesPerRun: limitVal })
-                            }
-                            className={`px-3.5 py-1.5 rounded-lg font-mono text-xs font-semibold transition-colors cursor-pointer ${
-                              activeMaxQuotes === limitVal
-                                ? 'bg-[#1D28F2] text-white'
-                                : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#EFE9DA]'
-                            }`}
-                          >
-                            {limitVal}
-                          </button>
-                        ))}
-                      </div>
-                      <p className="text-[11px] text-[#5B5A6E] mt-1.5">
-                        Batas kutipan yang diproses dalam satu kali run analisis.
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-semibold text-[#121224] mb-1.5">
-                        Bahasa Output
-                      </label>
-                      <div className="relative">
+                  {/* 3. Baris Bawah: Bahasa Output & Simpan Konfigurasi */}
+                  <div className="pt-4 border-t border-[#DFD7C5]">
+                    <label className="block text-xs font-semibold text-[#121224] mb-1.5">
+                      Bahasa Output
+                    </label>
+                    <div className="flex flex-wrap items-center justify-between gap-4">
+                      <div className="relative w-full max-w-xs">
                         <select
                           value={draft.synthesisLanguage}
                           onChange={(e) =>
@@ -1329,79 +1406,29 @@ export function SettingsPage({
                           className="w-4 h-4 pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
                         />
                       </div>
-                      <p className="text-[11px] text-[#5B5A6E] mt-1.5">
-                        Sitasi <code className="font-mono text-[#121224]">FND-xxx</code> ditautkan otomatis.
-                      </p>
-                    </div>
-                  </div>
 
-                  {/* 4. Baris Aksi & Test Connection */}
-                  <div className="pt-4 border-t border-[#DFD7C5] flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2.5 min-w-0">
                       <button
                         type="button"
-                        onClick={handleTestConnection}
-                        disabled={pingResult.status === 'testing'}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60 shrink-0"
+                        disabled={isSaving}
+                        onClick={() => onSaveSettings(draft)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 shrink-0"
                       >
-                        <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
-                        <span>
-                          {pingResult.status === 'testing'
-                            ? activeAiMode === 'local_heuristic'
-                              ? 'Memeriksa...'
-                              : 'Testing...'
-                            : activeAiMode === 'local_heuristic'
-                            ? 'Cek Runtime Lokal'
-                            : 'Test Connection'}
-                        </span>
+                        {isSaving ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>Menyimpan...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Save className="w-3.5 h-3.5" />
+                            <span>Simpan Konfigurasi</span>
+                          </>
+                        )}
                       </button>
-
-                      {pingResult.status === 'ok' && (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span>
-                            {activeAiMode === 'local_heuristic'
-                              ? 'Ready · Model lokal aktif'
-                              : `Connected · ${pingResult.model || 'LLM'}${pingResult.latencyMs !== undefined ? ` (${pingResult.latencyMs}ms)` : ''}`}
-                          </span>
-                        </span>
-                      )}
-
-                      {pingResult.status === 'error' && (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 max-w-md">
-                          <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                          <span className="break-words">
-                            Connection failed · {pingResult.message}
-                          </span>
-                        </span>
-                      )}
-
-                      {pingResult.status === 'local-fallback' && (
-                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                          <span>{pingResult.message}</span>
-                        </span>
-                      )}
                     </div>
-
-                    <button
-                      type="button"
-                      disabled={isSaving}
-                      onClick={() => onSaveSettings(draft)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 shrink-0"
-                    >
-                      {isSaving ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Menyimpan...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Save className="w-3.5 h-3.5" />
-                          <span>Simpan Konfigurasi</span>
-                        </>
-                      )}
-                    </button>
+                    <p className="text-[11px] text-[#5B5A6E] mt-1.5">
+                      Sitasi <code className="font-mono text-[#121224]">FND-xxx</code> ditautkan otomatis.
+                    </p>
                   </div>
                 </section>
               )}
@@ -1538,6 +1565,18 @@ export function SettingsPage({
                         );
                       })}
                     </div>
+
+                    <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
+                      <button
+                        type="button"
+                        disabled={!dirtySections['scraping-worker'] || isSaving}
+                        onClick={() => onSaveSettings(draft)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
+                      </button>
+                    </div>
                   </section>
 
                   <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-6 space-y-4">
@@ -1550,7 +1589,7 @@ export function SettingsPage({
                       </p>
                     </div>
 
-                    <div className="space-y-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
                       {(
                         [
                           {
@@ -1675,12 +1714,18 @@ export function SettingsPage({
                                 }}
                                 className={`inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 py-2 rounded-xl transition-colors cursor-pointer shrink-0 ${
                                   hasAnyRegistered
-                                    ? 'border border-[#D5CBB8] bg-[#FCFBF7] hover:border-[#1D28F2] text-[#121224]'
+                                    ? 'border border-[#D5CBB8] bg-[#FCFBF7] hover:border-[#1D28F2] hover:text-[#1D28F2] text-[#121224]'
                                     : 'bg-[#1D28F2] hover:bg-[#1620C9] text-white'
                                 }`}
                               >
-                                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                                <span>Hubungkan Akun</span>
+                                {hasAnyRegistered ? (
+                                  <>
+                                    <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                                    <span>Tambah Akun</span>
+                                  </>
+                                ) : (
+                                  <span>Connect</span>
+                                )}
                               </button>
                             </div>
 
@@ -1781,10 +1826,13 @@ export function SettingsPage({
                                     }
                                   };
 
+                                  const rowTestStatus =
+                                    socialRowTestStatus[acc.id] ?? null;
+
                                   return (
                                     <div
                                       key={acc.id}
-                                      className="flex items-center justify-between gap-3 rounded-xl bg-[#F4EFE2]/70 border border-[#E6DEC8] px-3.5 py-2.5"
+                                      className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[#F4EFE2]/70 border border-[#E6DEC8] px-3 py-2.5"
                                     >
                                       <div className="min-w-0 flex-1">
                                         {isEditingThis ? (
@@ -1852,10 +1900,10 @@ export function SettingsPage({
                                         )}
                                       </div>
 
-                                      <div className="flex items-center gap-2 shrink-0">
+                                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                         <button
                                           type="button"
-                                          title="Cek apakah sesi akun masih aktif"
+                                          title="Uji apakah sesi akun masih aktif"
                                           disabled={
                                             Boolean(rowLoading) || !acc.hasSession
                                           }
@@ -1868,19 +1916,31 @@ export function SettingsPage({
                                               ...prev,
                                               [card.key]: null,
                                             }));
+                                            setSocialRowTestStatus((prev) => ({
+                                              ...prev,
+                                              [acc.id]: null,
+                                            }));
                                             try {
                                               const res =
                                                 await apiFetch<SocialTestSessionResponseDto>(
                                                   `/settings/social-test/${card.key}?accountId=${encodeURIComponent(acc.id)}`,
                                                   { method: 'POST' }
                                                 );
-                                              setSocialCardStatus((prev) => ({
+                                              setSocialRowTestStatus((prev) => ({
                                                 ...prev,
-                                                [card.key]: {
-                                                  ok: res.ok,
-                                                  message: res.message,
-                                                },
+                                                [acc.id]: res.ok
+                                                  ? 'Active'
+                                                  : 'Expired',
                                               }));
+                                              if (!res.ok && res.message) {
+                                                setSocialCardStatus((prev) => ({
+                                                  ...prev,
+                                                  [card.key]: {
+                                                    ok: false,
+                                                    message: res.message,
+                                                  },
+                                                }));
+                                              }
                                               const freshAccounts =
                                                 await apiFetch<
                                                   SocialScraperAccountDto[]
@@ -1891,6 +1951,10 @@ export function SettingsPage({
                                                 setSocialAccounts(freshAccounts);
                                               }
                                             } catch (err) {
+                                              setSocialRowTestStatus((prev) => ({
+                                                ...prev,
+                                                [acc.id]: 'Expired',
+                                              }));
                                               setSocialCardStatus((prev) => ({
                                                 ...prev,
                                                 [card.key]: {
@@ -1908,26 +1972,38 @@ export function SettingsPage({
                                               }));
                                             }
                                           }}
-                                          className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                          className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                         >
                                           {rowLoading === 'testing' ? (
                                             <>
                                               <RefreshCw
-                                                className="w-3.5 h-3.5 animate-spin"
+                                                className="w-3 h-3 animate-spin"
                                                 aria-hidden="true"
                                               />
-                                              <span>Mengecek...</span>
+                                              <span>Testing...</span>
                                             </>
                                           ) : (
                                             <>
                                               <Wifi
-                                                className="w-3.5 h-3.5"
+                                                className="w-3 h-3"
                                                 aria-hidden="true"
                                               />
-                                              <span>Cek Koneksi</span>
+                                              <span>Test Session</span>
                                             </>
                                           )}
                                         </button>
+
+                                        {rowTestStatus && (
+                                          <span
+                                            className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0 ${
+                                              rowTestStatus === 'Active'
+                                                ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                                : 'bg-rose-50 border-rose-200 text-rose-700'
+                                            }`}
+                                          >
+                                            {rowTestStatus}
+                                          </span>
+                                        )}
 
                                         <button
                                           type="button"
@@ -2085,7 +2161,7 @@ export function SettingsPage({
                               </div>
                             ) : hasLegacySession ? (
                               <div className="mt-3 pt-3 border-t border-[#E6DEC8] space-y-2">
-                                <div className="flex items-center justify-between gap-3 rounded-xl bg-[#F4EFE2]/70 border border-[#E6DEC8] px-3.5 py-2.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl bg-[#F4EFE2]/70 border border-[#E6DEC8] px-3 py-2.5">
                                   <div className="flex items-center gap-2 min-w-0">
                                     <span className="font-medium text-xs text-[#121224] truncate">
                                       Akun Terhubung
@@ -2095,12 +2171,13 @@ export function SettingsPage({
                                     </span>
                                   </div>
 
-                                  <div className="flex items-center gap-2 shrink-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                                     <button
                                       type="button"
-                                      title="Cek apakah sesi akun masih aktif"
+                                      title="Uji apakah sesi akun masih aktif"
                                       disabled={Boolean(loadingState)}
                                       onClick={async () => {
+                                        const legacyKey = `legacy:${card.key}`;
                                         setSocialActionLoading((prev) => ({
                                           ...prev,
                                           [card.key]: 'testing',
@@ -2109,15 +2186,15 @@ export function SettingsPage({
                                           ...prev,
                                           [card.key]: null,
                                         }));
+                                        setSocialRowTestStatus((prev) => ({
+                                          ...prev,
+                                          [legacyKey]: null,
+                                        }));
                                         try {
                                           if (DATA_MODE === 'local') {
-                                            setSocialCardStatus((prev) => ({
+                                            setSocialRowTestStatus((prev) => ({
                                               ...prev,
-                                              [card.key]: {
-                                                ok: true,
-                                                message:
-                                                  'Koneksi akun tersimpan secara lokal di browser.',
-                                              },
+                                              [legacyKey]: 'Active',
                                             }));
                                           } else {
                                             const res =
@@ -2125,15 +2202,27 @@ export function SettingsPage({
                                                 `/settings/social-test/${card.key}`,
                                                 { method: 'POST' }
                                               );
-                                            setSocialCardStatus((prev) => ({
+                                            setSocialRowTestStatus((prev) => ({
                                               ...prev,
-                                              [card.key]: {
-                                                ok: res.ok,
-                                                message: res.message,
-                                              },
+                                              [legacyKey]: res.ok
+                                                ? 'Active'
+                                                : 'Expired',
                                             }));
+                                            if (!res.ok && res.message) {
+                                              setSocialCardStatus((prev) => ({
+                                                ...prev,
+                                                [card.key]: {
+                                                  ok: false,
+                                                  message: res.message,
+                                                },
+                                              }));
+                                            }
                                           }
                                         } catch (err) {
+                                          setSocialRowTestStatus((prev) => ({
+                                            ...prev,
+                                            [legacyKey]: 'Expired',
+                                          }));
                                           setSocialCardStatus((prev) => ({
                                             ...prev,
                                             [card.key]: {
@@ -2151,26 +2240,39 @@ export function SettingsPage({
                                           }));
                                         }
                                       }}
-                                      className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                      className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1 rounded-lg border border-[#D5CBB8] bg-[#FCFBF7] text-[#121224] hover:border-[#1D28F2] hover:text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                                     >
                                       {loadingState === 'testing' ? (
                                         <>
                                           <RefreshCw
-                                            className="w-3.5 h-3.5 animate-spin"
+                                            className="w-3 h-3 animate-spin"
                                             aria-hidden="true"
                                           />
-                                          <span>Mengecek...</span>
+                                          <span>Testing...</span>
                                         </>
                                       ) : (
                                         <>
                                           <Wifi
-                                            className="w-3.5 h-3.5"
+                                            className="w-3 h-3"
                                             aria-hidden="true"
                                           />
-                                          <span>Cek Koneksi</span>
+                                          <span>Test Session</span>
                                         </>
                                       )}
                                     </button>
+
+                                    {socialRowTestStatus[`legacy:${card.key}`] && (
+                                      <span
+                                        className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-semibold shrink-0 ${
+                                          socialRowTestStatus[`legacy:${card.key}`] ===
+                                          'Active'
+                                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                                            : 'bg-rose-50 border-rose-200 text-rose-700'
+                                        }`}
+                                      >
+                                        {socialRowTestStatus[`legacy:${card.key}`]}
+                                      </span>
+                                    )}
 
                                     <AccountRowActionMenu
                                       disabled={Boolean(loadingState)}
@@ -2311,6 +2413,18 @@ export function SettingsPage({
                         />
                       </div>
                     </div>
+
+                    <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
+                      <button
+                        type="button"
+                        disabled={!dirtySections['scraping-worker'] || isSaving}
+                        onClick={() => onSaveSettings(draft)}
+                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                      >
+                        <Save className="w-3.5 h-3.5" />
+                        <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
+                      </button>
+                    </div>
                   </section>
 
                   <details className="group bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
@@ -2396,6 +2510,18 @@ export function SettingsPage({
                           className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
                         />
                       </div>
+
+                      <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
+                        <button
+                          type="button"
+                          disabled={!dirtySections['scraping-worker'] || isSaving}
+                          onClick={() => onSaveSettings(draft)}
+                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                        >
+                          <Save className="w-3.5 h-3.5" />
+                          <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
+                        </button>
+                      </div>
                     </div>
                   </details>
                 </>
@@ -2458,6 +2584,18 @@ export function SettingsPage({
                       />
                     </label>
                   </div>
+
+                  <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      disabled={!dirtySections['methodology-pdf'] || isSaving}
+                      onClick={() => onSaveSettings(draft)}
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
+                    </button>
+                  </div>
                 </section>
               )}
 
@@ -2473,7 +2611,7 @@ export function SettingsPage({
                         <span>Cadangan Data Workspace</span>
                       </h2>
                       <p className="text-xs text-[#5B5A6E] mt-0.5">
-                        Unduh atau pulihkan salinan seluruh project dan konfigurasi workspace dalam format JSON.
+                        Download atau pulihkan salinan seluruh project dan konfigurasi workspace dalam format JSON.
                       </p>
                     </div>
 
@@ -2501,7 +2639,7 @@ export function SettingsPage({
                           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:border-[#1D28F2] hover:text-[#1D28F2] border border-[#D5CBB8] text-[#121224] text-xs font-semibold cursor-pointer transition-colors"
                         >
                           <Upload className="w-3.5 h-3.5" />
-                          <span>Impor Cadangan</span>
+                          <span>Import Backup</span>
                         </button>
                         <button
                           type="button"
@@ -2509,7 +2647,7 @@ export function SettingsPage({
                           className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold shadow-sm cursor-pointer transition-colors"
                         >
                           <Download className="w-3.5 h-3.5" />
-                          <span>Ekspor Cadangan</span>
+                          <span>Export Backup</span>
                         </button>
                       </div>
                     </div>
@@ -2615,7 +2753,7 @@ export function SettingsPage({
         }}
         maxWidthClass="max-w-md"
         title="Pulihkan Cadangan Data?"
-        subtitle={`Pratinjau file "${pendingImportBackup?.fileName ?? ''}" sebelum dipulihkan.`}
+        subtitle={`Preview file "${pendingImportBackup?.fileName ?? ''}" sebelum dipulihkan.`}
         footer={
           <>
             <button
@@ -2692,7 +2830,7 @@ export function SettingsPage({
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[#5B5A6E]">Tanggal Ekspor</span>
+              <span className="text-[#5B5A6E]">Tanggal Export</span>
               <span className="font-mono font-semibold text-[#121224]">
                 {pendingImportBackup?.exportedAt
                   ? new Date(pendingImportBackup.exportedAt).toLocaleString(
@@ -2772,7 +2910,7 @@ export function SettingsPage({
         }
       >
         <p className="text-xs text-[#5B5A6E] leading-relaxed">
-          Project dan temuan riset Anda tetap aman. Hanya setelan konfigurasi workspace yang kembali ke standar awal.
+          Project dan temuan riset tetap aman. Hanya setelan konfigurasi workspace yang kembali ke standar awal.
         </p>
       </Dialog>
     </div>

@@ -1307,7 +1307,7 @@ export function MonitoredAccountsView({
             </div>
           ) : filteredAccounts.length === 0 ? (
             <div className="px-6 py-8 text-center text-xs text-[#6B645C]">
-              Tidak ada akun atau aplikasi yang cocok dengan pencarian Anda.
+              Tidak ada akun atau aplikasi yang cocok dengan pencarian.
             </div>
           ) : (
             <div className="p-4 space-y-2">

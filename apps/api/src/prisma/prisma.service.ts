@@ -18,6 +18,12 @@ export class PrismaService
       await this.$connect();
       try {
         await this.$queryRaw`SELECT 1 FROM "WorkspaceSetting" LIMIT 1`;
+        await this.$executeRawUnsafe(
+          'ALTER TABLE "User" ADD COLUMN IF NOT EXISTS "isBanned" BOOLEAN NOT NULL DEFAULT false'
+        ).catch(() => undefined);
+        await this.$executeRawUnsafe(
+          'ALTER TABLE "ThresholdConfig" ADD COLUMN IF NOT EXISTS "noiseKeywords" JSONB NOT NULL DEFAULT \'[]\''
+        ).catch(() => undefined);
       } catch (schemaErr) {
         const msg =
           schemaErr instanceof Error ? schemaErr.message : String(schemaErr);

@@ -25,7 +25,7 @@ export class AiConfigInputDto {
   @IsOptional() @IsBoolean() hasApiKey?: boolean;
   @IsOptional() @IsString() baseUrl?: string;
   @IsOptional() @IsString() model?: string;
-  @IsOptional() @IsInt() @Min(10) @Max(500) maxQuotesPerRun?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(500) maxQuotesPerRun?: number;
   @IsOptional() @IsBoolean() includeRawFindings?: boolean;
 }
 
@@ -36,7 +36,7 @@ export class UpdateSettingsDto {
   @IsOptional() @IsInt() @Min(1) @Max(2) clusteringConcurrency?: number;
   @IsOptional() @IsIn(['local_heuristic', 'local_ollama', 'cloud_token']) aiProviderMode?: AiProviderMode | 'local_ollama';
   @IsOptional() @IsIn(['gemini', 'openai', 'anthropic', 'openrouter', 'custom']) cloudAiVendor?: CloudAiVendor;
-  @IsOptional() @IsInt() @Min(10) @Max(500) aiMaxQuotesPerRun?: number;
+  @IsOptional() @IsInt() @Min(0) @Max(500) aiMaxQuotesPerRun?: number;
   @IsOptional() @IsBoolean() aiIncludeRawFindings?: boolean;
   @IsOptional() @IsObject() aiConfig?: AiConfigInputDto;
   @IsOptional() @IsIn(['claude', 'openrouter', 'custom-openai', 'gemini', 'openai', 'ollama']) llmProvider?: string;
@@ -89,6 +89,11 @@ export class UpdateThresholdDto {
   @IsOptional()
   @IsArray()
   parameters?: Record<string, unknown>[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  noiseKeywords?: string[];
 }
 
 export class CreateAccountDto {

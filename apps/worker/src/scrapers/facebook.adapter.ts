@@ -1,4 +1,64 @@
-import { SocialPlatformKey, SourcePlatform } from '@signal/shared';
+import { createHash } from 'node:crypto';
+import {
+  extractCoreQueryTerms,
+  matchesExpandedContext,
+  SocialPlatformKey,
+  SourcePlatform,
+} from '@signal/shared';
+
+function buildFacebookExternalId(
+  referenceUrl: string | undefined,
+  author: string,
+  quote: string
+): string {
+  const rawUrl = (referenceUrl || '').trim();
+  const commentFragMatch = rawUrl.match(/#(c-[a-z0-9_-]+)$/i);
+  const commentSuffix = commentFragMatch ? `:${commentFragMatch[1]}` : '';
+  const idMatch =
+    rawUrl.match(/[?&](?:story_fbid|fbid|v)=([a-zA-Z0-9_-]{5,})/i) ||
+    rawUrl.match(/\/(?:posts|permalink|reel|videos)\/([a-zA-Z0-9._-]{5,})/i) ||
+    rawUrl.match(/#(fb-[a-z0-9]+)/i);
+  if (idMatch?.[1]) {
+    return `fb-${idMatch[1]}${commentSuffix}`;
+  }
+  const normalized = `${author.trim().toLowerCase()}::${quote.replace(/\s+/g, ' ').trim().toLowerCase()}`;
+  const digest = createHash('sha1').update(normalized).digest('hex').slice(0, 16);
+  return `fb-${digest}`;
+}
+
+function isFacebookSystemUiText(text: string): boolean {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  if (!clean) return true;
+  return (
+    /^(?:including results for|search instead for|people also search for|menampilkan hasil untuk|telusuri sebagai gantinya|orang juga menelusuri|hasil untuk|filter hasil|lihat semua hasil)\b/i.test(
+      clean
+    ) ||
+    /^(?:including results for|search instead for|people also search for)\b/i.test(
+      clean
+    )
+  );
+}
+
+function isInvalidFacebookAuthor(author: string): boolean {
+  const clean = author.trim().replace(/^@+/, '').toLowerCase();
+  if (!clean || clean === 'facebook_user' || clean === 'facebook_commenter' || clean === 'facebook_page') {
+    return true;
+  }
+  return /^(?:posts?|postingan|filters?|semua|people also search for|search instead for|including results for)$/i.test(
+    clean
+  );
+}
+
+function finalizeFacebookItem(item: RawScrapedItem): RawScrapedItem {
+  return {
+    ...item,
+    source: 'Facebook',
+    channel: 'facebook',
+    externalId:
+      item.externalId ||
+      buildFacebookExternalId(item.referenceUrl, item.author, item.quote),
+  };
+}
 import {
   AdapterScrapeResult,
   AdapterTimeoutError,
@@ -93,16 +153,17 @@ async function fetchPublicFacebookMetaItem(
       ogTitle.replace(/\s*[|–-]\s*Facebook$/i, '').trim() ||
       'facebook_page';
 
-    return {
+    return finalizeFacebookItem({
       quote: ogDesc.slice(0, 650),
       author: authorBase.startsWith('@') ? authorBase : `@${authorBase}`,
       source: 'Facebook',
+      channel: 'facebook',
       referenceUrl: ogUrl,
       isDirectTag: Boolean(handleHint),
       mentionedAccount: handleHint
         ? `@${handleHint.replace(/^@+/, '')}`
         : undefined,
-    };
+    });
   } catch {
     return null;
   } finally {
@@ -178,12 +239,21 @@ export class FacebookAdapter implements SourceAdapter {
     }
 
     const items: RawScrapedItem[] = [];
-    const seenQuotes = new Set<string>();
+    const seenKeys = new Set<string>();
     const pushUnique = (list: RawScrapedItem[]) => {
-      for (const item of list) {
-        const key = `${item.author}:${item.quote.slice(0, 80).toLowerCase()}`;
-        if (!item.quote.trim() || seenQuotes.has(key)) continue;
-        seenQuotes.add(key);
+      for (const rawItem of list) {
+        if (
+          isFacebookSystemUiText(rawItem.quote) ||
+          (scopeType !== 'account_content' &&
+            scopeType !== 'post_urls' &&
+            isInvalidFacebookAuthor(rawItem.author))
+        ) {
+          continue;
+        }
+        const item = finalizeFacebookItem(rawItem);
+        const key = `${item.externalId}:${item.quote.slice(0, 80).toLowerCase()}`;
+        if (!item.quote.trim() || seenKeys.has(key)) continue;
+        seenKeys.add(key);
         items.push(item);
       }
     };
@@ -219,14 +289,63 @@ export class FacebookAdapter implements SourceAdapter {
       const subQueries = extractSubQueries(ctx.query, 3);
       const baseTerms = subQueries.length > 0 ? subQueries : [ctx.query];
       const kwFilter = (ctx.keywordFilter ?? '').trim();
-      const mentionTerms =
-        scopeType === 'account_mentions' && targetHandles.length > 0
-          ? targetHandles.flatMap((h) => {
-              const clean = h.replace(/^@+/, '');
-              if (kwFilter) {
-                return [`${clean} ${kwFilter}`, clean];
+      const fbOnlyTargets = (ctx.targetAccounts || []).filter(
+        (acc) => acc.platform === 'Facebook'
+      );
+      const fallbackOtherTargets =
+        fbOnlyTargets.length > 0
+          ? fbOnlyTargets
+          : (ctx.targetAccounts || []);
+      const brandDisplayNames = Array.from(
+        new Set(
+          fallbackOtherTargets
+            .map((acc) => {
+              const disp = (acc.displayName || '').trim();
+              if (disp.length >= 2) {
+                return disp
+                  .replace(/^@+/, '')
+                  .replace(/\s*\(.*?\)\s*$/, '')
+                  .trim();
               }
-              return [clean];
+              const id = (acc.identifier || '').trim().replace(/^@+/, '');
+              // Avoid raw reverse-DNS Play Store package IDs (com.gojek.app) when falling back across platforms
+              if (/^[a-z0-9_]+(\.[a-z0-9_]+)+$/i.test(id) && acc.platform === 'Play Store') {
+                return '';
+              }
+              return id;
+            })
+            .filter((name) => name.length >= 2)
+        )
+      );
+      const explicitFbHandles = fbOnlyTargets
+        .map((acc) => (acc.identifier || '').trim().replace(/^@+/, ''))
+        .filter(Boolean);
+      const searchAnchors = Array.from(
+        new Set([
+          ...brandDisplayNames,
+          ...(fbOnlyTargets.length > 0 ? explicitFbHandles : []),
+        ])
+      ).slice(0, 3);
+      const coreFilterTerms = extractCoreQueryTerms(
+        scopeType === 'global' ? ctx.query : kwFilter
+      );
+      const mentionTerms =
+        scopeType === 'account_mentions' && searchAnchors.length > 0
+          ? searchAnchors.flatMap((anchor) => {
+              if (kwFilter) {
+                const tokenPair =
+                  coreFilterTerms.length >= 2
+                    ? `${anchor} ${coreFilterTerms[0]}`
+                    : '';
+                return [
+                  `${anchor} ${kwFilter}`,
+                  ...(tokenPair && tokenPair !== `${anchor} ${kwFilter}`
+                    ? [tokenPair]
+                    : []),
+                  anchor,
+                ];
+              }
+              return [anchor];
             })
           : [];
       const effectiveTerms =
@@ -240,17 +359,38 @@ export class FacebookAdapter implements SourceAdapter {
         effectiveTerms,
         ctx
       );
+      const relevanceBrands = Array.from(
+        new Set([
+          ...searchAnchors,
+          ...(fbOnlyTargets.length > 0 ? targetHandles : []),
+        ])
+      );
       pushUnique(
-        fbSearchResult.items.map((item) =>
-          scopeType === 'account_mentions' && targetHandles.length > 0
-            ? {
-                ...item,
-                isDirectTag: true,
-                mentionedAccount:
-                  item.mentionedAccount || `@${targetHandles[0]}`,
-              }
-            : item
-        )
+        fbSearchResult.items
+          .filter((item) => {
+            if (coreFilterTerms.length === 0) return true;
+            return matchesExpandedContext(
+              item.quote,
+              coreFilterTerms,
+              relevanceBrands
+            );
+          })
+          .map((item) => {
+            const lowerQuote = item.quote.toLowerCase();
+            const matchedAnchor = relevanceBrands.find((b) =>
+              lowerQuote.includes(b.replace(/^@+/, '').toLowerCase())
+            );
+            const fallbackMention = matchedAnchor || relevanceBrands[0] || targetHandles[0] || '';
+            return scopeType === 'account_mentions' && fallbackMention
+              ? {
+                  ...item,
+                  isDirectTag: true,
+                  mentionedAccount:
+                    item.mentionedAccount ||
+                    `@${fallbackMention.replace(/^@+/, '')}`,
+                }
+              : item;
+          })
       );
 
       return {

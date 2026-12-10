@@ -42,6 +42,8 @@ import {
   buildFindingsCsv,
   calculateFindingScore,
   classifyFindingHeuristic,
+  decodeHtmlEntities,
+  findVerifiedMentionHandle,
   isGenericNoiseFinding,
 } from '@signal/shared';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
@@ -279,6 +281,7 @@ export function FindingsTab({
       quote: f.quote,
       author: f.author,
       source: f.source,
+      noiseKeywords: thresholdConfig.noiseKeywords,
     });
   };
 
@@ -288,7 +291,7 @@ export function FindingsTab({
         const s = getSuggestionForFinding(f);
         return s.suggestedStatus !== 'Raw / Perlu Triage' && s.confidence >= 0.72;
       }).length,
-    [rawFindings]
+    [rawFindings, thresholdConfig.noiseKeywords]
   );
 
   const genericNoiseCount = useMemo(
@@ -297,15 +300,30 @@ export function FindingsTab({
         const s = getSuggestionForFinding(f);
         return (
           (s.suggestedStatus === 'Noise / Archived' && s.confidence >= 0.85) ||
-          isGenericNoiseFinding(f)
+          isGenericNoiseFinding(f, thresholdConfig.noiseKeywords)
         );
       }).length,
-    [rawFindings]
+    [rawFindings, thresholdConfig.noiseKeywords]
   );
 
   const monitoredHandles = useMemo(
-    () => monitoredAccounts.map((a) => a.handle),
-    [monitoredAccounts]
+    () =>
+      Array.from(
+        new Set(
+          [
+            ...monitoredAccounts.flatMap((a) => [a.handle, a.displayName || '']),
+            ...versionKeywords.flatMap((kw) =>
+              (kw.targetAccounts || []).flatMap((t) => [
+                t.identifier || '',
+                t.displayName || '',
+              ])
+            ),
+          ]
+            .map((s) => s.trim())
+            .filter(Boolean)
+        )
+      ),
+    [monitoredAccounts, versionKeywords]
   );
 
   const authorFreqMap = useMemo(
@@ -354,12 +372,29 @@ export function FindingsTab({
     return counts;
   }, [baseFindingsForChannels]);
 
+  const activeKeywordSources = useMemo(() => {
+    const set = new Set<SourcePlatform>();
+    const targetKws =
+      selectedKeywordId === 'All'
+        ? versionKeywords
+        : versionKeywords.filter((k) => k.id === selectedKeywordId);
+    for (const kw of targetKws) {
+      for (const src of kw.sources || []) {
+        set.add(src as SourcePlatform);
+      }
+    }
+    return set;
+  }, [versionKeywords, selectedKeywordId]);
+
   const visibleChannelOptions = useMemo(
     () =>
       SOURCE_CHANNEL_OPTIONS.filter(
-        (opt) => (sourceCounts.get(opt.value) ?? 0) > 0 || sourceFilter === opt.value
+        (opt) =>
+          (sourceCounts.get(opt.value) ?? 0) > 0 ||
+          activeKeywordSources.has(opt.value) ||
+          sourceFilter === opt.value
       ),
-    [sourceCounts, sourceFilter]
+    [sourceCounts, activeKeywordSources, sourceFilter]
   );
 
   const filteredFindings = useMemo(() => {
@@ -551,12 +586,12 @@ export function FindingsTab({
     } catch (err) {
       notify({
         type: 'error',
-        title: 'Ekspor CSV Gagal',
+        title: 'Export CSV Gagal',
         source: 'Hasil Temuan',
         message:
           err instanceof Error
             ? err.message
-            : 'Gagal mengekspor data temuan ke CSV.',
+            : 'Gagal export data temuan ke CSV.',
       });
     } finally {
       setIsExportingCsv(false);
@@ -774,7 +809,7 @@ export function FindingsTab({
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
                     <Download className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
-                    <span>{isExportingCsv ? 'Menyiapkan...' : 'Ekspor CSV'}</span>
+                    <span>{isExportingCsv ? 'Menyiapkan...' : 'Export CSV'}</span>
                   </span>
                   <span className="font-mono text-[11px] text-[#5B5A6E] tabular-nums">
                     ({filteredFindings.length})
@@ -989,6 +1024,11 @@ export function FindingsTab({
                 monitoredHandles,
                 authorFreqMap
               );
+              const verifiedMentionHandle = findVerifiedMentionHandle(
+                finding,
+                monitoredHandles
+              );
+              const decodedQuoteText = decodeHtmlEntities(finding.quote);
               const suggestions = allProjectLabels.filter(
                 (lbl) => !finding.labels.includes(lbl)
               );
@@ -1125,9 +1165,9 @@ export function FindingsTab({
                     <p className="text-[13.5px] leading-relaxed text-[#121224]">
                       “
                       {autoHighlightKeywords ? (
-                        <HighlightQuote text={finding.quote} keywords={keywords} />
+                        <HighlightQuote text={decodedQuoteText} keywords={keywords} />
                       ) : (
-                        finding.quote
+                        decodedQuoteText
                       )}
                       ”
                     </p>
@@ -1172,10 +1212,10 @@ export function FindingsTab({
                           <MessageCircle className="w-3 h-3 text-[#1A1AFF]" />
                           {(finding.comments ?? Math.max(2, Math.round((finding.interactions ?? 18) * 0.15))).toLocaleString('id-ID')}
                         </span>
-                        {finding.mentionedAccount && (
+                        {verifiedMentionHandle && (
                           <span className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#F4EFE2] text-[#1A1AFF] border border-[#1A1AFF]">
                             <AtSign className="w-2.5 h-2.5" />
-                            {finding.mentionedAccount.replace(/^@/, '')}
+                            {verifiedMentionHandle.replace(/^@/, '')}
                           </span>
                         )}
 
@@ -1462,7 +1502,7 @@ export function FindingsTab({
                                 </span>
                                 <p className="text-[13px] text-[#121224] truncate">
                                   <HighlightQuote
-                                    text={finding.quote}
+                                    text={decodeHtmlEntities(finding.quote)}
                                     keywords={keywords}
                                   />
                                 </p>

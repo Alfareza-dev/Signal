@@ -2,7 +2,7 @@ import { SocialPlatformKey, SourcePlatform } from '@signal/shared';
 import type { Browser, BrowserContext, Page, Response } from 'playwright';
 import {
   detectCaptchaGate,
-  launchHeadlessBrowser,
+  launchHeadlessBrowserWithMeta,
 } from '../common/browser-launcher';
 import {
   AdapterScrapeResult,
@@ -104,7 +104,11 @@ function createItemCollector(limit: number, ctx: ScrapeAdapterContext) {
       if (map.size >= limit) return false;
       const cleanQuote = item.quote.trim();
       if (!cleanQuote) return false;
-      const key = item.referenceUrl || `${item.author}:${cleanQuote.slice(0, 80)}`;
+      const key = item.externalId
+        ? `${item.source}:ext:${item.externalId}`
+        : item.referenceUrl
+          ? `${item.source}:url:${item.referenceUrl}`
+          : `${item.source}:${item.author}:${cleanQuote.slice(0, 80)}`;
       if (map.has(key)) return false;
       const normalized = { ...item, quote: cleanQuote };
       map.set(key, normalized);
@@ -114,9 +118,25 @@ function createItemCollector(limit: number, ctx: ScrapeAdapterContext) {
   };
 }
 
+export function cleanThreadsLeadingPrefix(raw: string): string {
+  let out = raw.replace(/\u00a0/g, ' ').trim();
+  const TIME_PREFIX_RE =
+    /^(?:\d+\s*(?:hari|jam|menit|detik|minggu|bulan|tahun|mnt|dtk|mgg|hr|bln|thn|min|mins|hrs?|days?|wks?|mos?|yrs?|[smhdjw])(?:\s+yang\s+lalu|\s+lalu|\s+ago)?)(?:[\s·•\-:|]+|$)/i;
+  const LOCATION_TIME_PREFIX_RE =
+    /^[A-ZÀ-ÖØ-Þ][A-Za-zÀ-ÖØ-öø-ÿ.,\s-]{1,28}\s+(?:\d+\s*(?:hari|jam|menit|detik|minggu|bulan|tahun|mnt|dtk|mgg|hr|min|mins|hrs?|days?|wks?|[smhdjw])(?:\s+yang\s+lalu|\s+lalu|\s+ago)?)(?:[\s·•\-:|]+|$)/;
+
+  for (let i = 0; i < 4; i++) {
+    const before = out;
+    out = out.replace(TIME_PREFIX_RE, '').trim();
+    out = out.replace(LOCATION_TIME_PREFIX_RE, '').trim();
+    if (out === before) break;
+  }
+  return out.replace(/^(?:·|•|-|\||:)+\s*/, '').trim();
+}
+
 function parseThreadsCardText(rawText: string, author: string): string {
   const COUNT = /^(\/|\d+([.,]\d+)?( rb| jt| K| M)?|\d+\/\d+)$/;
-  const DATE = /^(\d{1,2}\/\d{1,2}\/\d{2,4}|\d+\s?(dtk|mnt|jam|hr|mgg|[smhjdw]))$/i;
+  const DATE = /^(\d{1,2}\/\d{1,2}\/\d{2,4}|\d+\s?(dtk|mnt|jam|hari|hr|mgg|bln|[smhdjw]))$/i;
   const lines = rawText
     .split('\n')
     .map((l) => l.trim())
@@ -128,7 +148,7 @@ function parseThreadsCardText(rawText: string, author: string): string {
   while (body.length > 1 && COUNT.test(body[body.length - 1])) {
     body.pop();
   }
-  return body.join('\n').trim();
+  return cleanThreadsLeadingPrefix(body.join('\n').trim());
 }
 
 function collectTweetsFromJson(
@@ -403,7 +423,7 @@ function collectThreadsFromJson(
         quote: text,
         author: `@${username.replace(/^@/, '')}`,
         source: 'Threads',
-        referenceUrl: `https://www.threads.net/@${username}/post/${code}`,
+        referenceUrl: `https://www.threads.com/@${username}/post/${code}`,
         likes,
         shares: 0,
         comments,
@@ -469,76 +489,104 @@ async function runSingleTermPlatform(
   page.on('response', onResponse);
   try {
     if (platformKey === 'twitter') {
-      await page.goto(
-        `https://x.com/search?q=${encodeURIComponent(term)}&src=typed_query&f=live`,
-        { waitUntil: 'domcontentloaded', timeout: 15000 }
-      );
-      await waitWithAbort(3200, signal);
+      const searchTabs = [
+        { mode: 'live', suffix: '&f=live' },
+        { mode: 'top', suffix: '&f=top' },
+      ];
+      for (const tab of searchTabs) {
+        if (collector.size >= limit || signal?.aborted) break;
+        if (tab.mode === 'top' && collector.size >= Math.min(limit, 5)) break;
 
-      if (/\/(i\/flow\/)?login/i.test(page.url())) {
-        return {
-          status: 'session_expired',
-          message:
-            'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
-        };
-      }
-      if (await detectCaptchaGate(page)) {
-        return {
-          status: 'rate_limited',
-          message:
-            'X / Twitter meminta verifikasi keamanan di browser. Coba akun lain atau hubungkan ulang.',
-        };
-      }
+        await page.goto(
+          `https://x.com/search?q=${encodeURIComponent(term)}&src=typed_query${tab.suffix}`,
+          { waitUntil: 'domcontentloaded', timeout: 15000 }
+        );
+        await page
+          .waitForSelector('article[data-testid="tweet"] div[data-testid="tweetText"]', {
+            timeout: 6500,
+          })
+          .catch(() => null);
+        await waitWithAbort(1200, signal);
 
-      const bodyText = await page
-        .locator('body')
-        .innerText({ timeout: 1500 })
-        .catch(() => '');
-      if (/rate limit exceeded|something went wrong.*try again/i.test(bodyText)) {
-        return {
-          status: 'rate_limited',
-          message:
-            'Permintaan dibatasi sementara oleh X / Twitter. Coba lagi nanti atau pakai akun cadangan.',
-        };
-      }
-
-      let stale = 0;
-      while (collector.size < limit && stale < 3 && !signal?.aborted) {
-        const before = collector.size;
-        const domTweets = await page
-          .evaluate(() =>
-            Array.from(
-              document.querySelectorAll('article[data-testid="tweet"]')
-            ).map((article) => {
-              const t = article.querySelector('time');
-              const href = t?.closest('a')?.getAttribute('href') || '';
-              const text =
-                (
-                  article.querySelector(
-                    '[data-testid="tweetText"]'
-                  ) as HTMLElement | null
-                )?.innerText || '';
-              return { href, text };
-            })
-          )
-          .catch(() => []);
-
-        for (const t of domTweets) {
-          if (collector.size >= limit) break;
-          const m = t.href.match(/^\/([^/]+)\/status\/(\d+)/);
-          if (!m || !t.text.trim()) continue;
-          collector.push({
-            quote: t.text,
-            author: `@${m[1]}`,
-            source: 'X / Twitter',
-            referenceUrl: `https://x.com${m[0]}`,
-          });
+        if (/\/(i\/flow\/)?login/i.test(page.url())) {
+          return {
+            status: 'session_expired',
+            message: 'Sesi X kedaluwarsa, silakan Re-login di extension',
+          };
+        }
+        if (await detectCaptchaGate(page)) {
+          return {
+            status: 'rate_limited',
+            message:
+              'X / Twitter meminta verifikasi keamanan di browser. Coba akun lain atau hubungkan ulang.',
+          };
         }
 
-        stale = collector.size === before ? stale + 1 : 0;
-        if (collector.size >= limit) break;
-        await page.mouse.wheel(0, 2600);
-        await jitterWait(signal);
+        const bodyText = await page
+          .locator('body')
+          .innerText({ timeout: 1500 })
+          .catch(() => '');
+        if (/rate limit exceeded|something went wrong.*try again/i.test(bodyText)) {
+          return {
+            status: 'rate_limited',
+            message:
+              'Permintaan dibatasi sementara oleh X / Twitter. Coba lagi nanti atau pakai akun cadangan.',
+          };
+        }
+
+        let scrollRound = 0;
+        let stale = 0;
+        while (
+          collector.size < limit &&
+          scrollRound < 3 &&
+          stale < 2 &&
+          !signal?.aborted
+        ) {
+          const before = collector.size;
+          const domTweets = await page
+            .evaluate(() =>
+              Array.from(
+                document.querySelectorAll('article[data-testid="tweet"]')
+              ).map((article) => {
+                const t = article.querySelector('time');
+                const href = t?.closest('a')?.getAttribute('href') || '';
+                const dt = t?.getAttribute('datetime') || undefined;
+                const text =
+                  (
+                    article.querySelector(
+                      'div[data-testid="tweetText"]'
+                    ) as HTMLElement | null
+                  )?.innerText || '';
+                return { href, dt, text };
+              })
+            )
+            .catch(() => []);
+
+          for (const t of domTweets) {
+            if (collector.size >= limit) break;
+            const m = t.href.match(/^\/([^/]+)\/status\/(\d+)/);
+            if (!m || !t.text.trim()) continue;
+            collector.push({
+              quote: t.text,
+              author: `@${m[1]}`,
+              source: 'X / Twitter',
+              referenceUrl: `https://x.com${m[0]}`,
+              publishedAt: t.dt,
+            });
+          }
+
+          stale = collector.size === before ? stale + 1 : 0;
+          scrollRound += 1;
+          if (collector.size >= limit || scrollRound >= 3) break;
+          await page.mouse.wheel(0, 2600);
+          await jitterWait(signal);
+          if (/\/(i\/flow\/)?login/i.test(page.url())) {
+            return {
+              status: 'session_expired',
+              message: 'Sesi X kedaluwarsa, silakan Re-login di extension',
+            };
+          }
+        }
       }
       return {};
     }
@@ -548,7 +596,7 @@ async function runSingleTermPlatform(
         `https://www.instagram.com/explore/search/keyword/?q=${encodeURIComponent(term)}`,
         { waitUntil: 'domcontentloaded', timeout: 15000 }
       );
-      await waitWithAbort(3200, signal);
+      await waitWithAbort(3500, signal);
 
       if (/\/(accounts\/login|challenge|checkpoint)/i.test(page.url())) {
         return {
@@ -565,9 +613,20 @@ async function runSingleTermPlatform(
         };
       }
 
-      let stale = 0;
-      while (collector.size < limit && stale < 3 && !signal?.aborted) {
-        const before = collector.size;
+      const igBodyText = await page
+        .locator('body')
+        .innerText({ timeout: 1500 })
+        .catch(() => '');
+      if (/please wait a few minutes|try again later|rate limit/i.test(igBodyText)) {
+        return {
+          status: 'rate_limited',
+          message:
+            'Instagram membatasi permintaan sementara. Coba lagi beberapa menit atau pakai akun cadangan.',
+        };
+      }
+
+      const postLinks = new Set<string>();
+      for (let i = 0; i < 5 && postLinks.size < limit * 2 && !signal?.aborted; i++) {
         const domPosts = await page
           .evaluate(() =>
             Array.from(
@@ -580,22 +639,107 @@ async function runSingleTermPlatform(
           .catch(() => []);
 
         for (const p of domPosts) {
-          if (collector.size >= limit) break;
-          if (!p.href || !p.alt || p.alt.trim().length < 15) continue;
+          if (!p.href) continue;
           const cleanHref = p.href.split('?')[0];
-          collector.push({
-            quote: p.alt.trim(),
-            author: '@instagram_member',
-            source: 'Instagram',
-            referenceUrl: new URL(cleanHref, 'https://www.instagram.com').href,
-            hasMedia: true,
-          });
+          const absUrl = new URL(cleanHref, 'https://www.instagram.com').href;
+          postLinks.add(absUrl);
+
+          const altTrim = p.alt.trim();
+          const isAutoGeneratedAlt =
+            /^(?:photo by|image may contain|may be an image|foto oleh|mungkin gambar)/i.test(
+              altTrim
+            );
+          if (altTrim.length >= 20 && !isAutoGeneratedAlt && collector.size < limit) {
+            collector.push({
+              quote: altTrim,
+              author: '@instagram_member',
+              source: 'Instagram',
+              referenceUrl: absUrl,
+              hasMedia: true,
+            });
+          }
         }
 
-        stale = collector.size === before ? stale + 1 : 0;
-        if (collector.size >= limit) break;
+        if (postLinks.size >= limit && collector.size >= limit) break;
         await page.mouse.wheel(0, 2400);
-        await jitterWait(signal);
+        await jitterWait(signal, 1200, 2200);
+      }
+
+      // Like keyword-tracker: open discovered /p/ and /reel/ pages to read real og:description captions, @author & datetime
+      const existingUrls = new Set(
+        collector.items.map((item) => item.referenceUrl)
+      );
+      const detailUrls = Array.from(postLinks)
+        .filter((u) => !existingUrls.has(u) && !u.includes('/explore/'))
+        .slice(0, Math.min(Math.max(1, limit - collector.size) + 2, 12));
+
+      for (const postUrl of detailUrls) {
+        if (collector.size >= limit || signal?.aborted) break;
+        try {
+          await page.goto(postUrl, { waitUntil: 'domcontentloaded', timeout: 12000 });
+          await jitterWait(signal, 1300, 2500);
+          if (/\/accounts\/login/i.test(page.url())) {
+            if (collector.size === 0) {
+              return {
+                status: 'session_expired',
+                message:
+                  'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+              };
+            }
+            break;
+          }
+
+          const meta = await page
+            .evaluate(() => {
+              const ogDesc =
+                document
+                  .querySelector('meta[property="og:description"]')
+                  ?.getAttribute('content') ?? '';
+              const ogTitle =
+                document
+                  .querySelector('meta[property="og:title"]')
+                  ?.getAttribute('content') ?? '';
+              const dt =
+                document.querySelector('time')?.getAttribute('datetime') ??
+                undefined;
+              const h1Text =
+                (
+                  document.querySelector('article h1') as HTMLElement | null
+                )?.innerText?.trim() ?? '';
+              const handleHref =
+                document
+                  .querySelector('article header a[href^="/"]')
+                  ?.getAttribute('href') ?? '';
+              return { ogDesc, ogTitle, dt, h1Text, handleHref };
+            })
+            .catch(() => null);
+
+          if (!meta) continue;
+          const ogCaptionMatch = meta.ogDesc.match(/:\s*[“"](.*)[”"]\.?\s*$/s);
+          const body = (ogCaptionMatch?.[1] || meta.h1Text || '').trim();
+          const authorFromHref = meta.handleHref
+            .replace(/^\/+|\/+$/g, '')
+            .split('/')[0];
+          const authorFromTitle = (meta.ogTitle.split(' on Instagram')[0] || '')
+            .replace(/^.*?\(@([^)]+)\).*$/, '$1')
+            .trim();
+          const cleanAuthor = (authorFromHref || authorFromTitle || 'instagram_member')
+            .replace(/^@+/, '')
+            .replace(/\s+/g, '_');
+
+          if (body.length >= 10) {
+            collector.push({
+              quote: body,
+              author: `@${cleanAuthor}`,
+              source: 'Instagram',
+              referenceUrl: postUrl,
+              hasMedia: true,
+              publishedAt: meta.dt,
+            });
+          }
+        } catch {
+          // Ignore single-post fetch failures cleanly
+        }
       }
       return {};
     }
@@ -680,12 +824,12 @@ async function runSingleTermPlatform(
       return {};
     }
 
-    // Threads
+    // Threads (threads.com)
     await page.goto(
-      `https://www.threads.net/search?q=${encodeURIComponent(term)}&serp_type=default`,
+      `https://www.threads.com/search?q=${encodeURIComponent(term)}&serp_type=default`,
       { waitUntil: 'domcontentloaded', timeout: 15000 }
     );
-    await waitWithAbort(3200, signal);
+    await waitWithAbort(3800, signal);
 
     if (/\/login/i.test(page.url())) {
       return {
@@ -716,6 +860,7 @@ async function runSingleTermPlatform(
             }
             return {
               href: a.getAttribute('href') || '',
+              dt: a.querySelector('time')?.getAttribute('datetime') || undefined,
               text: n?.innerText || '',
             };
           })
@@ -732,7 +877,8 @@ async function runSingleTermPlatform(
           quote: body,
           author: `@${author}`,
           source: 'Threads',
-          referenceUrl: new URL(c.href, 'https://www.threads.net').href,
+          referenceUrl: new URL(c.href, 'https://www.threads.com').href,
+          publishedAt: c.dt,
         });
       }
 
@@ -745,7 +891,7 @@ async function runSingleTermPlatform(
       return {};
     }
 
-    // Facebook
+    // Facebook: staged progressive scrolling (min 2-3 scroll rounds) + full article & nested comment extraction
     await page.goto(
       `https://www.facebook.com/search/posts/?q=${encodeURIComponent(term)}`,
       { waitUntil: 'domcontentloaded', timeout: 15000 }
@@ -767,48 +913,247 @@ async function runSingleTermPlatform(
       };
     }
 
+    const hashSnippet = (input: string) => {
+      let h = 2166136261;
+      for (let i = 0; i < input.length; i++) {
+        h ^= input.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+      }
+      return (h >>> 0).toString(36);
+    };
+
+    const normalizeFbHref = (rawHref: string): string => {
+      if (!rawHref) return '';
+      try {
+        const u = new URL(
+          rawHref.startsWith('http')
+            ? rawHref
+            : `https://www.facebook.com${rawHref.startsWith('/') ? '' : '/'}${rawHref}`
+        );
+        for (const p of Array.from(u.searchParams.keys())) {
+          if (
+            p.startsWith('__cft__') ||
+            p === '__tn__' ||
+            p === 'ref' ||
+            p === 'mibextid'
+          ) {
+            u.searchParams.delete(p);
+          }
+        }
+        return u.toString();
+      } catch {
+        return rawHref;
+      }
+    };
+
     let fbStale = 0;
-    while (collector.size < limit && fbStale < 3 && !signal?.aborted) {
+    const maxScrollRounds = 4;
+    for (
+      let round = 0;
+      round < maxScrollRounds && collector.size < limit && fbStale < 3 && !signal?.aborted;
+      round++
+    ) {
       const before = collector.size;
+
+      // Expand truncated "See more" / "Lihat selengkapnya" buttons inside articles without navigating
+      await page
+        .evaluate(() => {
+          const btns = Array.from(
+            document.querySelectorAll<HTMLElement>('[role="article"] [role="button"]')
+          );
+          for (const btn of btns.slice(0, 25)) {
+            const label = (btn.innerText || '').trim().toLowerCase();
+            if (
+              label === 'see more' ||
+              label === 'lihat selengkapnya' ||
+              label === 'selengkapnya'
+            ) {
+              btn.click();
+            }
+          }
+        })
+        .catch(() => undefined);
+      await waitWithAbort(450, signal);
+
       const cards = await page
-        .evaluate(() =>
-          Array.from(document.querySelectorAll('[role="article"]')).map((art) => {
-            const msgEl = art.querySelector('[data-ad-preview="message"], div[dir="auto"]');
-            const authorEl = art.querySelector('h2 a, h3 a, h4 a, strong a');
+        .evaluate(() => {
+          const uiNoise = new Set([
+            'suka',
+            'komentari',
+            'bagikan',
+            'kirim',
+            'like',
+            'comment',
+            'share',
+            'send',
+            'ikuti',
+            'follow',
+            'lihat selengkapnya',
+            'see more',
+            'disponsori',
+            'sponsored',
+          ]);
+          const extractCleanBlocks = (root: Element, excludeNestedArticles: boolean) => {
+            const nodes = Array.from(
+              root.querySelectorAll<HTMLElement>('div[dir="auto"], span[dir="auto"]')
+            );
+            const parts: string[] = [];
+            const seen = new Set<string>();
+            for (const el of nodes) {
+              if (excludeNestedArticles && el.closest('[role="article"]') !== root) {
+                continue;
+              }
+              const t = (el.innerText || '').replace(/\s+/g, ' ').trim();
+              if (!t || t.length < 4 || uiNoise.has(t.toLowerCase())) continue;
+              if (!seen.has(t)) {
+                seen.add(t);
+                parts.push(t);
+              }
+            }
+            return parts;
+          };
+
+          const articles = Array.from(document.querySelectorAll('[role="article"]')).filter(
+            (art) => !art.parentElement?.closest('[role="article"]')
+          );
+
+          return articles.map((art) => {
+            const authorEl = art.querySelector('h2 a, h3 a, h4 a, strong a, a[role="link"] strong span');
+            const rawAuthor = ((authorEl as HTMLElement | null)?.innerText || '')
+              .replace(/\s*[·•]\s*(Ikuti|Follow)\s*$/i, '')
+              .replace(/\s+/g, ' ')
+              .trim();
             const postLinkEl = art.querySelector(
-              'a[href*="/posts/"], a[href*="permalink.php"], a[href*="/reel/"], a[href*="story_fbid"]'
+              'a[href*="/posts/"], a[href*="permalink.php"], a[href*="/reel/"], a[href*="/videos/"], a[href*="story_fbid"], a[href*="/groups/"][href*="/permalink/"]'
             ) as HTMLAnchorElement | null;
+
+            const msgContainers = Array.from(
+              art.querySelectorAll<HTMLElement>('[data-ad-preview="message"]')
+            )
+              .map((el) => el.innerText?.replace(/\s+/g, ' ').trim() || '')
+              .filter(Boolean);
+
+            const bodyParts =
+              msgContainers.length > 0
+                ? msgContainers
+                : extractCleanBlocks(art, true).filter((p) => p !== rawAuthor);
+
+            const nestedComments = Array.from(
+              art.querySelectorAll('[role="article"]')
+            )
+              .filter((nested) => nested !== art)
+              .map((nested) => {
+                const cAuthorEl = nested.querySelector('a[role="link"] span[dir="auto"], strong a');
+                const cAuthor = ((cAuthorEl as HTMLElement | null)?.innerText || '')
+                  .replace(/\s+/g, ' ')
+                  .trim();
+                const cParts = extractCleanBlocks(nested, false).filter(
+                  (p) => p !== cAuthor && p.length >= 6
+                );
+                return {
+                  author: cAuthor,
+                  text: cParts.join(' ').trim(),
+                };
+              })
+              .filter((c) => c.text.length >= 12)
+              .slice(0, 6);
+
+            const fallbackText = ((art as HTMLElement).innerText || '')
+              .replace(/\s+/g, ' ')
+              .trim();
+
             return {
-              text: (msgEl as HTMLElement | null)?.innerText?.trim() || (art as HTMLElement).innerText?.trim() || '',
-              author: (authorEl as HTMLElement | null)?.innerText?.trim() || '',
+              text: bodyParts.join(' ').trim() || fallbackText,
+              author: rawAuthor,
               href: postLinkEl?.getAttribute('href') || '',
+              comments: nestedComments,
             };
-          })
-        )
+          });
+        })
         .catch(() => []);
 
       for (const c of cards) {
         if (collector.size >= limit) break;
         const body = c.text.replace(/\s+/g, ' ').trim();
         if (!body || body.length < 18) continue;
-        const cleanAuthor = c.author.replace(/\s+/g, ' ').trim() || 'facebook_user';
-        const refUrl = c.href
-          ? c.href.startsWith('http')
-            ? c.href
-            : `https://www.facebook.com${c.href.startsWith('/') ? '' : '/'}${c.href}`
-          : `https://www.facebook.com/search/posts/?q=${encodeURIComponent(term)}`;
+        if (
+          /^(?:including results for|search instead for|people also search for|menampilkan hasil untuk|telusuri sebagai gantinya|orang juga menelusuri|hasil untuk)\b/i.test(
+            body
+          ) ||
+          /(?:people also search for|search instead for|including results for)/i.test(
+            body.slice(0, 140)
+          )
+        ) {
+          continue;
+        }
+        const rawAuthor = c.author.replace(/\s+/g, ' ').trim();
+        const lowerAuthor = rawAuthor.replace(/^@+/, '').toLowerCase();
+        if (
+          !lowerAuthor ||
+          lowerAuthor === 'facebook_user' ||
+          lowerAuthor === 'facebook_commenter' ||
+          lowerAuthor === 'facebook_page' ||
+          /^(?:posts?|postingan|filters?|semua|people also search for|search instead for|including results for)$/i.test(
+            lowerAuthor
+          )
+        ) {
+          continue;
+        }
+        const cleanAuthor = rawAuthor;
+        const baseNormalizedHref = normalizeFbHref(c.href);
+        const refUrl = baseNormalizedHref
+          ? baseNormalizedHref
+          : `https://www.facebook.com/search/posts/?q=${encodeURIComponent(term)}#fb-${hashSnippet(`${cleanAuthor}:${body.slice(0, 80)}`)}`;
+
         collector.push({
-          quote: body.slice(0, 650),
+          quote: body.slice(0, 900),
           author: cleanAuthor.startsWith('@') ? cleanAuthor : `@${cleanAuthor}`,
           source: 'Facebook',
+          channel: 'facebook',
+          externalId: `fb-${hashSnippet(`${baseNormalizedHref || cleanAuthor}:${body.slice(0, 120)}`)}`,
           referenceUrl: refUrl,
         });
+
+        for (const cm of c.comments || []) {
+          if (collector.size >= limit) break;
+          const cmBody = cm.text.replace(/\s+/g, ' ').trim();
+          if (
+            cmBody.length < 15 ||
+            /^(?:including results for|search instead for|people also search for)/i.test(
+              cmBody
+            )
+          ) {
+            continue;
+          }
+          const cmAuthor = (cm.author || '').replace(/\s+/g, ' ').trim();
+          if (
+            !cmAuthor ||
+            cmAuthor.toLowerCase() === 'facebook_user' ||
+            cmAuthor.toLowerCase() === 'facebook_commenter'
+          ) {
+            continue;
+          }
+          const cmHash = hashSnippet(`${cmAuthor}:${cmBody.slice(0, 80)}`);
+          collector.push({
+            quote: cmBody.slice(0, 650),
+            author: cmAuthor.startsWith('@') ? cmAuthor : `@${cmAuthor}`,
+            source: 'Facebook',
+            channel: 'facebook',
+            externalId: `fb-c-${cmHash}`,
+            referenceUrl: `${refUrl}#c-${cmHash}`,
+          });
+        }
       }
 
-      fbStale = collector.size === before ? fbStale + 1 : 0;
-      if (collector.size >= limit) break;
-      await page.mouse.wheel(0, 2600);
-      await jitterWait(signal);
+      fbStale = collector.size === before && round >= 2 ? fbStale + 1 : 0;
+      if (collector.size >= limit || round + 1 >= maxScrollRounds) break;
+      await page
+        .evaluate(() => {
+          window.scrollBy({ top: 2000, behavior: 'auto' });
+        })
+        .catch(() => undefined);
+      await page.mouse.wheel(0, 2200);
+      await jitterWait(signal, 1600, 2500);
     }
     return {};
   } finally {
@@ -852,12 +1197,18 @@ async function withPlaywrightSocialSession(
   ctx.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
-    browser = await launchHeadlessBrowser(ctx.proxyEndpoint);
+    const launched = await launchHeadlessBrowserWithMeta(ctx.proxyEndpoint);
+    browser = launched.browser;
     context = await browser.newContext({
-      userAgent: ctx.userAgent,
+      ...(launched.isNativeChrome ? {} : { userAgent: ctx.userAgent }),
       locale: ctx.language === 'en' ? 'en-US' : 'id-ID',
       viewport: { width: 1280, height: 860 },
     });
+    await context
+      .addInitScript(() => {
+        Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
+      })
+      .catch(() => undefined);
 
     const pwCookies = parseCookieHeaderToPlaywright(cookieHeader, domains);
     if (pwCookies.length > 0) {
@@ -932,7 +1283,9 @@ export async function runPlaywrightSocialFallback(
     cookieHeader,
     ctx,
     async (page, collector, limit) => {
-      for (const term of searchTerms.slice(0, 2)) {
+      const maxTerms =
+        platformKey === 'facebook' || platformKey === 'twitter' ? 3 : 2;
+      for (const term of searchTerms.slice(0, maxTerms)) {
         if (ctx.signal?.aborted || collector.size >= limit) break;
         const outcome = await runSingleTermPlatform(
           platformKey,
@@ -1251,7 +1604,7 @@ async function scrapeTargetedPostUrl(
             quote: body,
             author: `@${author}`,
             source: 'Threads',
-            referenceUrl: new URL(c.href, 'https://www.threads.net').href,
+            referenceUrl: new URL(c.href, 'https://www.threads.com').href,
             isDirectTag: Boolean(targetHandle),
             mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
             publishedAt: c.dt,
@@ -1299,6 +1652,7 @@ async function scrapeTargetedPostUrl(
             quote: body.slice(0, 650),
             author: `@${handle}`,
             source: 'Facebook',
+            channel: 'facebook',
             referenceUrl: `${targetUrl}#c-${collector.size + 1}`,
             isDirectTag: Boolean(targetHandle),
             mentionedAccount: targetHandle ? `@${targetHandle}` : undefined,
@@ -1360,7 +1714,7 @@ export async function runPlaywrightTargetedSocial(
               : platformKey === 'instagram'
                 ? `https://www.instagram.com/${handle}/`
                 : platformKey === 'threads'
-                  ? `https://www.threads.net/@${handle}`
+                  ? `https://www.threads.com/@${handle}`
                   : platformKey === 'facebook'
                     ? `https://www.facebook.com/${handle}`
                     : `https://x.com/${handle}`;
@@ -1394,7 +1748,10 @@ export async function runPlaywrightTargetedSocial(
             if (/\/(i\/flow\/login|accounts\/login|login|challenge|checkpoint)/i.test(page.url())) {
               return {
                 status: 'session_expired',
-                message: 'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+                message:
+                  platformKey === 'twitter'
+                    ? 'Sesi X kedaluwarsa, silakan Re-login di extension'
+                    : 'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
               };
             }
             if (await detectCaptchaGate(page)) {
@@ -1468,6 +1825,7 @@ export async function runPlaywrightTargetedSocial(
                   quote: post.text.replace(/\s+/g, ' ').trim().slice(0, 650),
                   author: `@${handle}`,
                   source: 'Facebook',
+                  channel: 'facebook',
                   referenceUrl: post.href || `https://www.facebook.com/${handle}`,
                   isDirectTag: true,
                   mentionedAccount: `@${handle}`,

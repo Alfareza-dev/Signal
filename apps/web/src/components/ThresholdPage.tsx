@@ -2,6 +2,7 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  Ban,
   Check,
   CheckCircle2,
   FlaskConical,
@@ -19,7 +20,11 @@ import {
   SourcePlatform,
   ThresholdConfig,
 } from '@/types/problemhub';
-import { calculateFindingScore } from '@signal/shared';
+import {
+  calculateFindingScore,
+  detectStructuralSpam,
+  normalizeNoiseKeywords,
+} from '@signal/shared';
 import { DEFAULT_THRESHOLD_CONFIG } from '@/lib/workspaceDefaults';
 import { Dialog } from '@/components/ui';
 import { SourceBadge } from './SourceBadge';
@@ -94,6 +99,7 @@ export function ThresholdPage({
   const [newKeywordMap, setNewKeywordMap] = useState<Record<string, string>>(
     {}
   );
+  const [newNoiseKeyword, setNewNoiseKeyword] = useState('');
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
 
   // Live Simulator State
@@ -143,7 +149,13 @@ export function ThresholdPage({
     },
     { ...config, enabled: true },
     simMonitoredHandles,
-    simRepeatReporter ? { '@pengguna_uji': 2 } : undefined
+    simRepeatReporter ? { '@pengguna_uji': 2 } : undefined,
+    { trustDirectTag: simDirectTag }
+  );
+  const simSpamMatch = detectStructuralSpam(simText, config.noiseKeywords);
+  const noiseKeywords = useMemo(
+    () => normalizeNoiseKeywords(config.noiseKeywords),
+    [config.noiseKeywords]
   );
 
   const handleSelectSimPlatform = (nextPlatform: SourcePlatform) => {
@@ -194,6 +206,27 @@ export function ThresholdPage({
   const handleRemoveKeyword = (param: ScoringParameter, kw: string) => {
     updateParameter(param.id, {
       keywords: (param.keywords || []).filter((k) => k !== kw),
+    });
+  };
+
+  const handleAddNoiseKeywords = () => {
+    const parts = newNoiseKeyword
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    const merged = normalizeNoiseKeywords([...noiseKeywords, ...parts]);
+    commitConfigUpdate({
+      ...config,
+      noiseKeywords: merged,
+    });
+    setNewNoiseKeyword('');
+  };
+
+  const handleRemoveNoiseKeyword = (kw: string) => {
+    commitConfigUpdate({
+      ...config,
+      noiseKeywords: noiseKeywords.filter((item) => item !== kw),
     });
   };
 
@@ -405,7 +438,7 @@ export function ThresholdPage({
                     Kriteria &amp; Bobot Poin Sinyal
                   </h2>
                   <p className="text-xs text-[#5B5A6E]">
-                    Nyalakan parameter yang relevan dengan proyek riset Anda dan sesuaikan bobot poinnya.
+                    Aktifkan parameter yang relevan dengan project riset dan sesuaikan bobot poinnya.
                   </p>
                 </div>
                 <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-300 shrink-0">
@@ -566,6 +599,78 @@ export function ThresholdPage({
                     </div>
                   );
                 })}
+              </div>
+            </section>
+
+            {/* Card 3: Kata Kunci Blokir (Noise Keywords) */}
+            <section className="rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
+              <div className="px-5 sm:px-6 py-4 border-b border-[#DFD7C5] flex items-center justify-between gap-2">
+                <div className="flex items-start gap-2.5">
+                  <div className="w-8 h-8 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5] flex items-center justify-center shrink-0 mt-0.5">
+                    <Ban className="w-4 h-4 text-[#121224]" aria-hidden="true" />
+                  </div>
+                  <div>
+                    <h2 className="disp text-base font-bold text-[#121224]">
+                      Kata Kunci Blokir (Noise Keywords)
+                    </h2>
+                    <p className="text-xs text-[#5B5A6E]">
+                      Temuan yang mengandung frasa berikut otomatis ditandai sebagai Noise / Archived saat penarikan data.
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono text-xs font-semibold px-2.5 py-1 rounded-full bg-[#EFE9DA] text-[#121224] border border-[#DFD7C5] shrink-0">
+                  {noiseKeywords.length} Frasa
+                </span>
+              </div>
+
+              <div className="px-5 sm:px-6 py-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={newNoiseKeyword}
+                    onChange={(e) => setNewNoiseKeyword(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddNoiseKeywords();
+                      }
+                    }}
+                    placeholder="Ketik kata/frasa blokir (pisahkan koma, misal: slot, gacor, giveaway, ready stok)..."
+                    className="flex-1 h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#8E877C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddNoiseKeywords}
+                    className="h-10 px-4 rounded-xl bg-[#121224] hover:bg-[#1D28F2] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                  >
+                    + Tambah
+                  </button>
+                </div>
+
+                {noiseKeywords.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {noiseKeywords.map((kw) => (
+                      <span
+                        key={kw}
+                        className="inline-flex items-center gap-1.5 rounded-full bg-[#F4EFE2] border border-[#DFD7C5] px-3 py-1 text-xs font-medium text-[#121224]"
+                      >
+                        <span>{kw}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveNoiseKeyword(kw)}
+                          className="text-[#5B5A6E] hover:text-red-600 transition-colors cursor-pointer"
+                          aria-label={`Hapus ${kw}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#6B645C]">
+                    Belum ada kata kunci blokir kustom. Pola spam jualan, judol, giveaway, tagar berlebih, dan template tutorial tetap disaring otomatis.
+                  </p>
+                )}
               </div>
             </section>
           </div>
@@ -770,6 +875,16 @@ export function ThresholdPage({
                   Tidak ada parameter aktif yang cocok dengan kutipan di atas.
                 </p>
               )}
+
+              {simSpamMatch && (
+                <div className="rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 flex items-start gap-2 text-xs text-amber-900">
+                  <Ban className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-700" aria-hidden="true" />
+                  <span>
+                    <strong className="font-semibold">Terdeteksi Noise:</strong>{' '}
+                    {simSpamMatch.reason}
+                  </span>
+                </div>
+              )}
             </div>
           </aside>
         </div>
@@ -805,7 +920,7 @@ export function ThresholdPage({
       >
         <div className="space-y-3">
           <p className="text-xs text-[#121224] leading-relaxed">
-            Apakah Anda yakin ingin mengembalikan konfigurasi skor ke setelan awal? Perubahan berikut akan diterapkan:
+            Kembalikan konfigurasi skor ke setelan awal? Perubahan berikut akan diterapkan:
           </p>
           <ul className="space-y-2 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] p-3.5 text-xs text-[#5B5A6E]">
             <li className="flex items-center justify-between gap-2">

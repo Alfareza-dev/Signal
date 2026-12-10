@@ -79,6 +79,8 @@ export interface RawScrapedItem {
   quote: string;
   author: string;
   source: SourcePlatform;
+  channel?: string;
+  externalId?: string;
   referenceUrl: string;
   likes?: number;
   shares?: number;
@@ -236,4 +238,21 @@ export async function fetchWithSessionCookie(
     clearTimeout(timer);
     parentSignal?.removeEventListener('abort', onParentAbort);
   }
+}
+
+export function mergeFallbackItems(
+  primary: RawScrapedItem[],
+  fallback: RawScrapedItem[],
+  limit: number
+): RawScrapedItem[] {
+  const merged: RawScrapedItem[] = [];
+  const seen = new Set<string>();
+  for (const item of [...primary, ...fallback]) {
+    if (merged.length >= limit) break;
+    const key = item.referenceUrl || `${item.author}:${item.quote.slice(0, 80)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(item);
+  }
+  return merged;
 }

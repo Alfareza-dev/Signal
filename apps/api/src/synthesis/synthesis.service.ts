@@ -588,10 +588,12 @@ export class SynthesisService {
       }
     }
 
-    const maxQuotes = Math.min(
-      resolvedConfig.maxQuotesPerRun,
-      settings?.maxQuotesPerCall ? Math.max(settings.maxQuotesPerCall, resolvedConfig.maxQuotesPerRun) : resolvedConfig.maxQuotesPerRun
-    );
+    const isUnlimitedQuotes =
+      resolvedConfig.mode === 'local_heuristic' ||
+      resolvedConfig.maxQuotesPerRun === 0;
+    const maxQuotes = isUnlimitedQuotes
+      ? Number.MAX_SAFE_INTEGER
+      : resolvedConfig.maxQuotesPerRun;
     const findingByCode = new Map(version.findings.map((f) => [f.code, f]));
 
     let quoteBudget = maxQuotes;
@@ -837,7 +839,11 @@ export class SynthesisService {
       isTutorialOrPromoContent(f.quote)
     );
     const skippedTutorialCount = tutorialCandidates.length;
-    const toProcess = filteredCandidates.slice(0, resolvedConfig.maxQuotesPerRun);
+    const toProcess =
+      resolvedConfig.mode === 'local_heuristic' ||
+      resolvedConfig.maxQuotesPerRun === 0
+        ? filteredCandidates
+        : filteredCandidates.slice(0, resolvedConfig.maxQuotesPerRun);
     const draftsToClear = replaceDrafts
       ? existingAiDrafts
       : tutorialCandidates.filter((f) => Boolean(f.empathyQuadrant));

@@ -221,8 +221,8 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
               Masuk ke Signal
             </h2>
             <p className="text-[15px] leading-[1.5] text-[#5B5A6E]">
-              Lanjutkan proyek riset, triage temuan, dan penyusunan
-              prioritas tim Anda.
+              Lanjutkan project riset, triage temuan, dan penyusunan
+              prioritas tim.
             </p>
           </div>
 

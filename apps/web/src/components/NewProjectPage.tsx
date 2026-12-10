@@ -162,6 +162,19 @@ export function NewProjectPage({
   const [connectPlatform, setConnectPlatform] =
     useState<SocialPlatformKey | null>(null);
   const hasHydratedDraftRef = useRef(false);
+  const hasUserTouchedSourcesRef = useRef(false);
+  const restoredChannelsFromDraftRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      !hasHydratedDraftRef.current ||
+      hasUserTouchedSourcesRef.current ||
+      restoredChannelsFromDraftRef.current
+    ) {
+      return;
+    }
+    setSelectedSources(defaultReadySources);
+  }, [defaultReadySources]);
 
   const clampCustomTarget = (raw: string): number => {
     const parsed = Number.parseInt(raw, 10);
@@ -228,7 +241,15 @@ export function NewProjectPage({
             Array.isArray(parsed.selectedChannels) &&
             parsed.selectedChannels.length > 0
           ) {
-            setSelectedSources(parsed.selectedChannels);
+            const cleanedReadyChannels = parsed.selectedChannels.filter((ch) =>
+              getChannelReadiness(ch, settings).ready
+            );
+            setSelectedSources(
+              cleanedReadyChannels.length > 0
+                ? cleanedReadyChannels
+                : defaultReadySources
+            );
+            restoredChannelsFromDraftRef.current = true;
           }
           if (typeof parsed.autoSync === 'boolean') {
             setAutoSync(parsed.autoSync);
@@ -331,6 +352,8 @@ export function NewProjectPage({
     setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
     setInitialKeywords([]);
     setKeywordDraft('');
+    hasUserTouchedSourcesRef.current = false;
+    restoredChannelsFromDraftRef.current = false;
     setSelectedSources(defaultReadySources);
     setAutoSync(true);
     setIsCustomTarget(false);
@@ -357,6 +380,7 @@ export function NewProjectPage({
     [initialKeywords, keywordDraft]
   );
   const isMentionScope = scopeDraft.scopeType === 'account_mentions';
+  const isTargetScope = scopeDraft.scopeType !== 'global';
   const visibleSourceOptions = useMemo(
     () =>
       isMentionScope
@@ -376,6 +400,29 @@ export function NewProjectPage({
         : selectedSources,
     [isMentionScope, selectedSources]
   );
+  const runnableEstimationSources = useMemo(
+    () =>
+      effectiveSelectedSources.filter((src) => {
+        if (!getChannelReadiness(src, settings).ready) return false;
+        if (isTargetScope) {
+          return scopeDraft.targetAccounts.some((t) => t.platform === src);
+        }
+        return true;
+      }),
+    [
+      effectiveSelectedSources,
+      isTargetScope,
+      scopeDraft.targetAccounts,
+      settings,
+    ]
+  );
+  const estimationKeywordCount = isTargetScope
+    ? Math.max(1, resolvedKeywords.length)
+    : resolvedKeywords.length;
+  const estimatedInitialTotal =
+    runnableEstimationSources.length *
+    estimationKeywordCount *
+    effectiveTargetPerChannel;
   const hasScopeTarget =
     scopeDraft.targetAccounts.length > 0 || scopeDraft.postUrls.length > 0;
   const hasAnyKeyword = resolvedKeywords.length > 0;
@@ -392,9 +439,13 @@ export function NewProjectPage({
     ) {
       return 'URL Postingan';
     }
-    if (scopeDraft.scopeType === 'account_content') return 'Akun / Aplikasi';
-    if (scopeDraft.scopeType === 'account_mentions') return 'Mention / Tag Akun';
-    return 'Semua Publik';
+    if (scopeDraft.scopeType === 'account_content') {
+      return 'Akun & Aplikasi Target';
+    }
+    if (scopeDraft.scopeType === 'account_mentions') {
+      return 'Mention / Tag (@akun)';
+    }
+    return 'Keyword Publik';
   }, [hasAnyKeyword, scopeDraft]);
 
   const handleAddKeywordChip = () => {
@@ -411,6 +462,7 @@ export function NewProjectPage({
   };
 
   const toggleSource = (src: SourcePlatform) => {
+    hasUserTouchedSourcesRef.current = true;
     setSelectedSources((prev) =>
       prev.includes(src) ? prev.filter((item) => item !== src) : [...prev, src]
     );
@@ -697,17 +749,35 @@ export function NewProjectPage({
                   value={scopeDraft}
                   onChange={(next) => {
                     setSubmitError(null);
-                    if (
-                      next.scopeType === 'account_content' &&
-                      scopeDraft.scopeType !== 'account_content'
-                    ) {
-                      setSelectedSources((prev) =>
-                        prev.filter((src) => src !== 'Jurnal (OpenAlex)')
-                      );
-                    }
+                    setSelectedSources((prev) => {
+                      let nextSources = prev;
+                      if (
+                        next.scopeType === 'account_content' &&
+                        scopeDraft.scopeType !== 'account_content'
+                      ) {
+                        nextSources = nextSources.filter(
+                          (src) => src !== 'Jurnal (OpenAlex)'
+                        );
+                      }
+                      if (next.scopeType !== 'global') {
+                        for (const target of next.targetAccounts) {
+                          if (
+                            getChannelReadiness(target.platform, settings)
+                              .ready &&
+                            !nextSources.includes(target.platform)
+                          ) {
+                            nextSources = [...nextSources, target.platform];
+                          }
+                        }
+                      }
+                      return nextSources;
+                    });
                     setScopeDraft(next);
                   }}
                   onEnsureChannelSelected={(platform) => {
+                    if (!getChannelReadiness(platform, settings).ready) {
+                      return;
+                    }
                     setSelectedSources((prev) =>
                       prev.includes(platform) ? prev : [...prev, platform]
                     );
@@ -801,6 +871,12 @@ export function NewProjectPage({
                       const selected = effectiveSelectedSources.includes(opt.value);
                       const readiness = getChannelReadiness(opt.value, settings);
                       const socialKey = SOURCE_TO_SOCIAL_KEY[opt.value];
+                      const missingTargetHint =
+                        isTargetScope &&
+                        selected &&
+                        !scopeDraft.targetAccounts.some(
+                          (t) => t.platform === opt.value
+                        );
                       return (
                         <div
                           key={opt.value}
@@ -847,6 +923,11 @@ export function NewProjectPage({
                                     </button>
                                   )}
                                 </div>
+                              )}
+                              {missingTargetHint && (
+                                <span className="block text-[10.5px] text-[#8A5A00] font-normal mt-0.5">
+                                  Belum ada target akun
+                                </span>
                               )}
                             </div>
                           </div>
@@ -1114,22 +1195,27 @@ export function NewProjectPage({
                 </span>
               </div>
 
-              {scopeDraft.targetAccounts.length > 0 && (
+              {isTargetScope && scopeDraft.targetAccounts.length > 0 && (
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {scopeDraft.targetAccounts.map((t) => (
-                    <span
-                      key={`${t.platform}:${t.identifier}`}
-                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-medium text-[#121224]"
-                    >
-                      <SourceIcon source={t.platform} className="w-3 h-3 shrink-0" />
-                      <span className="truncate max-w-[140px]">
-                        {t.displayName &&
-                        t.displayName.toLowerCase() !== t.identifier.toLowerCase()
-                          ? t.displayName
-                          : t.identifier}
+                  {scopeDraft.targetAccounts.map((t) => {
+                    const displayLabel =
+                      t.displayName &&
+                      t.displayName.toLowerCase() !== t.identifier.toLowerCase()
+                        ? t.displayName
+                        : t.identifier;
+                    return (
+                      <span
+                        key={`${t.platform}:${t.identifier}`}
+                        title={`${displayLabel} · ${t.platform}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-medium text-[#121224]"
+                      >
+                        <SourceIcon source={t.platform} className="w-3 h-3 shrink-0" />
+                        <span className="truncate max-w-[180px]">
+                          {displayLabel} · {t.platform}
+                        </span>
                       </span>
-                    </span>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -1215,11 +1301,18 @@ export function NewProjectPage({
               <span className="block font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6B645C]">
                 Estimasi Penarikan Awal
               </span>
-              {willAutoSync && effectiveSelectedSources.length > 0 ? (
-                <p className="text-xs font-semibold text-[#1D28F2]">
-                  {effectiveSelectedSources.length} sumber × {effectiveTargetPerChannel} kutipan = maks.{' '}
-                  {effectiveSelectedSources.length * effectiveTargetPerChannel} data awal
-                </p>
+              {willAutoSync ? (
+                runnableEstimationSources.length > 0 ? (
+                  <p className="text-xs font-semibold text-[#1D28F2]">
+                    {runnableEstimationSources.length} sumber × {estimationKeywordCount}{' '}
+                    keyword × {effectiveTargetPerChannel} kutipan = maks.{' '}
+                    {estimatedInitialTotal} data awal
+                  </p>
+                ) : (
+                  <p className="text-xs text-[#8A5A00]">
+                    Belum ada sumber siap tarik (lengkapi target atau koneksi akun)
+                  </p>
+                )
               ) : (
                 <p className="text-xs text-[#5B5A6E]">
                   Manual setelah project dibuat

@@ -229,7 +229,7 @@ export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
       id: 'param-media',
       type: 'media',
       title: 'Lampiran bukti visual',
-      description: 'Menyertakan tangkapan layar, video kendala, atau tautan pendukung.',
+      description: 'Menyertakan tangkapan layar, video kendala, atau link pendukung.',
       points: 2,
       active: true,
     },
@@ -250,6 +250,7 @@ export const DEFAULT_THRESHOLD_CONFIG: ThresholdConfig = {
       active: false,
     },
   ],
+  noiseKeywords: [],
 };
 
 export const DEFAULT_SETTINGS: WorkspaceSettings = {
@@ -262,8 +263,8 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
   hasApiKey: false,
   localApiKey: '',
   hasLocalApiKey: false,
-  aiMaxQuotesPerRun: 100,
   aiIncludeRawFindings: true,
+  aiMaxQuotesPerRun: 0,
   aiConfig: {
     mode: 'local_heuristic',
     cloudVendor: 'custom',
@@ -273,7 +274,7 @@ export const DEFAULT_SETTINGS: WorkspaceSettings = {
     hasLocalApiKey: false,
     baseUrl: '',
     model: '',
-    maxQuotesPerRun: 100,
+    maxQuotesPerRun: 0,
     includeRawFindings: true,
   },
   llmProvider: 'custom-openai',

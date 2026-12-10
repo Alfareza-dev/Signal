@@ -1,4 +1,4 @@
-import { IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsBoolean, IsEmail, IsOptional, IsString, MinLength } from 'class-validator';
 
 export class CreateAdminUserDto {
   @IsEmail({}, { message: 'Format email tidak valid.' })
@@ -14,7 +14,14 @@ export class CreateAdminUserDto {
 }
 
 export class AdminResetPasswordDto {
+  @IsOptional()
   @IsString()
   @MinLength(8, { message: 'Password sementara baru minimal 8 karakter.' })
-  newTemporaryPassword!: string;
+  newTemporaryPassword?: string;
+}
+
+export class UpdateUserBanDto {
+  @IsOptional()
+  @IsBoolean({ message: 'Status blokir akun harus berupa boolean.' })
+  isBanned?: boolean;
 }

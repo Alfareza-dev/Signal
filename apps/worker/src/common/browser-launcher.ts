@@ -33,9 +33,14 @@ export function parseProxyConfig(
   }
 }
 
-export async function launchHeadlessBrowser(
+export interface LaunchedBrowserInfo {
+  browser: Browser;
+  isNativeChrome: boolean;
+}
+
+export async function launchHeadlessBrowserWithMeta(
   proxyEndpoint?: string
-): Promise<Browser> {
+): Promise<LaunchedBrowserInfo> {
   const proxy = parseProxyConfig(proxyEndpoint);
   const baseArgs = [
     '--no-sandbox',
@@ -47,36 +52,68 @@ export async function launchHeadlessBrowser(
   const preferredChannel = process.env.BROWSER_CHANNEL?.trim();
   if (preferredChannel && preferredChannel !== 'chromium') {
     try {
-      return await chromium.launch({
+      const browser = await chromium.launch({
         headless: true,
         channel: preferredChannel,
         proxy,
         args: baseArgs,
       });
+      return {
+        browser,
+        isNativeChrome: preferredChannel.toLowerCase().includes('chrome'),
+      };
     } catch {
-      // Fall through to bundled chromium or system Chrome discovery
+      // Fall through to native Chrome or bundled Chromium discovery
     }
   }
 
-  try {
-    return await chromium.launch({
-      headless: true,
-      proxy,
-      args: baseArgs,
-    });
-  } catch (firstErr) {
+  // Prefer real installed Google Chrome (authentic TLS/JS fingerprint like keyword-tracker)
+  if (preferredChannel !== 'chromium') {
+    try {
+      const browser = await chromium.launch({
+        headless: true,
+        channel: 'chrome',
+        proxy,
+        args: baseArgs,
+      });
+      return { browser, isNativeChrome: true };
+    } catch {
+      // Fall through to executable discovery or bundled Chromium
+    }
+
     for (const execPath of SYSTEM_CHROME_PATHS) {
       if (fs.existsSync(execPath)) {
-        return await chromium.launch({
-          headless: true,
-          executablePath: execPath,
-          proxy,
-          args: baseArgs,
-        });
+        try {
+          const browser = await chromium.launch({
+            headless: true,
+            executablePath: execPath,
+            proxy,
+            args: baseArgs,
+          });
+          return {
+            browser,
+            isNativeChrome: execPath.toLowerCase().includes('chrome'),
+          };
+        } catch {
+          // Try next path or bundled Chromium
+        }
       }
     }
-    throw firstErr;
   }
+
+  const browser = await chromium.launch({
+    headless: true,
+    proxy,
+    args: baseArgs,
+  });
+  return { browser, isNativeChrome: false };
+}
+
+export async function launchHeadlessBrowser(
+  proxyEndpoint?: string
+): Promise<Browser> {
+  const { browser } = await launchHeadlessBrowserWithMeta(proxyEndpoint);
+  return browser;
 }
 
 export async function detectCaptchaGate(page: Page): Promise<boolean> {

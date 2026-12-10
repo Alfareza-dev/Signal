@@ -39,6 +39,7 @@ model User {
   passwordHash               String
   role                       String    @default("member")
   mustChangePassword         Boolean   @default(false)
+  isBanned                   Boolean   @default(false)
   passwordResetRequestedAt   DateTime?
   passwordResetCodeHash      String?
   passwordResetCodeExpiresAt DateTime?
@@ -55,7 +56,7 @@ model WorkspaceSetting {
   clusteringConcurrency         Int      @default(1)
   aiProviderMode                String   @default("local_heuristic")
   cloudAiVendor                 String   @default("gemini")
-  aiMaxQuotesPerRun             Int      @default(100)
+  aiMaxQuotesPerRun             Int      @default(0)
   aiIncludeRawFindings          Boolean  @default(true)
   llmProvider                   String   @default("claude")
   apiKey                        String   @default("")
@@ -97,6 +98,7 @@ model ThresholdConfig {
   autoArchiveBelowThreshold Boolean  @default(false)
   scoreThreshold            Int      @default(10)
   parameters                Json
+  noiseKeywords             Json     @default("[]")
   updatedAt                 DateTime @updatedAt
 }
 

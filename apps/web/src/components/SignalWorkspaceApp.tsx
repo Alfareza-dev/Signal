@@ -110,6 +110,7 @@ import { VersionHistoryDrawer } from '@/components/VersionHistoryDrawer';
 import { LoginScreen } from '@/components/LoginScreen';
 import { ForceChangePasswordModal } from '@/components/ForceChangePasswordModal';
 import { UsersManagementPage } from '@/components/UsersManagementPage';
+import { ProfilePage } from '@/components/ProfilePage';
 import { DotMatrixPenguin } from '@/components/DotMatrixPenguin';
 
 const STORAGE_KEY_PROJECTS = 'signal_uxr_workspace_v4';
@@ -156,6 +157,7 @@ const ADMIN_TO_SLUG: Record<Exclude<AdminView, null>, string> = {
   accounts: 'deteksi-mention',
   settings: 'pengaturan',
   users: 'kelola-user',
+  profile: 'profil',
 };
 
 const SLUG_TO_ADMIN: Record<string, Exclude<AdminView, null>> = {
@@ -168,6 +170,25 @@ const SLUG_TO_ADMIN: Record<string, Exclude<AdminView, null>> = {
   settings: 'settings',
   'kelola-user': 'users',
   users: 'users',
+  profil: 'profile',
+  profile: 'profile',
+};
+
+const SETTINGS_SECTION_TO_SLUG: Record<SettingsSectionId, string> = {
+  'ai-engine': 'ai-engine',
+  'scraping-worker': 'sumber-data',
+  'methodology-pdf': 'metodologi-riset',
+  'workspace-data': 'backup-reset',
+};
+
+const SLUG_TO_SETTINGS_SECTION: Record<string, SettingsSectionId> = {
+  'ai-engine': 'ai-engine',
+  'sumber-data': 'scraping-worker',
+  'scraping-worker': 'scraping-worker',
+  'metodologi-riset': 'methodology-pdf',
+  'methodology-pdf': 'methodology-pdf',
+  'backup-reset': 'workspace-data',
+  'workspace-data': 'workspace-data',
 };
 
 function slugifyName(value: string): string {
@@ -182,10 +203,20 @@ function slugifyName(value: string): string {
 
 function buildWorkspacePath(params: {
   adminView: AdminView;
+  settingsSection?: SettingsSectionId;
   isNewProject?: boolean;
   project?: Project;
   activeTab: ActiveTab;
 }): string {
+  if (params.adminView === 'profile') {
+    return '/profil';
+  }
+  if (params.adminView === 'settings') {
+    const sectionSlug =
+      SETTINGS_SECTION_TO_SLUG[params.settingsSection || 'ai-engine'] ||
+      'ai-engine';
+    return `/konfigurasi/pengaturan/${sectionSlug}`;
+  }
   if (params.adminView) {
     return `/konfigurasi/${ADMIN_TO_SLUG[params.adminView]}`;
   }
@@ -200,6 +231,7 @@ function buildWorkspacePath(params: {
 
 function parseWorkspaceSegments(segments: string[]): {
   adminView?: Exclude<AdminView, null>;
+  settingsSection?: SettingsSectionId;
   isNewProject?: boolean;
   projectSlug?: string;
   tab?: ActiveTab;
@@ -207,12 +239,23 @@ function parseWorkspaceSegments(segments: string[]): {
   if (!segments || segments.length === 0) return {};
   const [first, second, third] = segments.map((s) => decodeURIComponent(s));
 
+  if (first === 'profil' || first === 'profile') {
+    return { adminView: 'profile' };
+  }
+
   if ((first === 'projects' && second === 'baru') || first === 'project-baru') {
     return { isNewProject: true };
   }
 
   if (first === 'konfigurasi' && second && SLUG_TO_ADMIN[second]) {
-    return { adminView: SLUG_TO_ADMIN[second] };
+    const adminView = SLUG_TO_ADMIN[second];
+    if (adminView === 'settings' && third) {
+      const matchedSection = SLUG_TO_SETTINGS_SECTION[third.toLowerCase()];
+      if (matchedSection) {
+        return { adminView, settingsSection: matchedSection };
+      }
+    }
+    return { adminView };
   }
 
   if (first === 'p' && second) {
@@ -283,7 +326,9 @@ export function SignalWorkspaceApp({
     parsedInitialRoute.adminView || null
   );
   const [settingsSection, setSettingsSection] =
-    useState<SettingsSectionId>('ai-engine');
+    useState<SettingsSectionId>(
+      parsedInitialRoute.settingsSection || 'ai-engine'
+    );
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [userId, setUserId] = useState('');
   const [userName, setUserName] = useState('');
@@ -612,6 +657,9 @@ export function SignalWorkspaceApp({
       if (!hasAppliedInitialSlug) {
         if (currentRoute.adminView) {
           setActiveAdminView(currentRoute.adminView);
+          if (currentRoute.settingsSection) {
+            setSettingsSection(currentRoute.settingsSection);
+          }
         } else if (currentRoute.tab) {
           setActiveTab(currentRoute.tab);
         }
@@ -844,6 +892,7 @@ export function SignalWorkspaceApp({
 
     const nextPath = buildWorkspacePath({
       adminView: activeAdminView,
+      settingsSection,
       isNewProject: isCreatingProject,
       project: activeProject,
       activeTab,
@@ -857,7 +906,11 @@ export function SignalWorkspaceApp({
         window.location.pathname === '/project-baru' ||
         window.location.pathname === '/konfigurasi/target-pantauan' ||
         window.location.pathname === '/konfigurasi/akun-pantauan' ||
-        window.location.pathname === '/konfigurasi/accounts'
+        window.location.pathname === '/konfigurasi/accounts' ||
+        window.location.pathname === '/konfigurasi/pengaturan' ||
+        window.location.pathname === '/konfigurasi/settings' ||
+        window.location.pathname === '/konfigurasi/profil' ||
+        window.location.pathname === '/profile'
       ) {
         window.history.replaceState(null, '', nextPath);
       } else {
@@ -870,6 +923,7 @@ export function SignalWorkspaceApp({
     mustChangePassword,
     hasAppliedInitialSlug,
     activeAdminView,
+    settingsSection,
     isCreatingProject,
     activeProject,
     activeTab,
@@ -890,6 +944,9 @@ export function SignalWorkspaceApp({
       } else if (parsed.adminView) {
         setIsCreatingProject(false);
         setActiveAdminView(parsed.adminView);
+        if (parsed.settingsSection) {
+          setSettingsSection(parsed.settingsSection);
+        }
       } else {
         setIsCreatingProject(false);
         setActiveAdminView(null);
@@ -982,6 +1039,16 @@ export function SignalWorkspaceApp({
     return fresh;
   }, [queryClient]);
 
+  const refreshSettingsFromApi = useCallback(async (): Promise<void> => {
+    const freshSettings = await apiFetch<WorkspaceSettings>('/settings');
+    const merged = { ...DEFAULT_SETTINGS, ...freshSettings };
+    setSettings(merged);
+    queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
+      ['workspace', DATA_MODE],
+      (prev) => (prev ? { ...prev, settings: merged } : prev)
+    );
+  }, [queryClient]);
+
   // Realtime workspace synchronization via SSE + focus/visibility refresh
   useEffect(() => {
     if (
@@ -993,16 +1060,27 @@ export function SignalWorkspaceApp({
       return;
     }
 
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let projectsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let settingsDebounceTimer: ReturnType<typeof setTimeout> | null = null;
     const scheduleRefresh = () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
+      if (projectsDebounceTimer) clearTimeout(projectsDebounceTimer);
+      projectsDebounceTimer = setTimeout(() => {
         void refreshProjectsFromApi().catch(() => undefined);
       }, 250);
     };
+    const scheduleSettingsRefresh = () => {
+      if (settingsDebounceTimer) clearTimeout(settingsDebounceTimer);
+      settingsDebounceTimer = setTimeout(() => {
+        void refreshSettingsFromApi().catch(() => undefined);
+      }, 150);
+    };
 
-    const unsubscribe = subscribeWorkspaceEvents(() => {
-      scheduleRefresh();
+    const unsubscribe = subscribeWorkspaceEvents((event) => {
+      if (event.type === 'settings-updated') {
+        scheduleSettingsRefresh();
+      } else {
+        scheduleRefresh();
+      }
     });
 
     const onVisibilityOrFocus = () => {
@@ -1011,6 +1089,7 @@ export function SignalWorkspaceApp({
         document.visibilityState === 'visible'
       ) {
         scheduleRefresh();
+        scheduleSettingsRefresh();
       }
     };
 
@@ -1018,7 +1097,8 @@ export function SignalWorkspaceApp({
     document.addEventListener('visibilitychange', onVisibilityOrFocus);
 
     return () => {
-      if (debounceTimer) clearTimeout(debounceTimer);
+      if (projectsDebounceTimer) clearTimeout(projectsDebounceTimer);
+      if (settingsDebounceTimer) clearTimeout(settingsDebounceTimer);
       unsubscribe();
       window.removeEventListener('focus', onVisibilityOrFocus);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
@@ -1029,6 +1109,7 @@ export function SignalWorkspaceApp({
     mustChangePassword,
     userId,
     refreshProjectsFromApi,
+    refreshSettingsFromApi,
   ]);
 
   // Lightweight fallback polling ONLY while any keyword has active background scrape
@@ -1755,7 +1836,7 @@ export function SignalWorkspaceApp({
       type: 'info',
       title: 'Penarikan Data Dihentikan',
       source: 'Penarikan Data',
-      message: 'Penarikan data keyword dihentikan atas permintaan Anda.',
+      message: 'Penarikan data keyword dihentikan.',
     });
   };
 
@@ -2360,8 +2441,12 @@ export function SignalWorkspaceApp({
         settings.aiConfig?.includeRawFindings ??
         settings.aiIncludeRawFindings ??
         true;
+      const rawLimit =
+        settings.aiConfig?.maxQuotesPerRun ?? settings.aiMaxQuotesPerRun ?? 0;
       const limit =
-        settings.aiConfig?.maxQuotesPerRun ?? settings.aiMaxQuotesPerRun ?? 100;
+        modeToUse === 'local' || rawLimit === 0
+          ? Number.MAX_SAFE_INTEGER
+          : rawLimit;
       const unmapped = activeVersion.findings.filter(
         (f) =>
           (!f.quadrant ||
@@ -3056,7 +3141,11 @@ export function SignalWorkspaceApp({
                     <PanelLeft className="w-4 h-4" aria-hidden="true" />
                   </button>
                   <span className="hidden sm:inline text-[#5B5A6E] font-medium">
-                    {activeAdminView ? 'Konfigurasi' : 'Projects'}
+                    {activeAdminView === 'profile'
+                      ? 'Akun'
+                      : activeAdminView
+                      ? 'Konfigurasi'
+                      : 'Projects'}
                   </span>
                   <ChevronRight
                     aria-hidden="true"
@@ -3075,7 +3164,9 @@ export function SignalWorkspaceApp({
                         : activeAdminView === 'settings'
                         ? 'Pengaturan Workspace'
                         : activeAdminView === 'users'
-                        ? 'Kelola Anggota Workspace'
+                        ? 'Kelola User'
+                        : activeAdminView === 'profile'
+                        ? 'Profil & Keamanan Akun'
                         : isCreatingProject
                         ? 'Project Baru'
                         : activeProject?.name || 'Ruang Kerja Riset'}
@@ -3511,13 +3602,58 @@ export function SignalWorkspaceApp({
                     settings={settings}
                     projects={projects}
                     initialSection={settingsSection}
+                    onSectionChange={setSettingsSection}
                     isSaving={saveSettingsMutation.isPending}
                     onSaveSettings={handleSaveSettings}
                     onSyncSavedSettings={setSettings}
                     onImportBackup={handleImportBackup}
                   />
                 ) : activeAdminView === 'users' && userRole === 'super_admin' ? (
-                  <UsersManagementPage currentUserId={userId} />
+                  <UsersManagementPage
+                    currentUserId={userId}
+                    onEditProfile={() => setActiveAdminView('profile')}
+                  />
+                ) : activeAdminView === 'profile' ? (
+                  <ProfilePage
+                    user={{
+                      id: userId,
+                      name: userName,
+                      email: userEmail,
+                      role: userRole,
+                      mustChangePassword,
+                      createdAt: currentUserQuery.data?.createdAt,
+                    }}
+                    onProfileUpdated={(updated) => {
+                      setUserName(updated.name);
+                      setUserRole(updated.role);
+                      setMustChangePassword(Boolean(updated.mustChangePassword));
+                      if (typeof window !== 'undefined') {
+                        for (const store of [
+                          window.localStorage,
+                          window.sessionStorage,
+                        ]) {
+                          const raw = store.getItem(STORAGE_KEY_AUTH);
+                          if (!raw) continue;
+                          try {
+                            const parsed = JSON.parse(raw);
+                            store.setItem(
+                              STORAGE_KEY_AUTH,
+                              JSON.stringify({
+                                ...parsed,
+                                userName: updated.name,
+                                userRole: updated.role,
+                                mustChangePassword: Boolean(
+                                  updated.mustChangePassword
+                                ),
+                              })
+                            );
+                          } catch {
+                            // Ignore malformed storage
+                          }
+                        }
+                      }
+                    }}
+                  />
                 ) : isCreatingProject ? (
                   <NewProjectPage
                     settings={settings}

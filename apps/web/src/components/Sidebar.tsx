@@ -19,7 +19,7 @@ import { Project } from '@/types/problemhub';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { Dialog } from '@/components/ui';
 
-export type AdminView = 'threshold' | 'accounts' | 'settings' | 'users' | null;
+export type AdminView = 'threshold' | 'accounts' | 'settings' | 'users' | 'profile' | null;
 
 interface SidebarProps {
   projects: Project[];
@@ -424,12 +424,31 @@ export function Sidebar({
       </div>
 
       <div className="p-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA]">
-        <div className="flex items-center justify-between gap-2 px-0.5">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-full bg-[#1D28F2]/12 text-[#1D28F2] border border-[#1D28F2]/25 font-mono flex items-center justify-center text-[11px] font-semibold shrink-0">
+        <div className="flex items-center justify-between gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              onSelectAdminView('profile');
+              onCloseMobile?.();
+            }}
+            title="Profil & Keamanan Akun"
+            aria-current={activeAdminView === 'profile' ? 'page' : undefined}
+            className={`flex-1 flex items-center gap-2.5 min-w-0 px-2 py-1.5 -mx-1 rounded-xl text-left transition-colors cursor-pointer ${
+              activeAdminView === 'profile'
+                ? 'bg-[#1D28F2]/10 border border-[#1D28F2]/30 ring-1 ring-[#1D28F2]/15'
+                : 'border border-transparent hover:bg-[#E6DEC8]/75'
+            }`}
+          >
+            <div
+              className={`w-8 h-8 rounded-full border font-mono flex items-center justify-center text-[11px] font-semibold shrink-0 transition-colors ${
+                activeAdminView === 'profile'
+                  ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                  : 'bg-[#1D28F2]/12 text-[#1D28F2] border-[#1D28F2]/25'
+              }`}
+            >
               {initials || 'UX'}
             </div>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <p className="text-xs font-bold text-[#121224] truncate">
                   {userName}
@@ -444,7 +463,7 @@ export function Sidebar({
                 {userEmail}
               </p>
             </div>
-          </div>
+          </button>
 
           <button
             type="button"
@@ -568,12 +587,20 @@ export function Sidebar({
             </div>
 
             <div className="flex flex-col items-center gap-2 pt-2.5 shrink-0">
-              <div
-                title={`${userName} (${userEmail})`}
-                className="w-8 h-8 rounded-full bg-[#DCE1FF] text-[#1D28F2] text-xs font-semibold flex items-center justify-center shrink-0"
+              <button
+                type="button"
+                onClick={() => onSelectAdminView('profile')}
+                title={`${userName} · Profil & Keamanan Akun`}
+                aria-label="Buka Profil & Keamanan Akun"
+                aria-current={activeAdminView === 'profile' ? 'page' : undefined}
+                className={`w-8 h-8 rounded-full text-xs font-semibold flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
+                  activeAdminView === 'profile'
+                    ? 'bg-[#1D28F2] text-white ring-2 ring-[#1D28F2]/25'
+                    : 'bg-[#DCE1FF] text-[#1D28F2] hover:ring-2 hover:ring-[#1D28F2]/25'
+                }`}
               >
                 {initials || 'UX'}
-              </div>
+              </button>
               <button
                 type="button"
                 onClick={onLogout}
@@ -638,7 +665,7 @@ export function Sidebar({
       >
         <div className="space-y-3">
           <p className="text-xs text-[#121224] leading-relaxed">
-            Apakah Anda yakin ingin menghapus project{' '}
+            Hapus project{' '}
             <span className="font-bold">"{deleteTarget?.name}"</span> beserta seluruh isinya?
           </p>
           <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-900 space-y-1">

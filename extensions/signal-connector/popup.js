@@ -3,6 +3,8 @@ const PLATFORMS = [
     key: 'tiktok',
     name: 'TikTok',
     domains: ['tiktok.com'],
+    probeUrls: ['https://www.tiktok.com/'],
+    origins: ['https://*.tiktok.com/*'],
     primaryKeys: ['sessionid', 'sid_tt'],
     loginUrl: 'https://www.tiktok.com/login',
   },
@@ -10,6 +12,8 @@ const PLATFORMS = [
     key: 'instagram',
     name: 'Instagram',
     domains: ['instagram.com'],
+    probeUrls: ['https://www.instagram.com/'],
+    origins: ['https://*.instagram.com/*'],
     primaryKeys: ['sessionid'],
     loginUrl: 'https://www.instagram.com/accounts/login/',
   },
@@ -17,15 +21,37 @@ const PLATFORMS = [
     key: 'twitter',
     name: 'X / Twitter',
     domains: ['x.com', 'twitter.com'],
-    primaryKeys: ['auth_token'],
+    probeUrls: ['https://x.com/', 'https://twitter.com/'],
+    origins: ['https://*.x.com/*', 'https://*.twitter.com/*'],
+    primaryKeys: ['auth_token', 'ct0'],
+    sessionCookieKeys: ['auth_token', 'ct0', 'twid', 'kdt', 'guest_id'],
+    requireAllPrimary: true,
     loginUrl: 'https://x.com/i/flow/login',
   },
   {
     key: 'threads',
     name: 'Threads',
     domains: ['threads.net', 'threads.com', 'instagram.com'],
+    probeUrls: ['https://www.threads.net/', 'https://www.threads.com/'],
+    origins: ['https://*.threads.net/*', 'https://*.threads.com/*', 'https://*.instagram.com/*'],
     primaryKeys: ['sessionid'],
     loginUrl: 'https://www.threads.net/login',
+  },
+  {
+    key: 'facebook',
+    name: 'Facebook',
+    domains: ['facebook.com', 'fb.com'],
+    probeUrls: [
+      'https://www.facebook.com/',
+      'https://web.facebook.com/',
+      'https://m.facebook.com/',
+      'https://fb.com/',
+    ],
+    origins: ['https://*.facebook.com/*', 'https://*.fb.com/*'],
+    primaryKeys: ['c_user', 'xs'],
+    sessionCookieKeys: ['c_user', 'i_user', 'xs', 'datr', 'fr', 'sb'],
+    requireAllPrimary: true,
+    loginUrl: 'https://www.facebook.com/login',
   },
 ];
 
@@ -42,6 +68,7 @@ const state = {
   customLabelByPlatform: {}, // { [key]: string }
   signalVerify: {}, // { [key]: 'unknown' | 'valid' | 'revoked' }
   busyKey: null,
+  syncAllProgress: null,
 };
 
 const el = {
@@ -101,7 +128,7 @@ async function detectOpenSignalTab() {
       if (!tab.id || !tab.url) continue;
       if (!/^https?:\/\//i.test(tab.url)) continue;
       if (
-        /^(https?:\/\/)?(www\.)?(tiktok\.com|instagram\.com|x\.com|twitter\.com|threads\.(net|com))/i.test(
+        /^(https?:\/\/)?(?:www\.|m\.|web\.)?(tiktok\.com|instagram\.com|x\.com|twitter\.com|threads\.(net|com)|facebook\.com|fb\.com)/i.test(
           tab.url
         )
       ) {
@@ -154,38 +181,239 @@ function updateServerUi() {
 
   if (state.jwt) {
     el.serverBadge.className = 'badge badge-ok';
-    el.serverBadge.textContent = 'Signal Aktif';
+    el.serverBadge.textContent = 'Connected';
     el.serverSummary.textContent = state.apiBase;
   } else {
     el.serverBadge.className = 'badge badge-warn';
-    el.serverBadge.textContent = 'Belum Login';
-    el.serverSummary.textContent = 'Buka tab Signal, lalu klik Deteksi Tab.';
+    el.serverBadge.textContent = 'Not Logged In';
+    el.serverSummary.textContent = 'Buka tab Signal, lalu klik Auto-Detect.';
+  }
+}
+
+function isDomainMatch(cookieDomain, targetDomains) {
+  const clean = String(cookieDomain || '').replace(/^\./, '').toLowerCase();
+  if (!clean) return false;
+  return targetDomains.some((d) => clean === d || clean.endsWith(`.${d}`));
+}
+
+function isUsableCookieValue(name, value) {
+  const v = String(value || '').trim();
+  if (!v || v.toLowerCase() === 'deleted' || v === '""') return false;
+  if ((name === 'c_user' || name === 'i_user') && v === '0') return false;
+  return true;
+}
+
+function shouldPreferCookie(existing, candidate) {
+  if (!existing) return true;
+  // Prefer unpartitioned root cookies over partitioned duplicates, and longer/later expiry values
+  const existingPart = Boolean(existing.partitionKey);
+  const candidatePart = Boolean(candidate.partitionKey);
+  if (existingPart !== candidatePart) return !candidatePart;
+  if ((candidate.expirationDate || 0) > (existing.expirationDate || 0)) {
+    return true;
+  }
+  return false;
+}
+
+async function safeGetCookies(query) {
+  try {
+    const list = await chrome.cookies.getAll(query);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+async function readOpenTabContext(platform) {
+  const tabUrls = [];
+  const tabStoreIds = new Set();
+  const docCookies = new Map();
+
+  try {
+    const [tabs, stores] = await Promise.all([
+      chrome.tabs?.query ? chrome.tabs.query({}) : Promise.resolve([]),
+      chrome.cookies?.getAllCookieStores
+        ? chrome.cookies.getAllCookieStores()
+        : Promise.resolve([]),
+    ]);
+
+    const matchingTabs = (tabs || []).filter((t) => {
+      if (!t?.url || !/^https?:\/\//i.test(t.url)) return false;
+      try {
+        const host = new URL(t.url).hostname.toLowerCase();
+        return isDomainMatch(host, platform.domains);
+      } catch {
+        return false;
+      }
+    });
+
+    for (const t of matchingTabs) {
+      tabUrls.push(t.url);
+      if (t.cookieStoreId) tabStoreIds.add(t.cookieStoreId);
+      for (const st of stores || []) {
+        if (Array.isArray(st.tabIds) && st.tabIds.includes(t.id)) {
+          tabStoreIds.add(st.id);
+        }
+      }
+    }
+
+    // Read document.cookie on active matching tab as a fallback diagnostic / non-HttpOnly source
+    const primaryTab =
+      matchingTabs.find((t) => t.active) || matchingTabs[0] || null;
+    if (primaryTab?.id && chrome.scripting?.executeScript) {
+      try {
+        const res = await chrome.scripting.executeScript({
+          target: { tabId: primaryTab.id },
+          func: () => document.cookie || '',
+        });
+        const rawDocCookie = res?.[0]?.result || '';
+        for (const pair of String(rawDocCookie).split(';')) {
+          const idx = pair.indexOf('=');
+          if (idx <= 0) continue;
+          const k = pair.slice(0, idx).trim();
+          const v = pair.slice(idx + 1).trim();
+          if (k && isUsableCookieValue(k, v)) {
+            docCookies.set(k, v);
+          }
+        }
+      } catch {
+        // Ignore script injection failure
+      }
+    }
+  } catch {
+    // Ignore tabs inspection error
+  }
+
+  return { tabUrls, tabStoreIds, docCookies };
+}
+
+async function checkPlatformPermission(platform) {
+  if (!chrome.permissions?.contains || !Array.isArray(platform.origins)) {
+    return true;
+  }
+  try {
+    for (const origin of platform.origins) {
+      const ok = await chrome.permissions.contains({ origins: [origin] });
+      if (ok) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+async function requestPlatformPermission(platform) {
+  if (!chrome.permissions?.request || !Array.isArray(platform.origins)) {
+    return true;
+  }
+  try {
+    return await chrome.permissions.request({ origins: platform.origins });
+  } catch {
+    return false;
   }
 }
 
 async function readPlatformCookies(platform) {
+  const [hasPermission, tabCtx, stores] = await Promise.all([
+    checkPlatformPermission(platform),
+    readOpenTabContext(platform),
+    chrome.cookies?.getAllCookieStores
+      ? chrome.cookies.getAllCookieStores().catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
   const allCookies = [];
-  for (const domain of platform.domains) {
-    const list = await chrome.cookies.getAll({ domain });
+  const storeIds = new Set(['0']);
+  for (const sid of tabCtx.tabStoreIds) storeIds.add(sid);
+  for (const st of stores || []) {
+    if (st?.id) storeIds.add(st.id);
+  }
+
+  const queries = [];
+  for (const storeId of storeIds) {
+    queries.push({ storeId });
+    queries.push({ storeId, partitionKey: {} });
+    for (const domain of platform.domains) {
+      const bare = domain.replace(/^\./, '');
+      queries.push({ domain: bare, storeId });
+      queries.push({ domain: `.${bare}`, storeId });
+      queries.push({ domain: bare, storeId, partitionKey: {} });
+      queries.push({ domain: `.${bare}`, storeId, partitionKey: {} });
+    }
+  }
+
+  const probeUrls = Array.from(
+    new Set([...(tabCtx.tabUrls || []), ...(platform.probeUrls || [])])
+  );
+  for (const url of probeUrls) {
+    queries.push({ url });
+    queries.push({ url, partitionKey: {} });
+  }
+
+  const batches = await Promise.all(queries.map((q) => safeGetCookies(q)));
+  for (const list of batches) {
     for (const item of list) {
-      if (item && item.name && item.value) {
+      if (
+        item &&
+        item.name &&
+        isUsableCookieValue(item.name, item.value) &&
+        isDomainMatch(item.domain, platform.domains)
+      ) {
         allCookies.push(item);
       }
     }
   }
 
-  const deduped = new Map();
+  const chosenByName = new Map();
   for (const ck of allCookies) {
-    deduped.set(ck.name, ck.value);
+    const existing = chosenByName.get(ck.name);
+    if (shouldPreferCookie(existing, ck)) {
+      chosenByName.set(ck.name, ck);
+    }
   }
 
-  const hasAuth = platform.primaryKeys.some((k) => Boolean(deduped.get(k)));
-  const cookieHeader = Array.from(deduped.entries())
-    .map(([k, v]) => `${k}=${v}`)
-    .join('; ');
+  const deduped = new Map();
+  for (const [k, ck] of chosenByName.entries()) {
+    deduped.set(k, ck.value);
+  }
+  // Merge non-HttpOnly cookies from open tab document.cookie if missing
+  for (const [k, v] of tabCtx.docCookies.entries()) {
+    if (!deduped.has(k)) {
+      deduped.set(k, v);
+    }
+  }
+
+  const missingPrimaryKeys = platform.primaryKeys.filter(
+    (k) => !Boolean(deduped.get(k))
+  );
+  const hasAnyPrimary = platform.primaryKeys.some((k) =>
+    Boolean(deduped.get(k))
+  );
+  const hasAuth = platform.requireAllPrimary
+    ? missingPrimaryKeys.length === 0
+    : hasAnyPrimary;
+
+  const priorityKeys = platform.sessionCookieKeys || platform.primaryKeys || [];
+  const orderedEntries = [];
+  for (const key of priorityKeys) {
+    if (deduped.has(key)) {
+      orderedEntries.push([key, deduped.get(key)]);
+    }
+  }
+  for (const [k, v] of deduped.entries()) {
+    if (!priorityKeys.includes(k)) {
+      orderedEntries.push([k, v]);
+    }
+  }
+
+  const cookieHeader = orderedEntries.map(([k, v]) => `${k}=${v}`).join('; ');
 
   return {
     hasAuth,
+    hasPermission,
+    hasPartialAuth: !hasAuth && hasAnyPrimary,
+    missingPrimaryKeys,
+    hasOpenTab: tabCtx.tabUrls.length > 0,
     cookieHeader,
     cookieCount: deduped.size,
   };
@@ -264,17 +492,18 @@ async function testSignalSession(platformKey, silent = false) {
     const testUrl = selectedAccountId
       ? `${normalizeApiBase(state.apiBase)}/settings/social-test/${platformKey}?accountId=${encodeURIComponent(selectedAccountId)}`
       : `${normalizeApiBase(state.apiBase)}/settings/social-test/${platformKey}`;
-    const res = await fetch(
+    const testRes = await fetch(
       testUrl,
       {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${state.jwt}`,
         },
+        signal: AbortSignal.timeout(15000),
       }
     );
-    const data = await res.json().catch(() => ({}));
-    if (res.ok && data.ok) {
+    const data = await testRes.json().catch(() => ({}));
+    if (testRes.ok && data.ok) {
       state.signalVerify[platformKey] = 'valid';
       if (!silent) {
         showNotice('ok', data.message || `Sesi ${platformKey} aktif.`);
@@ -286,7 +515,7 @@ async function testSignalSession(platformKey, silent = false) {
       showNotice(
         'error',
         data.message ||
-          `Sesi ${platformKey} berakhir atau dicabut. Klik Login Ulang.`
+          `Sesi ${platformKey} berakhir. Klik Re-login untuk masuk ulang.`
       );
     }
     return false;
@@ -331,7 +560,7 @@ async function resetBrowserSessionAndOpenLogin(platform) {
     await chrome.tabs.create({ url: platform.loginUrl });
     showNotice(
       'info',
-      `Login ulang di tab ${platform.name}, lalu klik Kirim ke Signal.`
+      `Re-login di tab ${platform.name}, lalu klik Sync.`
     );
   } finally {
     state.busyKey = null;
@@ -364,15 +593,16 @@ async function pushPlatformSession(platformKey) {
       el.serverConfigDetails.open = true;
       showNotice(
         'error',
-        'Sesi Signal belum terdeteksi. Buka & login di tab Signal terlebih dahulu, lalu klik Deteksi Tab.'
+        'Sesi Signal belum terdeteksi. Buka tab Signal lalu klik Auto-Detect.'
       );
       return false;
     }
   }
 
   state.busyKey = platformKey;
+  state.signalVerify[platformKey] = 'unknown';
   renderPlatforms();
-  showNotice('info', `Mengirim & memverifikasi sesi ${platform.name} ke Signal...`);
+  showNotice('info', `Menyinkronkan sesi ${platform.name} ke Signal...`);
 
   try {
     const selectedTarget = state.targetAccountByPlatform[platformKey];
@@ -389,6 +619,7 @@ async function pushPlatformSession(platformKey) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${state.jwt}`,
         },
+        signal: AbortSignal.timeout(20000),
         body: JSON.stringify({
           platform: platform.key,
           mode: 'manual_cookie',
@@ -418,14 +649,14 @@ async function pushPlatformSession(platformKey) {
     if (isAlive === false) {
       showNotice(
         'error',
-        `Sesi ${platform.name} di Chrome kedaluwarsa. Klik Login Ulang.`
+        `Sesi ${platform.name} di Chrome berakhir. Klik Re-login.`
       );
       return false;
     }
 
     showNotice(
       'ok',
-      `${platform.name} tersambung. Cek kembali di Pengaturan Signal.`
+      `${platform.name} synced. Cek kembali di Pengaturan Signal.`
     );
     return true;
   } catch (err) {
@@ -461,7 +692,7 @@ function renderPlatforms() {
     if (info.hasAuth) syncableCount += 1;
 
     const row = document.createElement('div');
-    row.className = 'platform-item';
+    row.className = 'card platform-item';
 
     const top = document.createElement('div');
     top.className = 'platform-top';
@@ -474,21 +705,27 @@ function renderPlatforms() {
         : platform.name;
 
     const badge = document.createElement('span');
-    if (verifyState === 'revoked') {
+    if (!info.hasPermission && !info.hasAuth) {
+      badge.className = 'badge badge-warn';
+      badge.textContent = 'Need Access';
+    } else if (verifyState === 'revoked') {
       badge.className = 'badge badge-err';
-      badge.textContent = 'Sesi Berakhir';
+      badge.textContent = 'Expired';
     } else if (inSignal && info.hasAuth) {
       badge.className = 'badge badge-ok';
-      badge.textContent = verifyState === 'valid' ? 'Sesi Aktif' : 'Terhubung';
+      badge.textContent = 'Connected';
     } else if (inSignal && !info.hasAuth) {
       badge.className = 'badge badge-warn';
       badge.textContent = 'Chrome Logout';
     } else if (info.hasAuth) {
       badge.className = 'badge badge-info';
-      badge.textContent = 'Di Chrome';
+      badge.textContent = 'Ready to Sync';
+    } else if (info.hasPartialAuth) {
+      badge.className = 'badge badge-warn';
+      badge.textContent = 'Incomplete';
     } else {
       badge.className = 'badge badge-idle';
-      badge.textContent = 'Belum Login';
+      badge.textContent = 'Not Logged In';
     }
 
     top.appendChild(title);
@@ -497,16 +734,22 @@ function renderPlatforms() {
 
     const status = document.createElement('p');
     status.className = 'platform-status';
-    if (verifyState === 'revoked') {
-      status.textContent = 'Sesi ditolak platform. Silakan login ulang.';
+    if (!info.hasPermission && !info.hasAuth) {
+      status.textContent = `Izinkan akses cookie ${platform.domains[0]} di Chrome.`;
+    } else if (verifyState === 'revoked') {
+      status.textContent = 'Sesi berakhir. Klik Re-login untuk masuk ulang.';
     } else if (inSignal && info.hasAuth) {
-      status.textContent = 'Tersinkron di Signal.';
+      status.textContent = 'Synced';
     } else if (inSignal && !info.hasAuth) {
-      status.textContent = 'Di Chrome sudah logout. Uji atau login ulang.';
+      status.textContent = info.hasPartialAuth
+        ? `Cookie ${info.missingPrimaryKeys.join(', ')} belum terbaca. Klik Re-login.`
+        : 'Chrome logout. Klik Test atau Re-login.';
     } else if (info.hasAuth) {
-      status.textContent = 'Login di Chrome, belum dikirim ke Signal.';
+      status.textContent = 'Login di Chrome, siap disinkronkan.';
+    } else if (info.hasPartialAuth) {
+      status.textContent = `Cookie ${info.missingPrimaryKeys.join(', ')} belum terbaca. Refresh ${platform.domains[0]} atau Re-login.`;
     } else {
-      status.textContent = `Masuk lewat ${platform.domains[0]}.`;
+      status.textContent = `Login di ${platform.domains[0]}`;
     }
     row.appendChild(status);
 
@@ -528,17 +771,17 @@ function renderPlatforms() {
         opt.value = acc.id;
         const stText =
           !acc.active || acc.status === 'disabled'
-            ? 'Dijeda'
+            ? 'Paused'
             : acc.status === 'active'
-            ? 'Aktif'
-            : 'Perlu Login';
+            ? 'Active'
+            : 'Not Logged In';
         opt.textContent = `${acc.label} (${stText})`;
         select.appendChild(opt);
       }
 
       const newOpt = document.createElement('option');
       newOpt.value = '__new__';
-      newOpt.textContent = '+ Slot Akun Baru';
+      newOpt.textContent = '+ Akun Baru';
       select.appendChild(newOpt);
       select.value = selectedVal;
 
@@ -552,7 +795,7 @@ function renderPlatforms() {
         const labelInput = document.createElement('input');
         labelInput.type = 'text';
         labelInput.className = 'slot-input';
-        labelInput.placeholder = 'Label (opsional)';
+        labelInput.placeholder = 'Auto @username (opsional)';
         labelInput.value = state.customLabelByPlatform[platform.key] || '';
         labelInput.disabled = state.busyKey !== null;
         labelInput.addEventListener('input', () => {
@@ -572,7 +815,7 @@ function renderPlatforms() {
       reloginBtn.type = 'button';
       reloginBtn.className = 'btn btn-primary btn-xs';
       reloginBtn.disabled = state.busyKey !== null;
-      reloginBtn.textContent = 'Login Ulang';
+      reloginBtn.textContent = 'Re-login';
       reloginBtn.addEventListener('click', () => {
         void resetBrowserSessionAndOpenLogin(platform);
       });
@@ -584,7 +827,7 @@ function renderPlatforms() {
         retrySyncBtn.className = 'btn btn-secondary btn-xs';
         retrySyncBtn.disabled = state.busyKey !== null;
         retrySyncBtn.textContent =
-          state.busyKey === platform.key ? 'Mengirim...' : 'Kirim Baru';
+          state.busyKey === platform.key ? 'Syncing...' : 'Sync';
         retrySyncBtn.addEventListener('click', () => {
           void pushPlatformSession(platform.key);
         });
@@ -598,11 +841,7 @@ function renderPlatforms() {
         : 'btn btn-primary btn-xs';
       syncBtn.disabled = state.busyKey !== null;
       syncBtn.textContent =
-        state.busyKey === platform.key
-          ? 'Memproses...'
-          : inSignal
-          ? 'Perbarui'
-          : 'Kirim ke Signal';
+        state.busyKey === platform.key ? 'Syncing...' : 'Sync';
       syncBtn.addEventListener('click', () => {
         void pushPlatformSession(platform.key);
       });
@@ -614,7 +853,7 @@ function renderPlatforms() {
         testBtn.className = 'btn btn-secondary btn-xs';
         testBtn.disabled = state.busyKey !== null || !state.jwt;
         testBtn.textContent =
-          state.busyKey === platform.key ? 'Menguji...' : 'Uji';
+          state.busyKey === platform.key ? 'Testing...' : 'Test';
         testBtn.addEventListener('click', () => {
           void testSignalSession(platform.key, false);
         });
@@ -625,20 +864,43 @@ function renderPlatforms() {
       reloginBtn.type = 'button';
       reloginBtn.className = 'btn btn-secondary btn-xs';
       reloginBtn.disabled = state.busyKey !== null;
-      reloginBtn.textContent = 'Login Ulang';
+      reloginBtn.textContent = 'Re-login';
       reloginBtn.title = 'Hapus sesi Chrome lama dan buka laman login resmi';
       reloginBtn.addEventListener('click', () => {
         void resetBrowserSessionAndOpenLogin(platform);
       });
       actions.appendChild(reloginBtn);
     } else {
+      if (!info.hasPermission) {
+        const allowBtn = document.createElement('button');
+        allowBtn.type = 'button';
+        allowBtn.className = 'btn btn-primary btn-xs';
+        allowBtn.disabled = state.busyKey !== null;
+        allowBtn.textContent = 'Allow Access';
+        allowBtn.addEventListener('click', async () => {
+          const granted = await requestPlatformPermission(platform);
+          await refreshCookies();
+          if (!granted) {
+            showNotice(
+              'error',
+              `Aktifkan akses situs ${platform.domains[0]} untuk Signal Connector di pengaturan ekstensi Chrome.`
+            );
+          }
+        });
+        actions.appendChild(allowBtn);
+      }
+
       const openBtn = document.createElement('button');
       openBtn.type = 'button';
       openBtn.className = 'btn btn-secondary btn-xs';
       openBtn.disabled = state.busyKey !== null;
-      openBtn.textContent = inSignal ? 'Login Ulang' : 'Buka Situs';
+      openBtn.textContent = inSignal || info.hasPartialAuth ? 'Re-login' : 'Open';
       openBtn.addEventListener('click', () => {
-        void chrome.tabs.create({ url: platform.loginUrl });
+        if (inSignal || info.hasPartialAuth) {
+          void resetBrowserSessionAndOpenLogin(platform);
+        } else {
+          void chrome.tabs.create({ url: platform.loginUrl });
+        }
       });
       actions.appendChild(openBtn);
 
@@ -647,7 +909,8 @@ function renderPlatforms() {
         testBtn.type = 'button';
         testBtn.className = 'btn btn-secondary btn-xs';
         testBtn.disabled = state.busyKey !== null || !state.jwt;
-        testBtn.textContent = 'Uji';
+        testBtn.textContent =
+          state.busyKey === platform.key ? 'Testing...' : 'Test';
         testBtn.addEventListener('click', () => {
           void testSignalSession(platform.key, false);
         });
@@ -659,11 +922,18 @@ function renderPlatforms() {
     el.platformList.appendChild(row);
   }
 
-  el.syncAllBtn.disabled = syncableCount === 0 || state.busyKey !== null;
-  el.syncAllBtn.textContent =
-    syncableCount > 0
-      ? `Kirim ${syncableCount} Akun ke Signal`
-      : 'Login Akun Sosial Dulu';
+  el.syncAllBtn.disabled =
+    syncableCount === 0 ||
+    state.busyKey !== null ||
+    state.syncAllProgress !== null;
+  if (state.syncAllProgress) {
+    el.syncAllBtn.textContent = `Menyinkronkan (${state.syncAllProgress})...`;
+  } else {
+    el.syncAllBtn.textContent =
+      syncableCount > 0
+        ? `Sync ${syncableCount} Akun ke Signal`
+        : 'Login Akun Sosial Dulu';
+  }
 }
 
 el.detectBtn.addEventListener('click', async () => {
@@ -697,16 +967,26 @@ el.syncAllBtn.addEventListener('click', async () => {
   if (ready.length === 0) return;
 
   let okCount = 0;
-  for (const platform of ready) {
-    const ok = await pushPlatformSession(platform.key);
-    if (ok) okCount += 1;
-  }
-
-  if (okCount > 0) {
-    showNotice(
-      'ok',
-      `${okCount} akun aktif di Signal. Cek kembali di Pengaturan Signal.`
-    );
+  try {
+    for (let i = 0; i < ready.length; i += 1) {
+      const platform = ready[i];
+      state.syncAllProgress = `${i + 1}/${ready.length}`;
+      renderPlatforms();
+      const ok = await pushPlatformSession(platform.key);
+      if (ok) okCount += 1;
+    }
+    await fetchSignalSettingsStatus();
+    await refreshCookies();
+    if (okCount > 0) {
+      showNotice(
+        'ok',
+        `${okCount} akun synced ke Signal.`
+      );
+    }
+  } finally {
+    state.syncAllProgress = null;
+    state.busyKey = null;
+    renderPlatforms();
   }
 });
 

@@ -98,6 +98,7 @@ export class AuthService {
     name: string;
     role: string;
     mustChangePassword: boolean;
+    isBanned?: boolean;
     passwordResetRequestedAt?: Date | null;
     createdAt?: Date;
   }): UserProfileDto {
@@ -107,6 +108,7 @@ export class AuthService {
       name: user.name,
       role: this.normalizeRole(user.role),
       mustChangePassword: Boolean(user.mustChangePassword),
+      isBanned: Boolean(user.isBanned),
       passwordResetRequestedAt:
         user.passwordResetRequestedAt?.toISOString() ?? null,
       createdAt: user.createdAt?.toISOString(),
@@ -168,6 +170,12 @@ export class AuthService {
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
       throw new UnauthorizedException('Email atau password salah.');
+    }
+
+    if (user.isBanned) {
+      throw new UnauthorizedException(
+        'Akun ini telah dinonaktifkan oleh Admin.'
+      );
     }
 
     // Bersihkan flag permintaan reset atau kode OTP lama jika user berhasil login
@@ -354,13 +362,48 @@ export class AuthService {
     if (!user) {
       throw new UnauthorizedException('Sesi pengguna tidak ditemukan.');
     }
+    if (user.isBanned) {
+      throw new UnauthorizedException(
+        'Akun ini telah dinonaktifkan oleh Admin.'
+      );
+    }
     return this.toProfile(user);
+  }
+
+  async updateProfile(userId: string, name: string): Promise<UserProfileDto> {
+    const cleanedName = name.trim().replace(/\s+/g, ' ');
+    if (cleanedName.length < 2) {
+      throw new BadRequestException('Nama tampilan minimal 2 karakter.');
+    }
+    if (cleanedName.length > 80) {
+      throw new BadRequestException('Nama tampilan maksimal 80 karakter.');
+    }
+
+    const existing = await this.prisma.user.findUnique({
+      where: { id: userId },
+    });
+    if (!existing) {
+      throw new UnauthorizedException('Sesi pengguna tidak ditemukan.');
+    }
+    if (existing.isBanned) {
+      throw new UnauthorizedException(
+        'Akun ini telah dinonaktifkan oleh Admin.'
+      );
+    }
+
+    const updated = await this.prisma.user.update({
+      where: { id: userId },
+      data: { name: cleanedName },
+    });
+
+    return this.toProfile(updated);
   }
 
   async changePassword(
     userId: string,
     currentPassword: string,
-    newPassword: string
+    newPassword: string,
+    confirmPassword?: string
   ): Promise<UserProfileDto> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
@@ -368,13 +411,26 @@ export class AuthService {
     if (!user) {
       throw new UnauthorizedException('Sesi pengguna tidak ditemukan.');
     }
+    if (user.isBanned) {
+      throw new UnauthorizedException(
+        'Akun ini telah dinonaktifkan oleh Admin.'
+      );
+    }
 
     const validCurrent = await bcrypt.compare(
       currentPassword,
       user.passwordHash
     );
     if (!validCurrent) {
-      throw new BadRequestException('Password sementara/lama tidak sesuai.');
+      throw new BadRequestException(
+        'Password saat ini salah. Silakan periksa kembali.'
+      );
+    }
+
+    if (confirmPassword !== undefined && newPassword !== confirmPassword) {
+      throw new BadRequestException(
+        'Konfirmasi password baru tidak sesuai.'
+      );
     }
 
     const trimmedNew = newPassword.trim();
@@ -385,7 +441,7 @@ export class AuthService {
     const sameAsOld = await bcrypt.compare(trimmedNew, user.passwordHash);
     if (sameAsOld) {
       throw new BadRequestException(
-        'Password baru tidak boleh sama dengan password lama.'
+        'Password baru tidak boleh sama dengan password saat ini.'
       );
     }
 

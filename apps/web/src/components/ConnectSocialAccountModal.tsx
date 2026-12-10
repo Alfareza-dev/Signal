@@ -495,7 +495,7 @@ export function ConnectSocialAccountModal({
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] transition-colors"
                     >
                       <Download className="w-3.5 h-3.5 text-[#1D28F2]" />
-                      <span>Unduh Ekstensi (.zip)</span>
+                      <span>Download Ekstensi (.zip)</span>
                     </a>
                     <a
                       href={meta.loginUrl}
@@ -610,7 +610,7 @@ export function ConnectSocialAccountModal({
                       className="w-full px-3.5 py-2.5 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-mono text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
                     />
                     <p className="text-[11px] text-[#5B5A6E]">
-                      Cek SMS, email, atau aplikasi autentikator yang terhubung ke akun {meta.name} Anda.
+                      Cek SMS, email, atau aplikasi autentikator yang terhubung ke akun {meta.name}.
                     </p>
                   </div>
                 )}

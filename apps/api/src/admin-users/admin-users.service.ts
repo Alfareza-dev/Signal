@@ -4,13 +4,27 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { randomInt } from 'crypto';
 import * as bcrypt from 'bcryptjs';
-import { AdminUserItemDto } from '@signal/shared';
+import {
+  AdminResetPasswordResponseDto,
+  AdminUserItemDto,
+} from '@signal/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AdminResetPasswordDto,
   CreateAdminUserDto,
+  UpdateUserBanDto,
 } from './admin-users.dto';
+
+function generateTemporaryPassword(): string {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+  let suffix = '';
+  for (let i = 0; i < 6; i += 1) {
+    suffix += chars.charAt(randomInt(0, chars.length));
+  }
+  return `Sig#${suffix}9`;
+}
 
 function deriveNameFromEmail(email: string): string {
   const localPart = email.split('@')[0] || 'member';
@@ -34,6 +48,7 @@ export class AdminUsersService {
     name: string;
     role: string;
     mustChangePassword: boolean;
+    isBanned?: boolean;
     passwordResetRequestedAt?: Date | null;
     createdAt: Date;
   }): AdminUserItemDto {
@@ -43,6 +58,7 @@ export class AdminUsersService {
       name: user.name,
       role: user.role === 'super_admin' ? 'super_admin' : 'member',
       mustChangePassword: Boolean(user.mustChangePassword),
+      isBanned: Boolean(user.isBanned),
       passwordResetRequestedAt:
         user.passwordResetRequestedAt?.toISOString() ?? null,
       createdAt: user.createdAt.toISOString(),
@@ -58,6 +74,7 @@ export class AdminUsersService {
         name: true,
         role: true,
         mustChangePassword: true,
+        isBanned: true,
         passwordResetRequestedAt: true,
         createdAt: true,
       },
@@ -92,8 +109,15 @@ export class AdminUsersService {
 
   async resetUserPassword(
     targetId: string,
-    dto: AdminResetPasswordDto
-  ): Promise<AdminUserItemDto> {
+    dto: AdminResetPasswordDto,
+    requesterId?: string
+  ): Promise<AdminResetPasswordResponseDto> {
+    if (requesterId && targetId === requesterId) {
+      throw new BadRequestException(
+        'Gunakan halaman Profil untuk mengubah password akun sendiri.'
+      );
+    }
+
     const existing = await this.prisma.user.findUnique({
       where: { id: targetId },
     });
@@ -101,7 +125,13 @@ export class AdminUsersService {
       throw new NotFoundException(`User ${targetId} tidak ditemukan.`);
     }
 
-    const passwordHash = await bcrypt.hash(dto.newTemporaryPassword.trim(), 10);
+    const temporaryPassword =
+      dto?.newTemporaryPassword?.trim() || generateTemporaryPassword();
+    if (temporaryPassword.length < 8) {
+      throw new BadRequestException('Password sementara baru minimal 8 karakter.');
+    }
+
+    const passwordHash = await bcrypt.hash(temporaryPassword, 10);
     const updated = await this.prisma.user.update({
       where: { id: targetId },
       data: {
@@ -111,6 +141,37 @@ export class AdminUsersService {
         passwordResetCodeHash: null,
         passwordResetCodeExpiresAt: null,
       },
+    });
+
+    return {
+      ...this.toDto(updated),
+      temporaryPassword,
+    };
+  }
+
+  async setUserBanStatus(
+    targetId: string,
+    dto: UpdateUserBanDto,
+    requesterId: string
+  ): Promise<AdminUserItemDto> {
+    if (targetId === requesterId) {
+      throw new BadRequestException(
+        'Super Admin tidak dapat menonaktifkan akunnya sendiri.'
+      );
+    }
+
+    const existing = await this.prisma.user.findUnique({
+      where: { id: targetId },
+    });
+    if (!existing) {
+      throw new NotFoundException(`User ${targetId} tidak ditemukan.`);
+    }
+
+    const nextBanned =
+      typeof dto?.isBanned === 'boolean' ? dto.isBanned : !existing.isBanned;
+    const updated = await this.prisma.user.update({
+      where: { id: targetId },
+      data: { isBanned: nextBanned },
     });
 
     return this.toDto(updated);

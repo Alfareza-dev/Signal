@@ -1,6 +1,6 @@
 # Signal Connector (Chrome Extension)
 
-Ekstensi Chrome resmi untuk menghubungkan akun **TikTok**, **Instagram**, **X / Twitter**, dan **Threads** ke workspace **Signal** langsung dari laman resmi masing-masing platform (mendukung QR login, 2FA, dan CAPTCHA resmi browser tanpa menyimpan password).
+Ekstensi Chrome resmi untuk menghubungkan akun **TikTok**, **Instagram**, **X / Twitter**, **Threads**, dan **Facebook** ke workspace **Signal** langsung dari laman resmi masing-masing platform (mendukung QR login, 2FA, dan CAPTCHA resmi browser tanpa menyimpan password).
 
 ## Cara Pasang (Load Unpacked)
 1. Buka `chrome://extensions` di Google Chrome.
@@ -10,6 +10,6 @@ Ekstensi Chrome resmi untuk menghubungkan akun **TikTok**, **Instagram**, **X / 
 
 ## Cara Menggunakan
 1. Pastikan Anda sudah membuka dan login ke workspace **Signal** (`http://localhost:3000` atau domain produksi Anda) pada salah satu tab Chrome.
-2. Login ke akun riset **TikTok / Instagram / X / Threads** di Chrome seperti biasa.
-3. Klik ikon **Signal Connector** di toolbar Chrome → klik **Hubungkan** pada platform yang berstatus **Sudah Login**.
-4. Kembali ke modal **Hubungkan Akun** di Signal dan klik **Cek Status Koneksi** (atau refresh halaman **Pengaturan → Koneksi Kanal**).
+2. Login ke akun riset **TikTok / Instagram / X / Threads / Facebook** di Chrome seperti biasa.
+3. Klik ikon **Signal Connector** di toolbar Chrome → klik **Sync** pada platform yang sudah login.
+4. Kembali ke modal **Hubungkan Akun** di Signal dan klik **Cek Status Koneksi** (atau refresh halaman **Pengaturan → Sumber Data**).

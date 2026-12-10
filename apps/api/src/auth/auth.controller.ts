@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  Patch,
   Post,
   Req,
   UseGuards,
@@ -12,6 +13,7 @@ import {
   ForgotPasswordDto,
   LoginDto,
   ResetPasswordDto,
+  UpdateProfileDto,
 } from './auth.dto';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
@@ -66,6 +68,15 @@ export class AuthController {
   }
 
   @UseGuards(JwtAuthGuard)
+  @Patch(['profile', 'me'])
+  updateProfile(
+    @Req() req: { user: { sub: string } },
+    @Body() dto: UpdateProfileDto
+  ): Promise<UserProfileDto> {
+    return this.authService.updateProfile(req.user.sub, dto.name);
+  }
+
+  @UseGuards(JwtAuthGuard)
   @Post('change-password')
   changePassword(
     @Req() req: { user: { sub: string } },
@@ -74,7 +85,8 @@ export class AuthController {
     return this.authService.changePassword(
       req.user.sub,
       dto.currentPassword,
-      dto.newPassword
+      dto.newPassword,
+      dto.confirmPassword
     );
   }
 }

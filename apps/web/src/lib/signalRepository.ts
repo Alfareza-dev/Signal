@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AdminResetPasswordResponseDto,
   AdminUserItemDto,
   AuthResponseDto,
   ChangePasswordRequestDto,
@@ -13,6 +14,7 @@ import {
   Project,
   ResetPasswordWithCodeRequestDto,
   ThresholdConfig,
+  UpdateProfileRequestDto,
   UserProfileDto,
   WorkspaceSettings,
 } from '@signal/shared';
@@ -193,7 +195,12 @@ export async function loginWorkspaceSession(
   const matched = localUsers.find(
     (u) => u.email.toLowerCase() === normalizedEmail
   );
-  if (matched) return matched;
+  if (matched) {
+    if (matched.isBanned) {
+      throw new Error('Akun ini telah dinonaktifkan oleh Admin.');
+    }
+    return matched;
+  }
 
   const isFirstUser = localUsers.length === 0;
   const prefix = normalizedEmail.split('@')[0] || 'pengguna';
@@ -203,6 +210,7 @@ export async function loginWorkspaceSession(
     email: normalizedEmail,
     role: isFirstUser ? 'super_admin' : 'member',
     mustChangePassword: false,
+    isBanned: false,
     createdAt: new Date().toISOString(),
   };
   saveLocalUsers([...localUsers, created]);
@@ -240,6 +248,39 @@ export function useLoginMutation() {
   });
 }
 
+export function useUpdateProfileMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (
+      payload: UpdateProfileRequestDto & { email?: string }
+    ): Promise<UserProfileDto> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<UserProfileDto>('/auth/profile', {
+          method: 'PATCH',
+          body: JSON.stringify({ name: payload.name }),
+        });
+      }
+
+      const cleaned = payload.name.trim().replace(/\s+/g, ' ');
+      const users = loadLocalUsers().map((u) =>
+        u.email === payload.email ? { ...u, name: cleaned } : u
+      );
+      saveLocalUsers(users);
+      const updated = users.find((u) => u.email === payload.email);
+      if (!updated) {
+        throw new Error('Sesi pengguna tidak ditemukan.');
+      }
+      return updated;
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(['auth-me'], updated);
+      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
 export function useChangePasswordMutation() {
   const queryClient = useQueryClient();
 
@@ -253,6 +294,9 @@ export function useChangePasswordMutation() {
           body: JSON.stringify({
             currentPassword: payload.currentPassword,
             newPassword: payload.newPassword,
+            ...(payload.confirmPassword !== undefined
+              ? { confirmPassword: payload.confirmPassword }
+              : {}),
           }),
         });
       }
@@ -319,6 +363,7 @@ export function useCreateAdminUserMutation() {
         name: payload.name?.trim() || derivedName || 'Anggota Tim',
         role: 'member',
         mustChangePassword: true,
+        isBanned: false,
         createdAt: new Date().toISOString(),
       };
       saveLocalUsers([...existing, created]);
@@ -419,20 +464,24 @@ export function useAdminResetPasswordMutation() {
   return useMutation({
     mutationFn: async (payload: {
       userId: string;
-      newTemporaryPassword: string;
-    }): Promise<AdminUserItemDto> => {
+      newTemporaryPassword?: string;
+    }): Promise<AdminResetPasswordResponseDto> => {
       if (DATA_MODE === 'api') {
-        return apiFetch<AdminUserItemDto>(
-          `/admin/users/${payload.userId}/reset-password`,
+        return apiFetch<AdminResetPasswordResponseDto>(
+          `/users/${payload.userId}/reset-password`,
           {
-            method: 'PATCH',
-            body: JSON.stringify({
-              newTemporaryPassword: payload.newTemporaryPassword,
-            }),
+            method: 'POST',
+            body: JSON.stringify(
+              payload.newTemporaryPassword
+                ? { newTemporaryPassword: payload.newTemporaryPassword }
+                : {}
+            ),
           }
         );
       }
 
+      const temporaryPassword =
+        payload.newTemporaryPassword?.trim() || 'Sig#Reset99';
       const next = loadLocalUsers().map((u) =>
         u.id === payload.userId
           ? {
@@ -441,6 +490,36 @@ export function useAdminResetPasswordMutation() {
               passwordResetRequestedAt: null,
             }
           : u
+      );
+      saveLocalUsers(next);
+      return {
+        ...next.find((u) => u.id === payload.userId)!,
+        temporaryPassword,
+      };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+    },
+  });
+}
+
+export function useAdminToggleBanUserMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async (payload: {
+      userId: string;
+      isBanned: boolean;
+    }): Promise<AdminUserItemDto> => {
+      if (DATA_MODE === 'api') {
+        return apiFetch<AdminUserItemDto>(`/users/${payload.userId}/ban`, {
+          method: 'PATCH',
+          body: JSON.stringify({ isBanned: payload.isBanned }),
+        });
+      }
+
+      const next = loadLocalUsers().map((u) =>
+        u.id === payload.userId ? { ...u, isBanned: payload.isBanned } : u
       );
       saveLocalUsers(next);
       return next.find((u) => u.id === payload.userId)!;

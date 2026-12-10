@@ -1,6 +1,7 @@
 import { FindingStatusEnum } from '@prisma/client';
 import {
   classifyFindingHeuristic,
+  doesFindingMentionTarget,
   FindingStatus,
   TriageSuggestionResult,
 } from '@signal/shared';
@@ -83,28 +84,87 @@ export function findingStatusToEnum(status: FindingStatus): FindingStatusEnum {
   return FindingStatusEnum.raw;
 }
 
+export interface PreTriageContextOptions {
+  noiseKeywords?: string[];
+  scopeType?: string;
+  projectAnchorText?: string;
+  targetTerms?: string[];
+}
+
 /**
- * Classifies newly scraped findings using zero-token UXR rules + MiniLM semantic anchors.
+ * Classifies newly scraped findings using zero-token UXR rules + MiniLM semantic anchors
+ * and project topic/brand relevance filtering for global searches.
  * Suggestions never overwrite explicit researcher status decisions.
  */
 export async function classifyFindingsForPreTriage(
   items: { quote: string; author?: string; source?: string }[],
-  modelPreference = 'minilm-l12-v2'
+  modelPreference = 'minilm-l12-v2',
+  context?: PreTriageContextOptions
 ): Promise<TriageSuggestionResult[]> {
-  const initial = items.map((item) => classifyFindingHeuristic(item));
+  const initial = items.map((item) =>
+    classifyFindingHeuristic({
+      ...item,
+      noiseKeywords: context?.noiseKeywords,
+    })
+  );
   if (modelPreference !== 'minilm-l12-v2' || items.length === 0) {
     return initial;
   }
 
-  const ambiguousIndices = initial
-    .map((res, idx) => (res.confidence < 0.75 ? idx : -1))
-    .filter((idx) => idx >= 0);
+  const scopeType = context?.scopeType || 'global';
+  const anchorText = (context?.projectAnchorText || '').trim();
+  const targetTerms = context?.targetTerms || [];
+  const shouldCheckProjectAnchor =
+    scopeType === 'global' && anchorText.length >= 4;
 
-  if (ambiguousIndices.length === 0) {
-    return initial;
-  }
+  const anchorCheckIndices = shouldCheckProjectAnchor
+    ? initial
+        .map((res, idx) =>
+          res.suggestedStatus !== 'Noise / Archived' &&
+          !doesFindingMentionTarget(items[idx], targetTerms)
+            ? idx
+            : -1
+        )
+        .filter((idx) => idx >= 0)
+    : [];
 
   try {
+    if (anchorCheckIndices.length > 0) {
+      const { vectors: relVectors } = await computeEmbeddings(
+        [anchorText, ...anchorCheckIndices.map((idx) => items[idx].quote)],
+        modelPreference
+      );
+      if (relVectors && relVectors.length > 1) {
+        const anchorVec = relVectors[0];
+        for (let k = 0; k < anchorCheckIndices.length; k++) {
+          const idx = anchorCheckIndices[k];
+          const itemVec = relVectors[k + 1];
+          if (!itemVec) continue;
+          const similarity = dotProduct(anchorVec, itemVec);
+          if (similarity < 0.23) {
+            initial[idx] = {
+              suggestedStatus: 'Noise / Archived',
+              confidence: 0.87,
+              reason: 'Konten di luar konteks topik project riset (MiniLM)',
+              lane: 'noise',
+            };
+          }
+        }
+      }
+    }
+
+    const ambiguousIndices = initial
+      .map((res, idx) =>
+        res.suggestedStatus !== 'Noise / Archived' && res.confidence < 0.75
+          ? idx
+          : -1
+      )
+      .filter((idx) => idx >= 0);
+
+    if (ambiguousIndices.length === 0) {
+      return initial;
+    }
+
     const anchorGroups = await getAnchorEmbeddings();
     if (!anchorGroups) return initial;
 

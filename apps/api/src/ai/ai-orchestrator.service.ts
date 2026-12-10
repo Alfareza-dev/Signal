@@ -27,10 +27,12 @@ export interface ResolvedAiExecutionConfig {
   baseUrl: string;
   apiKey: string;
   localApiKey: string;
-  maxQuotesPerRun: 50 | 100 | 200;
+  maxQuotesPerRun: 0 | 50 | 100 | 200;
   includeRawFindings: boolean;
   runtimeConfig: LlmRuntimeConfig;
 }
+
+const MAX_QUOTES_PER_LLM_BATCH = 60;
 
 export interface EmpathyClassificationInput {
   id: string;
@@ -158,15 +160,20 @@ export function normalizeAiProviderMode(raw?: string | null): AiProviderMode {
   return 'local_heuristic';
 }
 
-export function normalizeMaxQuotesPerRun(val: unknown): 50 | 100 | 200 {
+export function normalizeMaxQuotesPerRun(val: unknown): 0 | 50 | 100 {
+  if (val === 'all' || val === 'semua' || val === 0 || val === '0') {
+    return 0;
+  }
   const n = Number(val);
-  if (n === 50 || n === 100 || n === 200) return n;
+  if (n === 0 || n === 200) return 0;
+  if (n === 50 || n === 100) return n;
   if (Number.isFinite(n)) {
+    if (n <= 0) return 0;
     if (n <= 65) return 50;
     if (n <= 150) return 100;
-    return 200;
+    return 0;
   }
-  return 100;
+  return 0;
 }
 
 export function defaultModelForCloudVendor(vendor: CloudAiVendor): string {
@@ -333,7 +340,7 @@ export class AiOrchestratorService {
     }
 
     const maxQuotesPerRun = normalizeMaxQuotesPerRun(
-      override?.maxQuotesPerRun ?? saved?.aiMaxQuotesPerRun ?? 100
+      override?.maxQuotesPerRun ?? saved?.aiMaxQuotesPerRun ?? 0
     );
     const includeRawFindings = override?.includeRawFindings ?? true;
 
@@ -483,7 +490,8 @@ export class AiOrchestratorService {
       );
     }
 
-    const batchSize = 30;
+    const batchSize =
+      config.maxQuotesPerRun === 0 ? MAX_QUOTES_PER_LLM_BATCH : 30;
     const systemPrompt =
       lang === 'en'
         ? [
@@ -672,67 +680,152 @@ export class AiOrchestratorService {
         ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and write all output text (problemStatement, title, description) strictly in clear, natural English. Synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input quotes without fabricating any ID. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
         : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu tulis seluruh hasil teks (problemStatement, title, description) dalam Bahasa Indonesia yang ringkas dan profesional. Hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menautkan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang ID atau fakta baru. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
 
-    const userPrompt = JSON.stringify({
-      language: lang,
-      objective: objective || '',
-      extraContext: extraContext || '',
-      clusters: clustersContext.map((c) => ({
-        theme: c.theme,
-        frequency: c.frequency,
-        evidenceQuotes: c.evidenceQuotes.map((q) => ({
-          id: q.id,
-          quote: q.quote,
-          source: q.source,
-        })),
-      })),
-    });
+    const clusterBatches: SynthesisClusterContextInput[][] = [];
+    let currentBatch: SynthesisClusterContextInput[] = [];
+    let currentBatchQuotes = 0;
 
-    const llmRes = await this.llmClient.completeJson<{
-      problemBrief?: {
-        problemStatement?: string;
-        impactMatrix?: {
-          reach?: number;
-          severity?: number;
-          virality?: number;
-        };
-      };
-      points?: {
-        title?: string;
-        description?: string;
-        suggestedMoscow?: string;
-        evidenceIds?: string[];
-      }[];
-    }>(systemPrompt, userPrompt, config.runtimeConfig, 65000);
-
-    const rawPoints = llmRes.data?.points;
-    if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
-      throw new Error(
-        'Respons AI belum sesuai format JSON yang dibutuhkan. Coba ulangi atau periksa pemilihan model.'
-      );
+    for (const cluster of clustersContext) {
+      const quotes = cluster.evidenceQuotes;
+      if (quotes.length <= MAX_QUOTES_PER_LLM_BATCH) {
+        const qCount = Math.max(1, quotes.length);
+        if (
+          currentBatch.length > 0 &&
+          currentBatchQuotes + qCount > MAX_QUOTES_PER_LLM_BATCH
+        ) {
+          clusterBatches.push(currentBatch);
+          currentBatch = [];
+          currentBatchQuotes = 0;
+        }
+        currentBatch.push(cluster);
+        currentBatchQuotes += qCount;
+      } else {
+        if (currentBatch.length > 0) {
+          clusterBatches.push(currentBatch);
+          currentBatch = [];
+          currentBatchQuotes = 0;
+        }
+        for (let offset = 0; offset < quotes.length; offset += MAX_QUOTES_PER_LLM_BATCH) {
+          const slice = quotes.slice(offset, offset + MAX_QUOTES_PER_LLM_BATCH);
+          const sliceIds = slice.map((q) => q.id);
+          clusterBatches.push([
+            {
+              ...cluster,
+              frequency: slice.length,
+              findingIds: sliceIds,
+              evidenceQuotes: slice,
+            },
+          ]);
+        }
+      }
+    }
+    if (currentBatch.length > 0) {
+      clusterBatches.push(currentBatch);
+    }
+    if (clusterBatches.length === 0) {
+      clusterBatches.push(clustersContext);
     }
 
-    return {
-      problemBrief: {
-        problemStatement:
-          llmRes.data?.problemBrief?.problemStatement?.trim() || '',
-        impactMatrix: {
-          reach: Number(llmRes.data?.problemBrief?.impactMatrix?.reach ?? 6),
-          severity: Number(llmRes.data?.problemBrief?.impactMatrix?.severity ?? 7),
-          virality: Number(llmRes.data?.problemBrief?.impactMatrix?.virality ?? 5),
-        },
-      },
-      points: rawPoints.map((pt, idx) => {
-        const fallback = clustersContext[idx % clustersContext.length];
-        return {
+    let totalTokens = 0;
+    let lastProvider = config.runtimeConfig.llmProvider;
+    let lastModel = config.model;
+    const problemStatements: string[] = [];
+    const reachScores: number[] = [];
+    const severityScores: number[] = [];
+    const viralityScores: number[] = [];
+    const mergedPoints: {
+      title: string;
+      description: string;
+      suggestedMoscow: string;
+      evidenceIds: string[];
+    }[] = [];
+
+    for (const batchClusters of clusterBatches) {
+      const userPrompt = JSON.stringify({
+        language: lang,
+        objective: objective || '',
+        extraContext: extraContext || '',
+        clusters: batchClusters.map((c) => ({
+          theme: c.theme,
+          frequency: c.frequency,
+          evidenceQuotes: c.evidenceQuotes.map((q) => ({
+            id: q.id,
+            quote: q.quote,
+            source: q.source,
+          })),
+        })),
+      });
+
+      const llmRes = await this.llmClient.completeJson<{
+        problemBrief?: {
+          problemStatement?: string;
+          impactMatrix?: {
+            reach?: number;
+            severity?: number;
+            virality?: number;
+          };
+        };
+        points?: {
+          title?: string;
+          description?: string;
+          suggestedMoscow?: string;
+          evidenceIds?: string[];
+        }[];
+      }>(systemPrompt, userPrompt, config.runtimeConfig, 65000);
+
+      totalTokens += llmRes.tokensUsed;
+      lastProvider = llmRes.provider;
+      lastModel = llmRes.model;
+
+      const rawStatement = llmRes.data?.problemBrief?.problemStatement?.trim();
+      if (rawStatement) {
+        problemStatements.push(rawStatement);
+      }
+      reachScores.push(
+        Number(llmRes.data?.problemBrief?.impactMatrix?.reach ?? 6)
+      );
+      severityScores.push(
+        Number(llmRes.data?.problemBrief?.impactMatrix?.severity ?? 7)
+      );
+      viralityScores.push(
+        Number(llmRes.data?.problemBrief?.impactMatrix?.virality ?? 5)
+      );
+
+      const rawPoints = llmRes.data?.points;
+      if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+        throw new Error(
+          'Respons AI belum sesuai format JSON yang dibutuhkan. Coba ulangi atau periksa pemilihan model.'
+        );
+      }
+
+      rawPoints.forEach((pt, idx) => {
+        const fallback = batchClusters[idx % batchClusters.length];
+        mergedPoints.push({
           title: (pt.title || fallback.theme).trim(),
           description: (pt.description || fallback.description).trim(),
           suggestedMoscow: pt.suggestedMoscow || 'Should-Have',
           evidenceIds: Array.isArray(pt.evidenceIds) ? pt.evidenceIds : [],
-        };
-      }),
-      tokensUsed: llmRes.tokensUsed,
-      providerLabel: llmRes.provider,
-      model: llmRes.model,
+        });
+      });
+    }
+
+    const avg = (vals: number[], def: number) =>
+      vals.length > 0
+        ? clamp10(Math.round(vals.reduce((a, b) => a + b, 0) / vals.length))
+        : def;
+
+    return {
+      problemBrief: {
+        problemStatement: problemStatements.join(' ').trim(),
+        impactMatrix: {
+          reach: avg(reachScores, 6),
+          severity: avg(severityScores, 7),
+          virality: avg(viralityScores, 5),
+        },
+      },
+      points: mergedPoints,
+      tokensUsed: totalTokens,
+      providerLabel: lastProvider,
+      model: lastModel,
       modeLabel: 'live-llm',
     };
   }

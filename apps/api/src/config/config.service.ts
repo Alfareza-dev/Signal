@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
+  Optional,
 } from '@nestjs/common';
 import { Prisma, SocialScraperAccount, WorkspaceSetting } from '@prisma/client';
 import {
@@ -15,6 +16,7 @@ import {
   ListLlmModelsResponseDto,
   MonitoredAccount,
   MonitoredAccountSearchCandidate,
+  normalizeNoiseKeywords,
   SocialAccountStatus,
   SocialConnectResponseDto,
   SocialPlatformKey,
@@ -35,6 +37,7 @@ import {
   encryptSecret,
   isEncryptedSecret,
 } from '../common/secret-crypto';
+import { EventsService } from '../events/events.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import {
@@ -141,7 +144,20 @@ function normalizeManualCookie(
   return cleaned;
 }
 
-const GENERIC_ACCOUNT_LABELS = new Set(['akun utama', 'akun terhubung', '']);
+const GENERIC_ACCOUNT_LABELS = new Set([
+  'akun utama',
+  'akun terhubung',
+  'akun baru',
+  'akun 1',
+  'akun 2',
+  'tiktok',
+  'instagram',
+  'twitter',
+  'x / twitter',
+  'threads',
+  'facebook',
+  '',
+]);
 
 function isGenericAccountLabel(label: string | null | undefined): boolean {
   return GENERIC_ACCOUNT_LABELS.has((label || '').trim().toLowerCase());
@@ -156,6 +172,7 @@ function normalizeDetectedHandle(raw: string | null | undefined): string | undef
   if (cleaned.length < 2 || cleaned.length > 40) return undefined;
   const lower = cleaned.toLowerCase();
   if (
+    /\.(php|html?|js|css|json)$/i.test(lower) ||
     [
       'home',
       'explore',
@@ -168,11 +185,50 @@ function normalizeDetectedHandle(raw: string | null | undefined): string | undef
       'search',
       'notifications',
       'messages',
+      'instagram',
+      'threads',
+      'tiktok',
+      'twitter',
+      'facebook',
+      'profile',
+      'user',
+      'web',
+      'api',
+      'null',
+      'undefined',
+      'true',
+      'false',
+      'default',
+      'help',
+      'about',
+      'privacy',
+      'terms',
+      'pages',
+      'groups',
+      'watch',
+      'marketplace',
+      'gaming',
+      'events',
     ].includes(lower)
   ) {
     return undefined;
   }
   return `@${cleaned}`;
+}
+
+function firstValidHandle(
+  html: string,
+  patterns: RegExp[]
+): string | undefined {
+  for (const re of patterns) {
+    const flags = re.flags.includes('g') ? re.flags : `${re.flags}g`;
+    const globalRe = new RegExp(re.source, flags);
+    for (const match of html.matchAll(globalRe)) {
+      const handle = normalizeDetectedHandle(match?.[1]);
+      if (handle) return handle;
+    }
+  }
+  return undefined;
 }
 
 function extractUsernameFromHtml(
@@ -181,28 +237,145 @@ function extractUsernameFromHtml(
 ): string | undefined {
   if (!html) return undefined;
   if (platform === 'twitter') {
-    const match = html.match(/"screen_name"\s*:\s*"([a-zA-Z0-9_]{2,30})"/);
-    return normalizeDetectedHandle(match?.[1]);
+    return firstValidHandle(html, [
+      /"screen_name"\s*:\s*"([a-zA-Z0-9_]{2,30})"/,
+      /\\"screen_name\\"\s*:\s*\\"([a-zA-Z0-9_]{2,30})\\"/,
+    ]);
   }
   if (platform === 'instagram' || platform === 'threads') {
-    const match = html.match(/"username"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/);
-    if (match?.[1]) return normalizeDetectedHandle(match[1]);
+    const patterns = [
+      /"username"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/,
+      /\\"username\\"\s*:\s*\\"([a-zA-Z0-9_.]{2,35})\\"/,
+    ];
     if (platform === 'threads') {
-      const hrefMatch = html.match(/href="\/@([a-zA-Z0-9_.]{2,35})"/);
-      if (hrefMatch?.[1]) return normalizeDetectedHandle(hrefMatch[1]);
+      patterns.push(/href="\/@([a-zA-Z0-9_.]{2,35})"/);
     }
+    return firstValidHandle(html, patterns);
   }
   if (platform === 'tiktok') {
-    const match = html.match(
-      /"(?:uniqueId|unique_id)"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/
-    );
-    return normalizeDetectedHandle(match?.[1]);
+    return firstValidHandle(html, [
+      /"(?:uniqueId|unique_id|username)"\s*:\s*"([a-zA-Z0-9_.]{2,35})"/,
+      /\\"(?:uniqueId|unique_id|username)\\"\s*:\s*\\"([a-zA-Z0-9_.]{2,35})\\"/,
+    ]);
   }
   if (platform === 'facebook') {
-    const vanityMatch = html.match(/"vanity"\s*:\s*"([a-zA-Z0-9._-]{2,40})"/);
-    if (vanityMatch?.[1]) return normalizeDetectedHandle(vanityMatch[1]);
+    const vanity = firstValidHandle(html, [
+      /"vanity"\s*:\s*"([a-zA-Z0-9._-]{2,40})"/,
+    ]);
+    if (vanity) return vanity;
     const nameMatch = html.match(/"NAME"\s*:\s*"([^"\\]{2,40})"/);
     if (nameMatch?.[1]) return nameMatch[1].trim();
+  }
+  return undefined;
+}
+
+function extractFacebookUsernameFromUrl(rawUrl: string): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const u = new URL(rawUrl);
+    if (!u.hostname.toLowerCase().includes('facebook.com')) return undefined;
+    const seg = u.pathname.split('/').filter(Boolean)[0] || '';
+    if (
+      !seg ||
+      ['me', 'login', 'login.php', 'profile.php', 'home.php', 'checkpoint'].includes(
+        seg.toLowerCase()
+      )
+    ) {
+      return undefined;
+    }
+    return normalizeDetectedHandle(seg);
+  } catch {
+    return undefined;
+  }
+}
+
+const SOCIAL_BROWSER_UA =
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+async function probePlatformJsonUsername(
+  platform: SocialPlatformKey,
+  rawCookie: string
+): Promise<string | undefined> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    if (platform === 'tiktok') {
+      const res = await fetch('https://www.tiktok.com/passport/web/account/info/', {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          Cookie: rawCookie,
+          'User-Agent': SOCIAL_BROWSER_UA,
+          Accept: 'application/json, text/plain, */*',
+          Referer: 'https://www.tiktok.com/',
+        },
+      });
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          data?: { username?: string; screen_name?: string };
+        } | null;
+        return normalizeDetectedHandle(
+          json?.data?.username || json?.data?.screen_name
+        );
+      }
+    }
+
+    if (platform === 'instagram' || platform === 'threads') {
+      const res = await fetch(
+        'https://www.instagram.com/api/v1/accounts/current_user/?edit=true',
+        {
+          method: 'GET',
+          signal: controller.signal,
+          headers: {
+            Cookie: rawCookie,
+            'User-Agent': SOCIAL_BROWSER_UA,
+            Accept: 'application/json, text/plain, */*',
+            'X-IG-App-ID': '936619743392459',
+            'X-Requested-With': 'XMLHttpRequest',
+            Referer: 'https://www.instagram.com/accounts/edit/',
+          },
+        }
+      );
+      if (res.ok) {
+        const json = (await res.json().catch(() => null)) as {
+          user?: { username?: string };
+        } | null;
+        return normalizeDetectedHandle(json?.user?.username);
+      }
+    }
+
+    if (platform === 'twitter') {
+      const ct0 = rawCookie.match(/(?:^|;\s*)ct0=([^;\s]+)/i)?.[1];
+      if (ct0) {
+        const res = await fetch(
+          'https://x.com/i/api/1.1/account/settings.json',
+          {
+            method: 'GET',
+            signal: controller.signal,
+            headers: {
+              Cookie: rawCookie,
+              'User-Agent': SOCIAL_BROWSER_UA,
+              Accept: 'application/json',
+              Authorization:
+                'Bearer AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA',
+              'x-csrf-token': ct0,
+              'x-twitter-auth-type': 'OAuth2Session',
+              'x-twitter-active-user': 'yes',
+            },
+          }
+        );
+        if (res.ok) {
+          const json = (await res.json().catch(() => null)) as {
+            screen_name?: string;
+          } | null;
+          return normalizeDetectedHandle(json?.screen_name);
+        }
+      }
+    }
+  } catch {
+    // non-fatal probe
+  } finally {
+    clearTimeout(timer);
   }
   return undefined;
 }
@@ -211,12 +384,15 @@ async function probeUsernameFromCookie(
   platform: SocialPlatformKey,
   rawCookie: string
 ): Promise<string | undefined> {
+  const jsonHandle = await probePlatformJsonUsername(platform, rawCookie);
+  if (jsonHandle) return jsonHandle;
+
   const checkUrls: Record<SocialPlatformKey, string> = {
     twitter: 'https://x.com/home',
     instagram: 'https://www.instagram.com/accounts/edit/',
     tiktok: 'https://www.tiktok.com/setting',
     threads: 'https://www.threads.net/settings',
-    facebook: 'https://www.facebook.com/me',
+    facebook: 'https://www.facebook.com/settings',
   };
   try {
     const controller = new AbortController();
@@ -227,15 +403,25 @@ async function probeUsernameFromCookie(
       signal: controller.signal,
       headers: {
         Cookie: rawCookie,
-        'User-Agent':
-          'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        Accept: 'text/html,application/xhtml+xml',
+        'User-Agent': SOCIAL_BROWSER_UA,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+        'Sec-Fetch-Dest': 'document',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Site': 'none',
+        'Sec-Fetch-User': '?1',
       },
     });
     clearTimeout(timer);
     if (res.status >= 200 && res.status < 400) {
-      const html = (await res.text().catch(() => '')).slice(0, 60000);
-      return extractUsernameFromHtml(platform, html);
+      const fullText = await res.text().catch(() => '');
+      const html = fullText.slice(0, 600000);
+      return (
+        extractUsernameFromHtml(platform, html) ||
+        (platform === 'facebook'
+          ? extractFacebookUsernameFromUrl(res.url)
+          : undefined)
+      );
     }
   } catch {
     // non-fatal probe
@@ -251,8 +437,18 @@ export class ConfigService implements OnModuleInit {
     private readonly prisma: PrismaService,
     private readonly llmClient: LlmClientService,
     private readonly aiOrchestrator: AiOrchestratorService,
-    private readonly workerBridge: WorkerBridgeService
+    private readonly workerBridge: WorkerBridgeService,
+    @Optional() private readonly events?: EventsService
   ) {}
+
+  private emitSettingsUpdated() {
+    void this.events
+      ?.emitWorkspaceEvent({
+        type: 'settings-updated',
+        ownerId: '*',
+      })
+      .catch(() => undefined);
+  }
 
   async onModuleInit() {
     await this.migrateLegacySecretsAndAccounts().catch((err) => {
@@ -299,10 +495,12 @@ export class ConfigService implements OnModuleInit {
       syncedCookies[platform] = match ? encryptSecret(match.sessionEnc) : '';
     }
 
-    return this.prisma.workspaceSetting.update({
+    const updated = await this.prisma.workspaceSetting.update({
       where: { id: 'default' },
       data: { sessionCookies: syncedCookies as Prisma.InputJsonValue },
     });
+    this.emitSettingsUpdated();
+    return updated;
   }
 
   private async migrateLegacySecretsAndAccounts() {
@@ -399,6 +597,7 @@ export class ConfigService implements OnModuleInit {
           active: true,
         },
       });
+      this.emitSettingsUpdated();
       return this.toSocialAccountDto(created);
     } catch (err) {
       if ((err as { code?: string })?.code === 'P2002') {
@@ -755,6 +954,7 @@ export class ConfigService implements OnModuleInit {
       this.getCurrentMonthTokensUsed(),
     ]);
 
+    this.emitSettingsUpdated();
     return this.maskSettings(updated, monthlyTokensUsed);
   }
 
@@ -1054,7 +1254,7 @@ export class ConfigService implements OnModuleInit {
       instagram: 'https://www.instagram.com/accounts/edit/',
       tiktok: 'https://www.tiktok.com/setting',
       threads: 'https://www.threads.net/settings',
-      facebook: 'https://www.facebook.com/me',
+      facebook: 'https://www.facebook.com/settings',
     };
 
     const markAccountStatus = async (
@@ -1082,7 +1282,13 @@ export class ConfigService implements OnModuleInit {
           Cookie: rawCookie,
           'User-Agent':
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-          Accept: 'text/html,application/xhtml+xml',
+          Accept:
+            'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+          'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
+          'Sec-Fetch-Dest': 'document',
+          'Sec-Fetch-Mode': 'navigate',
+          'Sec-Fetch-Site': 'none',
+          'Sec-Fetch-User': '?1',
         },
       });
       clearTimeout(timer);
@@ -1094,6 +1300,8 @@ export class ConfigService implements OnModuleInit {
           res.status === 307 ||
           res.status === 308) &&
         (location.includes('/login') ||
+          location.includes('login.php') ||
+          location.includes('index.php?next=') ||
           location.includes('flow/login') ||
           location.includes('/challenge') ||
           location.includes('/checkpoint'))
@@ -1111,9 +1319,15 @@ export class ConfigService implements OnModuleInit {
       }
 
       if (res.status >= 200 && res.status < 400) {
-        const bodyHtml = (await res.text().catch(() => '')).slice(0, 60000);
+        const fullText = await res.text().catch(() => '');
+        const bodyHtml = fullText.slice(0, 600000);
         const bodyPreview = bodyHtml.slice(0, 12000).toLowerCase();
+        const isFacebookLoggedOutHtml =
+          platform === 'facebook' &&
+          (/"user_id"\s*:\s*"0"/.test(bodyHtml.toLowerCase()) ||
+            bodyPreview.includes('login_form'));
         if (
+          isFacebookLoggedOutHtml ||
           bodyPreview.includes('"require_login":true') ||
           bodyPreview.includes('checkpoint_required') ||
           bodyPreview.includes('challenge_required') ||
@@ -1131,7 +1345,14 @@ export class ConfigService implements OnModuleInit {
           };
         }
 
-        const detectedUsername = extractUsernameFromHtml(platform, bodyHtml);
+        let detectedUsername =
+          extractUsernameFromHtml(platform, bodyHtml) ||
+          (platform === 'facebook'
+            ? extractFacebookUsernameFromUrl(res.headers.get('location') || '')
+            : undefined);
+        if (!detectedUsername) {
+          detectedUsername = await probeUsernameFromCookie(platform, rawCookie);
+        }
         let resolvedLabel = targetAccount?.label || label;
         if (
           targetAccount &&
@@ -1231,6 +1452,9 @@ export class ConfigService implements OnModuleInit {
       parameters:
         (thresholdRow.parameters as unknown as ThresholdConfig['parameters']) ||
         [],
+      noiseKeywords: normalizeNoiseKeywords(
+        thresholdRow.noiseKeywords as string[] | undefined
+      ),
     };
     const handles = accounts.map((a) => a.handle);
 
@@ -1288,7 +1512,14 @@ export class ConfigService implements OnModuleInit {
     const existing = await this.prisma.thresholdConfig.findUnique({
       where: { id: 'default' },
     });
-    if (existing) return existing;
+    if (existing) {
+      return {
+        ...existing,
+        noiseKeywords: normalizeNoiseKeywords(
+          existing.noiseKeywords as string[] | undefined
+        ),
+      };
+    }
 
     return this.prisma.thresholdConfig.create({
       data: {
@@ -1297,6 +1528,7 @@ export class ConfigService implements OnModuleInit {
         autoArchiveBelowThreshold: false,
         scoreThreshold: 10,
         parameters: [],
+        noiseKeywords: [],
       },
     });
   }
@@ -1310,10 +1542,22 @@ export class ConfigService implements OnModuleInit {
         autoArchiveBelowThreshold: dto.autoArchiveBelowThreshold,
         scoreThreshold: dto.scoreThreshold,
         parameters: dto.parameters as Prisma.InputJsonValue | undefined,
+        ...(dto.noiseKeywords !== undefined
+          ? {
+              noiseKeywords: normalizeNoiseKeywords(
+                dto.noiseKeywords
+              ) as Prisma.InputJsonValue,
+            }
+          : {}),
       },
     });
     await this.rescoreAllFindings();
-    return updated;
+    return {
+      ...updated,
+      noiseKeywords: normalizeNoiseKeywords(
+        updated.noiseKeywords as string[] | undefined
+      ),
+    };
   }
 
   private toMonitoredAccountDto(row: {

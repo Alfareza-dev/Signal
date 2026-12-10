@@ -4,16 +4,20 @@ import type IORedis from 'ioredis';
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  decodeHtmlEntities,
   deduplicateFindings,
   extractCoreQueryTerms,
   Finding,
+  findMatchedNoiseKeyword,
+  findVerifiedMentionHandle,
   isWithinDateRange,
   KeywordChannelSyncReport,
   KeywordScopeTargetAccount,
   KeywordScopeType,
-  matchesCoreQueryTerms,
+  matchesExpandedContext,
   matchesExcludeKeywords,
   normalizeKeywordScopeConfig,
+  normalizeNoiseKeywords,
   SourcePlatform,
   ThresholdConfig,
 } from '@signal/shared';
@@ -82,6 +86,7 @@ export interface ChannelAccountMeta {
 }
 
 export interface ScrapePipelineOptions {
+  versionId?: string;
   query: string;
   keywordId?: string;
   sources?: SourcePlatform[];
@@ -108,6 +113,8 @@ export interface ScrapePipelineOptions {
   existingFindings?: {
     code: string;
     author: string;
+    source?: string;
+    keywordId?: string | null;
     quote?: string;
     referenceUrl?: string;
   }[];
@@ -438,9 +445,22 @@ export async function runScrapePipeline(
       break;
     }
 
+    const targetBrandsForRelevance = Array.from(
+      new Set([
+        ...handles,
+        ...targetAccounts.flatMap((acc) => [
+          acc.identifier || '',
+          acc.displayName || '',
+        ]),
+      ])
+    ).filter((b) => b.trim().length >= 2);
+
     const cappedItems = res.items.slice(0, perChannelTarget);
     const relevantItems = cappedItems.filter((item) => {
-      if (coreTerms.length > 0 && !matchesCoreQueryTerms(item.quote, coreTerms)) {
+      if (
+        coreTerms.length > 0 &&
+        !matchesExpandedContext(item.quote, coreTerms, targetBrandsForRelevance)
+      ) {
         return false;
       }
       if (excludeKeywords.length > 0 && matchesExcludeKeywords(item.quote, excludeKeywords)) {
@@ -495,18 +515,50 @@ export async function runScrapePipeline(
   const keywordId = options.keywordId || 'kw-pipeline';
   const existingCodeSet = new Set(existingFindings.map((e) => e.code));
 
-  const existingShared: Finding[] = existingFindings.map((e) => ({
-    id: e.code,
-    keywordId,
-    keywordLabel: options.query,
-    quote: e.quote || '',
-    author: e.author,
-    source: 'CSV / Manual',
-    referenceUrl: e.referenceUrl || '',
-    createdAt: today,
-    status: 'Raw / Perlu Triage',
-    labels: [],
-  }));
+  const existingShared: Finding[] = existingFindings.map((e) => {
+    const resolvedSource = (e.source as SourcePlatform) || 'CSV / Manual';
+    return {
+      id: e.code,
+      versionId: options.versionId,
+      keywordId: e.keywordId || keywordId,
+      keywordLabel: options.query,
+      quote: e.quote || '',
+      author: e.author,
+      source: resolvedSource,
+      channel:
+        mapSourcePlatformToSocialKey(resolvedSource) ||
+        resolvedSource.toLowerCase(),
+      referenceUrl: e.referenceUrl || '',
+      createdAt: today,
+      status: 'Raw / Perlu Triage',
+      labels: [],
+    };
+  });
+
+  const existingKeywordChannelCounts = new Map<string, number>();
+  for (const e of existingFindings) {
+    if (!e.keywordId || e.keywordId === keywordId) {
+      const src = e.source || 'CSV / Manual';
+      existingKeywordChannelCounts.set(
+        src,
+        (existingKeywordChannelCounts.get(src) || 0) + 1
+      );
+    }
+  }
+
+  const mentionTargetTerms = Array.from(
+    new Set(
+      [
+        ...handles,
+        ...(options.targetAccounts || []).flatMap((t) => [
+          t.identifier || '',
+          t.displayName || '',
+        ]),
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
 
   const publishedAtByCandidateId = new Map<string, string>();
   const candidateShared: Finding[] = collected.map((c, idx) => {
@@ -524,13 +576,29 @@ export async function runScrapePipeline(
         publishedAtByCandidateId.set(id, parsed.toISOString());
       }
     }
+    const decodedQuote = decodeHtmlEntities(c.quote || '').trim();
+    const decodedAuthor = decodeHtmlEntities(c.author || '').trim();
+    const verifiedMention = findVerifiedMentionHandle(
+      {
+        quote: decodedQuote,
+        author: decodedAuthor,
+        mentionedAccount: c.mentionedAccount,
+      },
+      mentionTargetTerms
+    );
     return {
       id,
+      versionId: options.versionId,
       keywordId,
       keywordLabel: options.query,
-      quote: c.quote,
-      author: c.author,
+      quote: decodedQuote,
+      author: decodedAuthor,
       source: c.source,
+      channel:
+        c.channel ||
+        mapSourcePlatformToSocialKey(c.source) ||
+        c.source.toLowerCase(),
+      externalId: c.externalId,
       referenceUrl: c.referenceUrl,
       createdAt,
       status: 'Raw / Perlu Triage',
@@ -541,8 +609,8 @@ export async function runScrapePipeline(
       interactions: c.interactions,
       isVerified: c.isVerified,
       hasMedia: c.hasMedia,
-      isDirectTag: c.isDirectTag,
-      mentionedAccount: c.mentionedAccount,
+      isDirectTag: verifiedMention !== null,
+      mentionedAccount: verifiedMention ?? undefined,
     };
   });
 
@@ -562,7 +630,7 @@ export async function runScrapePipeline(
     const evalScore = calculateFindingScore(
       item,
       thresholdConfig,
-      handles,
+      mentionTargetTerms,
       authorFreqMap
     );
     return {
@@ -596,13 +664,17 @@ export async function runScrapePipeline(
 
     if (rep.status === 'success') {
       if (rep.collectedCount > 0) {
+        const storedInChannel =
+          (existingKeywordChannelCounts.get(rep.source) || 0) + addedCount;
         return {
           ...rep,
           addedCount,
           message:
             addedCount > 0
               ? `Penarikan data selesai: ${addedCount} kutipan baru berhasil dikumpulkan.${filterNote}`
-              : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} kutipan relevan sudah tersimpan).${filterNote}`,
+              : storedInChannel > 0
+                ? `Penarikan data selesai: 0 kutipan baru (${storedInChannel} kutipan relevan sudah tersimpan).${filterNote}`
+                : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} item dilewati karena duplikat/tidak valid).${filterNote}`,
         };
       }
       if (filteredOutCount > 0) {
@@ -667,7 +739,7 @@ export async function executeKeywordScrape(
       version: {
         select: {
           projectId: true,
-          project: { select: { ownerId: true } },
+          project: { select: { ownerId: true, name: true, description: true } },
         },
       },
     },
@@ -740,6 +812,8 @@ export async function executeKeywordScrape(
           select: {
             id: true,
             code: true,
+            source: true,
+            keywordId: true,
             author: true,
             quote: true,
             referenceUrl: true,
@@ -755,6 +829,9 @@ export async function executeKeywordScrape(
       parameters:
         (thresholdRow?.parameters as unknown as ThresholdConfig['parameters']) ||
         [],
+      noiseKeywords: normalizeNoiseKeywords(
+        thresholdRow?.noiseKeywords as string[] | undefined
+      ),
     };
 
     const kwSources = Array.isArray(kw.sources)
@@ -763,6 +840,7 @@ export async function executeKeywordScrape(
     const scopeConfig = normalizeKeywordScopeConfig(kw.scopeConfig);
 
     const pipelineRes = await runScrapePipeline({
+      versionId: kw.versionId,
       query: kw.query,
       keywordId: kw.id,
       sources: kwSources,
@@ -858,6 +936,29 @@ export async function executeKeywordScrape(
       };
     }
 
+    const projectAnchorText = [
+      kw.version.project.name,
+      kw.version.project.description,
+      kw.query,
+    ]
+      .map((s) => (s || '').trim())
+      .filter(Boolean)
+      .join('. ');
+
+    const targetTermsForTriage = Array.from(
+      new Set(
+        [
+          ...accounts.map((a) => a.handle),
+          ...(scopeConfig.targetAccounts || []).flatMap((t) => [
+            t.identifier || '',
+            t.displayName || '',
+          ]),
+        ]
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+
     const triageSuggestions =
       pipelineRes.findings.length > 0
         ? await classifyFindingsForPreTriage(
@@ -866,15 +967,26 @@ export async function executeKeywordScrape(
               author: f.author,
               source: f.source,
             })),
-            settings?.localClusteringModel || 'minilm-l12-v2'
+            settings?.localClusteringModel || 'minilm-l12-v2',
+            {
+              noiseKeywords: thresholdConfig.noiseKeywords,
+              scopeType: scopeConfig.scopeType,
+              projectAnchorText,
+              targetTerms: targetTermsForTriage,
+            }
           )
         : [];
 
     const rowsToInsert = pipelineRes.findings.map((item, idx) => {
+      const matchedBlockedKw = findMatchedNoiseKeyword(
+        item.quote,
+        thresholdConfig.noiseKeywords
+      );
       const autoNoise =
-        thresholdConfig.enabled !== false &&
-        thresholdConfig.autoArchiveBelowThreshold &&
-        !item.isMentionCollection;
+        Boolean(matchedBlockedKw) ||
+        (thresholdConfig.enabled !== false &&
+          thresholdConfig.autoArchiveBelowThreshold &&
+          !item.isMentionCollection);
       const suggestion = triageSuggestions[idx];
       return {
         code: item.id,
@@ -914,8 +1026,30 @@ export async function executeKeywordScrape(
           })
         : { count: 0 };
 
+    const dbCountsRows = await prisma.finding
+      .groupBy({
+        by: ['source'],
+        where: { versionId: kw.versionId, keywordId: kw.id },
+        _count: { _all: true },
+      })
+      .catch(() => []);
+    const dbCountBySource = new Map<string, number>(
+      dbCountsRows.map((r) => [r.source, r._count._all])
+    );
+
     const finishedAt = new Date();
     for (const rep of pipelineRes.channelReports) {
+      if (
+        rep.status === 'success' &&
+        rep.collectedCount > 0 &&
+        (rep.addedCount ?? 0) === 0
+      ) {
+        const verifiedStoredCount = dbCountBySource.get(rep.source) ?? 0;
+        rep.message =
+          verifiedStoredCount > 0
+            ? `Penarikan data selesai: 0 kutipan baru (${verifiedStoredCount} kutipan relevan sudah tersimpan).`
+            : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} item dilewati karena duplikat/tidak valid).`;
+      }
       const logId = pipelineRes.channelLogIds.get(rep.source);
       const acctMeta = pipelineRes.channelAccountMeta.get(rep.source);
       const isFailure =

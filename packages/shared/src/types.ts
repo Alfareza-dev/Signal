@@ -41,6 +41,7 @@ export interface ThresholdConfig {
   autoArchiveBelowThreshold?: boolean;
   scoreThreshold: number;
   parameters: ScoringParameter[];
+  noiseKeywords?: string[];
 }
 
 export interface MonitoredAccount {
@@ -186,11 +187,14 @@ export type Keyword = KeywordEntry;
 export interface Finding {
   id: string;
   dbId?: string;
+  versionId?: string;
   keywordId: string;
   keywordLabel: string;
   quote: string;
   author: string;
   source: SourcePlatform;
+  channel?: string;
+  externalId?: string;
   referenceUrl: string;
   createdAt: string;
   status: FindingStatus;
@@ -379,7 +383,7 @@ export interface AiConfig {
   hasLocalApiKey?: boolean;
   baseUrl?: string;
   model?: string;
-  maxQuotesPerRun: 50 | 100 | 200;
+  maxQuotesPerRun: 0 | 50 | 100 | 200;
   includeRawFindings: boolean;
 }
 
@@ -393,7 +397,7 @@ export interface WorkspaceSettings {
   hasApiKey?: boolean;
   localApiKey?: string;
   hasLocalApiKey?: boolean;
-  aiMaxQuotesPerRun?: 50 | 100 | 200;
+  aiMaxQuotesPerRun?: 0 | 50 | 100 | 200;
   aiIncludeRawFindings?: boolean;
   aiConfig?: AiConfig;
   llmProvider: 'claude' | 'openrouter' | 'custom-openai' | 'gemini' | 'openai';
@@ -577,7 +581,11 @@ export interface ResetPasswordWithCodeRequestDto {
 }
 
 export interface AdminResetPasswordRequestDto {
-  newTemporaryPassword: string;
+  newTemporaryPassword?: string;
+}
+
+export interface UpdateUserBanRequestDto {
+  isBanned?: boolean;
 }
 
 export interface UserProfileDto {
@@ -586,6 +594,7 @@ export interface UserProfileDto {
   name: string;
   role: UserRole;
   mustChangePassword: boolean;
+  isBanned?: boolean;
   passwordResetRequestedAt?: string | null;
   createdAt?: string;
 }
@@ -595,9 +604,14 @@ export interface AuthResponseDto {
   user: UserProfileDto;
 }
 
+export interface UpdateProfileRequestDto {
+  name: string;
+}
+
 export interface ChangePasswordRequestDto {
   currentPassword: string;
   newPassword: string;
+  confirmPassword?: string;
 }
 
 export interface CreateAdminUserRequestDto {
@@ -612,8 +626,13 @@ export interface AdminUserItemDto {
   name: string;
   role: UserRole;
   mustChangePassword: boolean;
+  isBanned: boolean;
   passwordResetRequestedAt?: string | null;
   createdAt: string;
+}
+
+export interface AdminResetPasswordResponseDto extends AdminUserItemDto {
+  temporaryPassword: string;
 }
 
 export interface HealthResponseDto {
@@ -787,7 +806,8 @@ export type WorkspaceRealtimeEventType =
   | 'finding-updated'
   | 'cluster-updated'
   | 'point-updated'
-  | 'moscow-updated';
+  | 'moscow-updated'
+  | 'settings-updated';
 
 export interface WorkspaceRealtimeEvent {
   type: WorkspaceRealtimeEventType;

@@ -44,9 +44,16 @@ export class ResetPasswordDto {
   newPassword!: string;
 }
 
+export class UpdateProfileDto {
+  @IsString()
+  @MinLength(2, { message: 'Nama tampilan minimal 2 karakter.' })
+  @MaxLength(80, { message: 'Nama tampilan maksimal 80 karakter.' })
+  name!: string;
+}
+
 export class ChangePasswordDto {
   @IsString()
-  @MinLength(1)
+  @MinLength(1, { message: 'Password saat ini wajib diisi.' })
   @MaxLength(128, { message: 'Password maksimal 128 karakter.' })
   currentPassword!: string;
 
@@ -54,4 +61,9 @@ export class ChangePasswordDto {
   @MinLength(8, { message: 'Password baru minimal 8 karakter.' })
   @MaxLength(128, { message: 'Password maksimal 128 karakter.' })
   newPassword!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(128, { message: 'Password maksimal 128 karakter.' })
+  confirmPassword?: string;
 }

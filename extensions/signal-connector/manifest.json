@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Signal Connector: Koneksi Kanal UXR",
-  "version": "1.0.0",
-  "description": "Login langsung di situs resmi TikTok, Instagram, X, dan Threads lewat Chrome lalu kirim sesi ke Signal.",
+  "version": "1.1.1",
+  "description": "Login langsung di TikTok, Instagram, X, Threads, dan Facebook lewat Chrome lalu sinkronkan session cookie ke Signal.",
   "permissions": [
     "cookies",
     "tabs",
@@ -22,6 +22,10 @@
     "https://*.threads.net/*",
     "https://www.threads.com/*",
     "https://*.threads.com/*",
+    "https://www.facebook.com/*",
+    "https://*.facebook.com/*",
+    "https://fb.com/*",
+    "https://*.fb.com/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "https://*/*"

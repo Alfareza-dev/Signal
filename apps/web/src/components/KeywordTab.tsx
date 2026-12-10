@@ -849,15 +849,48 @@ export function KeywordTab({
                           excludeKeywords: kw.excludeKeywords,
                           keywordFilter: kw.keywordFilter,
                         });
-                        const groupedTargets: Array<{
-                          label: string;
-                          count: number;
-                        }> = [];
+                        const normalizeChannelKey = (
+                          raw: string | undefined
+                        ): string => {
+                          const v = (raw || '').trim().toLowerCase();
+                          if (
+                            v === 'twitter' ||
+                            v === 'x' ||
+                            v === 'x / twitter'
+                          ) {
+                            return 'x / twitter';
+                          }
+                          if (
+                            v === 'playstore' ||
+                            v === 'play store' ||
+                            v === 'google play store'
+                          ) {
+                            return 'play store';
+                          }
+                          if (
+                            v === 'openalex' ||
+                            v === 'jurnal (openalex)'
+                          ) {
+                            return 'jurnal (openalex)';
+                          }
+                          return v;
+                        };
+                        const activeChannels = (kw.sources || []).filter(Boolean);
+                        const activeChannelSet = new Set(
+                          activeChannels.map((s) => normalizeChannelKey(s))
+                        );
+                        const activeTargets = (scope.targetAccounts || []).filter(
+                          (t) =>
+                            activeChannelSet.size === 0 ||
+                            activeChannelSet.has(
+                              normalizeChannelKey(t.platform)
+                            )
+                        );
                         const targetGroupMap = new Map<
                           string,
                           { label: string; platforms: Set<string> }
                         >();
-                        for (const t of scope.targetAccounts || []) {
+                        for (const t of activeTargets) {
                           const rawLabel = (
                             t.displayName?.trim() ||
                             t.identifier ||
@@ -869,9 +902,10 @@ export function KeywordTab({
                           if (!entry) {
                             entry = { label: rawLabel, platforms: new Set() };
                             targetGroupMap.set(key, entry);
-                            groupedTargets.push({ label: rawLabel, count: 1 });
                           }
-                          entry.platforms.add(t.platform || t.identifier);
+                          entry.platforms.add(
+                            normalizeChannelKey(t.platform) || t.identifier
+                          );
                         }
                         const formattedTargets = Array.from(
                           targetGroupMap.values()
@@ -887,22 +921,42 @@ export function KeywordTab({
                           formattedTargets.length > 2
                             ? ` +${formattedTargets.length - 2}`
                             : '';
+                        const isTargetScope =
+                          scope.scopeType === 'account_mentions' ||
+                          scope.scopeType === 'account_content';
+                        const missingActiveTarget =
+                          isTargetScope && formattedTargets.length === 0;
+                        const missingTargetHint =
+                          activeChannels.length === 1
+                            ? `Belum ada target ${activeChannels[0]}`
+                            : 'Belum ada target di sumber aktif';
                         return (
                           <>
                             <span
+                              title={
+                                formattedTargets.length > 2
+                                  ? formattedTargets.join(', ')
+                                  : undefined
+                              }
                               className={`inline-flex items-center px-2 py-0.5 rounded-md border text-[10.5px] font-medium ${
-                                scope.scopeType === 'global'
-                                  ? 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5]'
-                                  : 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]'
+                                missingActiveTarget
+                                  ? 'bg-amber-50 text-amber-800 border-amber-200'
+                                  : scope.scopeType === 'global'
+                                    ? 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5]'
+                                    : 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]'
                               }`}
                             >
                               {scope.scopeType === 'global'
                                 ? 'Semua Publik'
                                 : scope.scopeType === 'account_mentions'
-                                  ? `Mention: ${targetsLabel || 'Akun'}${extraTargets}`
+                                  ? missingActiveTarget
+                                    ? `Mention: ${missingTargetHint}`
+                                    : `Mention: ${targetsLabel}${extraTargets}`
                                   : scope.scopeType === 'post_urls'
                                     ? `URL Postingan (${scope.postUrls?.length || 1})`
-                                    : `Akun: ${targetsLabel || 'Target'}${extraTargets}`}
+                                    : missingActiveTarget
+                                      ? `Akun: ${missingTargetHint}`
+                                      : `Akun: ${targetsLabel}${extraTargets}`}
                             </span>
                             {scope.maxRating != null && (
                               <span className="inline-flex items-center px-1.5 py-0.5 rounded-md bg-[#FCFBF7] text-[#121224] border border-[#DFD7C5] font-mono text-[10px] font-semibold">

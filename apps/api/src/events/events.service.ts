@@ -100,7 +100,7 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
     listener: (event: WorkspaceRealtimeEvent) => void
   ): () => void {
     const subscription = this.eventsSubject.subscribe((event) => {
-      if (event.ownerId === ownerId) {
+      if (event.ownerId === ownerId || event.ownerId === '*') {
         listener(event);
       }
     });

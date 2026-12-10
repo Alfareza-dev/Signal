@@ -1,4 +1,105 @@
 import { Finding, ThresholdConfig } from './types';
+import { decodeHtmlEntities } from './triage';
+
+const MENTION_STOP_WORDS = new Set([
+  'app',
+  'aplikasi',
+  'id',
+  'co',
+  'com',
+  'net',
+  'org',
+  'official',
+  'indonesia',
+  'store',
+  'akun',
+  'cs',
+  'support',
+  'help',
+  'care',
+]);
+
+function escapeMentionRegex(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasWordBoundaryMatch(haystack: string, needle: string): boolean {
+  if (!needle) return false;
+  const re = new RegExp(
+    `(?<![a-z0-9_])${escapeMentionRegex(needle)}(?![a-z0-9_])`,
+    'i'
+  );
+  return re.test(haystack);
+}
+
+/**
+ * Verifies whether a finding genuinely mentions one of the target handles/brands
+ * in its quote text or author field (never blindly trusting unverified flags).
+ */
+export function findVerifiedMentionHandle(
+  input: {
+    quote: string;
+    author?: string;
+    mentionedAccount?: string;
+  },
+  targetTerms: string[] = []
+): string | null {
+  const lowerQuote = decodeHtmlEntities(input.quote || '').toLowerCase();
+  const cleanAuthor = decodeHtmlEntities(input.author || '')
+    .trim()
+    .replace(/^@+/, '')
+    .toLowerCase();
+  const rawMentioned = (input.mentionedAccount || '').trim();
+  const cleanMentioned = rawMentioned.replace(/^@+/, '').toLowerCase();
+
+  for (const rawTerm of targetTerms) {
+    const trimmed = String(rawTerm || '').trim();
+    if (!trimmed) continue;
+    const isAtHandle = trimmed.startsWith('@');
+    const clean = trimmed.replace(/^@+/, '').toLowerCase();
+    if (clean.length < 3 || MENTION_STOP_WORDS.has(clean)) continue;
+
+    if (isAtHandle) {
+      if (
+        hasWordBoundaryMatch(lowerQuote, `@${clean}`) ||
+        lowerQuote.includes(`@${clean}`) ||
+        cleanAuthor === clean ||
+        (clean.length >= 4 && hasWordBoundaryMatch(lowerQuote, clean))
+      ) {
+        return rawMentioned || trimmed;
+      }
+    } else if (
+      cleanAuthor === clean ||
+      hasWordBoundaryMatch(lowerQuote, clean)
+    ) {
+      return rawMentioned || trimmed;
+    }
+  }
+
+  if (cleanMentioned.length >= 3 && !MENTION_STOP_WORDS.has(cleanMentioned)) {
+    if (
+      lowerQuote.includes(`@${cleanMentioned}`) ||
+      cleanAuthor === cleanMentioned ||
+      (cleanMentioned.length >= 4 &&
+        hasWordBoundaryMatch(lowerQuote, cleanMentioned))
+    ) {
+      return rawMentioned;
+    }
+  }
+
+  return null;
+}
+
+export function doesFindingMentionTarget(
+  input: {
+    quote: string;
+    author?: string;
+    mentionedAccount?: string;
+  },
+  targetTerms: string[] = []
+): boolean {
+  return findVerifiedMentionHandle(input, targetTerms) !== null;
+}
 
 export interface ScoreBreakdownItem {
   label: string;
@@ -41,23 +142,17 @@ export function calculateFindingScore(
   },
   config: ThresholdConfig,
   monitoredHandles: string[] = [],
-  authorFrequencyMap?: Record<string, number>
+  authorFrequencyMap?: Record<string, number>,
+  options?: { trustDirectTag?: boolean }
 ): ScoreEvaluationResult {
   const breakdown: ScoreBreakdownItem[] = [];
-  const lowerText = input.quote.toLowerCase();
-  const lowerMention = (input.mentionedAccount || '').toLowerCase();
+  const lowerText = decodeHtmlEntities(input.quote || '').toLowerCase();
 
-  const normalizedHandles = monitoredHandles
-    .map((h) => h.trim().toLowerCase())
-    .filter((h) => h.startsWith('@') && h.length > 1);
-
-  const isMonitoredMention = normalizedHandles.some(
-    (handle) => lowerText.includes(handle) || lowerMention === handle
-  );
+  const verifiedMention = findVerifiedMentionHandle(input, monitoredHandles);
+  const isMonitoredMention = verifiedMention !== null;
   const hasMentionMatch =
     isMonitoredMention ||
-    Boolean(input.mentionedAccount) ||
-    Boolean(input.isDirectTag);
+    Boolean(options?.trustDirectTag && input.isDirectTag);
 
   const computedInteractions =
     (input.likes ?? 0) + (input.shares ?? 0) + (input.comments ?? 0);
@@ -109,10 +204,7 @@ export function calculateFindingScore(
   const totalScore = breakdown.reduce((sum, item) => sum + item.points, 0);
   const threshold = Math.max(1, config.scoreThreshold);
   const passedThreshold = isScoringEnabled && totalScore >= threshold;
-  const isMentionCollection =
-    isMonitoredMention ||
-    Boolean(input.mentionedAccount) ||
-    passedThreshold;
+  const isMentionCollection = isMonitoredMention || passedThreshold;
 
   const urgency: ScoreEvaluationResult['urgency'] =
     totalScore >= threshold
@@ -137,8 +229,17 @@ function normalizeDedupUrl(url: string | undefined): string {
   return trimmed.toLowerCase();
 }
 
+function normalizeChannelForDedup(f: Finding): string {
+  const ch = (f.channel || f.source || '').trim().toLowerCase();
+  if (ch === 'x / twitter' || ch === 'x') return 'twitter';
+  if (ch === 'play store' || ch === 'google play store') return 'playstore';
+  if (ch === 'jurnal (openalex)') return 'openalex';
+  return ch || 'unknown';
+}
+
 export function deduplicateFindings(findings: Finding[]): Finding[] {
   const seenIds = new Set<string>();
+  const seenExternalIds = new Set<string>();
   const seenQuotes = new Set<string>();
   const seenUrls = new Set<string>();
   let maxIdNum = 100;
@@ -150,12 +251,28 @@ export function deduplicateFindings(findings: Finding[]): Finding[] {
 
   const result: Finding[] = [];
   for (const f of findings) {
-    const normalizedUrl = normalizeDedupUrl(f.referenceUrl);
-    if (normalizedUrl) {
-      if (seenUrls.has(normalizedUrl)) {
+    const versionScope = (f.versionId || '').trim();
+    const channelScope = normalizeChannelForDedup(f);
+    const scopePrefix = versionScope
+      ? `${versionScope}::${channelScope}`
+      : channelScope;
+
+    const extId = (f.externalId || '').trim().toLowerCase();
+    if (extId) {
+      const extKey = `${scopePrefix}::ext::${extId}`;
+      if (seenExternalIds.has(extKey)) {
         continue;
       }
-      seenUrls.add(normalizedUrl);
+      seenExternalIds.add(extKey);
+    }
+
+    const normalizedUrl = normalizeDedupUrl(f.referenceUrl);
+    if (normalizedUrl) {
+      const urlKey = `${scopePrefix}::url::${normalizedUrl}`;
+      if (seenUrls.has(urlKey)) {
+        continue;
+      }
+      seenUrls.add(urlKey);
     }
 
     const normalizedQuote = (f.quote || '')
@@ -164,10 +281,11 @@ export function deduplicateFindings(findings: Finding[]): Finding[] {
       .toLowerCase();
 
     if (normalizedQuote.length > 0) {
-      if (seenQuotes.has(normalizedQuote)) {
+      const quoteKey = `${scopePrefix}::quote::${normalizedQuote}`;
+      if (seenQuotes.has(quoteKey)) {
         continue;
       }
-      seenQuotes.add(normalizedQuote);
+      seenQuotes.add(quoteKey);
     }
 
     if (!seenIds.has(f.id)) {

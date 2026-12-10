@@ -9,6 +9,7 @@ import {
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  classifyFindingHeuristic,
 } from '@signal/shared';
 import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
 import type { PenguinMood } from '@/components/AnimatedPenguinCharacter';
@@ -48,7 +49,21 @@ export function generateTabInsights(
   const stickyNotes = version.stickyNotes || [];
   const extractedPoints = version.extractedPoints || [];
   const humanComments = version.humanComments || [];
-  const monitoredHandles = monitoredAccounts.map((a) => a.handle);
+  const monitoredHandles = Array.from(
+    new Set(
+      [
+        ...monitoredAccounts.flatMap((a) => [a.handle, a.displayName || '']),
+        ...keywords.flatMap((kw) =>
+          (kw.targetAccounts || []).flatMap((t) => [
+            t.identifier || '',
+            t.displayName || '',
+          ])
+        ),
+      ]
+        .map((s) => s.trim())
+        .filter(Boolean)
+    )
+  );
   const authorFreqMap = buildAuthorFrequencyMap(findings);
 
   const rawCount = findings.filter((f) => f.status === 'Raw / Perlu Triage').length;
@@ -238,6 +253,53 @@ export function generateTabInsights(
         ? `Workaround (${workCount})`
         : `Positif (${posCount})`;
 
+    const rawFindingsList = findings.filter(
+      (f) => f.status === 'Raw / Perlu Triage'
+    );
+    const indicatedPainCount = rawFindingsList.filter((f) => {
+      if (f.suggestedStatus === 'Pain Point') return true;
+      if (f.suggestedStatus) return false;
+      return (
+        classifyFindingHeuristic({
+          quote: f.quote,
+          author: f.author,
+          source: f.source,
+          noiseKeywords: thresholdConfig.noiseKeywords,
+        }).suggestedStatus === 'Pain Point'
+      );
+    }).length;
+
+    const sentimentParts: Array<{ text: string; bold?: boolean }> =
+      validCount === 0 && rawCount > 0
+        ? [
+            { text: `${rawCount} temuan menunggu triage`, bold: true },
+            ...(indicatedPainCount > 0
+              ? [
+                  { text: ' (terdeteksi ' },
+                  { text: `${indicatedPainCount} indikasi Pain Point`, bold: true },
+                  { text: ')' },
+                ]
+              : []),
+            ...(topFinding
+              ? [
+                  { text: '. Sinyal dengan skor tertinggi adalah ' },
+                  { text: `${topFinding.f.id} (${topFinding.score} poin)`, bold: true },
+                  { text: '.' },
+                ]
+              : [{ text: '.' }]),
+          ]
+        : [
+            { text: 'Sentimen didominasi ' },
+            { text: dominantLabel, bold: true },
+            ...(topFinding
+              ? [
+                  { text: '. Sinyal dengan skor tertinggi adalah ' },
+                  { text: `${topFinding.f.id} (${topFinding.score} poin)`, bold: true },
+                  { text: '.' },
+                ]
+              : [{ text: '.' }]),
+          ];
+
     const insights: PenguinInsight[] = [
       {
         id: 'fnd-sentiment',
@@ -246,17 +308,7 @@ export function generateTabInsights(
           rawCount > 0
             ? 'ANALISIS SIGNAL · PERLU TRIAGE'
             : 'ANALISIS SIGNAL · RINGKASAN SENTIMEN',
-        parts: [
-          { text: 'Sentimen didominasi ' },
-          { text: dominantLabel, bold: true },
-          ...(topFinding
-            ? [
-                { text: '. Sinyal dengan skor tertinggi adalah ' },
-                { text: `${topFinding.f.id} (${topFinding.score} poin)`, bold: true },
-                { text: '.' },
-              ]
-            : [{ text: '.' }]),
-        ],
+        parts: sentimentParts,
         ctaLabel:
           rawCount > 0
             ? `Filter ${rawCount} Raw`

@@ -13,7 +13,7 @@
           <div class="brand-mark" aria-hidden="true">S</div>
           <h1>Signal Connector</h1>
         </div>
-        <span id="serverBadge" class="badge badge-warn">Cek Signal...</span>
+        <span id="serverBadge" class="badge badge-warn">Checking...</span>
       </header>
 
       <main class="content">
@@ -26,12 +26,12 @@
               </p>
             </div>
             <button id="detectBtn" type="button" class="btn btn-secondary btn-xs">
-              Deteksi Tab
+              Auto-Detect
             </button>
           </div>
 
           <details id="serverConfigDetails" class="server-details">
-            <summary>Atur URL API &amp; token manual</summary>
+            <summary>API Endpoint &amp; Token</summary>
             <div class="details-body">
               <label class="field">
                 <span>URL API Signal</span>
@@ -51,7 +51,7 @@
               </label>
               <div class="details-actions">
                 <button id="saveServerBtn" type="button" class="btn btn-primary btn-xs">
-                  Simpan
+                  Save
                 </button>
               </div>
             </div>
@@ -60,11 +60,11 @@
 
         <div id="globalNotice" class="notice hidden" role="status"></div>
 
-        <section class="platforms" aria-label="Akun Media Sosial di Chrome">
+        <section class="platforms" aria-label="Browser Sessions">
           <div class="section-head">
-            <h2>Akun Chrome</h2>
+            <h2>Browser Sessions</h2>
           </div>
-          <div id="platformList" class="card platform-list"></div>
+          <div id="platformList" class="platform-list"></div>
         </section>
       </main>
 
@@ -73,7 +73,7 @@
           Login Akun Sosial Dulu
         </button>
         <p class="privacy-note">
-          Hanya token sesi browser yang dikirim ke Signal. Password tidak dibaca atau disimpan.
+          Hanya session cookie yang disinkronkan. Password tidak pernah dibaca atau disimpan.
         </p>
       </footer>
     </div>

@@ -7,6 +7,188 @@ export interface TriageSuggestionResult {
   lane: 'pain' | 'workaround' | 'positive' | 'noise';
 }
 
+export interface SpamDetectionResult {
+  isSpam: boolean;
+  reason: string;
+  kind:
+    | 'custom_keyword'
+    | 'commercial'
+    | 'giveaway'
+    | 'hashtag_stuffing'
+    | 'creator_template';
+}
+
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+  quot: '"',
+  amp: '&',
+  apos: "'",
+  lt: '<',
+  gt: '>',
+  nbsp: ' ',
+  ndash: '–',
+  mdash: '—',
+  hellip: '…',
+  lsquo: '‘',
+  rsquo: '’',
+  ldquo: '“',
+  rdquo: '”',
+};
+
+/**
+ * Decodes HTML entities such as &quot;, &amp;, &#39;, &lt;, &gt;, and numeric entities.
+ */
+export function decodeHtmlEntities(input: string): string {
+  if (!input || !input.includes('&')) return input || '';
+  let decoded = input;
+  for (let pass = 0; pass < 2; pass++) {
+    const next = decoded.replace(
+      /&(#x?[0-9a-fA-F]+|[a-zA-Z]+);/g,
+      (full, entity: string) => {
+        const lower = entity.toLowerCase();
+        if (lower in NAMED_HTML_ENTITIES) {
+          return NAMED_HTML_ENTITIES[lower];
+        }
+        if (lower.startsWith('#x')) {
+          const code = Number.parseInt(lower.slice(2), 16);
+          if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+            return String.fromCodePoint(code);
+          }
+          return full;
+        }
+        if (lower.startsWith('#')) {
+          const code = Number.parseInt(lower.slice(1), 10);
+          if (Number.isFinite(code) && code > 0 && code <= 0x10ffff) {
+            return String.fromCodePoint(code);
+          }
+          return full;
+        }
+        return full;
+      }
+    );
+    if (next === decoded) break;
+    decoded = next;
+  }
+  return decoded;
+}
+
+export function normalizeNoiseKeywords(keywords?: string[]): string[] {
+  if (!Array.isArray(keywords)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of keywords) {
+    const clean = String(raw || '').trim().toLowerCase();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+function escapeRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function findMatchedNoiseKeyword(
+  text: string,
+  noiseKeywords?: string[]
+): string | null {
+  const normalized = normalizeNoiseKeywords(noiseKeywords);
+  if (normalized.length === 0) return null;
+  const decodedLower = decodeHtmlEntities(text || '').toLowerCase();
+  for (const kw of normalized) {
+    const startsWord = /^[a-z0-9_]/i.test(kw);
+    const endsWord = /[a-z0-9_]$/i.test(kw);
+    if (startsWord && endsWord) {
+      const re = new RegExp(
+        `(?<![a-z0-9_])${escapeRegExp(kw)}(?![a-z0-9_])`,
+        'i'
+      );
+      if (re.test(decodedLower)) return kw;
+    } else if (decodedLower.includes(kw)) {
+      return kw;
+    }
+  }
+  return null;
+}
+
+const COMMERCIAL_DIRECT_RE =
+  /(?:\b(?:jual|dijual|ready\s*stok|open\s*order|open\s*jasa|jasa\s+top\s*up|jasa\s+pembuatan|buka\s+lapak|cek\s+keranjang|keranjang\s+kuning|link\s+(?:ada\s+)?di\s+bio|slot\s*gacor|situs\s*gacor|gacor\s*maxwin|jp\s*maxwin|rtp\s*gacor|judi\s*online|judol)\b|wa\.me\/|t\.me\/|bit\.ly\/)/i;
+
+const PRICE_PATTERN_RE =
+  /(?:\brp\.?\s?\d[\d.,]*|\bidr\s?\d[\d.,]*|\b\d{1,4}\s?(?:rb|ribu|jt)\b)/i;
+
+const COMMERCIAL_CUE_RE =
+  /\b(?:promo|diskon|murah|order|beli|harga|paket|cod|stok|shop|store|reseller|terlaris|whatsapp|telegram|dm\s+untuk|klik\s+link)\b/i;
+
+const GIVEAWAY_CONTEST_RE =
+  /\b(?:giveaway|bagi-?bagi\s+hadiah|bagi\s+thr|syarat\s+(?:&|dan)\s+ketentuan|s&k\s+berlaku|pemenang\s+akan\s+diumumkan|repost\s+(?:&|dan)\s+tag|follow\s+(?:&|dan)\s+like|tag\s+\d*\s*teman|mention\s+\d*\s*teman|wajib\s+follow|periode\s+(?:promo|undian|kontes|giveaway)|menangkan\s+hadiah|undian\s+berhadiah)\b/i;
+
+const CREATOR_TEMPLATE_RE =
+  /\b(?:simak\s+caranya|save\s+(?:dulu|video\s+ini|postingan\s+ini)|cek\s+setting|jangan\s+panik|tonton\s+sampai\s+habis|begini\s+caranya|begini\s+cara|semoga\s+bermanfaat|tips\s+(?:&|dan)\s+trik|follow\s+untuk\s+tips)\b/i;
+
+/**
+ * Detects cross-domain structural spam, promo/giveaway, excessive hashtags, or creator tutorial templates.
+ */
+export function detectStructuralSpam(
+  quote: string,
+  noiseKeywords?: string[]
+): SpamDetectionResult | null {
+  const decoded = decodeHtmlEntities(quote || '').trim();
+  if (!decoded) return null;
+
+  const matchedNoise = findMatchedNoiseKeyword(decoded, noiseKeywords);
+  if (matchedNoise) {
+    return {
+      isSpam: true,
+      kind: 'custom_keyword',
+      reason: `Mengandung kata kunci blokir "${matchedNoise}"`,
+    };
+  }
+
+  if (
+    COMMERCIAL_DIRECT_RE.test(decoded) ||
+    (PRICE_PATTERN_RE.test(decoded) && COMMERCIAL_CUE_RE.test(decoded)) ||
+    /\bpromo\b/i.test(decoded) && !PAIN_RE.test(decoded) && !WORKAROUND_RE.test(decoded)
+  ) {
+    return {
+      isSpam: true,
+      kind: 'commercial',
+      reason: 'Konten promosi, jualan, atau tautan komersial/judol',
+    };
+  }
+
+  if (GIVEAWAY_CONTEST_RE.test(decoded)) {
+    return {
+      isSpam: true,
+      kind: 'giveaway',
+      reason: 'Konten giveaway, kuis, atau pengumuman kontes',
+    };
+  }
+
+  const hashtags = decoded.match(/#[\p{L}\p{N}_]+/gu) || [];
+  const totalWords = decoded.split(/\s+/).filter(Boolean).length;
+  if (
+    hashtags.length > 5 ||
+    (hashtags.length >= 2 && totalWords > 0 && hashtags.length / totalWords > 0.4)
+  ) {
+    return {
+      isSpam: true,
+      kind: 'hashtag_stuffing',
+      reason: `Terlalu banyak tagar (${hashtags.length} tagar)`,
+    };
+  }
+
+  if (CREATOR_TEMPLATE_RE.test(decoded)) {
+    return {
+      isSpam: true,
+      kind: 'creator_template',
+      reason: 'Template konten tutorial/kreator tanpa pengalaman masalah langsung',
+    };
+  }
+
+  return null;
+}
+
 const GENERIC_PRAISE_RE =
   /^(amanah(\s+selalu)?|mantap(\s+jiwa|\s+banget)?|bagus(\s+banget|\s+sekali)?|keren(\s+banget)?|top(\s+markotop)?|good(\s+job)?|nice(\s+app)?|best|recommended|jos+|suka(\s+banget)?|oke(\s+banget)?|ok+|terima\s+kasih|makasih|sip+|lumayan|memuaskan|the\s+best|love\s+it|awesome|great|excellent|5\s+bintang|bintang\s+5)[!.\s🙏👍❤️🔥]*$/i;
 
@@ -78,10 +260,12 @@ export function classifyFindingHeuristic(input: {
   quote: string;
   author?: string;
   source?: string;
+  noiseKeywords?: string[];
 }): TriageSuggestionResult {
-  const quote = (input.quote || '').trim();
+  const quote = decodeHtmlEntities(input.quote || '').trim();
+  const author = decodeHtmlEntities(input.author || '').trim();
   const lower = quote.toLowerCase();
-  const rating = extractAuthorRating(input.author);
+  const rating = extractAuthorRating(author);
   const words = lower
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
@@ -89,6 +273,17 @@ export function classifyFindingHeuristic(input: {
   const nonGenericWords = words.filter(
     (w) => w.length > 2 && !GENERIC_PRAISE_TOKENS.has(w)
   );
+
+  // 0. Custom Noise Keywords & cross-domain structural spam filter
+  const structuralSpam = detectStructuralSpam(quote, input.noiseKeywords);
+  if (structuralSpam) {
+    return {
+      suggestedStatus: 'Noise / Archived',
+      confidence: structuralSpam.kind === 'creator_template' ? 0.89 : 0.93,
+      reason: structuralSpam.reason,
+      lane: 'noise',
+    };
+  }
 
   const hasPain = PAIN_RE.test(lower);
   const hasWorkaround = WORKAROUND_RE.test(lower);
@@ -172,17 +367,21 @@ export function classifyFindingHeuristic(input: {
   };
 }
 
-export function isGenericNoiseFinding(f: {
-  quote: string;
-  author?: string;
-  source?: string;
-  suggestedStatus?: string;
-}): boolean {
+export function isGenericNoiseFinding(
+  f: {
+    quote: string;
+    author?: string;
+    source?: string;
+    suggestedStatus?: string;
+  },
+  noiseKeywords?: string[]
+): boolean {
   if (f.suggestedStatus === 'Noise / Archived') return true;
   const h = classifyFindingHeuristic({
     quote: f.quote,
     author: f.author,
     source: f.source,
+    noiseKeywords,
   });
   return h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85;
 }
