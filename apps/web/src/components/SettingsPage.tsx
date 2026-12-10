@@ -1590,8 +1590,8 @@ export function SettingsPage({
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 items-start">
-                      {(
-                        [
+                      {(() => {
+                        const basePlatforms = [
                           {
                             key: 'twitter' as SocialPlatformKey,
                             label: 'X / Twitter',
@@ -1617,31 +1617,95 @@ export function SettingsPage({
                             label: 'Facebook',
                             source: 'Facebook' as SourcePlatform,
                           },
-                        ] as const
-                      ).map((card) => {
-                        const platformAccounts = socialAccounts.filter(
-                          (acc) => acc.platform === card.key
-                        );
-                        const activeCount = platformAccounts.filter(
-                          (acc) =>
-                            acc.active &&
-                            acc.status === 'active' &&
-                            acc.hasSession
-                        ).length;
-                        const hasLegacySession = Boolean(
-                          draft.sessionCookies?.[card.key]?.trim()
-                        );
-                        const hasAnyRegistered =
-                          (DATA_MODE === 'api' && platformAccounts.length > 0) ||
-                          hasLegacySession;
-                        const resolvedActiveCount =
-                          DATA_MODE === 'api' && platformAccounts.length > 0
-                            ? activeCount
-                            : hasLegacySession
-                            ? 1
-                            : 0;
-                        const loadingState = socialActionLoading[card.key];
-                        const feedbackState = socialCardStatus[card.key];
+                        ] as const;
+
+                        const enrichedCards = basePlatforms
+                          .map((card, originalIndex) => {
+                            const platformAccounts = socialAccounts.filter(
+                              (acc) => acc.platform === card.key
+                            );
+                            const activeCount = platformAccounts.filter(
+                              (acc) =>
+                                acc.active &&
+                                acc.status === 'active' &&
+                                acc.hasSession
+                            ).length;
+                            const hasLegacySession = Boolean(
+                              draft.sessionCookies?.[card.key]?.trim()
+                            );
+                            const hasAnyRegistered =
+                              (DATA_MODE === 'api' &&
+                                platformAccounts.length > 0) ||
+                              hasLegacySession;
+                            const resolvedActiveCount =
+                              DATA_MODE === 'api' &&
+                              platformAccounts.length > 0
+                                ? activeCount
+                                : hasLegacySession
+                                ? 1
+                                : 0;
+                            const sortTier =
+                              resolvedActiveCount > 0
+                                ? 0
+                                : hasAnyRegistered
+                                ? 1
+                                : 2;
+                            const estimatedWeight =
+                              1 +
+                              (DATA_MODE === 'api' &&
+                              platformAccounts.length > 0
+                                ? Math.min(platformAccounts.length, 3) * 0.9
+                                : hasLegacySession
+                                ? 0.9
+                                : 0);
+
+                            return {
+                              ...card,
+                              originalIndex,
+                              platformAccounts,
+                              hasLegacySession,
+                              hasAnyRegistered,
+                              resolvedActiveCount,
+                              sortTier,
+                              estimatedWeight,
+                            };
+                          })
+                          .sort((a, b) => {
+                            if (a.sortTier !== b.sortTier) {
+                              return a.sortTier - b.sortTier;
+                            }
+                            if (a.resolvedActiveCount !== b.resolvedActiveCount) {
+                              return (
+                                b.resolvedActiveCount - a.resolvedActiveCount
+                              );
+                            }
+                            return a.originalIndex - b.originalIndex;
+                          });
+
+                        const columnLists: [
+                          typeof enrichedCards,
+                          typeof enrichedCards,
+                        ] = [[], []];
+                        const columnHeights = [0, 0];
+                        for (const item of enrichedCards) {
+                          const targetCol =
+                            columnHeights[0] <= columnHeights[1] ? 0 : 1;
+                          columnLists[targetCol].push(item);
+                          columnHeights[targetCol] += item.estimatedWeight;
+                        }
+
+                        return columnLists.map((colCards, colIdx) => (
+                          <div key={colIdx} className="flex flex-col gap-3.5">
+                            {colCards.map((card) => {
+                              const {
+                                platformAccounts,
+                                hasLegacySession,
+                                hasAnyRegistered,
+                                resolvedActiveCount,
+                              } = card;
+                              const loadingState =
+                                socialActionLoading[card.key];
+                              const feedbackState = socialCardStatus[card.key];
 
                         const statusMeta = (
                           acc: SocialScraperAccountDto
@@ -2353,8 +2417,11 @@ export function SettingsPage({
                               </div>
                             ) : null}
                           </div>
-                        );
-                      })}
+                              );
+                            })}
+                          </div>
+                        ));
+                      })()}
                     </div>
                   </section>
 
