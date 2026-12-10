@@ -670,6 +670,7 @@ export interface AutoPopulateEmpathyMapRequestDto {
   maxQuotesPerRun?: 50 | 100 | 200;
   includeRawFindings?: boolean;
   providerMode?: AiExecutionOverrideMode;
+  remapAiMapped?: boolean;
 }
 
 export interface AutoPopulateEmpathyMapResponseDto {
@@ -679,6 +680,7 @@ export interface AutoPopulateEmpathyMapResponseDto {
   totalAnalyzed: number;
   totalAdded: number;
   skippedTutorialCount?: number;
+  clearedTutorialCount?: number;
   counts: {
     says: number;
     thinks: number;

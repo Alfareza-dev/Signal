@@ -84,7 +84,7 @@ const THINKS_RE =
 const ACTION_RE =
   /(klik|pencet|buka\s+aplikasi|buka\s+lewat|transfer\s+lewat|bayar\s+pakai|daftar\s+ulang|verifikasi\s+ulang|login\s+ulang|masukkan\s+otp|kirim\s+tiket|chat\s+cs)/i;
 const TUTORIAL_OR_PROMO_RE =
-  /(?:\bpanik\s+jangan\b|\bjangan\s+langsung\s+(?:reset|beli|ganti|bawa|panik)\b|\bsimak\s+caranya\b|\bikuti\s+langkah|\bberikut\s+caranya\b|\bcaranya\s*:|\blangkah-langkah\b|\btips\s*(?:&|dan)?\s*trik\b|\bvideo\s+tutorial\b|#tips\w*|#tutorial\w*|#edukasi\w*|#fyp\b|\bcek\s+keranjang\b|\bkeranjang\s+kuning\b|\blink\s+di\s+bio\b|\bpromo\s+terbatas\b|\bdiskon\s+\d+%|\border\s+sekarang\b|\bhubungi\s+wa\b)/i;
+  /(?:\bpanik\s+jangan\b|\bjangan\s+langsung\s+(?:reset|beli|ganti|bawa|panik)\b|\bbegini\s+cara\b|\bsimak\s+caranya\b|\bikuti\s+langkah|\bberikut\s+caranya\b|\bcaranya\s*:|\blangkah-langkah\b|\btips\s*(?:&|dan)?\s*trik\b|\bvideo\s+tutorial\b|\bsemoga\s+bermanfaat\b|#tips\w*|#tutorial\w*|#edukasi\w*|#fyp\b|\bcek\s+keranjang\b|\bkeranjang\s+kuning\b|\blink\s+di\s+bio\b|\bpromo\s+terbatas\b|\bdiskon\s+\d+%|\border\s+sekarang\b|\bhubungi\s+wa\b)/i;
 const INSTRUCTION_STEP_RE =
   /(?:^|\n)\s*[1-5][.)]\s*(?:buka|masuk|pilih|klik|tekan|aktifkan|unduh|restart)|(?:\bcaranya\s*:|\blangkah\s+\d|\bklik\s+menu\s+.+\s+lalu\b)/i;
 const PERSONAL_EXPERIENCE_RE =

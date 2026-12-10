@@ -46,7 +46,8 @@ interface EmpathyMapTabProps {
   aiMode?: AiExecutionOverrideMode;
   onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
   onAutoPopulate?: (
-    providerMode?: AiExecutionOverrideMode
+    providerMode?: AiExecutionOverrideMode,
+    remapAiMapped?: boolean
   ) => Promise<AutoPopulateEmpathyMapResponseDto | void>;
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
   onUpdateStickyNotes: (notes: StickyNote[]) => void;
@@ -185,21 +186,47 @@ export function EmpathyMapTab({
     [settings]
   );
 
-  const unmappedEligibleCount = useMemo(() => {
-    const nonNoiseUnmapped = findings.filter(
+  const includeRawFindings =
+    settings?.aiConfig?.includeRawFindings ??
+    settings?.aiIncludeRawFindings ??
+    true;
+
+  const { unmappedEligibleCount, aiMappedEligibleCount } = useMemo(() => {
+    const eligibleBase = findings.filter(
       (f) =>
-        !f.quadrant &&
         f.status !== 'Noise / Archived' &&
         (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
     );
-    const valid = nonNoiseUnmapped.filter((f) => isValidForEmpathy(f));
-    if (valid.length > 0) return valid.length;
-    const includeRaw =
-      settings?.aiConfig?.includeRawFindings ??
-      settings?.aiIncludeRawFindings ??
-      true;
-    return includeRaw ? nonNoiseUnmapped.length : 0;
-  }, [findings, separateJournalFromEmpathy, settings]);
+    const unmappedPool = eligibleBase.filter((f) => !f.quadrant);
+    const unmappedValid = unmappedPool.filter((f) => isValidForEmpathy(f));
+    const unmappedCount =
+      unmappedValid.length > 0
+        ? unmappedValid.length
+        : includeRawFindings
+        ? unmappedPool.length
+        : 0;
+
+    const aiMappedPool = eligibleBase.filter(
+      (f) => Boolean(f.quadrant) && f.empathySource !== 'manual'
+    );
+    const aiMappedValid = aiMappedPool.filter((f) => isValidForEmpathy(f));
+    const aiMappedCount =
+      aiMappedValid.length > 0
+        ? aiMappedValid.length
+        : includeRawFindings
+        ? aiMappedPool.length
+        : 0;
+
+    return {
+      unmappedEligibleCount: unmappedCount,
+      aiMappedEligibleCount: aiMappedCount,
+    };
+  }, [findings, separateJournalFromEmpathy, includeRawFindings]);
+
+  const isRemapMode = unmappedEligibleCount === 0 && aiMappedEligibleCount > 0;
+  const targetEligibleCount = isRemapMode
+    ? aiMappedEligibleCount
+    : unmappedEligibleCount;
 
   const handleAutoMapToQuadrants = async (
     overrideMode?: AiExecutionOverrideMode
@@ -212,7 +239,7 @@ export function EmpathyMapTab({
     if (onAutoPopulate) {
       setIsAutoPopulating(true);
       try {
-        const res = await onAutoPopulate(modeToUse);
+        const res = await onAutoPopulate(modeToUse, isRemapMode);
         if (res?.message) {
           setAutoMapMsg(res.message);
           setTimeout(() => setAutoMapMsg(null), 5000);
@@ -229,15 +256,22 @@ export function EmpathyMapTab({
       return;
     }
 
-    const targets =
-      unmappedValidFindings.length > 0
-        ? unmappedValidFindings
-        : findings.filter(
-            (f) =>
-              !f.quadrant &&
-              f.status !== 'Noise / Archived' &&
-              (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
-          );
+    const targets = isRemapMode
+      ? findings.filter(
+          (f) =>
+            Boolean(f.quadrant) &&
+            f.empathySource !== 'manual' &&
+            f.status !== 'Noise / Archived' &&
+            (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
+        )
+      : unmappedValidFindings.length > 0
+      ? unmappedValidFindings
+      : findings.filter(
+          (f) =>
+            !f.quadrant &&
+            f.status !== 'Noise / Archived' &&
+            (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
+        );
     if (targets.length === 0) return;
 
     const STRONG_WORKAROUND_RE =
@@ -360,13 +394,15 @@ export function EmpathyMapTab({
             mode={effectiveAiMode}
             onModeChange={setEffectiveAiMode}
             onExecute={(mode) => handleAutoMapToQuadrants(mode)}
-            buttonLabel="Auto-Isi Kuadran"
+            buttonLabel={isRemapMode ? 'Petakan Ulang AI' : 'Auto-Isi Kuadran'}
             loadingLabel="Memetakan…"
             isLoading={isAutoPopulating}
-            disabled={unmappedEligibleCount === 0}
+            disabled={targetEligibleCount === 0}
             title={
-              unmappedEligibleCount === 0
-                ? 'Semua kutipan yang memenuhi syarat sudah berada di kuadran Empathy Map.'
+              targetEligibleCount === 0
+                ? 'Belum ada temuan aktif yang bisa dipetakan oleh AI.'
+                : isRemapMode
+                ? `Petakan ulang ${aiMappedEligibleCount} draf AI (penempatan manual tetap aman).`
                 : undefined
             }
             variant="secondary"
@@ -385,7 +421,7 @@ export function EmpathyMapTab({
         <div className="px-4 py-2.5 rounded-xl bg-[#EEF0FF]/75 border border-[#CFD6FF] text-xs font-medium text-[#1D28F2] flex items-center gap-2.5">
           <Loader2 className="w-4 h-4 animate-spin shrink-0" />
           <span>
-            Menganalisis {Math.min(unmappedEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan{' '}
+            Menganalisis {Math.min(targetEligibleCount, settings?.aiConfig?.maxQuotesPerRun ?? settings?.aiMaxQuotesPerRun ?? 100)} kutipan ke 4 kuadran menggunakan{' '}
             {effectiveAiMode === 'external'
               ? 'AI Eksternal'
               : settings?.aiProviderMode === 'local_ollama'

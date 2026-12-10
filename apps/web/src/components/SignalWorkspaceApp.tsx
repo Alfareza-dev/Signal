@@ -2349,7 +2349,8 @@ export function SignalWorkspaceApp({
   };
 
   const handleAutoPopulateEmpathyMap = async (
-    overrideMode?: AiExecutionOverrideMode
+    overrideMode?: AiExecutionOverrideMode,
+    remapAiMapped?: boolean
   ): Promise<AutoPopulateEmpathyMapResponseDto | void> => {
     if (!activeProject || !activeVersion) return;
     const modeToUse = overrideMode ?? aiExecutionMode;
@@ -2363,7 +2364,7 @@ export function SignalWorkspaceApp({
         settings.aiConfig?.maxQuotesPerRun ?? settings.aiMaxQuotesPerRun ?? 100;
       const unmapped = activeVersion.findings.filter(
         (f) =>
-          !f.quadrant &&
+          (!f.quadrant || (remapAiMapped && f.empathySource !== 'manual')) &&
           f.status !== 'Noise / Archived' &&
           (!settings.separateJournalFromEmpathy ||
             f.source !== 'Jurnal (OpenAlex)')
@@ -2420,7 +2421,10 @@ export function SignalWorkspaceApp({
         `/versions/${activeVersion.id}/empathy-map/auto-populate`,
         {
           method: 'POST',
-          body: JSON.stringify({ providerMode: modeToUse }),
+          body: JSON.stringify({
+            providerMode: modeToUse,
+            ...(remapAiMapped ? { remapAiMapped: true } : {}),
+          }),
         }
       );
       await refreshProjectsFromApi();

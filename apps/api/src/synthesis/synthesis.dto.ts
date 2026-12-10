@@ -27,6 +27,10 @@ export class AutoPopulateEmpathyMapDto {
   @IsOptional()
   @IsIn(['local', 'external'])
   providerMode?: AiExecutionOverrideMode;
+
+  @IsOptional()
+  @IsBoolean()
+  remapAiMapped?: boolean;
 }
 
 export class RunLocalClusteringDto {

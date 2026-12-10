@@ -799,14 +799,15 @@ export class SynthesisService {
       );
     }
 
-    const unmappedNonNoise = version.findings.filter(
+    const remapAiMapped = Boolean(dto?.remapAiMapped);
+    const eligibleNonNoise = version.findings.filter(
       (f) =>
-        !f.empathyQuadrant &&
+        (!f.empathyQuadrant || (remapAiMapped && f.empathySource !== 'manual')) &&
         f.status !== FindingStatusEnum.noise &&
         (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
     );
 
-    const validUnmapped = unmappedNonNoise.filter(
+    const validCandidates = eligibleNonNoise.filter(
       (f) =>
         f.status === FindingStatusEnum.pain ||
         f.status === FindingStatusEnum.workaround ||
@@ -821,32 +822,54 @@ export class SynthesisService {
         (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
     );
 
-    const rawUnmapped = unmappedNonNoise.filter(
+    const rawCandidates = eligibleNonNoise.filter(
       (f) => f.status === FindingStatusEnum.raw
     );
 
-    let candidates = validUnmapped;
+    let candidates = validCandidates;
     if (
       candidates.length === 0 &&
       resolvedConfig.includeRawFindings &&
       !hasAnyValid
     ) {
-      candidates = rawUnmapped;
+      candidates = rawCandidates;
     } else if (
       candidates.length === 0 &&
       resolvedConfig.includeRawFindings &&
-      rawUnmapped.length > 0
+      rawCandidates.length > 0
     ) {
-      candidates = rawUnmapped;
+      candidates = rawCandidates;
     }
 
     const filteredCandidates = candidates.filter(
       (f) => !isTutorialOrPromoContent(f.quote)
     );
-    const skippedTutorialCount = candidates.length - filteredCandidates.length;
+    const tutorialCandidates = candidates.filter((f) =>
+      isTutorialOrPromoContent(f.quote)
+    );
+    const skippedTutorialCount = tutorialCandidates.length;
+    const tutorialToClear = tutorialCandidates.filter((f) =>
+      Boolean(f.empathyQuadrant)
+    );
     const toProcess = filteredCandidates.slice(0, resolvedConfig.maxQuotesPerRun);
 
     if (toProcess.length === 0) {
+      if (tutorialToClear.length > 0) {
+        await this.prisma.$transaction(
+          tutorialToClear.map((f) =>
+            this.prisma.finding.update({
+              where: { id: f.id },
+              data: { empathyQuadrant: null, empathySource: null },
+            })
+          )
+        );
+        await this.events.emitWorkspaceEvent({
+          type: 'finding-updated',
+          ownerId: userId,
+          projectId: owned.projectId,
+          versionId,
+        });
+      }
       return {
         versionId,
         mode: resolvedConfig.mode,
@@ -854,11 +877,14 @@ export class SynthesisService {
         totalAnalyzed: 0,
         totalAdded: 0,
         skippedTutorialCount,
+        clearedTutorialCount: tutorialToClear.length,
         counts: { says: 0, thinks: 0, feels: 0, does: 0 },
         message:
-          skippedTutorialCount > 0
+          tutorialToClear.length > 0
+            ? `${tutorialToClear.length} kutipan tutorial/promosi dibersihkan dari Empathy Map.`
+            : skippedTutorialCount > 0
             ? `${skippedTutorialCount} kutipan dilewati karena terdeteksi konten tutorial/promosi. Tidak ada temuan pengalaman pengguna baru untuk dipetakan.`
-            : validUnmapped.length === 0 && !resolvedConfig.includeRawFindings
+            : validCandidates.length === 0 && !resolvedConfig.includeRawFindings
             ? 'Tidak ada temuan Valid baru untuk dipetakan. Triage temuan terlebih dahulu atau izinkan Raw di Pengaturan AI.'
             : 'Semua temuan aktif sudah berada pada kuadran Empathy Map.',
       };
@@ -885,6 +911,15 @@ export class SynthesisService {
 
     const counts = { says: 0, thinks: 0, feels: 0, does: 0 };
     const updates: Prisma.PrismaPromise<unknown>[] = [];
+
+    for (const f of tutorialToClear) {
+      updates.push(
+        this.prisma.finding.update({
+          where: { id: f.id },
+          data: { empathyQuadrant: null, empathySource: null },
+        })
+      );
+    }
 
     for (const f of toProcess) {
       const quad = quadrantMap.get(f.code) || 'Says';
@@ -914,15 +949,17 @@ export class SynthesisService {
       });
     }
 
+    const actionWord = remapAiMapped ? 'dipetakan ulang' : 'dipetakan otomatis';
     return {
       versionId,
       mode: resolvedConfig.mode,
       model: resolvedConfig.model,
       totalAnalyzed: toProcess.length,
-      totalAdded: updates.length,
+      totalAdded: toProcess.length,
       skippedTutorialCount,
+      clearedTutorialCount: tutorialToClear.length,
       counts,
-      message: `${updates.length} kutipan dipetakan otomatis (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does})${skippedTutorialCount > 0 ? ` · ${skippedTutorialCount} tutorial/promo disaring` : ''}.`,
+      message: `${toProcess.length} kutipan ${actionWord} (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does})${skippedTutorialCount > 0 ? ` · ${skippedTutorialCount} tutorial/promo disaring` : ''}.`,
     };
   }
 
