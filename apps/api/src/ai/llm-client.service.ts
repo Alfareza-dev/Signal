@@ -96,36 +96,129 @@ export class LlmClientService {
     return Boolean(config.apiKey && config.apiKey.trim().length > 0);
   }
 
+  private extractOpenAiMessageText(body: {
+    choices?: {
+      message?: {
+        content?:
+          | string
+          | Array<{ type?: string; text?: string; content?: string }>;
+        reasoning_content?: string;
+        reasoning?: string;
+      };
+    }[];
+  }): string {
+    const msg = body.choices?.[0]?.message;
+    if (!msg) return '';
+    if (typeof msg.content === 'string') {
+      return msg.content.trim().length > 0
+        ? msg.content
+        : msg.reasoning_content || msg.reasoning || '';
+    }
+    if (Array.isArray(msg.content)) {
+      const joined = msg.content
+        .map((part) =>
+          typeof part?.text === 'string'
+            ? part.text
+            : typeof part?.content === 'string'
+            ? part.content
+            : ''
+        )
+        .join('');
+      if (joined.trim().length > 0) return joined;
+    }
+    return msg.reasoning_content || msg.reasoning || '';
+  }
+
+  private extractBalancedJsonSlices(source: string): string[] {
+    const slices: string[] = [];
+    for (let i = 0; i < source.length; i += 1) {
+      const startChar = source[i];
+      if (startChar !== '{' && startChar !== '[') continue;
+      let depth = 0;
+      let inString = false;
+      let escaped = false;
+      for (let j = i; j < source.length; j += 1) {
+        const ch = source[j];
+        if (inString) {
+          if (escaped) {
+            escaped = false;
+          } else if (ch === '\\') {
+            escaped = true;
+          } else if (ch === '"') {
+            inString = false;
+          }
+          continue;
+        }
+        if (ch === '"') {
+          inString = true;
+          continue;
+        }
+        if (ch === '{' || ch === '[') {
+          depth += 1;
+        } else if (ch === '}' || ch === ']') {
+          depth -= 1;
+          if (depth === 0) {
+            slices.push(source.slice(i, j + 1));
+            i = j;
+            break;
+          }
+        }
+      }
+    }
+    return slices;
+  }
+
   parseJsonSafely<T>(rawText: string): T | null {
-    const cleaned = rawText
-      .trim()
-      .replace(/^```(?:json)?\s*/i, '')
-      .replace(/\s*```$/i, '')
+    const tryParse = (candidate: string): T | null => {
+      const trimmed = candidate.trim();
+      if (!trimmed) return null;
+      try {
+        return JSON.parse(trimmed) as T;
+      } catch {
+        return null;
+      }
+    };
+
+    const strippedThink = rawText
+      .replace(/<think>[\s\S]*?<\/think>/gi, '')
+      .replace(/^[\s\S]*<\/think>/i, '')
       .trim();
 
-    try {
-      return JSON.parse(cleaned) as T;
-    } catch {
-      const firstBrace = cleaned.indexOf('{');
-      const lastBrace = cleaned.lastIndexOf('}');
-      if (firstBrace !== -1 && lastBrace > firstBrace) {
-        try {
-          return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
-        } catch {
-          return null;
-        }
+    const sources =
+      strippedThink && strippedThink !== rawText.trim()
+        ? [strippedThink, rawText.trim()]
+        : [rawText.trim()];
+
+    for (const src of sources) {
+      const cleaned = src
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const direct = tryParse(cleaned);
+      if (direct !== null) return direct;
+
+      // 1. Check fenced ```json ... ``` blocks (preferring the last valid block)
+      const fencedMatches: string[] = [];
+      const fenceRe = /```(?:json)?\s*([\s\S]*?)```/gi;
+      let match: RegExpExecArray | null;
+      while ((match = fenceRe.exec(src)) !== null) {
+        if (match[1]) fencedMatches.push(match[1]);
       }
-      const firstBracket = cleaned.indexOf('[');
-      const lastBracket = cleaned.lastIndexOf(']');
-      if (firstBracket !== -1 && lastBracket > firstBracket) {
-        try {
-          return JSON.parse(cleaned.slice(firstBracket, lastBracket + 1)) as T;
-        } catch {
-          return null;
-        }
+      for (let idx = fencedMatches.length - 1; idx >= 0; idx -= 1) {
+        const parsedFence = tryParse(fencedMatches[idx]);
+        if (parsedFence !== null) return parsedFence;
       }
-      return null;
+
+      // 2. Scan balanced JSON objects/arrays outside prose & quotes
+      const slices = this.extractBalancedJsonSlices(src);
+      for (let idx = slices.length - 1; idx >= 0; idx -= 1) {
+        const parsedSlice = tryParse(slices[idx]);
+        if (parsedSlice !== null) return parsedSlice;
+      }
     }
+
+    return null;
   }
 
   async complete(
@@ -336,7 +429,15 @@ export class LlmClientService {
 
       let body = (await res.json().catch(() => ({}))) as {
         error?: { message?: string };
-        choices?: { message?: { content?: string } }[];
+        choices?: {
+          message?: {
+            content?:
+              | string
+              | Array<{ type?: string; text?: string; content?: string }>;
+            reasoning_content?: string;
+            reasoning?: string;
+          };
+        }[];
         usage?: { total_tokens?: number };
       };
 
@@ -351,11 +452,7 @@ export class LlmClientService {
           signal: controller.signal,
           body: buildOpenAiBody(true, false),
         });
-        body = (await res.json().catch(() => ({}))) as {
-          error?: { message?: string };
-          choices?: { message?: { content?: string } }[];
-          usage?: { total_tokens?: number };
-        };
+        body = (await res.json().catch(() => ({}))) as typeof body;
       }
 
       if (
@@ -372,11 +469,7 @@ export class LlmClientService {
           signal: controller.signal,
           body: buildOpenAiBody(false, shouldForceJsonObject),
         });
-        body = (await res.json().catch(() => ({}))) as {
-          error?: { message?: string };
-          choices?: { message?: { content?: string } }[];
-          usage?: { total_tokens?: number };
-        };
+        body = (await res.json().catch(() => ({}))) as typeof body;
       }
 
       if (!res.ok) {
@@ -385,7 +478,22 @@ export class LlmClientService {
         );
       }
 
-      const text = body.choices?.[0]?.message?.content || '';
+      let text = this.extractOpenAiMessageText(body);
+      if (!text.trim() && shouldForceJsonObject) {
+        this.logger.warn(
+          `Endpoint (${provider}/${model}) mengembalikan konten kosong dengan response_format=json_object; mencoba ulang tanpa response_format.`
+        );
+        res = await fetch(endpoint, {
+          method: 'POST',
+          headers,
+          signal: controller.signal,
+          body: buildOpenAiBody(true, false),
+        });
+        if (res.ok) {
+          body = (await res.json().catch(() => ({}))) as typeof body;
+          text = this.extractOpenAiMessageText(body);
+        }
+      }
       const tokensUsed =
         body.usage?.total_tokens ??
         Math.max(

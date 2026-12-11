@@ -354,7 +354,7 @@ export class AiOrchestratorService {
       llmModelName: model,
       ollamaBaseUrl: saved?.ollamaBaseUrl || 'http://localhost:11434/v1',
       temperature: 0.2,
-      maxOutputTokens: saved?.maxOutputTokens ?? 1500,
+      maxOutputTokens: Math.max(saved?.maxOutputTokens ?? 4096, 4096),
       strictStructuredJson: true,
     };
 
@@ -758,55 +758,150 @@ export class AiOrchestratorService {
         })),
       });
 
-      const llmRes = await this.llmClient.completeJson<{
-        problemBrief?: {
-          problemStatement?: string;
-          impactMatrix?: {
-            reach?: number;
-            severity?: number;
-            virality?: number;
-          };
-        };
-        points?: {
-          title?: string;
-          description?: string;
-          suggestedMoscow?: string;
-          evidenceIds?: string[];
-        }[];
-      }>(systemPrompt, userPrompt, config.runtimeConfig, 65000);
+      const synthesisRuntimeConfig: LlmRuntimeConfig = {
+        ...config.runtimeConfig,
+        maxOutputTokens: Math.max(config.runtimeConfig.maxOutputTokens || 0, 4096),
+      };
+
+      let llmRes = await this.llmClient.completeJson<unknown>(
+        systemPrompt,
+        userPrompt,
+        synthesisRuntimeConfig,
+        75000
+      );
 
       totalTokens += llmRes.tokensUsed;
       lastProvider = llmRes.provider;
       lastModel = llmRes.model;
 
-      const rawStatement = llmRes.data?.problemBrief?.problemStatement?.trim();
-      if (rawStatement) {
-        problemStatements.push(rawStatement);
-      }
-      reachScores.push(
-        Number(llmRes.data?.problemBrief?.impactMatrix?.reach ?? 6)
-      );
-      severityScores.push(
-        Number(llmRes.data?.problemBrief?.impactMatrix?.severity ?? 7)
-      );
-      viralityScores.push(
-        Number(llmRes.data?.problemBrief?.impactMatrix?.virality ?? 5)
-      );
+      const normalizeSynthesisJson = (raw: unknown) => {
+        if (Array.isArray(raw)) {
+          const pts = raw.filter(
+            (item): item is Record<string, unknown> =>
+              Boolean(item && typeof item === 'object')
+          );
+          return pts.length > 0 ? { brief: undefined, points: pts } : null;
+        }
+        if (!raw || typeof raw !== 'object') return null;
+        const root = raw as Record<string, unknown>;
+        const nested =
+          (root.data && typeof root.data === 'object'
+            ? (root.data as Record<string, unknown>)
+            : null) ||
+          (root.result && typeof root.result === 'object'
+            ? (root.result as Record<string, unknown>)
+            : null) ||
+          root;
 
-      const rawPoints = llmRes.data?.points;
-      if (!Array.isArray(rawPoints) || rawPoints.length === 0) {
+        const briefCandidate =
+          (nested.problemBrief as Record<string, unknown> | undefined) ||
+          (nested.problem_brief as Record<string, unknown> | undefined) ||
+          (nested.brief as Record<string, unknown> | undefined);
+
+        const rawPointsCandidate =
+          nested.points ??
+          nested.candidatePoints ??
+          nested.candidate_points ??
+          nested.candidates ??
+          nested.items ??
+          nested.recommendations;
+
+        const pointsList = Array.isArray(rawPointsCandidate)
+          ? rawPointsCandidate.filter(
+              (item): item is Record<string, unknown> =>
+                Boolean(item && typeof item === 'object')
+            )
+          : [];
+
+        if (pointsList.length > 0 || briefCandidate) {
+          return { brief: briefCandidate, points: pointsList };
+        }
+        return null;
+      };
+
+      let normalized = normalizeSynthesisJson(llmRes.data);
+      if (!normalized || normalized.points.length === 0) {
+        this.logger.warn(
+          `LLM synthesis response (${lastProvider}/${lastModel}) tidak valid atau points kosong (raw=${llmRes.rawText.slice(0, 220).replace(/\s+/g, ' ')}); mengulang tanpa response_format.`
+        );
+        llmRes = await this.llmClient.completeJson<unknown>(
+          `${systemPrompt} CRITICAL: Output ONLY one valid raw JSON object starting with { and ending with }. Do NOT include <think> blocks, prose, or markdown fences.`,
+          userPrompt,
+          {
+            ...synthesisRuntimeConfig,
+            strictStructuredJson: false,
+            maxOutputTokens: Math.max(synthesisRuntimeConfig.maxOutputTokens, 6144),
+          },
+          75000
+        );
+        totalTokens += llmRes.tokensUsed;
+        lastProvider = llmRes.provider;
+        lastModel = llmRes.model;
+        normalized = normalizeSynthesisJson(llmRes.data);
+      }
+
+      if (!normalized || normalized.points.length === 0) {
+        this.logger.warn(
+          `LLM synthesis retry failed (${lastProvider}/${lastModel}) raw=${llmRes.rawText.slice(0, 320).replace(/\s+/g, ' ')}`
+        );
         throw new Error(
           'Respons AI belum sesuai format JSON yang dibutuhkan. Coba ulangi atau periksa pemilihan model.'
         );
       }
 
-      rawPoints.forEach((pt, idx) => {
+      const briefObj = normalized.brief as
+        | {
+            problemStatement?: string;
+            problem_statement?: string;
+            impactMatrix?: {
+              reach?: number;
+              severity?: number;
+              virality?: number;
+            };
+            impact_matrix?: {
+              reach?: number;
+              severity?: number;
+              virality?: number;
+            };
+          }
+        | undefined;
+
+      const rawStatement = (
+        briefObj?.problemStatement ||
+        briefObj?.problem_statement ||
+        ''
+      ).trim();
+      if (rawStatement) {
+        problemStatements.push(rawStatement);
+      }
+      const matrix = briefObj?.impactMatrix || briefObj?.impact_matrix;
+      reachScores.push(Number(matrix?.reach ?? 6));
+      severityScores.push(Number(matrix?.severity ?? 7));
+      viralityScores.push(Number(matrix?.virality ?? 5));
+
+      normalized.points.forEach((pt, idx) => {
         const fallback = batchClusters[idx % batchClusters.length];
+        const title =
+          (typeof pt.title === 'string' && pt.title.trim()) ||
+          (typeof pt.theme === 'string' && pt.theme.trim()) ||
+          fallback.theme;
+        const description =
+          (typeof pt.description === 'string' && pt.description.trim()) ||
+          (typeof pt.summary === 'string' && pt.summary.trim()) ||
+          fallback.description;
+        const moscowRaw =
+          (typeof pt.suggestedMoscow === 'string' && pt.suggestedMoscow) ||
+          (typeof pt.suggested_moscow === 'string' && pt.suggested_moscow) ||
+          (typeof pt.moscow === 'string' && pt.moscow) ||
+          'Should-Have';
+        const evRaw = pt.evidenceIds ?? pt.evidence_ids ?? pt.evidence;
         mergedPoints.push({
-          title: (pt.title || fallback.theme).trim(),
-          description: (pt.description || fallback.description).trim(),
-          suggestedMoscow: pt.suggestedMoscow || 'Should-Have',
-          evidenceIds: Array.isArray(pt.evidenceIds) ? pt.evidenceIds : [],
+          title: title.trim(),
+          description: description.trim(),
+          suggestedMoscow: moscowRaw,
+          evidenceIds: Array.isArray(evRaw)
+            ? evRaw.filter((id): id is string => typeof id === 'string')
+            : [],
         });
       });
     }
