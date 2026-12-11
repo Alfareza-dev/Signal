@@ -548,11 +548,22 @@ export class SynthesisService {
           }[];
         };
         if (cachedPayload?.brief) {
+          const cachedThemes =
+            Array.isArray(cachedPayload.brief.clusterThemes) &&
+            cachedPayload.brief.clusterThemes.length > 0
+              ? cachedPayload.brief.clusterThemes
+              : Array.isArray(cachedPayload.points) &&
+                cachedPayload.points.length > 0
+              ? cachedPayload.points
+                  .map((pt) => pt.title?.trim() || '')
+                  .filter(Boolean)
+              : selectedClusters.map((c) => c.theme).filter(Boolean);
           await this.prisma.researchVersion.update({
             where: { id: versionId },
             data: {
               brief: {
                 ...cachedPayload.brief,
+                clusterThemes: cachedThemes,
                 cached: true,
                 tokensUsed: 0,
               } as Prisma.InputJsonValue,
@@ -693,7 +704,21 @@ export class SynthesisService {
     const impactLevel =
       impactScore >= 7.5 ? 'High' : impactScore >= 5 ? 'Medium' : 'Low';
 
+    const clusterThemes = Array.from(
+      new Set(
+        (generatedPoints.length > 0
+          ? generatedPoints.map((p) => p.title)
+          : selectedClusters.map((c) => c.theme)
+        )
+          .map((t) => (t || '').trim())
+          .filter(Boolean)
+      )
+    );
+
     const briefObject = {
+      id: `BRF-${versionId.slice(-6)}`,
+      generatedAt: new Date().toISOString().slice(0, 10),
+      clusterThemes,
       problemStatement:
         synthOut.problemBrief.problemStatement?.trim() ||
         generatedPoints.map((p) => p.title).join('; '),

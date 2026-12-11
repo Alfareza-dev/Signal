@@ -2816,7 +2816,8 @@ export function SettingsPage({
       <Dialog
         open={pendingImportBackup !== null}
         onClose={() => {
-          if (!isImportingBackup) setPendingImportBackup(null);
+          setIsImportingBackup(false);
+          setPendingImportBackup(null);
         }}
         maxWidthClass="max-w-md"
         title="Pulihkan Cadangan Data?"
@@ -2825,9 +2826,11 @@ export function SettingsPage({
           <>
             <button
               type="button"
-              disabled={isImportingBackup}
-              onClick={() => setPendingImportBackup(null)}
-              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+              onClick={() => {
+                setIsImportingBackup(false);
+                setPendingImportBackup(null);
+              }}
+              className="px-4 h-9 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer transition-colors"
             >
               Batal
             </button>

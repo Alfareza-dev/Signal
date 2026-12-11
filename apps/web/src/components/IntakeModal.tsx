@@ -168,6 +168,8 @@ export function IntakeModal({
   );
 
   const prevOpenRef = useRef(false);
+  const isOpenRef = useRef(isOpen);
+  isOpenRef.current = isOpen;
 
   useEffect(() => {
     const wasOpen = prevOpenRef.current;
@@ -183,6 +185,11 @@ export function IntakeModal({
 
     if (!wasOpen) {
       setSubmitError(null);
+      setKeywordInput('');
+      setKeywordTerms([]);
+      setSecondaryInput('');
+      setSecondaryTerms([]);
+      setRawCsvText('');
       setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
       setSelectedChannels(
         SCRAPABLE_CHANNELS.filter(
@@ -197,11 +204,11 @@ export function IntakeModal({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isLoading) onClose();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isLoading, onClose]);
+  }, [isOpen, onClose]);
 
   const builtQuery = useMemo(() => {
     const primaryList = [...keywordTerms];
@@ -447,7 +454,9 @@ export function IntakeModal({
         setSecondaryInput('');
         setSecondaryTerms([]);
         setRawCsvText('');
-        onClose();
+        if (isOpenRef.current) {
+          onClose();
+        }
       } catch (err) {
         setIsLoading(false);
         setProgressStep(0);
@@ -496,7 +505,7 @@ export function IntakeModal({
 
   return (
     <div
-      onClick={() => !isLoading && onClose()}
+      onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#121224]/30 backdrop-blur-[2px] p-4"
     >
       <div
@@ -517,8 +526,7 @@ export function IntakeModal({
             type="button"
             aria-label="Tutup dialog"
             onClick={onClose}
-            disabled={isLoading}
-            className="p-1.5 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[#121224] disabled:opacity-40 cursor-pointer transition-colors"
+            className="p-1.5 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-[#121224] cursor-pointer transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -1181,10 +1189,9 @@ export function IntakeModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={isLoading}
-              className="px-4 py-2 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] disabled:opacity-50 cursor-pointer transition-colors"
+              className="px-4 py-2 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] cursor-pointer transition-colors"
             >
-              Batal
+              {isLoading ? 'Tutup (Jalan di Latar)' : 'Batal'}
             </button>
             <button
               type="submit"

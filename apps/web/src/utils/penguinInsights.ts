@@ -488,6 +488,21 @@ export function generateTabInsights(
       ];
     }
 
+    const briefThemes =
+      Array.isArray(version.brief?.clusterThemes) &&
+      version.brief.clusterThemes.length > 0
+        ? version.brief.clusterThemes
+        : extractedPoints
+            .filter((p) => p.validationStatus !== 'rejected')
+            .map((p) => (p.editedTitle || p.title || '').trim())
+            .filter(Boolean);
+    const resolvedThemes =
+      briefThemes.length > 0
+        ? briefThemes
+        : (version.clusters || []).map((c) => c.theme).filter(Boolean);
+    const themeSummary =
+      resolvedThemes.slice(0, 2).join(', ') || 'Ringkasan masalah';
+
     return [
       {
         id: 'ai-ready',
@@ -499,7 +514,11 @@ export function generateTabInsights(
           ? [
               { text: 'Topik terkuat: ' },
               {
-                text: `${version.brief.clusterThemes.slice(0, 2).join(', ')} (${version.brief.impactLevel})`,
+                text: `${themeSummary}${
+                  version.brief.impactLevel
+                    ? ` (${version.brief.impactLevel})`
+                    : ''
+                }`,
                 bold: true,
               },
               { text: '. Lanjutkan tinjauan poin di tab Human Talk.' },

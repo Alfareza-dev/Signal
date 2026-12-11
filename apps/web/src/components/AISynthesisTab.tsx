@@ -958,19 +958,19 @@ export function AISynthesisTab({
                   <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
                     <span className="text-[11px] text-[#5B5A6E] block">Reach</span>
                     <span className="text-base font-bold text-[#121224] tabular-nums">
-                      {brief.impactMatrix.reach}/10
+                      {brief.impactMatrix?.reach ?? 0}/10
                     </span>
                   </div>
                   <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
                     <span className="text-[11px] text-[#5B5A6E] block">Severity</span>
                     <span className="text-base font-bold text-[#121224] tabular-nums">
-                      {brief.impactMatrix.severity}/10
+                      {brief.impactMatrix?.severity ?? 0}/10
                     </span>
                   </div>
                   <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
                     <span className="text-[11px] text-[#5B5A6E] block">Virality</span>
                     <span className="text-base font-bold text-[#121224] tabular-nums">
-                      {brief.impactMatrix.virality}/10
+                      {brief.impactMatrix?.virality ?? 0}/10
                     </span>
                   </div>
                 </div>

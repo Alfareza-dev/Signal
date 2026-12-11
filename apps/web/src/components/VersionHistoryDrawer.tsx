@@ -261,7 +261,10 @@ export function VersionHistoryDrawer({
 
     <Dialog
       open={confirmDeleteVersion !== null}
-      onClose={() => !isDeleting && setConfirmDeleteVersion(null)}
+      onClose={() => {
+        setIsDeleting(false);
+        setConfirmDeleteVersion(null);
+      }}
       maxWidthClass="max-w-sm"
       title={`Hapus versi "${confirmDeleteVersion?.label ?? ''}"?`}
       subtitle="Seluruh keyword, temuan, dan prioritas pada versi ini akan ikut terhapus."
@@ -269,8 +272,10 @@ export function VersionHistoryDrawer({
         <>
           <Button
             variant="secondary"
-            disabled={isDeleting}
-            onClick={() => setConfirmDeleteVersion(null)}
+            onClick={() => {
+              setIsDeleting(false);
+              setConfirmDeleteVersion(null);
+            }}
           >
             Batal
           </Button>

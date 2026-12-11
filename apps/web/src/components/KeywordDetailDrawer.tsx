@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
@@ -154,6 +154,7 @@ export function KeywordDetailDrawer({
   const [clearRaw, setClearRaw] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const sessionSeqRef = useRef(0);
   const [scrapeLogs, setScrapeLogs] = useState<ScrapeLogEntryDto[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
   const [retryingSource, setRetryingSource] = useState<SourcePlatform | null>(
@@ -171,7 +172,12 @@ export function KeywordDetailDrawer({
   }, [sources, settings]);
 
   useEffect(() => {
-    if (!keyword) return;
+    sessionSeqRef.current += 1;
+    if (!keyword) {
+      setIsSaving(false);
+      setErrorMsg(null);
+      return;
+    }
     setQuery(keyword.query);
     setOperator(keyword.operator === 'AND' ? 'AND' : 'OR');
     setSources((keyword.sources || []) as SourcePlatform[]);
@@ -217,11 +223,11 @@ export function KeywordDetailDrawer({
   useEffect(() => {
     if (!keyword) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSaving) onClose();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [keyword, isSaving, onClose]);
+  }, [keyword, onClose]);
 
   if (!keyword) return null;
 
@@ -285,34 +291,42 @@ export function KeywordDetailDrawer({
   const handleSaveOnly = async () => {
     const payload = buildPayload();
     if (!payload) return;
+    const seq = sessionSeqRef.current;
     setIsSaving(true);
     try {
       await onSaveConfig(keyword.id, payload);
     } catch (err) {
+      if (sessionSeqRef.current !== seq) return;
       setErrorMsg(
         err instanceof Error
           ? err.message
           : 'Gagal menyimpan konfigurasi keyword.'
       );
     } finally {
-      setIsSaving(false);
+      if (sessionSeqRef.current === seq) {
+        setIsSaving(false);
+      }
     }
   };
 
   const handleSaveAndSync = async () => {
     const payload = buildPayload();
     if (!payload) return;
+    const seq = sessionSeqRef.current;
     setIsSaving(true);
     try {
       await onSaveAndRescrape(keyword.id, payload, clearRaw);
     } catch (err) {
+      if (sessionSeqRef.current !== seq) return;
       setErrorMsg(
         err instanceof Error
           ? err.message
           : 'Gagal menarik ulang data keyword.'
       );
     } finally {
-      setIsSaving(false);
+      if (sessionSeqRef.current === seq) {
+        setIsSaving(false);
+      }
     }
   };
 
@@ -325,7 +339,7 @@ export function KeywordDetailDrawer({
 
   return (
     <div
-      onClick={() => !isSaving && onClose()}
+      onClick={onClose}
       className="fixed inset-0 z-50 flex justify-end bg-[#121224]/30 backdrop-blur-[2px]"
     >
       <aside
@@ -343,9 +357,8 @@ export function KeywordDetailDrawer({
               type="button"
               aria-label="Tutup panel keyword"
               title="Tutup panel keyword (Esc)"
-              disabled={isSaving}
               onClick={onClose}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-xs font-semibold text-[#4A4754] hover:text-[#121224] cursor-pointer transition-colors disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-xs font-semibold text-[#4A4754] hover:text-[#121224] cursor-pointer transition-colors"
             >
               <X className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Tutup</span>

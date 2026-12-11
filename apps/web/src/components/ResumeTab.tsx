@@ -570,9 +570,9 @@ export function ResumeTab({
                 </div>
                 {version.brief && (
                   <div className="font-mono text-[11px] text-[#121224]">
-                    Impact: R {version.brief.impactMatrix.reach} · S{' '}
-                    {version.brief.impactMatrix.severity} · V{' '}
-                    {version.brief.impactMatrix.virality} (
+                    Impact: R {version.brief.impactMatrix?.reach ?? 0} · S{' '}
+                    {version.brief.impactMatrix?.severity ?? 0} · V{' '}
+                    {version.brief.impactMatrix?.virality ?? 0} (
                     {version.brief.impactLevel})
                   </div>
                 )}

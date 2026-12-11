@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -115,7 +115,10 @@ export function ConnectSocialAccountModal({
     message: string;
   } | null>(null);
 
+  const sessionSeqRef = useRef(0);
+
   useEffect(() => {
+    sessionSeqRef.current += 1;
     if (isOpen) {
       setActiveTab('extension');
       const initialLabel = targetAccount?.label?.trim() || '';
@@ -135,17 +138,21 @@ export function ConnectSocialAccountModal({
       setIsSubmitting(false);
       setIsCheckingSync(false);
       setFeedback(null);
+    } else {
+      setPassword('');
+      setIsSubmitting(false);
+      setIsCheckingSync(false);
     }
   }, [isOpen, platform]);
 
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) onClose();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isSubmitting, onClose]);
+  }, [isOpen, onClose]);
 
   const meta = platform ? PLATFORM_META[platform] : null;
 
@@ -168,6 +175,7 @@ export function ConnectSocialAccountModal({
       return;
     }
 
+    const seq = sessionSeqRef.current;
     setIsSubmitting(true);
     setFeedback(null);
 
@@ -199,11 +207,15 @@ export function ConnectSocialAccountModal({
       );
 
       if (res.status === 'connected') {
-        setPassword('');
         onConnected(platform, '••••••••', res.settings, res.accounts);
-        onClose();
+        if (sessionSeqRef.current === seq) {
+          setPassword('');
+          onClose();
+        }
         return;
       }
+
+      if (sessionSeqRef.current !== seq) return;
 
       if (res.status === 'requires_verification') {
         setRequiresVerification(true);
@@ -219,6 +231,7 @@ export function ConnectSocialAccountModal({
         message: res.message,
       });
     } catch (err) {
+      if (sessionSeqRef.current !== seq) return;
       setFeedback({
         type: 'error',
         message:
@@ -227,7 +240,9 @@ export function ConnectSocialAccountModal({
             : `Gagal menghubungkan akun ${meta.name}.`,
       });
     } finally {
-      setIsSubmitting(false);
+      if (sessionSeqRef.current === seq) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -252,6 +267,7 @@ export function ConnectSocialAccountModal({
       return;
     }
 
+    const seq = sessionSeqRef.current;
     setIsSubmitting(true);
     setFeedback(null);
 
@@ -272,15 +288,20 @@ export function ConnectSocialAccountModal({
 
       if (res.status === 'connected') {
         onConnected(platform, '••••••••', res.settings, res.accounts);
-        onClose();
+        if (sessionSeqRef.current === seq) {
+          onClose();
+        }
         return;
       }
+
+      if (sessionSeqRef.current !== seq) return;
 
       setFeedback({
         type: 'error',
         message: res.message,
       });
     } catch (err) {
+      if (sessionSeqRef.current !== seq) return;
       setFeedback({
         type: 'error',
         message:
@@ -289,7 +310,9 @@ export function ConnectSocialAccountModal({
             : 'Gagal menyimpan token akses ke server. Periksa koneksi lalu coba lagi.',
       });
     } finally {
-      setIsSubmitting(false);
+      if (sessionSeqRef.current === seq) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -304,6 +327,7 @@ export function ConnectSocialAccountModal({
       return;
     }
 
+    const seq = sessionSeqRef.current;
     setIsCheckingSync(true);
     setFeedback(null);
     try {
@@ -326,14 +350,18 @@ export function ConnectSocialAccountModal({
           latest,
           latestAccounts.length > 0 ? latestAccounts : undefined
         );
-        onClose();
+        if (sessionSeqRef.current === seq) {
+          onClose();
+        }
         return;
       }
+      if (sessionSeqRef.current !== seq) return;
       setFeedback({
         type: 'info',
         message: `Sesi ${meta.name} belum masuk ke server. Login di ${meta.domain}, buka Signal Connector di toolbar Chrome, lalu kirim sesi ke workspace.`,
       });
     } catch (err) {
+      if (sessionSeqRef.current !== seq) return;
       setFeedback({
         type: 'error',
         message:
@@ -342,7 +370,9 @@ export function ConnectSocialAccountModal({
             : 'Gagal memeriksa status sesi ke server Signal.',
       });
     } finally {
-      setIsCheckingSync(false);
+      if (sessionSeqRef.current === seq) {
+        setIsCheckingSync(false);
+      }
     }
   };
 
@@ -350,7 +380,7 @@ export function ConnectSocialAccountModal({
     <AnimatePresence>
       {isOpen && platform && meta && (
         <div
-          onClick={() => !isSubmitting && onClose()}
+          onClick={onClose}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#121224]/35 backdrop-blur-[2px]"
         >
         <motion.div
@@ -381,8 +411,7 @@ export function ConnectSocialAccountModal({
             <button
               type="button"
               onClick={onClose}
-              disabled={isSubmitting}
-              className="w-8 h-8 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] flex items-center justify-center text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+              className="w-8 h-8 rounded-lg border border-[#DFD7C5] bg-[#FCFBF7] hover:bg-[#F4EFE2] flex items-center justify-center text-[#121224] cursor-pointer transition-colors"
               aria-label="Tutup modal"
             >
               <X className="w-4 h-4" />
@@ -513,8 +542,7 @@ export function ConnectSocialAccountModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    disabled={isCheckingSync}
-                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer transition-colors"
                   >
                     Tutup
                   </button>
@@ -627,8 +655,7 @@ export function ConnectSocialAccountModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    disabled={isSubmitting}
-                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer transition-colors"
                   >
                     Batal
                   </button>
@@ -693,8 +720,7 @@ export function ConnectSocialAccountModal({
                   <button
                     type="button"
                     onClick={onClose}
-                    disabled={isSubmitting}
-                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+                    className="px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] cursor-pointer transition-colors"
                   >
                     Batal
                   </button>

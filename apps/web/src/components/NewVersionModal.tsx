@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 
 interface NewVersionModalProps {
@@ -41,25 +41,28 @@ export function NewVersionModal({
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const sessionSeqRef = useRef(0);
 
   useEffect(() => {
+    sessionSeqRef.current += 1;
     if (!isOpen) {
       setIsSubmitting(false);
       setSubmitError(null);
       return;
     }
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isSubmitting) onClose();
+      if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, isSubmitting, onClose]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting) return;
+    const seq = sessionSeqRef.current;
     setIsSubmitting(true);
     setSubmitError(null);
     try {
@@ -68,13 +71,18 @@ export function NewVersionModal({
         notes: notes.trim() || `Iterasi riset ${versionName.trim() || nextLabel}`,
         mode,
       });
-      onClose();
+      if (sessionSeqRef.current === seq) {
+        onClose();
+      }
     } catch (err) {
+      if (sessionSeqRef.current !== seq) return;
       setSubmitError(
         err instanceof Error ? err.message : 'Gagal membuat versi baru.'
       );
     } finally {
-      setIsSubmitting(false);
+      if (sessionSeqRef.current === seq) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -208,9 +216,8 @@ export function NewVersionModal({
             )}
             <button
               type="button"
-              disabled={isSubmitting}
               onClick={onClose}
-              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer disabled:opacity-50"
+              className="px-3.5 py-2 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs font-semibold text-[#121224] hover:bg-[#EFE9DA] transition-colors cursor-pointer"
             >
               Batal
             </button>
