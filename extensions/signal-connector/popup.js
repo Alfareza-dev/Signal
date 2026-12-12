@@ -6,6 +6,15 @@ const PLATFORMS = [
     probeUrls: ['https://www.tiktok.com/'],
     origins: ['https://*.tiktok.com/*'],
     primaryKeys: ['sessionid', 'sid_tt'],
+    sessionCookieKeys: [
+      'sessionid',
+      'sid_tt',
+      'sessionid_ss',
+      'msToken',
+      'ttwid',
+      'odin_tt',
+      'passport_csrf_token',
+    ],
     loginUrl: 'https://www.tiktok.com/login',
   },
   {
@@ -15,6 +24,15 @@ const PLATFORMS = [
     probeUrls: ['https://www.instagram.com/'],
     origins: ['https://*.instagram.com/*'],
     primaryKeys: ['sessionid'],
+    sessionCookieKeys: [
+      'sessionid',
+      'ds_user_id',
+      'csrftoken',
+      'rur',
+      'mid',
+      'ig_did',
+      'datr',
+    ],
     loginUrl: 'https://www.instagram.com/accounts/login/',
   },
   {
@@ -31,11 +49,19 @@ const PLATFORMS = [
   {
     key: 'threads',
     name: 'Threads',
-    domains: ['threads.net', 'threads.com', 'instagram.com'],
-    probeUrls: ['https://www.threads.net/', 'https://www.threads.com/'],
-    origins: ['https://*.threads.net/*', 'https://*.threads.com/*', 'https://*.instagram.com/*'],
+    domains: ['threads.com', 'threads.net', 'instagram.com'],
+    probeUrls: ['https://www.threads.com/', 'https://www.threads.net/'],
+    origins: ['https://*.threads.com/*', 'https://*.threads.net/*', 'https://*.instagram.com/*'],
     primaryKeys: ['sessionid'],
-    loginUrl: 'https://www.threads.net/login',
+    sessionCookieKeys: [
+      'sessionid',
+      'ds_user_id',
+      'csrftoken',
+      'ig_did',
+      'mid',
+      'rur',
+    ],
+    loginUrl: 'https://www.threads.com/login',
   },
   {
     key: 'facebook',
@@ -406,7 +432,65 @@ async function readPlatformCookies(platform) {
     }
   }
 
+  const mapChromeSameSite = (raw) => {
+    const val = String(raw || '').toLowerCase();
+    if (val === 'no_restriction' || val === 'none') return 'None';
+    if (val === 'strict') return 'Strict';
+    return 'Lax';
+  };
+
+  const defaultExpires = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30;
+  const structuredRecords = [];
+  const seenRecordKeys = new Set();
+  const pushStructured = (rec) => {
+    const key = `${rec.domain.toLowerCase()}:${rec.path}:${rec.name}`;
+    if (seenRecordKeys.has(key)) return;
+    seenRecordKeys.add(key);
+    structuredRecords.push(rec);
+  };
+
+  // Preserve full Chrome cookie attributes per domain (domain, path, httpOnly, secure, sameSite, expires)
+  for (const ck of allCookies) {
+    if (!ck?.name || !ck?.value || !ck?.domain) continue;
+    const sameSite = mapChromeSameSite(ck.sameSite);
+    pushStructured({
+      name: ck.name,
+      value: ck.value,
+      domain: ck.domain,
+      path: ck.path || '/',
+      expires:
+        typeof ck.expirationDate === 'number' && ck.expirationDate > 0
+          ? Math.floor(ck.expirationDate)
+          : defaultExpires,
+      httpOnly: Boolean(ck.httpOnly),
+      secure: sameSite === 'None' ? true : ck.secure !== false,
+      sameSite,
+      ...(ck.partitionKey?.topLevelSite
+        ? { partitionKey: ck.partitionKey.topLevelSite }
+        : {}),
+    });
+  }
+
+  for (const [k, v] of tabCtx.docCookies.entries()) {
+    if (!chosenByName.has(k)) {
+      pushStructured({
+        name: k,
+        value: v,
+        domain: `.${platform.domains[0]}`,
+        path: '/',
+        expires: defaultExpires,
+        httpOnly: false,
+        secure: true,
+        sameSite: 'Lax',
+      });
+    }
+  }
+
   const cookieHeader = orderedEntries.map(([k, v]) => `${k}=${v}`).join('; ');
+  const structuredPayload =
+    structuredRecords.length > 0
+      ? `SIGNAL_COOKIES_V2:${JSON.stringify({ v: 2, cookies: structuredRecords })}`
+      : cookieHeader;
 
   return {
     hasAuth,
@@ -415,6 +499,7 @@ async function readPlatformCookies(platform) {
     missingPrimaryKeys,
     hasOpenTab: tabCtx.tabUrls.length > 0,
     cookieHeader,
+    structuredPayload,
     cookieCount: deduped.size,
   };
 }
@@ -625,7 +710,7 @@ async function pushPlatformSession(platformKey) {
           mode: 'manual_cookie',
           accountId: selectedAccountId,
           label: !selectedAccountId && customLabel ? customLabel : undefined,
-          manualCookie: info.cookieHeader,
+          manualCookie: info.structuredPayload || info.cookieHeader,
         }),
       }
     );

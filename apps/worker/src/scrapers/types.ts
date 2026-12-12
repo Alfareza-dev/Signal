@@ -1,10 +1,14 @@
 import {
   ChannelSyncStatus,
+  extractCookieHeader,
   KeywordScopeTargetAccount,
   KeywordScopeType,
   parseSearchSubQueries,
   SourcePlatform,
+  StoredSocialCookie,
 } from '@signal/shared';
+import { request as playwrightRequest } from 'playwright';
+import { parseProxyConfig } from '../common/browser-launcher';
 
 export interface PlaywrightSessionPoolLike {
   closeAll(): Promise<void>;
@@ -40,6 +44,7 @@ export interface ScrapeAdapterContext {
   timeoutMs?: number;
   partialItems?: RawScrapedItem[];
   capturedSetCookies?: string[];
+  capturedPlaywrightCookies?: StoredSocialCookie[];
   sessionPool?: PlaywrightSessionPoolLike;
 }
 
@@ -107,6 +112,8 @@ export interface AdapterScrapeResult {
   items: RawScrapedItem[];
   status: ChannelSyncStatus;
   message: string;
+  retryAfterMs?: number;
+  extractionStrategy?: string;
 }
 
 export interface SourceAdapter {
@@ -124,17 +131,53 @@ export interface SourceAdapter {
 }
 
 const USER_AGENTS = [
-  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36',
-  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36',
+  'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36',
 ];
 
 export function sanitizeDesktopUserAgent(ua?: string): string {
-  const cleaned = (ua || '').replace(/HeadlessChrome\/\S*/gi, 'Chrome/131.0.0.0').trim();
+  const cleaned = (ua || '').replace(/HeadlessChrome\/\S*/gi, 'Chrome/136.0.0.0').trim();
   if (!cleaned || /headless/i.test(cleaned)) {
     return USER_AGENTS[0];
   }
   return cleaned;
+}
+
+export function parseCompactCount(
+  raw: string | number | null | undefined
+): number {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? Math.max(0, Math.round(raw)) : 0;
+  }
+  if (!raw) return 0;
+  const cleaned = String(raw).trim().toLowerCase().replace(/\u00a0/g, ' ');
+  const m = cleaned.match(
+    /(\d+(?:[.,]\d+)?)\s*(k|m|b|rb|ribu|jt|juta|miliar)?\b/i
+  );
+  if (!m) return 0;
+  let numStr = m[1];
+  const suffix = (m[2] || '').toLowerCase();
+  let multiplier = 1;
+  if (suffix === 'k' || suffix === 'rb' || suffix === 'ribu') {
+    multiplier = 1_000;
+  } else if (suffix === 'm' || suffix === 'jt' || suffix === 'juta') {
+    multiplier = 1_000_000;
+  } else if (suffix === 'b' || suffix === 'miliar') {
+    multiplier = 1_000_000_000;
+  }
+
+  if (multiplier > 1) {
+    numStr = numStr.replace(',', '.');
+  } else if (/^\d{1,3}(?:[.,]\d{3})+$/.test(numStr)) {
+    numStr = numStr.replace(/[.,]/g, '');
+  } else {
+    numStr = numStr.replace(',', '.');
+  }
+
+  const parsed = Number.parseFloat(numStr);
+  if (!Number.isFinite(parsed)) return 0;
+  return Math.max(0, Math.round(parsed * multiplier));
 }
 
 export function pickUserAgent(rotate: boolean, index = 0): string {
@@ -357,13 +400,49 @@ export async function fetchWithSessionCookie(
   parentSignal?.addEventListener('abort', onParentAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    const cookieHeader = extractCookieHeader(cookie);
     const headers: Record<string, string> = {
       'User-Agent': userAgent,
       Accept: 'application/json, text/html;q=0.9, */*;q=0.8',
-      Cookie: cookie,
+      ...(cookieHeader ? { Cookie: cookieHeader } : {}),
       ...extraHeaders,
     };
-    void proxyEndpoint;
+
+    const parsedProxy = parseProxyConfig(proxyEndpoint);
+    if (parsedProxy) {
+      const apiCtx = await playwrightRequest.newContext({
+        proxy: parsedProxy,
+        timeout: timeoutMs,
+        extraHTTPHeaders: headers,
+      });
+      try {
+        const pwRes = await raceWithSignal(
+          apiCtx.get(url, { timeout: timeoutMs }),
+          controller.signal
+        );
+        const bodyBuf = await pwRes.body();
+        const resHeaders = new Headers();
+        for (const h of pwRes.headersArray()) {
+          resHeaders.append(h.name, h.value);
+          if (capturedSetCookies && h.name.toLowerCase() === 'set-cookie') {
+            capturedSetCookies.push(h.value);
+          }
+        }
+        const wrapped = new Response(new Uint8Array(bodyBuf), {
+          status: pwRes.status(),
+          statusText: pwRes.statusText(),
+          headers: resHeaders,
+        });
+        Object.defineProperty(wrapped, 'url', {
+          value: pwRes.url(),
+          configurable: true,
+        });
+        return wrapped;
+      } finally {
+        await apiCtx.dispose().catch(() => undefined);
+      }
+    }
+
     const res = await fetch(url, { headers, signal: controller.signal });
     if (capturedSetCookies && typeof res.headers?.getSetCookie === 'function') {
       const incoming = res.headers.getSetCookie();

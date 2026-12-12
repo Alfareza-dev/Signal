@@ -12,7 +12,7 @@
     "dev:worker": "pnpm --filter @signal/worker dev",
     "build": "node scripts/build.mjs",
     "start": "node scripts/start.mjs",
-    "test": "node scripts/verify-core.mjs",
+    "test": "node scripts/verify-core.mjs && node scripts/verify-scrapers.mjs",
     "typecheck": "turbo run typecheck",
     "db:generate": "pnpm --filter @signal/api db:generate",
     "db:migrate": "node scripts/db-migrate.mjs",

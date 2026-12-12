@@ -101,6 +101,19 @@ export async function launchHeadlessBrowserWithMeta(
     }
   }
 
+  // Prefer Chromium's new headless mode (`channel: 'chromium'`) before legacy headless_shell
+  try {
+    const browser = await chromium.launch({
+      headless: true,
+      channel: 'chromium',
+      proxy,
+      args: baseArgs,
+    });
+    return { browser, isNativeChrome: false };
+  } catch {
+    // Fall back to default bundled browser launch
+  }
+
   const browser = await chromium.launch({
     headless: true,
     proxy,

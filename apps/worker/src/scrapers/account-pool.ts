@@ -1,7 +1,9 @@
 import {
   ChannelSyncStatus,
+  mergeStoredSocialSession,
   SocialPlatformKey,
   SourcePlatform,
+  StoredSocialCookie,
 } from '@signal/shared';
 import { decryptSecret, encryptSecret } from '../common/secret-crypto';
 import { prisma } from '../prisma';
@@ -72,6 +74,19 @@ export function mergeCookieHeader(
     .join('; ');
 }
 
+export function computeRateLimitCooldownMs(
+  consecutiveFailures: number,
+  retryAfterMs?: number
+): number {
+  const tierMinutes =
+    consecutiveFailures <= 1 ? 15 : consecutiveFailures === 2 ? 45 : 120;
+  const baseMs = tierMinutes * 60_000;
+  if (typeof retryAfterMs === 'number' && Number.isFinite(retryAfterMs) && retryAfterMs > 0) {
+    return Math.min(180 * 60_000, Math.max(baseMs, retryAfterMs));
+  }
+  return baseMs;
+}
+
 export async function syncWorkspaceSessionCookiesCache(): Promise<void> {
   const [settings, accounts] = await Promise.all([
     prisma.workspaceSetting.findUnique({ where: { id: 'default' } }),
@@ -81,6 +96,7 @@ export async function syncWorkspaceSessionCookiesCache(): Promise<void> {
   ]);
   if (!settings) return;
 
+  const now = new Date();
   const existing = (settings.sessionCookies || {}) as Record<string, unknown>;
   const nextCookies: Record<string, string> = {
     twitter: '',
@@ -103,7 +119,13 @@ export async function syncWorkspaceSessionCookiesCache(): Promise<void> {
       continue;
     }
     const activeRow = platformRows.find(
-      (row) => row.active && row.status === 'active' && row.sessionEnc.trim().length > 0
+      (row) =>
+        row.active &&
+        row.sessionEnc.trim().length > 0 &&
+        (row.status === 'active' ||
+          (row.status === 'rate_limited' &&
+            row.cooldownUntil != null &&
+            row.cooldownUntil.getTime() <= now.getTime()))
     );
     nextCookies[key] = activeRow ? activeRow.sessionEnc.trim() : '';
   }
@@ -116,6 +138,7 @@ export async function syncWorkspaceSessionCookiesCache(): Promise<void> {
 
 /**
  * Selects the least-recently-used active account for a social platform (round-robin).
+ * Automatically recovers rate-limited accounts whose cooldownUntil has elapsed.
  * Falls back to WorkspaceSetting.sessionCookies only when no SocialScraperAccount slots exist.
  */
 export async function pickSocialAccountForScrape(
@@ -143,15 +166,25 @@ export async function pickSocialAccountForScrape(
     };
   }
 
+  const now = new Date();
+  const isCooldownExpired = (row: (typeof allRows)[number]) =>
+    row.status === 'rate_limited' &&
+    row.cooldownUntil != null &&
+    row.cooldownUntil.getTime() <= now.getTime();
+
   const eligible = allRows
     .filter(
       (row) =>
         row.active &&
-        row.status === 'active' &&
+        (row.status === 'active' || isCooldownExpired(row)) &&
         row.sessionEnc.trim().length > 0 &&
         !(excludeIds && excludeIds.has(row.id))
     )
     .sort((a, b) => {
+      // Prefer healthy active accounts before just-recovered cooldown accounts
+      const aRecovered = isCooldownExpired(a) ? 1 : 0;
+      const bRecovered = isCooldownExpired(b) ? 1 : 0;
+      if (aRecovered !== bRecovered) return aRecovered - bRecovered;
       if (!a.lastUsedAt && !b.lastUsedAt) {
         return a.createdAt.getTime() - b.createdAt.getTime();
       }
@@ -171,7 +204,12 @@ export async function pickSocialAccountForScrape(
     await prisma.socialScraperAccount
       .update({
         where: { id: candidate.id },
-        data: { lastUsedAt: new Date() },
+        data: {
+          lastUsedAt: now,
+          ...(isCooldownExpired(candidate)
+            ? { status: 'active', cooldownUntil: null }
+            : {}),
+        },
       })
       .catch(() => undefined);
     return {
@@ -197,18 +235,33 @@ export async function pickSocialAccountForScrape(
     };
   }
 
-  const rateLimitedRow = allRows.find(
+  const rateLimitedRows = allRows.filter(
     (row) => row.active && row.status === 'rate_limited'
   );
-  if (rateLimitedRow) {
+  if (rateLimitedRows.length > 0) {
+    const earliest = rateLimitedRows
+      .filter((r) => r.cooldownUntil != null)
+      .sort(
+        (a, b) =>
+          (a.cooldownUntil?.getTime() ?? Infinity) -
+          (b.cooldownUntil?.getTime() ?? Infinity)
+      )[0];
+    const remainingMins =
+      earliest?.cooldownUntil != null
+        ? Math.max(
+            1,
+            Math.ceil((earliest.cooldownUntil.getTime() - now.getTime()) / 60_000)
+          )
+        : null;
     return {
       accountId: null,
-      label: rateLimitedRow.label,
+      label: rateLimitedRows[0].label,
       cookie: '',
       hasConfiguredSlots: true,
       fallbackStatus: 'rate_limited',
-      fallbackMessage:
-        'Semua akun aktif sedang dibatasi sementara oleh platform. Coba lagi nanti atau tambah akun lain.',
+      fallbackMessage: remainingMins
+        ? `Semua akun aktif sedang jeda pemulihan (~${remainingMins} menit lagi). Tambah akun cadangan atau coba lagi setelah jeda.`
+        : 'Semua akun aktif sedang dibatasi sementara oleh platform. Coba lagi nanti atau tambah akun lain.',
     };
   }
 
@@ -229,6 +282,8 @@ export async function reportSocialAccountOutcome(params: {
   message: string;
   originalCookie: string;
   capturedSetCookies: string[];
+  updatedCookies?: StoredSocialCookie[];
+  retryAfterMs?: number;
 }): Promise<void> {
   const {
     accountId,
@@ -237,11 +292,20 @@ export async function reportSocialAccountOutcome(params: {
     message,
     originalCookie,
     capturedSetCookies,
+    updatedCookies,
+    retryAfterMs,
   } = params;
 
+  const hasCapturedUpdates =
+    capturedSetCookies.length > 0 ||
+    (Array.isArray(updatedCookies) && updatedCookies.length > 0);
   const mergedCookie =
-    status === 'success' && capturedSetCookies.length > 0
-      ? mergeCookieHeader(originalCookie, capturedSetCookies)
+    status === 'success' && hasCapturedUpdates
+      ? mergeStoredSocialSession(
+          originalCookie,
+          capturedSetCookies,
+          updatedCookies
+        )
       : originalCookie;
   const cookieRotated =
     Boolean(mergedCookie) && mergedCookie !== originalCookie;
@@ -276,6 +340,7 @@ export async function reportSocialAccountOutcome(params: {
       data: {
         status: 'needs_login',
         lastError: message,
+        cooldownUntil: null,
       },
     });
     await syncWorkspaceSessionCookiesCache();
@@ -283,11 +348,20 @@ export async function reportSocialAccountOutcome(params: {
   }
 
   if (status === 'rate_limited') {
+    const existing = await prisma.socialScraperAccount.findUnique({
+      where: { id: accountId },
+      select: { consecutiveFailures: true },
+    });
+    const nextFailures = (existing?.consecutiveFailures ?? 0) + 1;
+    const cooldownMs = computeRateLimitCooldownMs(nextFailures, retryAfterMs);
+    const cooldownUntil = new Date(Date.now() + cooldownMs);
     await prisma.socialScraperAccount.update({
       where: { id: accountId },
       data: {
         status: 'rate_limited',
         lastError: message,
+        consecutiveFailures: nextFailures,
+        cooldownUntil,
       },
     });
     await syncWorkspaceSessionCookiesCache();
@@ -300,6 +374,8 @@ export async function reportSocialAccountOutcome(params: {
       data: {
         status: 'active',
         lastError: null,
+        cooldownUntil: null,
+        consecutiveFailures: 0,
         ...(cookieRotated ? { sessionEnc: encryptSecret(mergedCookie) } : {}),
       },
     });

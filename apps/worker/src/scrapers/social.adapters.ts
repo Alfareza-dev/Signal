@@ -1,3 +1,9 @@
+import {
+  extractCookieValue,
+  extractCoreQueryTerms,
+  isWithinDateRange,
+  matchesExpandedContext,
+} from '@signal/shared';
 import gplay from 'google-play-scraper';
 import {
   extractTargetSocialHandles,
@@ -82,9 +88,12 @@ export class InstagramAdapter implements SourceAdapter {
         : expandTermsWithBrand(baseGlobalTerms, ctx.brandAnchors, 4);
     const limit = Math.max(1, ctx.limit);
 
-    const igHeaders = {
+    const csrfToken = extractCookieValue(cookie, 'csrftoken');
+    const igHeaders: Record<string, string> = {
       'X-IG-App-ID': '936619743392459',
+      'X-Requested-With': 'XMLHttpRequest',
       Referer: 'https://www.instagram.com/',
+      ...(csrfToken ? { 'X-CSRFToken': csrfToken } : {}),
     };
     const collected: RawScrapedItem[] = [];
     const seenUrls = new Set<string>();
@@ -356,8 +365,22 @@ export class PlayStoreAdapter implements SourceAdapter {
     const country = lang === 'id' ? 'id' : 'us';
 
     try {
-      const sortNewest = ((gplay.sort as unknown as { NEWEST?: number })?.NEWEST ??
-        2) as NonNullable<Parameters<typeof gplay.reviews>[0]['sort']>;
+      const sortEnum = gplay.sort as unknown as {
+        NEWEST?: number;
+        HELPFULNESS?: number;
+        RATING?: number;
+      };
+      const sentimentEnum = (
+        gplay as unknown as {
+          sentiment?: { CRITICAL?: number; POSITIVE?: number };
+        }
+      ).sentiment;
+      const sortNewest = (sortEnum?.NEWEST ?? 2) as NonNullable<
+        Parameters<typeof gplay.reviews>[0]['sort']
+      >;
+      const sortHelpfulness = (sortEnum?.HELPFULNESS ?? 3) as NonNullable<
+        Parameters<typeof gplay.reviews>[0]['sort']
+      >;
 
       const candidateApps: { appId: string; title?: string; url?: string }[] = [];
       const pkgRegex = /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/;
@@ -398,6 +421,12 @@ export class PlayStoreAdapter implements SourceAdapter {
         }
       }
 
+      let sawRateLimit = false;
+      const isThrottleError = (err: unknown): boolean => {
+        const msg = err instanceof Error ? err.message : String(err || '');
+        return /\b(429|503|too many requests|throttl|quota)\b/i.test(msg);
+      };
+
       if (scopeType === 'global') {
         if (ctx.monitoredAppIds && ctx.monitoredAppIds.length > 0) {
           for (const appId of ctx.monitoredAppIds.slice(0, 2)) {
@@ -417,8 +446,12 @@ export class PlayStoreAdapter implements SourceAdapter {
                 num: 2,
                 lang,
                 country,
+                throttle: 4,
               })
-              .catch(() => []),
+              .catch((err) => {
+                if (isThrottleError(err)) sawRateLimit = true;
+                return [];
+              }),
             ctx.signal
           );
 
@@ -442,68 +475,224 @@ export class PlayStoreAdapter implements SourceAdapter {
 
       const maxApps = Math.min(4, candidateApps.length);
       const collected: RawScrapedItem[] = [];
-      const seenQuotes = new Set<string>();
-      const perAppLimit = Math.max(
-        3,
+      const seenKeys = new Set<string>();
+      const coreTerms = kwFilter ? extractCoreQueryTerms(kwFilter) : [];
+      const brandAnchors = ctx.brandAnchors || [];
+
+      // Server-side star / sentiment filter supported natively by google-play-scraper v10.1.4
+      const ratingFilterOpts: Record<string, unknown> = {};
+      if (ctx.maxRating === 1) {
+        ratingFilterOpts.stars = 1;
+      } else if (
+        ctx.maxRating != null &&
+        ctx.maxRating <= 3 &&
+        sentimentEnum?.CRITICAL != null
+      ) {
+        ratingFilterOpts.sentiment = sentimentEnum.CRITICAL;
+      }
+
+      const fetchAppReviewPages = async (
+        targetApp: { appId: string; title?: string; url?: string },
+        opts: {
+          sort: NonNullable<Parameters<typeof gplay.reviews>[0]['sort']>;
+          reviewLang: string;
+          reviewCountry: string;
+          maxPages: number;
+          appTarget: number;
+        }
+      ) => {
+        let nextToken: string | undefined = undefined;
+        let appAdded = 0;
+
+        for (let pageIdx = 0; pageIdx < opts.maxPages; pageIdx++) {
+          if (
+            ctx.signal?.aborted ||
+            collected.length >= limit ||
+            appAdded >= opts.appTarget
+          ) {
+            break;
+          }
+
+          type PlayStoreReviewsPage = {
+            data?: Array<{
+              id?: string;
+              userName?: string;
+              text?: string;
+              score?: number;
+              thumbsUp?: number;
+              replyText?: string | null;
+              version?: string | null;
+              date?: string;
+              url?: string;
+            }>;
+            nextPaginationToken?: string | null;
+          };
+          let reviewRes: PlayStoreReviewsPage | null = null;
+
+          try {
+            reviewRes = (await raceWithSignal(
+              gplay.reviews({
+                appId: targetApp.appId,
+                lang: opts.reviewLang,
+                country: opts.reviewCountry,
+                sort: opts.sort,
+                paginate: true,
+                ...(nextToken ? { nextPaginationToken: nextToken } : {}),
+                throttle: 4,
+                ...ratingFilterOpts,
+              } as Parameters<typeof gplay.reviews>[0]),
+              ctx.signal
+            )) as unknown as PlayStoreReviewsPage;
+          } catch (err) {
+            if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) throw err;
+            if (isThrottleError(err)) {
+              sawRateLimit = true;
+              break;
+            }
+            console.warn(
+              `[scraper:playstore] Gagal halaman ${pageIdx + 1} untuk ${targetApp.appId}:`,
+              err instanceof Error ? err.message : String(err)
+            );
+            break;
+          }
+
+          const reviews = reviewRes?.data || [];
+          if (reviews.length === 0) break;
+
+          let allOutOfDateRange = ctx.dateRangeDays != null && opts.sort === sortNewest;
+          for (const r of reviews) {
+            if (
+              ctx.signal?.aborted ||
+              collected.length >= limit ||
+              appAdded >= opts.appTarget
+            ) {
+              break;
+            }
+            if (!r.text || !r.text.trim()) continue;
+            if (
+              ctx.dateRangeDays != null &&
+              isWithinDateRange(r.date, ctx.dateRangeDays)
+            ) {
+              allOutOfDateRange = false;
+            }
+            if (
+              ctx.dateRangeDays != null &&
+              !isWithinDateRange(r.date, ctx.dateRangeDays)
+            ) {
+              continue;
+            }
+            if (
+              ctx.maxRating != null &&
+              typeof r.score === 'number' &&
+              r.score > ctx.maxRating
+            ) {
+              continue;
+            }
+
+            const cleanQuote = r.text.trim();
+            // When paginating deeply with a keyword filter, only count keyword-relevant reviews against per-app cap
+            if (
+              coreTerms.length > 0 &&
+              !matchesExpandedContext(cleanQuote, coreTerms, brandAnchors)
+            ) {
+              continue;
+            }
+
+            const dedupKey = r.id
+              ? `id:${r.id}`
+              : `q:${targetApp.appId}:${cleanQuote.toLowerCase()}`;
+            if (seenKeys.has(dedupKey)) continue;
+            seenKeys.add(dedupKey);
+
+            const thumbs = r.thumbsUp ?? 0;
+            const versionBadge =
+              r.version && r.version.trim() ? ` v${r.version.trim()}` : '';
+            const item: RawScrapedItem = {
+              quote: cleanQuote,
+              author: `${r.userName || 'Pengguna Play Store'} (${targetApp.title || targetApp.appId}${versionBadge}, Rating ${r.score ?? '-'}/5)`,
+              source: this.platform,
+              channel: 'playstore',
+              externalId: r.id ? `gp-${r.id}` : undefined,
+              referenceUrl:
+                r.url ||
+                `https://play.google.com/store/apps/details?id=${encodeURIComponent(targetApp.appId)}#review=${encodeURIComponent(r.id || `${r.userName || 'user'}-${collected.length + 1}`)}`,
+              likes: thumbs,
+              shares: 0,
+              comments: r.replyText ? 1 : 0,
+              interactions: thumbs + (r.replyText ? 1 : 0),
+              rating: typeof r.score === 'number' ? r.score : undefined,
+              publishedAt: r.date,
+            };
+            collected.push(item);
+            ctx.partialItems?.push(item);
+            appAdded += 1;
+          }
+
+          if (allOutOfDateRange) break;
+          nextToken = reviewRes?.nextPaginationToken || undefined;
+          if (!nextToken) break;
+        }
+      };
+
+      const perAppTarget = Math.max(
+        5,
         Math.ceil(limit / Math.max(1, maxApps))
       );
-      const fetchNum =
-        ctx.maxRating != null ? Math.min(180, perAppLimit * 3) : perAppLimit;
+      const maxPagesPerApp = coreTerms.length > 0 ? 4 : 2;
 
       for (const targetApp of candidateApps.slice(0, maxApps)) {
         if (ctx.signal?.aborted || collected.length >= limit) break;
-        const reviewRes = await raceWithSignal(
-          gplay
-            .reviews({
-              appId: targetApp.appId,
-              lang,
-              country,
-              sort: sortNewest,
-              num: fetchNum,
-            })
-            .catch(() => null),
-          ctx.signal
-        );
+        // 1. Primary pass: NEWEST (chronological depth + early-stop on dateRangeDays)
+        await fetchAppReviewPages(targetApp, {
+          sort: sortNewest,
+          reviewLang: lang,
+          reviewCountry: country,
+          maxPages: maxPagesPerApp,
+          appTarget: perAppTarget,
+        });
 
-        const reviews = reviewRes?.data || [];
-        for (const r of reviews) {
-          if (ctx.signal?.aborted || collected.length >= limit) break;
-          if (!r.text || !r.text.trim()) continue;
-          if (
-            ctx.maxRating != null &&
-            typeof r.score === 'number' &&
-            r.score > ctx.maxRating
-          ) {
-            continue;
-          }
-          const cleanQuote = r.text.trim();
-          const dedupKey = cleanQuote.toLowerCase();
-          if (seenQuotes.has(dedupKey)) continue;
-          seenQuotes.add(dedupKey);
-
-          const thumbs = r.thumbsUp ?? 0;
-          const item: RawScrapedItem = {
-            quote: cleanQuote,
-            author: `${r.userName || 'Pengguna Play Store'} (${targetApp.title || targetApp.appId}, Rating ${r.score ?? '-'}/5)`,
-            source: this.platform,
-            referenceUrl:
-              r.url ||
-              `https://play.google.com/store/apps/details?id=${encodeURIComponent(targetApp.appId)}#review=${encodeURIComponent(r.id || `${r.userName || 'user'}-${collected.length + 1}`)}`,
-            likes: thumbs,
-            shares: 0,
-            comments: r.replyText ? 1 : 0,
-            interactions: thumbs + (r.replyText ? 1 : 0),
-            rating: typeof r.score === 'number' ? r.score : undefined,
-            publishedAt: r.date,
-          };
-          collected.push(item);
-          ctx.partialItems?.push(item);
+        // 2. Blend HELPFULNESS pass if quota still open (surfaces detailed UX bug reports)
+        if (!ctx.signal?.aborted && !sawRateLimit && collected.length < limit) {
+          await fetchAppReviewPages(targetApp, {
+            sort: sortHelpfulness,
+            reviewLang: lang,
+            reviewCountry: country,
+            maxPages: 1,
+            appTarget: Math.max(3, limit - collected.length),
+          });
         }
+
+        // 3. Secondary EN-in-ID pass for Indonesian apps whose users run English Android OS
+        if (
+          !ctx.signal?.aborted &&
+          !sawRateLimit &&
+          lang === 'id' &&
+          collected.length < limit
+        ) {
+          await fetchAppReviewPages(targetApp, {
+            sort: sortNewest,
+            reviewLang: 'en',
+            reviewCountry: 'id',
+            maxPages: 1,
+            appTarget: Math.max(3, limit - collected.length),
+          });
+        }
+      }
+
+      if (collected.length === 0 && sawRateLimit) {
+        return {
+          items: [],
+          status: 'rate_limited',
+          extractionStrategy: 'gplay_batchexecute_paginated',
+          message:
+            'Google Play membatasi permintaan sementara (HTTP 429/503). Coba lagi beberapa saat lagi.',
+        };
       }
 
       return {
         items: collected.slice(0, limit),
         status: 'success',
+        extractionStrategy: 'gplay_batchexecute_paginated',
         message:
           collected.length > 0
             ? `Penarikan data selesai: ${collected.length} ulasan Play Store ditemukan.`

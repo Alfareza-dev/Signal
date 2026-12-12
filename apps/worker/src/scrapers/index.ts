@@ -20,6 +20,7 @@ import {
   normalizeKeywordScopeConfig,
   normalizeNoiseKeywords,
   SourcePlatform,
+  StoredSocialCookie,
   ThresholdConfig,
 } from '@signal/shared';
 import { decryptSecret } from '../common/secret-crypto';
@@ -285,7 +286,7 @@ export async function runScrapePipeline(
 
     const socialKey = mapSourcePlatformToSocialKey(adapter.platform);
     const triedAccountIds = new Set<string>();
-    const maxAttempts = socialKey ? 2 : 1;
+    const maxAttempts = socialKey ? 4 : 1;
     let lastPickedAccountId: string | null = null;
     let lastPickedAccountLabel: string | null = null;
 
@@ -293,6 +294,8 @@ export async function runScrapePipeline(
       items: RawScrapedItem[];
       status: KeywordChannelSyncReport['status'];
       message: string;
+      retryAfterMs?: number;
+      extractionStrategy?: string;
     } = {
       items: [],
       status: 'skipped_unauthenticated',
@@ -339,6 +342,7 @@ export async function runScrapePipeline(
       const controller = new AbortController();
       const partialItems: RawScrapedItem[] = [];
       const capturedSetCookies: string[] = [];
+      const capturedPlaywrightCookies: StoredSocialCookie[] = [];
       const ctx = {
         query: options.query,
         limit: perChannelTarget,
@@ -361,6 +365,7 @@ export async function runScrapePipeline(
         timeoutMs,
         partialItems,
         capturedSetCookies,
+        capturedPlaywrightCookies,
         sessionPool: activeSessionPool,
       };
 
@@ -451,6 +456,11 @@ export async function runScrapePipeline(
           message: res.message,
           originalCookie,
           capturedSetCookies,
+          updatedCookies:
+            capturedPlaywrightCookies.length > 0
+              ? capturedPlaywrightCookies
+              : undefined,
+          retryAfterMs: res.retryAfterMs,
         }).catch((err) => {
           console.warn('[worker] Gagal memperbarui status akun sosial:', err);
         });
@@ -462,6 +472,11 @@ export async function runScrapePipeline(
         ) {
           continue;
         }
+      }
+      if (res.extractionStrategy) {
+        console.log(
+          `[worker:scrape] ${adapter.platform} (${res.status}) via ${res.extractionStrategy}: ${res.items.length} items`
+        );
       }
       break;
     }

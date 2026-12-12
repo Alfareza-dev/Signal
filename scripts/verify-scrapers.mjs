@@ -1,0 +1,354 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+
+const require = createRequire(import.meta.url);
+const {
+  extractCookieHeader,
+  extractCookieValue,
+  isStructuredSocialSession,
+  mergeStoredSocialSession,
+  parseStoredSocialSession,
+  serializeStructuredCookies,
+} = require('../packages/shared/dist/index.js');
+
+const { parseCompactCount } = require('../apps/worker/dist/scrapers/types.js');
+const { computeRateLimitCooldownMs } = require('../apps/worker/dist/scrapers/account-pool.js');
+const {
+  collectFacebookFromJson,
+  collectInstagramMediaFromJson,
+  collectSocialCommentsFromJson,
+  collectThreadsFromJson,
+  collectTikTokItemsFromJson,
+  collectTweetsFromJson,
+  createItemCollector,
+  parseMetaJsonPayload,
+} = require('../apps/worker/dist/scrapers/playwright-fallback.js');
+
+const dummyCtx = {
+  query: 'test',
+  limit: 20,
+  userAgent: 'TestUA',
+  language: 'id',
+  partialItems: [],
+};
+
+// 1. Structured V2 cookies + legacy backward compatibility
+const v2Payload = serializeStructuredCookies([
+  {
+    name: 'auth_token',
+    value: 'tok_abc123',
+    domain: '.x.com',
+    path: '/',
+    httpOnly: true,
+    secure: true,
+    sameSite: 'None',
+    expires: 1893456000,
+  },
+  {
+    name: 'ct0',
+    value: 'csrf_xyz789',
+    domain: '.x.com',
+    path: '/',
+    httpOnly: false,
+    secure: true,
+    sameSite: 'Lax',
+    partitionKey: 'https://x.com',
+  },
+]);
+assert.equal(isStructuredSocialSession(v2Payload), true);
+const parsedV2 = parseStoredSocialSession(v2Payload, ['.x.com']);
+assert.equal(parsedV2.isStructured, true);
+assert.equal(parsedV2.cookies.length, 2);
+assert.equal(parsedV2.cookies[0].sameSite, 'None');
+assert.equal(parsedV2.cookies[0].httpOnly, true);
+assert.equal(parsedV2.cookies[1].partitionKey, 'https://x.com');
+assert.equal(extractCookieValue(v2Payload, 'ct0'), 'csrf_xyz789');
+assert.match(extractCookieHeader(v2Payload), /auth_token=tok_abc123/);
+
+const rotatedV2 = mergeStoredSocialSession(v2Payload, ['ct0=csrf_new999; Path=/; Secure']);
+assert.equal(isStructuredSocialSession(rotatedV2), true);
+assert.equal(extractCookieValue(rotatedV2, 'ct0'), 'csrf_new999');
+
+const legacyParsed = parseStoredSocialSession('sessionid=ig_123; csrftoken=ig_csrf', ['.instagram.com']);
+assert.equal(legacyParsed.isStructured, false);
+assert.equal(extractCookieValue('sessionid=ig_123; csrftoken=ig_csrf', 'csrftoken'), 'ig_csrf');
+assert.equal(legacyParsed.cookies.length, 2);
+
+// 2. Compact count parsing (fixes X DOM "1.2K" -> 1 bug)
+assert.equal(parseCompactCount('1.2K Likes'), 1200);
+assert.equal(parseCompactCount('2,5 rb'), 2500);
+assert.equal(parseCompactCount('1.4M'), 1400000);
+assert.equal(parseCompactCount('3,2 jt'), 3200000);
+assert.equal(parseCompactCount('12,450'), 12450);
+assert.equal(parseCompactCount('485'), 485);
+
+// 3. Account pool exponential cooldown calculation
+assert.equal(computeRateLimitCooldownMs(1), 15 * 60_000);
+assert.equal(computeRateLimitCooldownMs(2), 45 * 60_000);
+assert.equal(computeRateLimitCooldownMs(3), 120 * 60_000);
+assert.equal(computeRateLimitCooldownMs(1, 30 * 60_000), 30 * 60_000);
+assert.equal(computeRateLimitCooldownMs(1, 999 * 60_000), 180 * 60_000);
+
+// 4. X / Twitter SearchTimeline parser (TweetWithVisibilityResults + note_tweet + retweet unwrap + cycle safety)
+const xCollector = createItemCollector(10, dummyCtx);
+const xPayload = {
+  data: {
+    search_by_raw_query: {
+      search_timeline: {
+        timeline: {
+          instructions: [
+            {
+              type: 'TimelineAddEntries',
+              entries: [
+                {
+                  content: {
+                    itemContent: {
+                      tweet_results: {
+                        result: {
+                          __typename: 'TweetWithVisibilityResults',
+                          tweet: {
+                            rest_id: '1900000000000000001',
+                            core: {
+                              user_results: {
+                                result: {
+                                  is_blue_verified: true,
+                                  legacy: { screen_name: 'ux_researcher_id' },
+                                },
+                              },
+                            },
+                            note_tweet: {
+                              note_tweet_results: {
+                                result: {
+                                  text: 'Panjang sekali keluhan OTP gagal terus setelah update versi terbaru aplikasi ini.',
+                                },
+                              },
+                            },
+                            legacy: {
+                              id_str: '1900000000000000001',
+                              full_text: 'Panjang sekali keluhan OTP...',
+                              favorite_count: 145,
+                              retweet_count: 20,
+                              quote_count: 5,
+                              reply_count: 12,
+                              created_at: 'Fri Dec 11 08:00:00 +0000 2026',
+                              extended_entities: { media: [{ type: 'photo' }] },
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      },
+    },
+  },
+};
+xPayload.selfCycle = xPayload; // verify WeakSet cycle safety
+collectTweetsFromJson(xPayload, xCollector, 10);
+assert.equal(xCollector.size, 1);
+assert.equal(xCollector.items[0].externalId, 'x-1900000000000000001');
+assert.equal(xCollector.items[0].author, '@ux_researcher_id');
+assert.equal(xCollector.items[0].likes, 145);
+assert.equal(xCollector.items[0].shares, 25);
+assert.equal(xCollector.items[0].comments, 12);
+assert.equal(xCollector.items[0].hasMedia, true);
+assert.equal(xCollector.items[0].isVerified, true);
+assert.match(xCollector.items[0].quote, /update versi terbaru/i);
+
+// 5. TikTok __UNIVERSAL_DATA_FOR_REHYDRATION__ + /api/search/general/full/ + comments
+const ttCollector = createItemCollector(10, dummyCtx);
+const ttPayload = {
+  __DEFAULT_SCOPE__: {
+    'webapp.video-detail': {
+      itemInfo: {
+        itemStruct: {
+          id: '7441234567890123456',
+          desc: 'Cara akali error QRIS gagal scan di aplikasi dompet digital #fintech',
+          createTime: '1765430000',
+          author: { uniqueId: 'rizky_tech', verified: true },
+          stats: { diggCount: 410, shareCount: 33, commentCount: 28 },
+        },
+      },
+    },
+  },
+};
+collectTikTokItemsFromJson(ttPayload, ttCollector, 10, 'qris gagal');
+assert.equal(ttCollector.size, 1);
+assert.equal(ttCollector.items[0].externalId, 'tt-7441234567890123456');
+assert.equal(ttCollector.items[0].publishedAt, 1765430000);
+assert.equal(ttCollector.items[0].interactions, 471);
+
+const ttCommentCollector = createItemCollector(10, dummyCtx);
+collectSocialCommentsFromJson(
+  'tiktok',
+  { comments: [{ cid: '998877', text: 'Sama banget, tiap mau bayar QRIS selalu timeout.', digg_count: 14, create_time: 1765431000, user: { unique_id: 'dina_user' } }] },
+  ttCommentCollector,
+  10,
+  'https://www.tiktok.com/@rizky_tech/video/7441234567890123456',
+  'rizky_tech'
+);
+assert.equal(ttCommentCollector.size, 1);
+assert.equal(ttCommentCollector.items[0].externalId, 'tt-c-998877');
+
+// 6. Instagram Polaris GraphQL + comments
+const igCollector = createItemCollector(10, dummyCtx);
+const igRaw = `for (;;);{"data":{"xdt_api__v1__fbsearch__topsearch_connection":{"edges":[{"node":{"code":"C9xAbCdEf12","caption":{"text":"Aplikasi sering force close saat upload foto KTP untuk verifikasi."},"like_count":82,"comment_count":19,"taken_at":1765420000,"user":{"username":"andi_ux","is_verified":false}}}]}}}`;
+for (const chunk of parseMetaJsonPayload(igRaw)) {
+  collectInstagramMediaFromJson(chunk, igCollector, 10);
+}
+assert.equal(igCollector.size, 1);
+assert.equal(igCollector.items[0].externalId, 'ig-C9xAbCdEf12');
+assert.equal(igCollector.items[0].likes, 82);
+assert.equal(igCollector.items[0].comments, 19);
+
+// 7. Threads Relay __bbox multi-chunk (for (;;); + NDJSON) + text_post_app_info
+const thCollector = createItemCollector(10, dummyCtx);
+const thMultiChunk = [
+  'for (;;);{"data":{"placeholder":true}}',
+  JSON.stringify({
+    __bbox: {
+      result: {
+        data: {
+          searchResults: {
+            edges: [
+              {
+                node: {
+                  thread_items: [
+                    {
+                      post: {
+                        code: 'DG9xThreads01',
+                        taken_at: 1765410000,
+                        like_count: 54,
+                        user: { username: 'sari_product', is_verified: true },
+                        text_post_app_info: {
+                          direct_reply_count: 11,
+                          repost_count: 6,
+                          quote_count: 2,
+                          text_fragments: {
+                            fragments: [
+                              { plaintext: 'Kenapa tombol transfer di versi baru malah tersembunyi?' },
+                            ],
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        },
+      },
+    },
+  }),
+].join('\n');
+for (const chunk of parseMetaJsonPayload(thMultiChunk)) {
+  collectThreadsFromJson(chunk, thCollector, 10);
+}
+assert.equal(thCollector.size, 1);
+assert.equal(thCollector.items[0].externalId, 'th-DG9xThreads01');
+assert.equal(thCollector.items[0].shares, 8);
+assert.equal(thCollector.items[0].comments, 11);
+assert.equal(thCollector.items[0].referenceUrl, 'https://www.threads.com/@sari_product/post/DG9xThreads01');
+
+// 8. Facebook Comet Relay multi-chunk (nested comet_sections metadata + UFI feedback + comments)
+const fbCollector = createItemCollector(10, dummyCtx);
+const fbMultiChunk = [
+  'for (;;);{"label":"CometSearchResults_first","data":{"ok":1}}',
+  JSON.stringify({
+    data: {
+      node: {
+        comet_sections: {
+          content: {
+            story: {
+              post_id: 'pfbid0293847561',
+              actors: [{ name: 'Budi Santoso' }],
+              message: {
+                text: 'Sudah 3 hari saldo topup belum masuk padahal rekening sudah terpotong.',
+              },
+            },
+          },
+          context_layout: {
+            story: {
+              comet_sections: {
+                metadata: [
+                  {
+                    story: {
+                      creation_time: 1765400000,
+                      url: 'https://www.facebook.com/budisantoso/posts/pfbid0293847561?__cft__[0]=abc&ref=search',
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          feedback: {
+            story: {
+              story_ufi_container: {
+                story: {
+                  feedback_context: {
+                    feedback_target_with_context: {
+                      comet_ufi_summary_and_actions_renderer: {
+                        feedback: {
+                          reaction_count: { count: 96 },
+                          comment_rendering_instance: { comments: { total_count: 34 } },
+                          share_count: { count: 12 },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  }),
+].join('\n');
+for (const chunk of parseMetaJsonPayload(fbMultiChunk)) {
+  collectFacebookFromJson(chunk, fbCollector, 10, 'saldo topup');
+}
+assert.equal(fbCollector.size, 1);
+assert.equal(fbCollector.items[0].externalId, 'fb-pfbid0293847561');
+assert.equal(fbCollector.items[0].author, '@Budi Santoso');
+assert.equal(fbCollector.items[0].likes, 96);
+assert.equal(fbCollector.items[0].comments, 34);
+assert.equal(fbCollector.items[0].shares, 12);
+assert.equal(fbCollector.items[0].publishedAt, 1765400000);
+assert.equal(
+  fbCollector.items[0].referenceUrl,
+  'https://www.facebook.com/budisantoso/posts/pfbid0293847561'
+);
+
+const fbCommentCollector = createItemCollector(10, dummyCtx);
+collectSocialCommentsFromJson(
+  'facebook',
+  {
+    edges: [
+      {
+        node: {
+          legacy_fbid: '1234567890',
+          author: { name: 'Rina Wijaya' },
+          body: { text: 'Saya juga mengalami hal yang sama sejak kemarin malam.' },
+          created_time: 1765405000,
+          feedback: { reaction_count: { count: 7 } },
+        },
+      },
+    ],
+  },
+  fbCommentCollector,
+  10,
+  'https://www.facebook.com/budisantoso/posts/pfbid0293847561',
+  'budisantoso'
+);
+assert.equal(fbCommentCollector.size, 1);
+assert.equal(fbCommentCollector.items[0].externalId, 'fb-c-1234567890');
+assert.equal(fbCommentCollector.items[0].likes, 7);
+assert.equal(fbCommentCollector.items[0].publishedAt, 1765405000);
+
+console.log('[verify-scrapers] All offline scraper parser, cookie V2, cooldown & metric assertions passed.');

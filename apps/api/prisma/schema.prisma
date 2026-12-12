@@ -135,16 +135,18 @@ model MonitoredAccount {
 }
 
 model SocialScraperAccount {
-  id         String      @id @default(cuid())
-  platform   String
-  label      String
-  sessionEnc String      @default("")
-  status     String      @default("needs_login")
-  active     Boolean     @default(true)
-  lastUsedAt DateTime?
-  lastError  String?
-  createdAt  DateTime    @default(now())
-  updatedAt  DateTime    @updatedAt
+  id                  String      @id @default(cuid())
+  platform            String
+  label               String
+  sessionEnc          String      @default("")
+  status              String      @default("needs_login")
+  active              Boolean     @default(true)
+  lastUsedAt          DateTime?
+  lastError           String?
+  cooldownUntil       DateTime?
+  consecutiveFailures Int         @default(0)
+  createdAt           DateTime    @default(now())
+  updatedAt           DateTime    @updatedAt
   scrapeLogs ScrapeLog[]
 
   @@unique([platform, label])

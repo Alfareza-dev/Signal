@@ -13,10 +13,14 @@ import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   CloudAiVendor,
+  extractCookieHeader,
+  extractCookieValue,
+  isStructuredSocialSession,
   ListLlmModelsResponseDto,
   MonitoredAccount,
   MonitoredAccountSearchCandidate,
   normalizeNoiseKeywords,
+  parseStoredSocialSession,
   SocialAccountStatus,
   SocialConnectResponseDto,
   SocialPlatformKey,
@@ -104,8 +108,34 @@ function normalizeManualCookie(
   platform: SocialPlatformKey,
   rawInput: string
 ): string | null {
-  const cleaned = rawInput
-    .trim()
+  const trimmed = rawInput.trim();
+  if (!trimmed || isMaskedValue(trimmed)) return null;
+
+  if (isStructuredSocialSession(trimmed)) {
+    const parsed = parseStoredSocialSession(trimmed);
+    const header = parsed.header.toLowerCase();
+    if (!header || parsed.cookies.length === 0) return null;
+    if (platform === 'twitter' && !header.includes('auth_token=')) {
+      return null;
+    }
+    if (
+      platform === 'facebook' &&
+      (!header.includes('c_user=') || !header.includes('xs='))
+    ) {
+      return null;
+    }
+    if (
+      platform !== 'twitter' &&
+      platform !== 'facebook' &&
+      !header.includes('sessionid=') &&
+      !header.includes('sid_tt=')
+    ) {
+      return null;
+    }
+    return trimmed;
+  }
+
+  const cleaned = trimmed
     .replace(/^cookie:\s*/i, '')
     .replace(/[\r\n]+/g, '; ')
     .trim();
@@ -296,6 +326,8 @@ async function probePlatformJsonUsername(
   platform: SocialPlatformKey,
   rawCookie: string
 ): Promise<string | undefined> {
+  const cookieHeader = extractCookieHeader(rawCookie);
+  if (!cookieHeader) return undefined;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 5000);
   try {
@@ -304,7 +336,7 @@ async function probePlatformJsonUsername(
         method: 'GET',
         signal: controller.signal,
         headers: {
-          Cookie: rawCookie,
+          Cookie: cookieHeader,
           'User-Agent': SOCIAL_BROWSER_UA,
           Accept: 'application/json, text/plain, */*',
           Referer: 'https://www.tiktok.com/',
@@ -321,17 +353,19 @@ async function probePlatformJsonUsername(
     }
 
     if (platform === 'instagram' || platform === 'threads') {
+      const csrf = extractCookieValue(rawCookie, 'csrftoken');
       const res = await fetch(
         'https://www.instagram.com/api/v1/accounts/current_user/?edit=true',
         {
           method: 'GET',
           signal: controller.signal,
           headers: {
-            Cookie: rawCookie,
+            Cookie: cookieHeader,
             'User-Agent': SOCIAL_BROWSER_UA,
             Accept: 'application/json, text/plain, */*',
             'X-IG-App-ID': '936619743392459',
             'X-Requested-With': 'XMLHttpRequest',
+            ...(csrf ? { 'X-CSRFToken': csrf } : {}),
             Referer: 'https://www.instagram.com/accounts/edit/',
           },
         }
@@ -345,7 +379,7 @@ async function probePlatformJsonUsername(
     }
 
     if (platform === 'twitter') {
-      const ct0 = rawCookie.match(/(?:^|;\s*)ct0=([^;\s]+)/i)?.[1];
+      const ct0 = extractCookieValue(rawCookie, 'ct0');
       if (ct0) {
         const res = await fetch(
           'https://x.com/i/api/1.1/account/settings.json',
@@ -353,7 +387,7 @@ async function probePlatformJsonUsername(
             method: 'GET',
             signal: controller.signal,
             headers: {
-              Cookie: rawCookie,
+              Cookie: cookieHeader,
               'User-Agent': SOCIAL_BROWSER_UA,
               Accept: 'application/json',
               Authorization:
@@ -384,6 +418,8 @@ async function probeUsernameFromCookie(
   platform: SocialPlatformKey,
   rawCookie: string
 ): Promise<string | undefined> {
+  const cookieHeader = extractCookieHeader(rawCookie);
+  if (!cookieHeader) return undefined;
   const jsonHandle = await probePlatformJsonUsername(platform, rawCookie);
   if (jsonHandle) return jsonHandle;
 
@@ -391,7 +427,7 @@ async function probeUsernameFromCookie(
     twitter: 'https://x.com/home',
     instagram: 'https://www.instagram.com/accounts/edit/',
     tiktok: 'https://www.tiktok.com/setting',
-    threads: 'https://www.threads.net/settings',
+    threads: 'https://www.threads.com/settings',
     facebook: 'https://www.facebook.com/settings',
   };
   try {
@@ -402,7 +438,7 @@ async function probeUsernameFromCookie(
       redirect: 'follow',
       signal: controller.signal,
       headers: {
-        Cookie: rawCookie,
+        Cookie: cookieHeader,
         'User-Agent': SOCIAL_BROWSER_UA,
         Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
         'Accept-Language': 'id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7',
@@ -477,6 +513,8 @@ export class ConfigService implements OnModuleInit {
       hasSession: Boolean(row.sessionEnc && row.sessionEnc.trim().length > 0),
       lastUsedAt: row.lastUsedAt ? row.lastUsedAt.toISOString() : null,
       lastError: row.lastError ?? null,
+      cooldownUntil: row.cooldownUntil ? row.cooldownUntil.toISOString() : null,
+      consecutiveFailures: row.consecutiveFailures ?? 0,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
     };
@@ -484,8 +522,16 @@ export class ConfigService implements OnModuleInit {
 
   private async syncSessionCookiesCache(): Promise<WorkspaceSetting> {
     await this.getOrCreateRawSettings();
+    const now = new Date();
     const accounts = await this.prisma.socialScraperAccount.findMany({
-      where: { active: true, status: 'active', NOT: { sessionEnc: '' } },
+      where: {
+        active: true,
+        NOT: { sessionEnc: '' },
+        OR: [
+          { status: 'active' },
+          { status: 'rate_limited', cooldownUntil: { lte: now } },
+        ],
+      },
       orderBy: [{ lastUsedAt: 'asc' }, { createdAt: 'asc' }],
     });
 
@@ -1003,6 +1049,8 @@ export class ConfigService implements OnModuleInit {
           status: 'active',
           active: true,
           lastError: null,
+          cooldownUntil: null,
+          consecutiveFailures: 0,
         },
       });
     } else if (requestedLabel) {
@@ -1015,6 +1063,8 @@ export class ConfigService implements OnModuleInit {
           status: 'active',
           active: true,
           lastError: null,
+          cooldownUntil: null,
+          consecutiveFailures: 0,
         },
         create: {
           platform,
@@ -1037,6 +1087,8 @@ export class ConfigService implements OnModuleInit {
             status: 'active',
             active: true,
             lastError: null,
+            cooldownUntil: null,
+            consecutiveFailures: 0,
           },
         });
       } else {
@@ -1271,7 +1323,7 @@ export class ConfigService implements OnModuleInit {
       twitter: 'https://x.com/home',
       instagram: 'https://www.instagram.com/accounts/edit/',
       tiktok: 'https://www.tiktok.com/setting',
-      threads: 'https://www.threads.net/settings',
+      threads: 'https://www.threads.com/settings',
       facebook: 'https://www.facebook.com/settings',
     };
 
@@ -1283,12 +1335,19 @@ export class ConfigService implements OnModuleInit {
       await this.prisma.socialScraperAccount
         .update({
           where: { id: targetAccount.id },
-          data: { status, lastError },
+          data: {
+            status,
+            lastError,
+            ...(status === 'active'
+              ? { cooldownUntil: null, consecutiveFailures: 0 }
+              : {}),
+          },
         })
         .catch(() => undefined);
       await this.syncSessionCookiesCache();
     };
 
+    const cookieHeader = extractCookieHeader(rawCookie);
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
@@ -1297,7 +1356,7 @@ export class ConfigService implements OnModuleInit {
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          Cookie: rawCookie,
+          Cookie: cookieHeader,
           'User-Agent':
             'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
           Accept:

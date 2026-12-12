@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Signal Connector: Koneksi Kanal UXR",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Login langsung di TikTok, Instagram, X, Threads, dan Facebook lewat Chrome lalu sinkronkan session cookie ke Signal.",
   "permissions": [
     "cookies",

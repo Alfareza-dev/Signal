@@ -780,6 +780,8 @@ export interface SocialScraperAccountDto {
   hasSession: boolean;
   lastUsedAt?: string | null;
   lastError?: string | null;
+  cooldownUntil?: string | null;
+  consecutiveFailures?: number;
   createdAt: string;
   updatedAt: string;
 }
