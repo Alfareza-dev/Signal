@@ -38,6 +38,7 @@ import {
   Badge,
   Button,
   Card,
+  InfoTooltip,
   Input,
   Select,
   Tabs,
@@ -533,7 +534,7 @@ export function HumanTalkTab({
         setAiError(
           err instanceof Error
             ? err.message
-            : 'Gagal menerapkan revisi AI ke Prioritas Rencana.'
+            : 'Gagal menerapkan revisi AI ke MoSCoW.'
         );
       } finally {
         setApplyingRevisionId(null);
@@ -622,7 +623,7 @@ export function HumanTalkTab({
       suggestedMoscow: idea.suggestedMoscow,
       evidenceIds: selectedPoint?.evidenceIds || [],
       validationStatus: 'accurate',
-      decisionNote: `Poin baru dari diskusi ${selectedPointCode || 'Tinjau & Diskusi'}`,
+      decisionNote: `Poin baru dari diskusi ${selectedPointCode || 'Human Talk'}`,
     };
     onUpdateExtractedPoints([newPt, ...extractedPoints]);
     onUpdateHumanComments(
@@ -680,8 +681,12 @@ export function HumanTalkTab({
       <div className="px-6 py-4 border-b border-[#DFD7C5] bg-[#EFE9DA]/60 flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="space-y-1">
           <div className="flex items-center gap-2.5 flex-wrap">
-            <h2 className="text-base font-bold text-[#121224]">
-              Tinjau &amp; Diskusi Poin
+            <h2 className="text-base font-bold text-[#121224] inline-flex items-center gap-1.5">
+              <span>Human Talk</span>
+              <InfoTooltip
+                text="Tinjau dan diskusikan keakuratan poin hasil AI bersama tim sebelum masuk ke prioritas MoSCoW"
+                position="bottom"
+              />
             </h2>
             <Badge
               variant={
@@ -697,7 +702,7 @@ export function HumanTalkTab({
             </Badge>
           </div>
           <p className="text-xs text-[#5B5A6E]">
-            Periksa keakuratan poin hasil AI, ubah jika perlu, atau diskusikan langsung sebelum masuk ke Prioritas Rencana.
+            Periksa keakuratan poin hasil AI, ubah jika perlu, atau diskusikan langsung sebelum masuk ke MoSCoW.
           </p>
         </div>
 
@@ -780,10 +785,10 @@ export function HumanTalkTab({
                       setManualMoscow(e.target.value as MoscowCategory)
                     }
                   >
-                    <option value="Must-Have">Wajib Segera</option>
-                    <option value="Should-Have">Penting Berikutnya</option>
-                    <option value="Could-Have">Opsional</option>
-                    <option value="Won't-Have">Ditunda Dulu</option>
+                    <option value="Must-Have">Must-Have</option>
+                    <option value="Should-Have">Should-Have</option>
+                    <option value="Could-Have">Could-Have</option>
+                    <option value="Won't-Have">Won&apos;t-Have</option>
                   </Select>
                   <Button type="submit" variant="primary" size="sm">
                     Simpan Poin
@@ -795,7 +800,7 @@ export function HumanTalkTab({
 
           {extractedPoints.length === 0 ? (
             <Card className="p-8 text-center text-xs text-[#5B5A6E]">
-              Belum ada poin prioritas. Jalankan Ringkasan AI di Topik &amp; Ringkasan AI atau tambah poin manual.
+              Belum ada poin prioritas. Jalankan sintesis di AI Synthesis atau tambah poin manual.
             </Card>
           ) : (
             extractedPoints.map((pt) => {
@@ -872,10 +877,10 @@ export function HumanTalkTab({
                             setEditMoscow(e.target.value as MoscowCategory)
                           }
                         >
-                          <option value="Must-Have">Wajib Segera</option>
-                          <option value="Should-Have">Penting Berikutnya</option>
-                          <option value="Could-Have">Opsional</option>
-                          <option value="Won't-Have">Ditunda Dulu</option>
+                          <option value="Must-Have">Must-Have</option>
+                          <option value="Should-Have">Should-Have</option>
+                          <option value="Could-Have">Could-Have</option>
+                          <option value="Won't-Have">Won&apos;t-Have</option>
                         </Select>
                         <div className="flex gap-1.5">
                           <Button
@@ -1165,14 +1170,14 @@ export function HumanTalkTab({
             <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-xs text-emerald-800 shrink-0">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                Diperbarui di Prioritas Rencana &amp; Laporan Akhir
+                Diperbarui di MoSCoW &amp; Resume
               </span>
               <button
                 type="button"
                 onClick={onGoToMoscow}
                 className="font-semibold underline cursor-pointer shrink-0"
               >
-                Lihat di Prioritas Rencana →
+                Lihat di MoSCoW →
               </button>
             </div>
           )}

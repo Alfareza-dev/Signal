@@ -363,21 +363,21 @@ export function KeywordTab({
               [
                 {
                   status: 'Pain Point' as FindingStatus,
-                  label: 'Kendala',
+                  label: 'Pain Point',
                   pct: segments.pain,
                   count: painCount,
                   cls: 'bg-rose-500',
                 },
                 {
                   status: 'Workaround' as FindingStatus,
-                  label: 'Solusi Sementara',
+                  label: 'Workaround',
                   pct: segments.work,
                   count: workCount,
                   cls: 'bg-amber-400',
                 },
                 {
                   status: 'Positif / Delighter' as FindingStatus,
-                  label: 'Apresiasi',
+                  label: 'Positif',
                   pct: segments.pos,
                   count: posCount,
                   cls: 'bg-emerald-500',
@@ -439,17 +439,17 @@ export function KeywordTab({
                     { label: string; count: number; pct: number }
                   > = {
                     'Pain Point': {
-                      label: 'Kendala',
+                      label: 'Pain Point',
                       count: painCount,
                       pct: segments.pain,
                     },
                     Workaround: {
-                      label: 'Solusi Sementara',
+                      label: 'Workaround',
                       count: workCount,
                       pct: segments.work,
                     },
                     'Positif / Delighter': {
-                      label: 'Apresiasi',
+                      label: 'Positif',
                       count: posCount,
                       pct: segments.pos,
                     },
@@ -488,21 +488,21 @@ export function KeywordTab({
                 [
                   {
                     status: 'Pain Point' as FindingStatus,
-                    label: 'Kendala',
+                    label: 'Pain Point',
                     pct: segments.pain,
                     count: painCount,
                     dot: 'bg-rose-500',
                   },
                   {
                     status: 'Workaround' as FindingStatus,
-                    label: 'Solusi Sementara',
+                    label: 'Workaround',
                     pct: segments.work,
                     count: workCount,
                     dot: 'bg-amber-400',
                   },
                   {
                     status: 'Positif / Delighter' as FindingStatus,
-                    label: 'Apresiasi',
+                    label: 'Positif',
                     pct: segments.pos,
                     count: posCount,
                     dot: 'bg-emerald-500',

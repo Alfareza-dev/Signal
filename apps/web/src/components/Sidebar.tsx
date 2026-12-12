@@ -671,7 +671,7 @@ export function Sidebar({
           <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-900 space-y-1">
             <p className="font-semibold">Data yang ikut terhapus permanen:</p>
             <p className="text-[11.5px] text-rose-800">
-              • {deleteTarget?.findingsCount ?? 0} temuan, seluruh versi, keyword, topik lokal, Peta Empati, Tinjau &amp; Diskusi, dan Prioritas Rencana.
+              • {deleteTarget?.findingsCount ?? 0} temuan, seluruh versi, keyword, topik lokal, Empathy Map, Human Talk, dan MoSCoW.
             </p>
           </div>
         </div>

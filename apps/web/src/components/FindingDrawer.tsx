@@ -221,7 +221,7 @@ export function FindingDrawer({
 
           <div>
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-2">
-              Kuadran Peta Empati
+              Kuadran Empathy Map
             </span>
             {finding.source === 'Jurnal (OpenAlex)' ? (
               <div

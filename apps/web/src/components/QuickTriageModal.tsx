@@ -19,6 +19,7 @@ import {
   SourcePlatform,
   ThresholdConfig,
 } from '@signal/shared';
+import { InfoTooltip } from '@/components/ui';
 import { getActiveKeywords, HighlightQuote } from './HighlightQuote';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { WildflowerAccents } from './WildflowerAccents';
@@ -281,7 +282,7 @@ export function QuickTriageModal({
                 className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <AlertCircle className="w-4 h-4" />
-                <span>1 · Kendala</span>
+                <span>1 · Pain Point</span>
               </button>
 
               <button
@@ -290,7 +291,13 @@ export function QuickTriageModal({
                 className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-500 hover:text-white hover:border-amber-500 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Wrench className="w-4 h-4" />
-                <span>2 · Solusi Sementara</span>
+                <span className="inline-flex items-center gap-1">
+                  <span>2 · Workaround</span>
+                  <InfoTooltip
+                    text="Cara pengguna mengakali kendala saat fitur utama bermasalah"
+                    position="top"
+                  />
+                </span>
               </button>
 
               <button
@@ -301,7 +308,7 @@ export function QuickTriageModal({
                 className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>3 · Apresiasi</span>
+                <span>3 · Positif</span>
               </button>
 
               <button
@@ -352,7 +359,7 @@ export function QuickTriageModal({
                 Seluruh temuan sudah diberi label sentimen
               </h3>
               <p className="text-xs text-[#5B5A6E] max-w-sm mx-auto">
-                Centang “Sertakan menjadi bahan analisa” pada temuan yang relevan untuk melanjutkan ke Peta Empati &amp; Topik &amp; Ringkasan AI.
+                Centang “Sertakan menjadi bahan analisa” pada temuan yang relevan untuk melanjutkan ke Empathy Map &amp; AI Synthesis.
               </p>
             </div>
             <button

@@ -428,7 +428,7 @@ export function AISynthesisTab({
     notify({
       type: 'error',
       title: 'Koneksi AI Engine Bermasalah',
-      source: 'Topik & Ringkasan AI',
+      source: 'AI Synthesis',
       message: offlineMessage,
       actionLabel: 'Cek AI Engine →',
       actionTarget: 'settings_ai',
@@ -452,11 +452,11 @@ export function AISynthesisTab({
                 <DotMatrixPenguin mode="morphing" size={24} />
                 <span className="text-xs font-semibold text-[#121224]">
                   {progressStep === 1 &&
-                    `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & Peta Empati...`}
+                    `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & Empathy Map...`}
                   {progressStep === 2 &&
                     'Mendeteksi pola masalah & keterlacakan bukti (FND)...'}
                   {progressStep === 3 &&
-                    'Menyusun kandidat prioritas untuk Tinjau & Diskusi...'}
+                    'Menyusun kandidat prioritas untuk Human Talk...'}
                 </span>
               </div>
               <span className="font-mono text-[11px] font-semibold text-[#5B5A6E]">
@@ -493,7 +493,7 @@ export function AISynthesisTab({
               <span className="font-mono font-semibold text-[#121224]">
                 {clusteringThreshold.toFixed(2)}
               </span>{' '}
-              serta pemisahan jalur kendala, solusi sementara, dan apresiasi.
+              serta pemisahan jalur Pain Point, Workaround, dan Positif.
             </p>
           </div>
 
@@ -788,7 +788,7 @@ export function AISynthesisTab({
                 const rawInCluster = clusterFindings.filter(
                   (f) => f.status === 'Raw / Perlu Triage'
                 ).length;
-                const isPositiveCluster = /^Apresiasi:/i.test(cluster.theme);
+                const isPositiveCluster = /^(Apresiasi|Positif):/i.test(cluster.theme);
                 const isWorkaroundCluster = /^(Workaround|Solusi Sementara)/i.test(
                   cluster.theme
                 );
@@ -845,10 +845,10 @@ export function AISynthesisTab({
                                 }`}
                               >
                                 {isPositiveCluster
-                                  ? 'Apresiasi'
+                                  ? 'Positif'
                                   : isWorkaroundCluster
-                                  ? 'Solusi Sementara'
-                                  : 'Kendala'}
+                                  ? 'Workaround'
+                                  : 'Pain Point'}
                               </span>
                               {rawInCluster > 0 && (
                                 <span className="px-2 py-0.2 rounded-full border border-[#DFD7C5] bg-[#FCFBF7] text-[10px] font-mono text-[#5B5A6E]">
@@ -997,7 +997,7 @@ export function AISynthesisTab({
                               }}
                               className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10.5px] font-semibold text-rose-800 cursor-pointer disabled:opacity-50"
                             >
-                              Konfirmasi Semua sebagai Kendala
+                              Konfirmasi Semua sebagai Pain Point
                             </button>
                             <button
                               type="button"
@@ -1015,7 +1015,7 @@ export function AISynthesisTab({
                               }}
                               className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10.5px] font-semibold text-emerald-800 cursor-pointer disabled:opacity-50"
                             >
-                              Tandai Apresiasi
+                              Tandai Positif
                             </button>
                             <button
                               type="button"
@@ -1077,7 +1077,7 @@ export function AISynthesisTab({
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">
-                Buat ringkasan masalah, matriks dampak, dan kandidat poin prioritas otomatis ke Tinjau &amp; Diskusi, Prioritas Rencana, &amp; Laporan Akhir.
+                Buat ringkasan masalah, matriks dampak, dan kandidat poin prioritas otomatis ke Human Talk, MoSCoW, &amp; Resume.
               </p>
             </div>
           </div>
@@ -1158,7 +1158,7 @@ export function AISynthesisTab({
 
               <div className="space-y-1.5">
                 <p className="text-[11px] text-[#5B5A6E]">
-                  Impact Matrix (skor 1–10 dihitung dari jumlah temuan valid, proporsi Kendala/Solusi Sementara, dan sebaran sosial):
+                  Impact Matrix (skor 1–10 dihitung dari jumlah temuan valid, proporsi Pain Point/Workaround, dan sebaran sosial):
                 </p>
                 <div className="grid grid-cols-3 gap-3">
                   <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
@@ -1230,7 +1230,7 @@ export function AISynthesisTab({
                   onClick={onGoToHumanTalk}
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-bold cursor-pointer transition-colors"
                 >
-                  <span>Tinjau &amp; Diskusikan Poin</span>
+                  <span>Lanjut ke Human Talk</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>

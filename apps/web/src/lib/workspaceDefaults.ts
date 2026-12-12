@@ -392,10 +392,10 @@ export function buildLocalClusters(
 
     const prefix =
       lane === 'positive'
-        ? 'Apresiasi'
+        ? 'Positif'
         : lane === 'workaround'
-        ? 'Solusi Sementara'
-        : 'Kendala';
+        ? 'Workaround'
+        : 'Pain Point';
     const rawTopic = f.labels[0] || f.keywordLabel || 'Topik Umum';
     const theme = rawTopic.startsWith(prefix)
       ? rawTopic
@@ -417,7 +417,7 @@ export function buildLocalClusters(
         ? `${entry.items.length} temuan (${entry.items.length - rawCount} valid, ${rawCount} perlu label) pada ${theme}.`
         : entry.items.length === 1
         ? 'Satu temuan terkelompok pada tema ini.'
-        : `${painCount} Kendala dan ${workaroundCount} Solusi Sementara dikelompokkan secara lokal.`;
+        : `${painCount} Pain Point dan ${workaroundCount} Workaround dikelompokkan secara lokal.`;
 
     clusters.push({
       id: `CLU-${idx++}`,
@@ -455,15 +455,15 @@ export function normalizeMoscowSourceType(
 export function getTabDisplayLabel(tab: string): string {
   switch (tab) {
     case 'Empathy Map':
-      return 'Peta Empati';
+      return 'Empathy Map';
     case 'AI Synthesis':
-      return 'Topik & Ringkasan AI';
+      return 'AI Synthesis';
     case 'Human Talk':
-      return 'Tinjau & Diskusi';
+      return 'Human Talk';
     case 'MoSCoW':
-      return 'Prioritas Rencana';
+      return 'MoSCoW';
     case 'Resume':
-      return 'Laporan Akhir';
+      return 'Resume';
     default:
       return tab;
   }

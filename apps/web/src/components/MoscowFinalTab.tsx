@@ -60,28 +60,28 @@ const MOSCOW_COLUMNS: {
 }[] = [
   {
     category: 'Must-Have',
-    title: 'Wajib Segera',
+    title: 'Must-Have',
     subtitle: 'Harus dikerjakan pada rilis ini',
     bgCls: 'bg-rose-50/75 border-rose-200',
     badgeCls: 'bg-rose-600 text-white',
   },
   {
     category: 'Should-Have',
-    title: 'Penting Berikutnya',
+    title: 'Should-Have',
     subtitle: 'Dikerjakan setelah prioritas wajib selesai',
     bgCls: 'bg-amber-50/75 border-amber-200',
     badgeCls: 'bg-[#E9B949] text-white',
   },
   {
     category: 'Could-Have',
-    title: 'Opsional',
+    title: 'Could-Have',
     subtitle: 'Nilai tambah bila waktu masih cukup',
     bgCls: 'bg-[#EFE9DA]/60 border-[#DFD7C5]',
     badgeCls: 'bg-[#EFE9DA] text-[#4A4754] border border-[#DFD7C5]',
   },
   {
     category: "Won't-Have",
-    title: 'Ditunda Dulu',
+    title: "Won't-Have",
     subtitle: 'Belum masuk rencana rilis saat ini',
     bgCls: 'bg-stone-50 border-stone-200',
     badgeCls: 'bg-stone-600 text-white',
@@ -256,14 +256,14 @@ export function MoscowFinalTab({
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#DFD7C5]">
           <div>
             <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224] inline-flex items-center gap-1.5">
-              <span>Prioritas Rencana</span>
+              <span>Prioritas MoSCoW</span>
               <InfoTooltip
-                text="Susun urutan pengerjaan: Wajib Segera, Penting Berikutnya, Opsional, hingga Ditunda Dulu"
+                text="Urutkan prioritas pengerjaan: Must-Have (wajib segera), Should-Have (penting berikutnya), Could-Have (opsional), hingga Won't-Have (ditunda dulu)"
                 position="bottom"
               />
             </h2>
             <p className="text-xs text-[#5B5A6E] mt-0.5">
-              Otomatis terisi dari Topik &amp; Ringkasan AI dan poin valid di Tinjau &amp; Diskusi sebelum dirangkum ke Laporan Akhir.
+              Otomatis terisi dari AI Synthesis dan poin valid di Human Talk sebelum dirangkum ke Resume.
             </p>
           </div>
 
@@ -286,7 +286,7 @@ export function MoscowFinalTab({
               trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
               onClick={onGoToResume}
             >
-              Lihat Laporan Akhir
+              Lihat Resume
             </Button>
           </div>
         </div>
@@ -294,7 +294,7 @@ export function MoscowFinalTab({
         {/* 4-Column Priority Board */}
         <section className="space-y-3 print-avoid-break">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E]">
-            Papan Prioritas Rencana ({moscowItems.length} Poin)
+            Papan Prioritas MoSCoW ({moscowItems.length} Poin)
           </h3>
 
           {boardError && (
@@ -307,7 +307,7 @@ export function MoscowFinalTab({
           {moscowItems.length === 0 && (
             <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs text-[#5B5A6E] flex flex-wrap items-center justify-between gap-2">
               <span>
-                Belum ada poin prioritas. Buat ringkasan otomatis di Topik &amp; Ringkasan AI atau tambah langsung di salah satu kolom.
+                Belum ada poin prioritas. Jalankan sintesis otomatis di AI Synthesis atau tambah langsung di salah satu kolom.
               </span>
             </div>
           )}
@@ -558,7 +558,7 @@ export function MoscowFinalTab({
                 <span>CATATAN RISET VERSI · {version.label.toUpperCase()}</span>
               </h3>
               <p className="text-[11px] text-[#5B5A6E]">
-                Rangkuman kesimpulan diskusi dan konteks riset yang otomatis disertakan ke Laporan Akhir.
+                Rangkuman kesimpulan diskusi dan konteks riset yang otomatis disertakan ke Resume.
               </p>
             </div>
             <span className="text-[11px] text-[#5B5A6E] print:hidden">

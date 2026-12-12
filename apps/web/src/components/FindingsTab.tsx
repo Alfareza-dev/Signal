@@ -859,9 +859,9 @@ export function FindingsTab({
               className="w-full"
             >
               <option value="Raw / Perlu Triage">Perlu Label Sentimen</option>
-              <option value="Pain Point">Kendala</option>
-              <option value="Workaround">Solusi Sementara</option>
-              <option value="Positif / Delighter">Apresiasi / Positif</option>
+              <option value="Pain Point">Pain Point</option>
+              <option value="Workaround">Workaround</option>
+              <option value="Positif / Delighter">Positif</option>
             </Select>
           </div>
           <div>
@@ -1322,9 +1322,9 @@ export function FindingsTab({
               }`}
             >
               <option value="All">Sentimen: Semua</option>
-              <option value="Pain Point">Kendala ({painCount})</option>
-              <option value="Workaround">Solusi Sementara ({workaroundCount})</option>
-              <option value="Positif / Delighter">Apresiasi / Positif ({positiveCount})</option>
+              <option value="Pain Point">Pain Point ({painCount})</option>
+              <option value="Workaround">Workaround ({workaroundCount})</option>
+              <option value="Positif / Delighter">Positif ({positiveCount})</option>
             </select>
             <ChevronDown
               aria-hidden="true"
@@ -1775,7 +1775,7 @@ export function FindingsTab({
                           }`}
                         >
                           <AlertCircle className="w-3 h-3" />
-                          <span>Kendala</span>
+                          <span>Pain</span>
                         </motion.button>
 
                         <motion.button
@@ -1796,7 +1796,7 @@ export function FindingsTab({
                           }`}
                         >
                           <Wrench className="w-3 h-3" />
-                          <span>Solusi Sementara</span>
+                          <span>Workaround</span>
                           <InfoTooltip
                             text="Cara pengguna mengakali kendala saat fitur utama bermasalah"
                             position="top"
@@ -1821,7 +1821,7 @@ export function FindingsTab({
                           }`}
                         >
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>Apresiasi</span>
+                          <span>Positif</span>
                         </motion.button>
                       </div>
 

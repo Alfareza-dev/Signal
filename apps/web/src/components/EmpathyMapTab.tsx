@@ -73,25 +73,25 @@ const QUADRANTS: {
 }[] = [
   {
     key: 'Says',
-    title: 'Yang Dikatakan',
+    title: 'Says (Dikatakan)',
     subtitle: 'Kutipan langsung & keluhan eksplisit pengguna',
     defaultColor: 'peach',
   },
   {
     key: 'Thinks',
-    title: 'Yang Dipikirkan',
+    title: 'Thinks (Dipikirkan)',
     subtitle: 'Dugaan, kekhawatiran, & harapan tersembunyi',
     defaultColor: 'lavender',
   },
   {
     key: 'Feels',
-    title: 'Yang Dirasakan',
+    title: 'Feels (Dirasakan)',
     subtitle: 'Emosi pengguna: kesal, cemas, bingung, atau puas',
     defaultColor: 'butter',
   },
   {
     key: 'Does',
-    title: 'Yang Dilakukan',
+    title: 'Does (Dilakukan)',
     subtitle: 'Tindakan nyata & solusi sementara yang dilakukan pengguna',
     defaultColor: 'mint',
   },
@@ -243,7 +243,7 @@ export function EmpathyMapTab({
         setAutoMapError(
           err instanceof Error
             ? extractHttpErrorMessage(err.message)
-            : 'Gagal menjalankan Auto-Isi Peta Empati.'
+            : 'Gagal menjalankan Auto-Isi Empathy Map.'
         );
       } finally {
         setIsAutoPopulating(false);
@@ -440,14 +440,14 @@ export function EmpathyMapTab({
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-[#DFD7C5]">
         <div>
           <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224] inline-flex items-center gap-1.5">
-            <span>Peta Empati</span>
+            <span>Empathy Map</span>
             <InfoTooltip
               text="Kelompokkan suara pengguna berdasarkan ucapan, pikiran, perasaan, dan tindakan"
               position="bottom"
             />
           </h2>
           <p className="text-xs text-[#5B5A6E] mt-0.5">
-            Hanya memetakan temuan yang dicentang “Sertakan menjadi bahan analisa” sebelum masuk ke Topik &amp; Ringkasan AI.
+            Hanya memetakan temuan yang dicentang “Sertakan menjadi bahan analisa” sebelum masuk ke AI Synthesis.
           </p>
         </div>
 
@@ -502,7 +502,7 @@ export function EmpathyMapTab({
             onClick={onGoToAISynthesis}
             trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
           >
-            <span>Lanjut ke Topik &amp; Ringkasan AI</span>
+            <span>Lanjut ke AI Synthesis</span>
           </Button>
         </div>
       </div>
@@ -513,7 +513,7 @@ export function EmpathyMapTab({
             {activeFindings.length === 0
               ? 'Belum ada temuan berstatus Bahan Analisa Aktif untuk Auto-Isi Kuadran. Centang “Sertakan ke Analisa” di Hasil Temuan terlebih dahulu.'
               : manualMappedEligibleCount > 0
-              ? 'Semua Bahan Analisa non-jurnal sudah dipetakan secara manual ke kuadran Peta Empati.'
+              ? 'Semua Bahan Analisa non-jurnal sudah dipetakan secara manual ke kuadran Empathy Map.'
               : 'Bahan Analisa saat ini hanya berasal dari Jurnal (OpenAlex) yang dipisahkan ke bagian Validasi Akademik.'}
           </span>
           {onGoToFindings && (
@@ -881,9 +881,9 @@ export function EmpathyMapTab({
                   onChange={(e) => setPostStatusFilter(e.target.value)}
                 >
                   <option value="All">Semua Status</option>
-                  <option value="Pain Point">Kendala</option>
-                  <option value="Workaround">Solusi Sementara</option>
-                  <option value="Positif / Delighter">Apresiasi / Positif</option>
+                  <option value="Pain Point">Pain Point</option>
+                  <option value="Workaround">Workaround</option>
+                  <option value="Positif / Delighter">Positif</option>
                   <option value="Raw / Perlu Triage">Perlu Label</option>
                 </Select>
               </div>

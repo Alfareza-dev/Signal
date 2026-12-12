@@ -445,11 +445,11 @@ export function getFindingDisplayStatusLabel(status: FindingStatus): string {
     case 'Raw / Perlu Triage':
       return 'Perlu Label Sentimen';
     case 'Pain Point':
-      return 'Kendala';
+      return 'Pain Point';
     case 'Workaround':
-      return 'Solusi Sementara';
+      return 'Workaround';
     case 'Positif / Delighter':
-      return 'Apresiasi / Positif';
+      return 'Positif';
     case 'Noise / Archived':
       return 'Diarsipkan';
     default:
@@ -462,11 +462,11 @@ export function getFindingShortStatusLabel(status: FindingStatus): string {
     case 'Raw / Perlu Triage':
       return 'Perlu Label';
     case 'Pain Point':
-      return 'Kendala';
+      return 'Pain';
     case 'Workaround':
-      return 'Solusi Sementara';
+      return 'Workaround';
     case 'Positif / Delighter':
-      return 'Apresiasi';
+      return 'Positif';
     case 'Noise / Archived':
       return 'Diarsipkan';
     default:
@@ -477,13 +477,13 @@ export function getFindingShortStatusLabel(status: FindingStatus): string {
 export function getQuadrantDisplayLabel(quadrant: EmpathyQuadrant): string {
   switch (quadrant) {
     case 'Says':
-      return 'Yang Dikatakan';
+      return 'Says (Dikatakan)';
     case 'Thinks':
-      return 'Yang Dipikirkan';
+      return 'Thinks (Dipikirkan)';
     case 'Feels':
-      return 'Yang Dirasakan';
+      return 'Feels (Dirasakan)';
     case 'Does':
-      return 'Yang Dilakukan';
+      return 'Does (Dilakukan)';
     default:
       return quadrant;
   }
@@ -492,13 +492,13 @@ export function getQuadrantDisplayLabel(quadrant: EmpathyQuadrant): string {
 export function getMoscowDisplayLabel(category: MoscowCategory): string {
   switch (category) {
     case 'Must-Have':
-      return 'Wajib Segera';
+      return 'Must-Have';
     case 'Should-Have':
-      return 'Penting Berikutnya';
+      return 'Should-Have';
     case 'Could-Have':
-      return 'Opsional';
+      return 'Could-Have';
     case "Won't-Have":
-      return 'Ditunda Dulu';
+      return "Won't-Have";
     default:
       return category;
   }

@@ -1315,7 +1315,7 @@ export function SignalWorkspaceApp({
     if (normalizedUpdates.quadrant && activeTab === 'Hasil Temuan') {
       showToast(
         `${findingId} dipetakan ke Kuadran ${normalizedUpdates.quadrant}`,
-        'Buka Peta Empati',
+        'Buka Empathy Map',
         () => setActiveTab('Empathy Map'),
         'success'
       );
@@ -2732,21 +2732,21 @@ export function SignalWorkspaceApp({
         type: res.totalAdded > 0 ? 'success' : 'info',
         title:
           res.totalAdded > 0
-            ? 'Auto-Isi Peta Empati Selesai'
+            ? 'Auto-Isi Empathy Map Selesai'
             : 'Tidak Ada Temuan Baru',
-        source: 'Peta Empati',
+        source: 'Empathy Map',
         message: res.message,
       });
       return res;
     } catch (err) {
       const message = extractApiErrorMessage(
         err,
-        'Gagal menjalankan Auto-Isi Peta Empati.'
+        'Gagal menjalankan Auto-Isi Empathy Map.'
       );
       notify({
         type: 'error',
-        title: 'Auto-Isi Peta Empati Gagal',
-        source: 'Peta Empati',
+        title: 'Auto-Isi Empathy Map Gagal',
+        source: 'Empathy Map',
         message,
         actionLabel: 'Cek Pengaturan AI →',
         actionTarget: 'settings_ai',
@@ -2772,7 +2772,7 @@ export function SignalWorkspaceApp({
             : f
         ),
       }));
-      showToast('Draf AI di Peta Empati dibersihkan');
+      showToast('Draf AI di Empathy Map dibersihkan');
       return;
     }
 
@@ -2784,17 +2784,17 @@ export function SignalWorkspaceApp({
       await refreshProjectsFromApi();
       showToast(
         res.clearedCount > 0
-          ? `${res.clearedCount} draf AI di Peta Empati dibersihkan`
+          ? `${res.clearedCount} draf AI di Empathy Map dibersihkan`
           : 'Tidak ada draf AI untuk dihapus'
       );
     } catch (err) {
       notify({
         type: 'error',
         title: 'Gagal Menghapus Draf AI',
-        source: 'Peta Empati',
+        source: 'Empathy Map',
         message: extractApiErrorMessage(
           err,
-          'Gagal membersihkan draf AI pada Peta Empati.'
+          'Gagal membersihkan draf AI pada Empathy Map.'
         ),
       });
       throw err;
@@ -2829,16 +2829,16 @@ export function SignalWorkspaceApp({
       await refreshProjectsFromApi();
       notify({
         type: 'success',
-        title: 'Ringkasan AI Selesai',
-        source: 'Topik & Ringkasan AI',
+        title: 'AI Synthesis Selesai',
+        source: 'AI Synthesis',
         message:
-          'Topik & Ringkasan AI, Tinjau & Diskusi, Prioritas Rencana, & Laporan Akhir berhasil diperbarui.',
+          'AI Synthesis, Human Talk, MoSCoW, & Resume berhasil diperbarui.',
       });
     } catch (err) {
       notify({
         type: 'error',
-        title: 'Ringkasan AI Gagal',
-        source: 'Topik & Ringkasan AI',
+        title: 'AI Synthesis Gagal',
+        source: 'AI Synthesis',
         message: extractApiErrorMessage(
           err,
           'Gagal menjalankan ekstraksi sintesis AI'
@@ -3639,9 +3639,15 @@ export function SignalWorkspaceApp({
                               position="bottom"
                             />
                           )}
+                          {tab === 'Human Talk' && (
+                            <InfoTooltip
+                              text="Tinjau keakuratan poin hasil AI dan diskusikan bersama tim"
+                              position="bottom"
+                            />
+                          )}
                           {tab === 'MoSCoW' && (
                             <InfoTooltip
-                              text="Susun urutan prioritas: Wajib Segera, Penting Berikutnya, Opsional, hingga Ditunda"
+                              text="Urutkan prioritas: Must-Have (wajib segera), Should-Have (penting berikutnya), Could-Have (opsional), hingga Won't-Have (ditunda)"
                               position="bottom"
                             />
                           )}
@@ -4381,7 +4387,7 @@ export function SignalWorkspaceApp({
                             ],
                           }));
                           showToast(
-                            `"${cluster.theme}" dikirim ke Tinjau & Diskusi dan Prioritas Rencana`
+                            `"${cluster.theme}" dikirim ke Human Talk dan MoSCoW`
                           );
                         }}
                         onOpenSettings={() => setActiveAdminView('settings')}
@@ -4674,7 +4680,7 @@ export function SignalWorkspaceApp({
                             })
                               .then(() => {
                                 showToast(
-                                  'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di Prioritas Rencana & Laporan Akhir).'
+                                  'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di MoSCoW & Resume).'
                                 );
                               })
                               .catch((err) => {
@@ -4682,7 +4688,7 @@ export function SignalWorkspaceApp({
                                 notify({
                                   type: 'error',
                                   title: 'Gagal Menyimpan Catatan',
-                                  source: 'Tinjau & Diskusi',
+                                  source: 'Human Talk',
                                   message: extractApiErrorMessage(
                                     err,
                                     'Gagal menambahkan kesimpulan ke catatan riset.'
@@ -4691,7 +4697,7 @@ export function SignalWorkspaceApp({
                               });
                           } else {
                             showToast(
-                              'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di Prioritas Rencana & Laporan Akhir).'
+                              'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di MoSCoW & Resume).'
                             );
                           }
                         }}
@@ -4733,7 +4739,7 @@ export function SignalWorkspaceApp({
                                   notify({
                                     type: 'error',
                                     title: 'Gagal Menambah Poin Prioritas',
-                                    source: 'Prioritas Rencana',
+                                    source: 'MoSCoW',
                                     message: extractApiErrorMessage(
                                       err,
                                       'Gagal menambahkan poin prioritas.'
@@ -4758,7 +4764,7 @@ export function SignalWorkspaceApp({
                                   notify({
                                     type: 'error',
                                     title: 'Gagal Memperbarui Poin',
-                                    source: 'Prioritas Rencana',
+                                    source: 'MoSCoW',
                                     message: extractApiErrorMessage(
                                       err,
                                       'Gagal memperbarui poin prioritas.'
@@ -4782,7 +4788,7 @@ export function SignalWorkspaceApp({
                                   notify({
                                     type: 'error',
                                     title: 'Gagal Menghapus Poin',
-                                    source: 'Prioritas Rencana',
+                                    source: 'MoSCoW',
                                     message: extractApiErrorMessage(
                                       err,
                                       'Gagal menghapus poin prioritas.'

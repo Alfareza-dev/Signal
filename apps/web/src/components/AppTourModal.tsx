@@ -48,7 +48,7 @@ const TOUR_STEPS: TourStep[] = [
     tag: 'Langkah 3 · Kurasi Sentimen',
     title: 'Beri Label Sentimen & Arsipkan Noise',
     description:
-      'Di tab Hasil Temuan, beri label sentimen (Kendala, Solusi Sementara, atau Apresiasi) dan arsipkan opini promosi atau komentar yang tidak relevan.',
+      'Di tab Hasil Temuan, beri label sentimen (Pain Point, Workaround, atau Positif) dan arsipkan opini promosi atau komentar yang tidak relevan.',
     tip: 'Gunakan tombol "Labeli Otomatis" untuk memilah temuan yang belum berlabel satu per satu dengan cepat.',
     Icon: Tags,
   },
@@ -58,15 +58,15 @@ const TOUR_STEPS: TourStep[] = [
     title: 'Pilih Bahan Analisa untuk Clustering Otomatis',
     description:
       'Centang "Sertakan ke Analisa" pada temuan pilihan Anda (atau gunakan aksi massal). Pengelompokan topik (clustering) akan diperbarui otomatis.',
-    tip: 'Hanya temuan yang dicentang yang akan masuk ke Peta Empati, Topik & Ringkasan AI, Prioritas Rencana, dan Laporan Akhir.',
+    tip: 'Hanya temuan yang dicentang yang akan masuk ke Empathy Map, AI Synthesis, MoSCoW, dan Resume.',
     Icon: CheckSquare,
   },
   {
     number: 5,
     tag: 'Langkah 5 · Insight & Prioritas',
-    title: 'Susun Ringkasan AI hingga Laporan Akhir',
+    title: 'Susun AI Synthesis hingga Resume',
     description:
-      'Olah topik menjadi ringkasan di Topik & Ringkasan AI, tinjau di Tinjau & Diskusi, susun urutan di Prioritas Rencana, lalu cetak Laporan Akhir.',
+      'Olah topik menjadi ringkasan di AI Synthesis, tinjau di Human Talk, susun urutan di MoSCoW, lalu cetak Resume.',
     tip: 'Anda bisa membuka panduan ini kapan saja melalui tombol "? Panduan" di bilah atas.',
     Icon: Layers,
   },
