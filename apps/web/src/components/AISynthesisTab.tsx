@@ -10,10 +10,10 @@ import {
   Cpu,
   Loader2,
   Plus,
+  Search,
   Square,
   Trash2,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   AiExecutionOverrideMode,
@@ -27,9 +27,15 @@ import {
   WorkspaceSettings,
 } from '@/types/problemhub';
 import {
+  getFindingDisplayStatusLabel,
+  getMoscowDisplayLabel,
+  isFindingIncludedInAnalysis,
+} from '@signal/shared';
+import {
   buildLocalClusters,
   getActiveAiEngineDisplay,
 } from '@/lib/workspaceDefaults';
+import { Button, Dialog, Input } from '@/components/ui';
 import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { useNotifications } from './NotificationProvider';
@@ -61,6 +67,10 @@ interface AISynthesisTabProps {
     findingIds: string[];
   }) => Promise<void>;
   onToggleClusterSelectedApi?: (id: string, selected: boolean) => Promise<void>;
+  onUpdateClusterFindingIdsApi?: (
+    id: string,
+    findingIds: string[]
+  ) => Promise<void>;
   onDeleteClusterApi?: (id: string) => Promise<void>;
   onTriageCluster?: (clusterId: string, status: FindingStatus) => Promise<void>;
   onSendClusterToHumanTalk?: (cluster: LocalCluster) => Promise<void> | void;
@@ -116,6 +126,7 @@ export function AISynthesisTab({
   onExecuteSynthesis,
   onCreateManualClusterApi,
   onToggleClusterSelectedApi,
+  onUpdateClusterFindingIdsApi,
   onDeleteClusterApi,
   onTriageCluster,
   onSendClusterToHumanTalk,
@@ -143,7 +154,7 @@ export function AISynthesisTab({
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [progressStep, setProgressStep] = useState<0 | 1 | 2 | 3>(0);
 
-  // Manual cluster creator
+  // Manual cluster creator & quote picker
   const [isAddingCluster, setIsAddingCluster] = useState(false);
   const [isCreatingCluster, setIsCreatingCluster] = useState(false);
   const [manualTitle, setManualTitle] = useState('');
@@ -151,28 +162,43 @@ export function AISynthesisTab({
   const [manualColor, setManualColor] =
     useState<NonNullable<LocalCluster['color']>>('lavender');
   const [manualFindingIds, setManualFindingIds] = useState<string[]>([]);
+  const [manualQuoteSearch, setManualQuoteSearch] = useState('');
+  const [manualSourcePool, setManualSourcePool] = useState<
+    'analysis' | 'all_active'
+  >('analysis');
 
-  const cleanFindings = findings.filter(
-    (f) =>
-      f.status === 'Pain Point' ||
-      f.status === 'Workaround' ||
-      f.status === 'Positif / Delighter'
+  // Add quotes to existing cluster modal
+  const [addQuotesClusterId, setAddQuotesClusterId] = useState<string | null>(
+    null
   );
-  const nonNoiseFindings = findings.filter(
+  const [clusterQuoteSearch, setClusterQuoteSearch] = useState('');
+  const [clusterQuotePool, setClusterQuotePool] = useState<
+    'analysis' | 'all_active'
+  >('analysis');
+  const [clusterSelectedAddIds, setClusterSelectedAddIds] = useState<string[]>(
+    []
+  );
+  const [isUpdatingClusterQuotes, setIsUpdatingClusterQuotes] = useState(false);
+
+  const activeAnalysisFindings = findings.filter((f) =>
+    isFindingIncludedInAnalysis(f)
+  );
+  const activeAnalysisIdSet = new Set(activeAnalysisFindings.map((f) => f.id));
+  const allActiveFindings = findings.filter(
     (f) => f.status !== 'Noise / Archived'
   );
-  const cleanCount = cleanFindings.length;
-  const nonNoiseCount = nonNoiseFindings.length;
-  const totalRaw = findings.length;
+  const cleanFindings = activeAnalysisFindings;
+  const nonNoiseFindings = activeAnalysisFindings;
+  const cleanCount = activeAnalysisFindings.length;
+  const nonNoiseCount = activeAnalysisFindings.length;
+  const totalRaw = allActiveFindings.length;
   const [clusteringThreshold, setClusteringThreshold] = useState<number>(() =>
     Math.min(
       0.75,
       Math.max(0.4, settings.clusteringSimilarityThreshold ?? 0.52)
     )
   );
-  const [clusteringScope, setClusteringScope] = useState<ClusteringScope>(() =>
-    cleanCount === 0 && nonNoiseCount > 0 ? 'valid_and_raw' : 'valid_only'
-  );
+  const [clusteringScope] = useState<ClusteringScope>('valid_only');
   const [triagingClusterId, setTriagingClusterId] = useState<string | null>(
     null
   );
@@ -193,20 +219,26 @@ export function AISynthesisTab({
   }, [settings.clusteringSimilarityThreshold]);
 
   useEffect(() => {
-    if (cleanCount === 0 && nonNoiseCount > 0) {
-      setClusteringScope('valid_and_raw');
-    }
+    // Kept for clean hook symmetry; active analysis pool is governed by isFindingIncludedInAnalysis
   }, [cleanCount, nonNoiseCount]);
 
-  const scopeEligibleFindings =
-    clusteringScope === 'valid_and_raw' ? nonNoiseFindings : cleanFindings;
+  const scopeEligibleFindings = activeAnalysisFindings;
   const eligibleCount = scopeEligibleFindings.length;
 
+  // Hide legacy/stale clusters that hold 0 active analysis findings
+  const visibleClusters = clusters.filter((c) => {
+    const activeInCluster = c.findingIds.filter((id) =>
+      activeAnalysisIdSet.has(id)
+    );
+    if (activeInCluster.length > 0) return true;
+    return Boolean(c.isManual && c.findingIds.length === 0);
+  });
+
   const isClusterStale =
-    clusters.length > 0 &&
-    clusters
+    visibleClusters.filter((c) => !c.isManual).length > 0 &&
+    visibleClusters
       .filter((c) => !c.isManual)
-      .flatMap((c) => c.findingIds)
+      .flatMap((c) => c.findingIds.filter((id) => activeAnalysisIdSet.has(id)))
       .sort()
       .join(',') !==
       scopeEligibleFindings
@@ -214,7 +246,63 @@ export function AISynthesisTab({
         .sort()
         .join(',');
 
-  const selectedClusters = clusters.filter((c) => c.selected);
+  const selectedClusters = visibleClusters.filter((c) => c.selected);
+
+  const manualPoolBase =
+    manualSourcePool === 'analysis'
+      ? activeAnalysisFindings
+      : allActiveFindings;
+  const manualSearchTerm = manualQuoteSearch.trim().toLowerCase();
+  const filteredManualPool = manualPoolBase.filter(
+    (f) =>
+      !manualSearchTerm ||
+      f.id.toLowerCase().includes(manualSearchTerm) ||
+      f.quote.toLowerCase().includes(manualSearchTerm) ||
+      f.author.toLowerCase().includes(manualSearchTerm)
+  );
+
+  const targetAddQuotesCluster =
+    visibleClusters.find((c) => c.id === addQuotesClusterId) || null;
+  const clusterModalPoolBase =
+    clusterQuotePool === 'analysis'
+      ? activeAnalysisFindings
+      : allActiveFindings;
+  const clusterSearchTerm = clusterQuoteSearch.trim().toLowerCase();
+  const filteredClusterModalPool = targetAddQuotesCluster
+    ? clusterModalPoolBase.filter(
+        (f) =>
+          !targetAddQuotesCluster.findingIds.includes(f.id) &&
+          (!clusterSearchTerm ||
+            f.id.toLowerCase().includes(clusterSearchTerm) ||
+            f.quote.toLowerCase().includes(clusterSearchTerm) ||
+            f.author.toLowerCase().includes(clusterSearchTerm))
+      )
+    : [];
+
+  const handleUpdateClusterQuotes = async (
+    cluster: LocalCluster,
+    nextFindingIds: string[]
+  ) => {
+    const uniqueIds = Array.from(new Set(nextFindingIds));
+    const prevClusters = clusters;
+    onUpdateClusters(
+      clusters.map((c) =>
+        c.id === cluster.id
+          ? { ...c, findingIds: uniqueIds, frequency: uniqueIds.length }
+          : c
+      )
+    );
+    if (onUpdateClusterFindingIdsApi) {
+      setIsUpdatingClusterQuotes(true);
+      try {
+        await onUpdateClusterFindingIdsApi(cluster.id, uniqueIds);
+      } catch {
+        onUpdateClusters(prevClusters);
+      } finally {
+        setIsUpdatingClusterQuotes(false);
+      }
+    }
+  };
 
   const handleRunLocalClustering = async () => {
     setIsClustering(true);
@@ -264,6 +352,8 @@ export function AISynthesisTab({
         setManualTitle('');
         setManualDesc('');
         setManualFindingIds([]);
+        setManualQuoteSearch('');
+        setManualSourcePool('analysis');
         setIsAddingCluster(false);
       } catch (err) {
         setSynthesisError(
@@ -291,6 +381,8 @@ export function AISynthesisTab({
     setManualTitle('');
     setManualDesc('');
     setManualFindingIds([]);
+    setManualQuoteSearch('');
+    setManualSourcePool('analysis');
     setIsAddingCluster(false);
   };
 
@@ -336,7 +428,7 @@ export function AISynthesisTab({
     notify({
       type: 'error',
       title: 'Koneksi AI Engine Bermasalah',
-      source: 'AI Synthesis',
+      source: 'Topik & Ringkasan AI',
       message: offlineMessage,
       actionLabel: 'Cek AI Engine →',
       actionTarget: 'settings_ai',
@@ -360,11 +452,11 @@ export function AISynthesisTab({
                 <DotMatrixPenguin mode="morphing" size={24} />
                 <span className="text-xs font-semibold text-[#121224]">
                   {progressStep === 1 &&
-                    `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & kuadran Empathy Map...`}
+                    `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & Peta Empati...`}
                   {progressStep === 2 &&
                     'Mendeteksi pola masalah & keterlacakan bukti (FND)...'}
                   {progressStep === 3 &&
-                    'Menyusun kandidat prioritas untuk Human Talk...'}
+                    'Menyusun kandidat prioritas untuk Tinjau & Diskusi...'}
                 </span>
               </div>
               <span className="font-mono text-[11px] font-semibold text-[#5B5A6E]">
@@ -401,7 +493,7 @@ export function AISynthesisTab({
               <span className="font-mono font-semibold text-[#121224]">
                 {clusteringThreshold.toFixed(2)}
               </span>{' '}
-              serta pemisahan jalur kendala, workaround, dan apresiasi.
+              serta pemisahan jalur kendala, solusi sementara, dan apresiasi.
             </p>
           </div>
 
@@ -439,36 +531,15 @@ export function AISynthesisTab({
           </div>
         </div>
 
-        {/* Clustering Calibration Bar: Scope Toggle + Sensitivity Slider */}
+        {/* Clustering Calibration Bar: Scope Summary + Sensitivity Slider */}
         <div className="px-5 py-3 border-b border-[#DFD7C5] bg-[#F4EFE2]/70 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-semibold text-[#5B5A6E]">
-              Cakupan Data:
+              Sumber Clustering:
             </span>
-            <div className="inline-flex rounded-lg bg-[#EFE9DA] border border-[#DFD7C5] p-0.5">
-              <button
-                type="button"
-                onClick={() => setClusteringScope('valid_and_raw')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
-                  clusteringScope === 'valid_and_raw'
-                    ? 'bg-[#1D28F2] text-white'
-                    : 'text-[#4A4754] hover:text-[#121224]'
-                }`}
-              >
-                Semua Temuan · Valid + Raw ({nonNoiseCount})
-              </button>
-              <button
-                type="button"
-                onClick={() => setClusteringScope('valid_only')}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
-                  clusteringScope === 'valid_only'
-                    ? 'bg-[#1D28F2] text-white'
-                    : 'text-[#4A4754] hover:text-[#121224]'
-                }`}
-              >
-                Hanya Valid ({cleanCount})
-              </button>
-            </div>
+            <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2]">
+              Bahan Analisa Aktif ({eligibleCount} temuan)
+            </span>
           </div>
 
           <div className="flex items-center gap-3 min-w-[260px] flex-1 max-w-sm">
@@ -498,10 +569,10 @@ export function AISynthesisTab({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="space-y-0.5 leading-relaxed">
                   <p className="font-semibold">
-                    Tombol clustering belum aktif karena semua temuan ({totalRaw}) masih berstatus Raw / Perlu Triage.
+                    Belum ada temuan yang dicentang sebagai “Sertakan menjadi bahan analisa” (dari {totalRaw} temuan aktif).
                   </p>
                   <p className="text-amber-800">
-                    Pilah minimal 1 temuan menjadi <strong>Pain Point</strong>, <strong>Workaround</strong>, atau <strong>Positif / Delighter</strong> di tab <strong>Hasil Temuan</strong> agar hanya sinyal valid yang masuk ke engine MiniLM.
+                    Buka tab <strong>Hasil Temuan</strong>, lalu centang <strong>Sertakan menjadi bahan analisa</strong> pada temuan yang ingin dikelompokkan.
                   </p>
                 </div>
               </div>
@@ -568,40 +639,129 @@ export function AISynthesisTab({
                   </button>
                 ))}
               </div>
-              {cleanFindings.length > 0 && (
-                <div className="max-h-28 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-2 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5]">
-                  {cleanFindings.map((f) => {
-                    const checked = manualFindingIds.includes(f.id);
-                    return (
-                      <button
-                        key={f.id}
-                        type="button"
-                        onClick={() =>
-                          setManualFindingIds((prev) =>
-                            checked
-                              ? prev.filter((id) => id !== f.id)
-                              : [...prev, f.id]
-                          )
-                        }
-                        className={`text-left px-2.5 py-1.5 rounded-lg text-[11px] border truncate cursor-pointer ${
-                          checked
-                            ? 'bg-[#EEF0FF]/70 border-[#1D28F2] font-semibold'
-                            : 'bg-[#FCFBF7] border-[#DFD7C5]'
-                        }`}
-                      >
-                        <span className="font-mono mr-1">{f.id}</span>
-                        {f.quote}
-                      </button>
-                    );
-                  })}
+              <div className="space-y-2 pt-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-[#121224]">
+                    Pilih Kutipan Temuan ({manualFindingIds.length} dipilih)
+                  </span>
+                  <div className="inline-flex items-center rounded-lg bg-[#EFE9DA] border border-[#DFD7C5] p-0.5">
+                    <button
+                      type="button"
+                      onClick={() => setManualSourcePool('analysis')}
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                        manualSourcePool === 'analysis'
+                          ? 'bg-[#1D28F2] text-white'
+                          : 'text-[#5B5A6E] hover:text-[#121224]'
+                      }`}
+                    >
+                      Bahan Analisa Aktif ({activeAnalysisFindings.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setManualSourcePool('all_active')}
+                      className={`px-2 py-0.5 rounded-md text-[10.5px] font-semibold cursor-pointer transition-colors ${
+                        manualSourcePool === 'all_active'
+                          ? 'bg-[#121224] text-white'
+                          : 'text-[#5B5A6E] hover:text-[#121224]'
+                      }`}
+                    >
+                      Semua Temuan Aktif ({allActiveFindings.length})
+                    </button>
+                  </div>
                 </div>
-              )}
-              <div className="flex justify-end">
+
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={manualQuoteSearch}
+                    onChange={(e) => setManualQuoteSearch(e.target.value)}
+                    placeholder="Cari kutipan, ID FND, atau penulis..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-xs text-[#121224] focus:outline-none focus:border-[#1D28F2]"
+                  />
+                </div>
+
+                {filteredManualPool.length === 0 ? (
+                  <div className="p-3 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] text-center space-y-2">
+                    <p className="text-[11.5px] text-[#5B5A6E]">
+                      {manualSourcePool === 'analysis' &&
+                      activeAnalysisFindings.length === 0
+                        ? 'Belum ada temuan berstatus Bahan Analisa Aktif.'
+                        : 'Tidak ada kutipan yang cocok dengan pencarian.'}
+                    </p>
+                    {manualSourcePool === 'analysis' &&
+                      allActiveFindings.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setManualSourcePool('all_active')}
+                          className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2] cursor-pointer"
+                        >
+                          Tampilkan Semua Temuan Aktif ({allActiveFindings.length})
+                        </button>
+                      )}
+                  </div>
+                ) : (
+                  <div className="max-h-44 overflow-y-auto space-y-1.5 p-2 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5]">
+                    {filteredManualPool.map((f) => {
+                      const checked = manualFindingIds.includes(f.id);
+                      return (
+                        <label
+                          key={f.id}
+                          className={`flex items-start gap-2.5 px-2.5 py-2 rounded-lg text-[11.5px] border cursor-pointer transition-colors ${
+                            checked
+                              ? 'bg-[#EEF0FF]/70 border-[#1D28F2]'
+                              : 'bg-[#FCFBF7] border-[#DFD7C5] hover:bg-[#F4EFE2]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setManualFindingIds((prev) =>
+                                checked
+                                  ? prev.filter((id) => id !== f.id)
+                                  : [...prev, f.id]
+                              )
+                            }
+                            className="mt-0.5 accent-[#1D28F2] cursor-pointer shrink-0"
+                          />
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-mono text-[10.5px] font-bold text-[#121224]">
+                                {f.id}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-[#EFE9DA] text-[#5B5A6E] font-medium">
+                                {f.source}
+                              </span>
+                              <span className="text-[10px] px-1.5 py-0.2 rounded bg-[#F4EFE2] border border-[#DFD7C5] text-[#5B5A6E]">
+                                {getFindingDisplayStatusLabel(f.status)}
+                              </span>
+                            </div>
+                            <p className="text-[#121224] line-clamp-2 leading-snug">
+                              “{f.quote}”
+                            </p>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setIsAddingCluster(false)}
+                  className="px-3 py-1.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-xs font-semibold text-[#4A4754] cursor-pointer"
+                >
+                  Batal
+                </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-lg bg-[#1A1AFF] text-white text-xs font-bold cursor-pointer"
+                  disabled={isCreatingCluster}
+                  className="px-4 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-bold cursor-pointer disabled:opacity-50"
                 >
-                  Simpan Cluster
+                  {isCreatingCluster ? 'Menyimpan...' : 'Simpan Cluster'}
                 </button>
               </div>
             </form>
@@ -613,21 +773,25 @@ export function AISynthesisTab({
             </div>
           )}
 
-          {clusters.length === 0 ? (
+          {visibleClusters.length === 0 ? (
             <p className="py-6 text-center text-xs text-[#5B5A6E]">
-              Klik “Jalankan Clustering Lokal” untuk mengelompokkan {eligibleCount} temuan ({clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Hanya Valid'}).
+              {eligibleCount === 0
+                ? 'Belum ada temuan berstatus Bahan Analisa Aktif untuk membentuk cluster.'
+                : `Klik “Jalankan Clustering Lokal” untuk mengelompokkan ${eligibleCount} temuan Bahan Analisa Aktif.`}
             </p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {clusters.map((cluster) => {
-                const clusterFindings = findings.filter((f) =>
+              {visibleClusters.map((cluster) => {
+                const clusterFindings = activeAnalysisFindings.filter((f) =>
                   cluster.findingIds.includes(f.id)
                 );
                 const rawInCluster = clusterFindings.filter(
                   (f) => f.status === 'Raw / Perlu Triage'
                 ).length;
                 const isPositiveCluster = /^Apresiasi:/i.test(cluster.theme);
-                const isWorkaroundCluster = /^Workaround/i.test(cluster.theme);
+                const isWorkaroundCluster = /^(Workaround|Solusi Sementara)/i.test(
+                  cluster.theme
+                );
                 const isTriagingThis = triagingClusterId === cluster.id;
                 const colorSpec = CLUSTER_COLORS.find(
                   (c) => c.id === cluster.color
@@ -683,26 +847,41 @@ export function AISynthesisTab({
                                 {isPositiveCluster
                                   ? 'Apresiasi'
                                   : isWorkaroundCluster
-                                  ? 'Workaround'
+                                  ? 'Solusi Sementara'
                                   : 'Kendala'}
                               </span>
                               {rawInCluster > 0 && (
                                 <span className="px-2 py-0.2 rounded-full border border-[#DFD7C5] bg-[#FCFBF7] text-[10px] font-mono text-[#5B5A6E]">
-                                  {rawInCluster} raw
+                                  {rawInCluster} perlu label
                                 </span>
                               )}
                             </div>
                           </div>
                         </div>
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div
+                          className="flex items-center gap-1.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAddQuotesClusterId(cluster.id);
+                              setClusterQuoteSearch('');
+                              setClusterQuotePool('analysis');
+                              setClusterSelectedAddIds([]);
+                            }}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF0FF] hover:bg-[#E1E5FF] border border-[#CFD6FF] text-[10.5px] font-semibold text-[#1D28F2] cursor-pointer transition-colors"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Tambah Kutipan</span>
+                          </button>
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FCFBF7] border border-[#DFD7C5] tabular-nums">
-                            {cluster.frequency} kutipan
+                            {clusterFindings.length} kutipan
                           </span>
                           {cluster.isManual && (
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
+                              onClick={() => {
                                 const prevClusters = clusters;
                                 onUpdateClusters(
                                   clusters.filter((c) => c.id !== cluster.id)
@@ -713,6 +892,7 @@ export function AISynthesisTab({
                                     onUpdateClusters(prevClusters);
                                   });
                               }}
+                              aria-label={`Hapus cluster ${cluster.theme}`}
                               className="p-1 text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
@@ -723,18 +903,44 @@ export function AISynthesisTab({
                       <p className="text-xs text-[#5B5A6E] pl-6 mb-2.5">
                         {cluster.description}
                       </p>
-                      <div className="pl-6 space-y-1.5">
-                        {clusterFindings.slice(0, 2).map((cf) => (
-                          <div
-                            key={cf.id}
-                            className="text-[11.5px] text-[#5B5A6E] bg-[#FCFBF7]/90 border border-[#DFD7C5] rounded-xl px-2.5 py-1.5 line-clamp-2"
-                          >
-                            <span className="font-mono text-[#5B5A6E] mr-1.5">
-                              {cf.id}
-                            </span>
-                            {cf.quote}
-                          </div>
-                        ))}
+                      <div
+                        className="pl-6 space-y-1.5 max-h-40 overflow-y-auto pr-0.5"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {clusterFindings.length === 0 ? (
+                          <p className="text-[11px] text-[#5B5A6E] italic">
+                            Belum ada kutipan di cluster ini. Klik + Tambah Kutipan untuk menambahkan.
+                          </p>
+                        ) : (
+                          clusterFindings.map((cf) => (
+                            <div
+                              key={cf.id}
+                              className="text-[11.5px] text-[#5B5A6E] bg-[#FCFBF7]/90 border border-[#DFD7C5] rounded-xl px-2.5 py-1.5 flex items-start justify-between gap-2 group/item"
+                            >
+                              <div className="min-w-0 flex-1 line-clamp-2">
+                                <span className="font-mono font-semibold text-[#121224] mr-1.5">
+                                  {cf.id}
+                                </span>
+                                {cf.quote}
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isUpdatingClusterQuotes}
+                                onClick={() =>
+                                  void handleUpdateClusterQuotes(
+                                    cluster,
+                                    cluster.findingIds.filter((id) => id !== cf.id)
+                                  )
+                                }
+                                title="Hapus kutipan dari cluster"
+                                aria-label={`Hapus ${cf.id} dari cluster`}
+                                className="p-0.5 rounded text-[#8C8798] hover:text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))
+                        )}
                       </div>
                     </div>
 
@@ -752,7 +958,7 @@ export function AISynthesisTab({
                           ) ? (
                             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#EEF0FF] border border-[#CFD6FF] text-[10.5px] font-semibold text-[#1D28F2]">
                               <CheckCircle2 className="w-3 h-3" />
-                              <span>Sudah di Human Talk</span>
+                              <span>Sudah di Tinjau &amp; Diskusi</span>
                             </span>
                           ) : (
                             <button
@@ -773,7 +979,7 @@ export function AISynthesisTab({
                               ) : (
                                 <ArrowRight className="w-3 h-3" />
                               )}
-                              <span>Kirim ke Human Talk</span>
+                              <span>Kirim ke Tinjau &amp; Diskusi</span>
                             </button>
                           ))}
                         {onTriageCluster && clusterFindings.length > 0 && (
@@ -791,7 +997,7 @@ export function AISynthesisTab({
                               }}
                               className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10.5px] font-semibold text-rose-800 cursor-pointer disabled:opacity-50"
                             >
-                              Konfirmasi Semua sebagai Pain Point
+                              Konfirmasi Semua sebagai Kendala
                             </button>
                             <button
                               type="button"
@@ -858,7 +1064,7 @@ export function AISynthesisTab({
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h3 className="text-sm font-bold text-[#121224]">
-                  2. Ekstraksi & Sintesis AI Langsung ke Bahan MoSCoW
+                  2. Ringkasan Masalah &amp; Pembuatan Prioritas Otomatis
                 </h3>
                 <span className="px-2 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] font-mono text-[10.5px] font-semibold text-[#1D28F2]">
                   {effectiveAiMode === 'external'
@@ -871,7 +1077,7 @@ export function AISynthesisTab({
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">
-                Buat ringkasan masalah, Impact Matrix, dan kandidat poin prioritas ke Human Talk, MoSCoW, &amp; Resume.
+                Buat ringkasan masalah, matriks dampak, dan kandidat poin prioritas otomatis ke Tinjau &amp; Diskusi, Prioritas Rencana, &amp; Laporan Akhir.
               </p>
             </div>
           </div>
@@ -930,7 +1136,7 @@ export function AISynthesisTab({
             </div>
           )}
 
-          {brief ? (
+          {brief && eligibleCount > 0 ? (
             <div className="space-y-4">
               {/* Core Summary + Impact Matrix */}
               <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
@@ -952,7 +1158,7 @@ export function AISynthesisTab({
 
               <div className="space-y-1.5">
                 <p className="text-[11px] text-[#5B5A6E]">
-                  Impact Matrix (skor 1–10 dihitung dari jumlah temuan tervalidasi, proporsi Pain/Workaround, dan sebaran sosial):
+                  Impact Matrix (skor 1–10 dihitung dari jumlah temuan valid, proporsi Kendala/Solusi Sementara, dan sebaran sosial):
                 </p>
                 <div className="grid grid-cols-3 gap-3">
                   <div className="p-3 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7]">
@@ -978,12 +1184,14 @@ export function AISynthesisTab({
             </div>
           ) : (
             <p className="text-xs text-[#5B5A6E] text-center py-4">
-              Centang minimal 1 cluster di atas lalu klik “Ekstrak & Sintesis AI ke Bahan MoSCoW”.
+              {eligibleCount === 0
+                ? 'Centang minimal 1 temuan sebagai Bahan Analisa di tab Hasil Temuan sebelum menjalankan Sintesis AI.'
+                : 'Centang minimal 1 cluster di atas lalu klik “Generate Sintesis AI”.'}
             </p>
           )}
 
           {/* Extracted Candidate Points */}
-          {extractedPoints.length > 0 && (
+          {extractedPoints.length > 0 && eligibleCount > 0 && (
             <div className="space-y-3 pt-2 border-t border-[#DFD7C5]">
               <div className="flex items-center justify-between">
                 <h4 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E]">
@@ -999,7 +1207,7 @@ export function AISynthesisTab({
                     <div className="space-y-1 flex-1 min-w-[240px]">
                       <div className="flex items-center gap-2">
                         <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#F4EFE2] text-[#121224]">
-                          Saran: {pt.suggestedMoscow}
+                          Saran: {getMoscowDisplayLabel(pt.suggestedMoscow)}
                         </span>
                         <span className="font-mono text-[10.5px] text-[#5B5A6E]">
                           {pt.evidenceIds.join(', ')}
@@ -1022,7 +1230,7 @@ export function AISynthesisTab({
                   onClick={onGoToHumanTalk}
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-bold cursor-pointer transition-colors"
                 >
-                  <span>Review & Diskusikan di Human Talk</span>
+                  <span>Tinjau &amp; Diskusikan Poin</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -1030,6 +1238,153 @@ export function AISynthesisTab({
           )}
         </div>
       </section>
+
+      <Dialog
+        open={Boolean(targetAddQuotesCluster)}
+        onClose={() => setAddQuotesClusterId(null)}
+        title={`Tambah Kutipan ke "${targetAddQuotesCluster?.theme || ''}"`}
+        subtitle="Pilih temuan tambahan untuk dimasukkan ke dalam cluster ini."
+        maxWidthClass="max-w-2xl"
+      >
+        {targetAddQuotesCluster && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px] font-semibold text-[#5B5A6E]">
+                Sumber Pilihan:
+              </span>
+              <div className="inline-flex items-center rounded-lg bg-[#EFE9DA] border border-[#DFD7C5] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setClusterQuotePool('analysis')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                    clusterQuotePool === 'analysis'
+                      ? 'bg-[#1D28F2] text-white'
+                      : 'text-[#5B5A6E] hover:text-[#121224]'
+                  }`}
+                >
+                  Bahan Analisa Aktif ({activeAnalysisFindings.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClusterQuotePool('all_active')}
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-semibold cursor-pointer transition-colors ${
+                    clusterQuotePool === 'all_active'
+                      ? 'bg-[#121224] text-white'
+                      : 'text-[#5B5A6E] hover:text-[#121224]'
+                  }`}
+                >
+                  Semua Temuan Aktif ({allActiveFindings.length})
+                </button>
+              </div>
+            </div>
+
+            <Input
+              value={clusterQuoteSearch}
+              onChange={(e) => setClusterQuoteSearch(e.target.value)}
+              placeholder="Cari kutipan, ID FND, atau penulis..."
+              leadingIcon={<Search className="w-3.5 h-3.5" />}
+            />
+
+            <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
+              {filteredClusterModalPool.length === 0 ? (
+                <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2]/70 text-center space-y-2">
+                  <p className="text-xs text-[#5B5A6E]">
+                    {clusterQuotePool === 'analysis' &&
+                    activeAnalysisFindings.length === 0
+                      ? 'Belum ada temuan berstatus Bahan Analisa Aktif.'
+                      : 'Semua temuan yang cocok sudah berada di cluster ini atau tidak ditemukan.'}
+                  </p>
+                  {clusterQuotePool === 'analysis' &&
+                    allActiveFindings.length > 0 && (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setClusterQuotePool('all_active')}
+                      >
+                        Tampilkan Semua Temuan Aktif ({allActiveFindings.length})
+                      </Button>
+                    )}
+                </div>
+              ) : (
+                filteredClusterModalPool.map((f) => {
+                  const checked = clusterSelectedAddIds.includes(f.id);
+                  return (
+                    <label
+                      key={f.id}
+                      className={`flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                        checked
+                          ? 'bg-[#EEF0FF]/70 border-[#1D28F2]'
+                          : 'bg-[#FCFBF7] border-[#DFD7C5] hover:bg-[#F4EFE2]'
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setClusterSelectedAddIds((prev) =>
+                            checked
+                              ? prev.filter((id) => id !== f.id)
+                              : [...prev, f.id]
+                          )
+                        }
+                        className="mt-1 accent-[#1D28F2] cursor-pointer shrink-0"
+                      />
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-mono text-[11px] font-bold text-[#121224]">
+                            {f.id}
+                          </span>
+                          <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[#EFE9DA] text-[#5B5A6E] font-medium">
+                            {f.source}
+                          </span>
+                          <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-[#F4EFE2] border border-[#DFD7C5] text-[#5B5A6E]">
+                            {getFindingDisplayStatusLabel(f.status)}
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#121224] leading-relaxed">
+                          “{f.quote}”
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#DFD7C5]">
+              <span className="text-xs text-[#5B5A6E]">
+                {clusterSelectedAddIds.length} kutipan dipilih
+              </span>
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="ghost"
+                  onClick={() => setAddQuotesClusterId(null)}
+                >
+                  Batal
+                </Button>
+                <Button
+                  variant="primary"
+                  disabled={
+                    clusterSelectedAddIds.length === 0 ||
+                    isUpdatingClusterQuotes
+                  }
+                  onClick={async () => {
+                    await handleUpdateClusterQuotes(targetAddQuotesCluster, [
+                      ...targetAddQuotesCluster.findingIds,
+                      ...clusterSelectedAddIds,
+                    ]);
+                    setAddQuotesClusterId(null);
+                  }}
+                >
+                  {isUpdatingClusterQuotes
+                    ? 'Menyimpan...'
+                    : `Tambahkan (${clusterSelectedAddIds.length})`}
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 }

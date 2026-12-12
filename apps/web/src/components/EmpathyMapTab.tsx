@@ -26,6 +26,10 @@ import {
 } from '@/types/problemhub';
 import { extractHttpErrorMessage } from '@/lib/apiClient';
 import { getSelectedAiModelBadge } from '@/lib/workspaceDefaults';
+import {
+  getFindingDisplayStatusLabel,
+  isFindingIncludedInAnalysis,
+} from '@signal/shared';
 import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
@@ -34,6 +38,7 @@ import {
   Button,
   Card,
   Dialog,
+  InfoTooltip,
   Input,
   Select,
   Tabs,
@@ -56,6 +61,7 @@ interface EmpathyMapTabProps {
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
   onUpdateStickyNotes: (notes: StickyNote[]) => void;
   onSelectFinding: (finding: Finding) => void;
+  onGoToFindings?: () => void;
   onGoToAISynthesis: () => void;
 }
 
@@ -67,26 +73,26 @@ const QUADRANTS: {
 }[] = [
   {
     key: 'Says',
-    title: 'Says (Dikatakan)',
+    title: 'Yang Dikatakan',
     subtitle: 'Kutipan langsung & keluhan eksplisit pengguna',
     defaultColor: 'peach',
   },
   {
     key: 'Thinks',
-    title: 'Thinks (Dipikirkan)',
-    subtitle: 'Asumsi, kekhawatiran, & ekspektasi tersembunyi',
+    title: 'Yang Dipikirkan',
+    subtitle: 'Dugaan, kekhawatiran, & harapan tersembunyi',
     defaultColor: 'lavender',
   },
   {
     key: 'Feels',
-    title: 'Feels (Dirasakan)',
-    subtitle: 'Emosi pengguna: frustrasi, cemas, atau puas',
+    title: 'Yang Dirasakan',
+    subtitle: 'Emosi pengguna: kesal, cemas, bingung, atau puas',
     defaultColor: 'butter',
   },
   {
     key: 'Does',
-    title: 'Does (Dilakukan)',
-    subtitle: 'Aksi nyata & workaround pengguna sehari-hari',
+    title: 'Yang Dilakukan',
+    subtitle: 'Tindakan nyata & solusi sementara yang dilakukan pengguna',
     defaultColor: 'mint',
   },
 ];
@@ -136,6 +142,7 @@ export function EmpathyMapTab({
   onUpdateFinding,
   onUpdateStickyNotes,
   onSelectFinding,
+  onGoToFindings,
   onGoToAISynthesis,
 }: EmpathyMapTabProps) {
   const [localAiMode, setLocalAiMode] = useState<AiExecutionOverrideMode>(() =>
@@ -145,6 +152,7 @@ export function EmpathyMapTab({
   const setEffectiveAiMode = onAiModeChange ?? setLocalAiMode;
   const [modalQuad, setModalQuad] = useState<EmpathyQuadrant | null>(null);
   const [modalTab, setModalTab] = useState<'findings' | 'manual'>('findings');
+  const [modalSourcePool, setModalSourcePool] = useState<'analysis' | 'all_active'>('analysis');
   const [postSearch, setPostSearch] = useState('');
   const [postKeywordFilter, setPostKeywordFilter] = useState<string>('All');
   const [postStatusFilter, setPostStatusFilter] = useState<string>('All');
@@ -154,17 +162,10 @@ export function EmpathyMapTab({
   const [draftText, setDraftText] = useState('');
   const [draftColor, setDraftColor] = useState<StickyNote['color']>('peach');
 
-  const isValidForEmpathy = (f: Finding) =>
-    f.status === 'Pain Point' ||
-    f.status === 'Workaround' ||
-    f.status === 'Positif / Delighter';
+  const isValidForEmpathy = (f: Finding) => isFindingIncludedInAnalysis(f);
 
-  // Hanya temuan valid atau yang sudah dipetakan eksplisit ke kuadran oleh peneliti (kecuali Noise)
-  const activeFindings = findings.filter(
-    (f) =>
-      f.status !== 'Noise / Archived' &&
-      (isValidForEmpathy(f) || Boolean(f.quadrant))
-  );
+  // Hanya temuan yang dicentang "Sertakan menjadi bahan analisa"
+  const activeFindings = findings.filter((f) => isValidForEmpathy(f));
   const userVoiceFindings = separateJournalFromEmpathy
     ? activeFindings.filter((f) => f.source !== 'Jurnal (OpenAlex)')
     : activeFindings;
@@ -194,20 +195,16 @@ export function EmpathyMapTab({
   const { unmappedEligibleCount, aiMappedEligibleCount } = useMemo(() => {
     const eligibleBase = findings.filter(
       (f) =>
-        f.status !== 'Noise / Archived' &&
+        isFindingIncludedInAnalysis(f) &&
         (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
     );
     const unmappedPool = eligibleBase.filter((f) => !f.quadrant);
-    const unmappedValid = unmappedPool.filter((f) => isValidForEmpathy(f));
-    const unmappedCount =
-      unmappedValid.length > 0 ? unmappedValid.length : unmappedPool.length;
+    const unmappedCount = unmappedPool.length;
 
     const aiMappedPool = eligibleBase.filter(
       (f) => Boolean(f.quadrant) && f.empathySource !== 'manual'
     );
-    const aiMappedValid = aiMappedPool.filter((f) => isValidForEmpathy(f));
-    const aiMappedCount =
-      aiMappedValid.length > 0 ? aiMappedValid.length : aiMappedPool.length;
+    const aiMappedCount = aiMappedPool.length;
 
     return {
       unmappedEligibleCount: unmappedCount,
@@ -242,7 +239,7 @@ export function EmpathyMapTab({
         setAutoMapError(
           err instanceof Error
             ? extractHttpErrorMessage(err.message)
-            : 'Gagal menjalankan Auto-Isi Empathy Map.'
+            : 'Gagal menjalankan Auto-Isi Peta Empati.'
         );
       } finally {
         setIsAutoPopulating(false);
@@ -304,6 +301,7 @@ export function EmpathyMapTab({
   const openModal = (quad: EmpathyQuadrant, defaultColor: StickyNote['color']) => {
     setModalQuad(quad);
     setModalTab('findings');
+    setModalSourcePool('analysis');
     setPostSearch('');
     setPostKeywordFilter('All');
     setPostStatusFilter('All');
@@ -312,11 +310,28 @@ export function EmpathyMapTab({
     setDraftColor(defaultColor);
   };
 
+  const modalPoolCounts = useMemo(() => {
+    const basePool = findings.filter(
+      (f) =>
+        f.status !== 'Noise / Archived' &&
+        (!modalQuad || f.quadrant !== modalQuad) &&
+        (!separateJournalFromEmpathy || f.source !== 'Jurnal (OpenAlex)')
+    );
+    return {
+      analysisCount: basePool.filter((f) => isValidForEmpathy(f)).length,
+      allActiveCount: basePool.length,
+    };
+  }, [findings, modalQuad, separateJournalFromEmpathy]);
+
   const availableFindingsForModal = useMemo(() => {
     if (!modalQuad) return [];
     const q = postSearch.toLowerCase().trim();
-    return userVoiceFindings.filter((f) => {
-      if (!isValidForEmpathy(f)) return false;
+    return findings.filter((f) => {
+      if (f.status === 'Noise / Archived') return false;
+      if (separateJournalFromEmpathy && f.source === 'Jurnal (OpenAlex)') {
+        return false;
+      }
+      if (modalSourcePool === 'analysis' && !isValidForEmpathy(f)) return false;
       if (f.quadrant === modalQuad) return false;
       if (postKeywordFilter !== 'All' && f.keywordId !== postKeywordFilter) {
         return false;
@@ -336,20 +351,22 @@ export function EmpathyMapTab({
     });
   }, [
     modalQuad,
-    userVoiceFindings,
+    findings,
+    separateJournalFromEmpathy,
+    modalSourcePool,
     postSearch,
     postKeywordFilter,
     postStatusFilter,
   ]);
 
   const handleAssignFinding = (findingId: string, quad: EmpathyQuadrant) => {
-    onUpdateFinding(findingId, { quadrant: quad });
+    onUpdateFinding(findingId, { quadrant: quad, isIncludedInAnalysis: true });
   };
 
   const handleAssignSelected = () => {
     if (!modalQuad || selectedPostIds.size === 0) return;
     selectedPostIds.forEach((id) => {
-      onUpdateFinding(id, { quadrant: modalQuad });
+      onUpdateFinding(id, { quadrant: modalQuad, isIncludedInAnalysis: true });
     });
     setSelectedPostIds(new Set());
     setModalQuad(null);
@@ -418,11 +435,15 @@ export function EmpathyMapTab({
       {/* Clean Header */}
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 pb-3 border-b border-[#DFD7C5]">
         <div>
-          <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224]">
-            Empathy Map
+          <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224] inline-flex items-center gap-1.5">
+            <span>Peta Empati</span>
+            <InfoTooltip
+              text="Kelompokkan suara pengguna berdasarkan ucapan, pikiran, perasaan, dan tindakan"
+              position="bottom"
+            />
           </h2>
           <p className="text-xs text-[#5B5A6E] mt-0.5">
-            Kelompokkan suara pengguna ke 4 kuadran atau tambah catatan manual sebelum AI Synthesis.
+            Hanya memetakan temuan yang dicentang “Sertakan menjadi bahan analisa” sebelum masuk ke Topik &amp; Ringkasan AI.
           </p>
         </div>
 
@@ -477,10 +498,30 @@ export function EmpathyMapTab({
             onClick={onGoToAISynthesis}
             trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
           >
-            <span>Lanjut ke AI Synthesis</span>
+            <span>Lanjut ke Topik &amp; Ringkasan AI</span>
           </Button>
         </div>
       </div>
+
+      {targetEligibleCount === 0 && !isAutoPopulating && (
+        <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2.5">
+          <span>
+            {activeFindings.length === 0
+              ? 'Belum ada temuan berstatus Bahan Analisa Aktif untuk Auto-Isi Kuadran. Centang “Sertakan ke Analisa” di Hasil Temuan terlebih dahulu.'
+              : 'Bahan Analisa saat ini hanya berasal dari Jurnal (OpenAlex) yang dipisahkan ke bagian Validasi Akademik.'}
+          </span>
+          {onGoToFindings && (
+            <button
+              type="button"
+              onClick={onGoToFindings}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
+            >
+              <span>Buka Hasil Temuan</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {isAutoPopulating && (
         <div className="px-4 py-2.5 rounded-xl bg-[#EEF0FF]/75 border border-[#CFD6FF] text-xs font-medium text-[#1D28F2] flex items-center gap-2.5">
@@ -781,6 +822,36 @@ export function EmpathyMapTab({
 
           {modalTab === 'findings' ? (
             <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-[#5B5A6E]">
+                  Sumber Pilihan:
+                </span>
+                <div className="inline-flex items-center rounded-lg bg-[#EFE9DA] border border-[#DFD7C5] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setModalSourcePool('analysis')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      modalSourcePool === 'analysis'
+                        ? 'bg-[#1D28F2] text-white shadow-xs'
+                        : 'text-[#5B5A6E] hover:text-[#121224]'
+                    }`}
+                  >
+                    Bahan Analisa Aktif ({modalPoolCounts.analysisCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalSourcePool('all_active')}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      modalSourcePool === 'all_active'
+                        ? 'bg-[#121224] text-white shadow-xs'
+                        : 'text-[#5B5A6E] hover:text-[#121224]'
+                    }`}
+                  >
+                    Semua Temuan Aktif ({modalPoolCounts.allActiveCount})
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                 <Input
                   value={postSearch}
@@ -803,18 +874,57 @@ export function EmpathyMapTab({
                   value={postStatusFilter}
                   onChange={(e) => setPostStatusFilter(e.target.value)}
                 >
-                  <option value="All">Semua Status Valid</option>
-                  <option value="Pain Point">Pain Point</option>
-                  <option value="Workaround">Workaround</option>
-                  <option value="Positif / Delighter">Positif / Delighter</option>
+                  <option value="All">Semua Status</option>
+                  <option value="Pain Point">Kendala</option>
+                  <option value="Workaround">Solusi Sementara</option>
+                  <option value="Positif / Delighter">Apresiasi / Positif</option>
+                  <option value="Raw / Perlu Triage">Perlu Label</option>
                 </Select>
               </div>
 
               <div className="max-h-72 overflow-y-auto space-y-2 pr-1">
                 {availableFindingsForModal.length === 0 ? (
-                  <p className="py-8 text-center text-xs text-[#5B5A6E] italic">
-                    Tidak ada postingan yang tersedia atau cocok dengan filter.
-                  </p>
+                  modalSourcePool === 'analysis' &&
+                  modalPoolCounts.analysisCount === 0 ? (
+                    <div className="p-4 rounded-xl border border-amber-200 bg-amber-50 text-center space-y-2.5">
+                      <p className="text-xs font-semibold text-amber-900">
+                        Belum ada temuan berstatus Bahan Analisa Aktif
+                      </p>
+                      <p className="text-[11.5px] text-amber-800 leading-relaxed">
+                        {modalPoolCounts.allActiveCount > 0
+                          ? `Pilih temuan di Hasil Temuan dengan mencentang “Sertakan ke Analisa”, atau tampilkan ${modalPoolCounts.allActiveCount} temuan dari opsi Semua Temuan Aktif.`
+                          : 'Centang “Sertakan ke Analisa” pada temuan di tab Hasil Temuan terlebih dahulu.'}
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5">
+                        {modalPoolCounts.allActiveCount > 0 && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setModalSourcePool('all_active')}
+                          >
+                            Semua Temuan Aktif ({modalPoolCounts.allActiveCount})
+                          </Button>
+                        )}
+                        {onGoToFindings && (
+                          <Button
+                            variant="primary"
+                            size="sm"
+                            trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
+                            onClick={() => {
+                              setModalQuad(null);
+                              onGoToFindings();
+                            }}
+                          >
+                            Buka Hasil Temuan
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="py-8 text-center text-xs text-[#5B5A6E] italic">
+                      Tidak ada kutipan yang tersedia atau cocok dengan filter.
+                    </p>
+                  )
                 ) : (
                   availableFindingsForModal.map((f) => {
                     const checked = selectedPostIds.has(f.id);
@@ -847,7 +957,9 @@ export function EmpathyMapTab({
                                 {f.id}
                               </span>
                               <SourceBadge source={f.source} />
-                              <Badge variant="outline">{f.status}</Badge>
+                              <Badge variant="outline">
+                                {getFindingDisplayStatusLabel(f.status)}
+                              </Badge>
                             </div>
                             {modalQuad && (
                               <Button

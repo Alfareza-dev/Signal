@@ -385,6 +385,60 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
     return { queued: true, jobId: String(job.id) };
   }
 
+  /**
+   * Enqueues a debounced (default ~2000ms) re-clustering job per ResearchVersion
+   * so rapid consecutive include/exclude clicks collapse into one clustering pass.
+   */
+  async enqueueDebouncedClustering(
+    versionId: string,
+    delayMs = 2000
+  ): Promise<{ queued: true; jobId: string } | null> {
+    if (!this.clusterQueue || !this.redis || this.redis.status !== 'ready') {
+      return null;
+    }
+    const workers = await this.clusterQueue.getWorkers().catch(() => []);
+    if (!workers || workers.length === 0) return null;
+
+    const primaryJobId = `debounced-cluster-${versionId}`;
+    let targetJobId = primaryJobId;
+
+    const existing = await this.clusterQueue
+      .getJob(primaryJobId)
+      .catch(() => null);
+    if (existing) {
+      const state = await existing.getState().catch(() => null);
+      if (state === 'active') {
+        targetJobId = `debounced-cluster-${versionId}-next`;
+        const nextJob = await this.clusterQueue
+          .getJob(targetJobId)
+          .catch(() => null);
+        if (nextJob) {
+          const nextState = await nextJob.getState().catch(() => null);
+          if (nextState !== 'active') {
+            await nextJob.remove().catch(() => undefined);
+          }
+        }
+      } else {
+        await existing.remove().catch(() => undefined);
+      }
+    }
+
+    const job = await this.clusterQueue.add(
+      'run-local-clustering',
+      {
+        versionId,
+        scope: 'valid_only' as ClusteringScope,
+      },
+      {
+        jobId: targetJobId,
+        delay: Math.max(500, delayMs),
+        removeOnComplete: true,
+        removeOnFail: true,
+      }
+    );
+    return { queued: true, jobId: String(job.id) };
+  }
+
   async captureSocialSession(
     payload: SocialLoginJobPayload
   ): Promise<SocialLoginJobResult | null> {

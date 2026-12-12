@@ -131,17 +131,32 @@ export class SynthesisService {
       };
     }
 
-    // Worker-offline fallback: respect 3-lane sentiment separation + scope cleanly
-    const eligibleFindings = version.findings.filter((f) => {
-      if (scope === 'valid_and_raw') {
-        return f.status !== FindingStatusEnum.noise;
-      }
-      return (
-        f.status === FindingStatusEnum.pain ||
-        f.status === FindingStatusEnum.workaround ||
-        f.status === FindingStatusEnum.positive
-      );
+    // Offline / fallback clustering: ONLY process findings flagged isIncludedInAnalysis === true
+    const eligibleFindings = version.findings.filter(
+      (f) => Boolean(f.isIncludedInAnalysis) && f.status !== FindingStatusEnum.noise
+    );
+    const activeCodes = new Set(eligibleFindings.map((f) => f.code));
+
+    const manualClusters = await this.prisma.cluster.findMany({
+      where: { versionId, isManual: true },
     });
+    for (const mc of manualClusters) {
+      const currentIds = Array.isArray(mc.findingIds)
+        ? (mc.findingIds as string[])
+        : [];
+      const prunedIds = currentIds.filter((code) => activeCodes.has(code));
+      if (prunedIds.length !== currentIds.length) {
+        await this.prisma.cluster
+          .update({
+            where: { id: mc.id },
+            data: {
+              findingIds: prunedIds as Prisma.InputJsonValue,
+              frequency: prunedIds.length,
+            },
+          })
+          .catch(() => undefined);
+      }
+    }
 
     const groups = new Map<string, { lane: 'pain' | 'workaround' | 'positive'; ids: string[] }>();
     for (const f of eligibleFindings) {
@@ -150,20 +165,13 @@ export class SynthesisService {
         author: f.author,
         source: f.source,
       });
-      if (
-        scope === 'valid_and_raw' &&
-        f.status === FindingStatusEnum.raw &&
-        h.suggestedStatus === 'Noise / Archived' &&
-        h.confidence >= 0.85
-      ) {
-        continue;
-      }
       const lane: 'pain' | 'workaround' | 'positive' =
-        f.status === FindingStatusEnum.positive
+        f.sentimentLabel === 'positive' || f.status === FindingStatusEnum.positive
           ? 'positive'
-          : f.status === FindingStatusEnum.workaround
+          : f.sentimentLabel === 'workaround' ||
+            f.status === FindingStatusEnum.workaround
           ? 'workaround'
-          : f.status === FindingStatusEnum.pain
+          : f.sentimentLabel === 'pain' || f.status === FindingStatusEnum.pain
           ? 'pain'
           : h.lane === 'positive'
           ? 'positive'
@@ -244,12 +252,29 @@ export class SynthesisService {
 
     let updatedCount = 0;
     if (targetCodes.length > 0) {
+      const updateData: Prisma.FindingUpdateManyMutationInput = {
+        status: targetStatus,
+      };
+      if (
+        targetStatus === FindingStatusEnum.pain ||
+        targetStatus === FindingStatusEnum.workaround ||
+        targetStatus === FindingStatusEnum.positive
+      ) {
+        updateData.sentimentLabel =
+          targetStatus === FindingStatusEnum.pain
+            ? 'pain'
+            : targetStatus === FindingStatusEnum.workaround
+            ? 'workaround'
+            : 'positive';
+      } else if (targetStatus === FindingStatusEnum.noise) {
+        updateData.isIncludedInAnalysis = false;
+      }
       const res = await this.prisma.finding.updateMany({
         where: {
           versionId: cluster.versionId,
           OR: [{ code: { in: targetCodes } }, { id: { in: targetCodes } }],
         },
-        data: { status: targetStatus },
+        data: updateData,
       });
       updatedCount = res.count;
     }
@@ -257,6 +282,9 @@ export class SynthesisService {
     if (targetStatus === FindingStatusEnum.noise) {
       await this.prisma.cluster
         .delete({ where: { id: clusterId } })
+        .catch(() => undefined);
+      await this.workerBridge
+        .enqueueDebouncedClustering(cluster.versionId, 2000)
         .catch(() => undefined);
     } else if (targetStatus === FindingStatusEnum.positive) {
       await this.prisma.cluster
@@ -292,7 +320,40 @@ export class SynthesisService {
     dto: CreateManualClusterDto
   ) {
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
-    const ids = Array.isArray(dto.findingIds) ? dto.findingIds : [];
+    const requestedIds = Array.isArray(dto.findingIds)
+      ? Array.from(
+          new Set(
+            dto.findingIds
+              .map((id) => String(id).trim())
+              .filter(Boolean)
+          )
+        )
+      : [];
+
+    const validVersionFindings =
+      requestedIds.length > 0
+        ? await this.prisma.finding.findMany({
+            where: {
+              versionId,
+              code: { in: requestedIds },
+              status: { not: FindingStatusEnum.noise },
+            },
+            select: { code: true, isIncludedInAnalysis: true },
+          })
+        : [];
+    const validCodeSet = new Set(validVersionFindings.map((f) => f.code));
+    const ids = requestedIds.filter((id) => validCodeSet.has(id));
+
+    const toIncludeCodes = validVersionFindings
+      .filter((f) => !f.isIncludedInAnalysis)
+      .map((f) => f.code);
+    if (toIncludeCodes.length > 0) {
+      await this.prisma.finding.updateMany({
+        where: { versionId, code: { in: toIncludeCodes } },
+        data: { isIncludedInAnalysis: true },
+      });
+    }
+
     const created = await this.prisma.cluster.create({
       data: {
         versionId,
@@ -317,12 +378,54 @@ export class SynthesisService {
 
   async updateCluster(id: string, userId: string, dto: UpdateClusterDto) {
     const owned = await this.ownership.assertClusterOwner(id, userId);
+    let nextFindingIds: string[] | undefined;
+
+    if (Array.isArray(dto.findingIds)) {
+      const requestedIds = Array.from(
+        new Set(
+          dto.findingIds.map((fid) => String(fid).trim()).filter(Boolean)
+        )
+      );
+      const validVersionFindings =
+        requestedIds.length > 0
+          ? await this.prisma.finding.findMany({
+              where: {
+                versionId: owned.versionId,
+                code: { in: requestedIds },
+                status: { not: FindingStatusEnum.noise },
+              },
+              select: { code: true, isIncludedInAnalysis: true },
+            })
+          : [];
+      const validCodeSet = new Set(validVersionFindings.map((f) => f.code));
+      nextFindingIds = requestedIds.filter((fid) => validCodeSet.has(fid));
+
+      const toIncludeCodes = validVersionFindings
+        .filter((f) => !f.isIncludedInAnalysis)
+        .map((f) => f.code);
+      if (toIncludeCodes.length > 0) {
+        await this.prisma.finding.updateMany({
+          where: {
+            versionId: owned.versionId,
+            code: { in: toIncludeCodes },
+          },
+          data: { isIncludedInAnalysis: true },
+        });
+      }
+    }
+
     const updated = await this.prisma.cluster.update({
       where: { id },
       data: {
-        selected: dto.selected,
-        theme: dto.theme,
-        description: dto.description,
+        ...(dto.selected !== undefined ? { selected: dto.selected } : {}),
+        ...(dto.theme !== undefined ? { theme: dto.theme } : {}),
+        ...(dto.description !== undefined ? { description: dto.description } : {}),
+        ...(nextFindingIds !== undefined
+          ? {
+              findingIds: nextFindingIds as Prisma.InputJsonValue,
+              frequency: nextFindingIds.length,
+            }
+          : {}),
       },
     });
     await this.events.emitWorkspaceEvent({
@@ -399,6 +502,17 @@ export class SynthesisService {
       );
     }
 
+    const activeAnalysisFindings = version.findings.filter(
+      (f) => Boolean(f.isIncludedInAnalysis) && f.status !== FindingStatusEnum.noise
+    );
+    const activeAnalysisCodes = new Set(activeAnalysisFindings.map((f) => f.code));
+
+    if (activeAnalysisFindings.length === 0) {
+      throw new BadRequestException(
+        'Belum ada temuan yang dicentang sebagai "Sertakan menjadi bahan analisa". Centang minimal 1 temuan di tab Hasil Temuan.'
+      );
+    }
+
     let selectedClusters =
       dto.clusterIds && dto.clusterIds.length > 0
         ? version.clusters.filter((c) => dto.clusterIds!.includes(c.id))
@@ -408,29 +522,18 @@ export class SynthesisService {
       selectedClusters = version.clusters;
     }
 
+    // Keep only clusters that still hold at least 1 active analysis finding
+    selectedClusters = selectedClusters.filter((c) => {
+      const ids = Array.isArray(c.findingIds) ? (c.findingIds as string[]) : [];
+      return ids.some((id) => activeAnalysisCodes.has(id));
+    });
+
     if (selectedClusters.length === 0) {
-      // Auto-cluster non-noise findings directly so 1-click AI Synthesis works even before manual clustering
-      const hasValidFindings = version.findings.some(
-        (f) =>
-          f.status === FindingStatusEnum.pain ||
-          f.status === FindingStatusEnum.workaround ||
-          f.status === FindingStatusEnum.positive
-      );
-      const eligible = version.findings.filter((f) => {
-        if (f.status === FindingStatusEnum.noise) return false;
-        if (hasValidFindings) {
-          return (
-            f.status === FindingStatusEnum.pain ||
-            f.status === FindingStatusEnum.workaround ||
-            f.status === FindingStatusEnum.positive
-          );
-        }
-        return true;
-      });
+      const eligible = activeAnalysisFindings;
 
       if (eligible.length === 0) {
         throw new BadRequestException(
-          'Belum ada temuan riset yang dapat disintesis. Tarik atau tambahkan temuan terlebih dahulu.'
+          'Belum ada temuan riset yang disertakan sebagai bahan analisa. Centang temuan di Hasil Temuan terlebih dahulu.'
         );
       }
 
@@ -445,11 +548,12 @@ export class SynthesisService {
           source: f.source,
         });
         const lane: 'pain' | 'workaround' | 'positive' =
-          f.status === FindingStatusEnum.positive
+          f.sentimentLabel === 'positive' || f.status === FindingStatusEnum.positive
             ? 'positive'
-            : f.status === FindingStatusEnum.workaround
+            : f.sentimentLabel === 'workaround' ||
+              f.status === FindingStatusEnum.workaround
             ? 'workaround'
-            : f.status === FindingStatusEnum.pain
+            : f.sentimentLabel === 'pain' || f.status === FindingStatusEnum.pain
             ? 'pain'
             : h.lane === 'positive'
             ? 'positive'
@@ -605,13 +709,15 @@ export class SynthesisService {
     const maxQuotes = isUnlimitedQuotes
       ? Number.MAX_SAFE_INTEGER
       : resolvedConfig.maxQuotesPerRun;
-    const findingByCode = new Map(version.findings.map((f) => [f.code, f]));
+    const findingByCode = new Map(
+      activeAnalysisFindings.map((f) => [f.code, f])
+    );
 
     let quoteBudget = maxQuotes;
     const clustersContext = selectedClusters.map((c) => {
-      const codes = Array.isArray(c.findingIds)
-        ? (c.findingIds as string[])
-        : [];
+      const codes = (
+        Array.isArray(c.findingIds) ? (c.findingIds as string[]) : []
+      ).filter((code) => activeAnalysisCodes.has(code));
       const quotes: {
         id: string;
         quote: string;
@@ -831,31 +937,13 @@ export class SynthesisService {
     const existingAiDrafts = version.findings.filter(
       (f) => Boolean(f.empathyQuadrant) && f.empathySource !== 'manual'
     );
-    const eligibleNonNoise = version.findings.filter(
+    const candidates = version.findings.filter(
       (f) =>
         (!f.empathyQuadrant || (replaceDrafts && f.empathySource !== 'manual')) &&
+        Boolean(f.isIncludedInAnalysis) &&
         f.status !== FindingStatusEnum.noise &&
         (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
     );
-
-    const validCandidates = eligibleNonNoise.filter(
-      (f) =>
-        f.status === FindingStatusEnum.pain ||
-        f.status === FindingStatusEnum.workaround ||
-        f.status === FindingStatusEnum.positive
-    );
-
-    const rawCandidates = eligibleNonNoise.filter(
-      (f) => f.status === FindingStatusEnum.raw
-    );
-
-    // Smart fallback: always prioritize Valid (>0), automatically fall back to Raw when Valid === 0
-    const candidates =
-      validCandidates.length > 0
-        ? validCandidates
-        : resolvedConfig.includeRawFindings
-        ? rawCandidates
-        : [];
 
     const filteredCandidates = candidates.filter(
       (f) => !isTutorialOrPromoContent(f.quote)
@@ -908,9 +996,13 @@ export class SynthesisService {
             ? `${draftsToClear.length} draf AI lama dibersihkan (${skippedTutorialCount > 0 ? `${skippedTutorialCount} konten promo/tutorial disaring` : 'tidak ada temuan baru untuk dipetakan'}).`
             : skippedTutorialCount > 0
             ? `${skippedTutorialCount} kutipan dilewati karena terdeteksi konten tutorial/promosi. Tidak ada temuan pengalaman pengguna baru untuk dipetakan.`
-            : validCandidates.length === 0 && !resolvedConfig.includeRawFindings
-            ? 'Tidak ada temuan Valid baru untuk dipetakan. Triage temuan terlebih dahulu atau izinkan Raw di Pengaturan AI.'
-            : 'Semua temuan aktif sudah berada pada kuadran Empathy Map.',
+            : !version.findings.some(
+                (f) =>
+                  Boolean(f.isIncludedInAnalysis) &&
+                  f.status !== FindingStatusEnum.noise
+              )
+            ? 'Belum ada temuan yang dicentang “Sertakan menjadi bahan analisa” di tab Hasil Temuan.'
+            : 'Semua temuan bahan analisa sudah berada pada kuadran Empathy Map.',
       };
     }
 

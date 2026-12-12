@@ -8,6 +8,8 @@ export type SourcePlatform =
   | 'Jurnal (OpenAlex)'
   | 'CSV / Manual';
 
+export type SentimentLabel = 'pain' | 'workaround' | 'positive';
+
 export type FindingStatus =
   | 'Raw / Perlu Triage'
   | 'Pain Point'
@@ -91,6 +93,8 @@ export interface KeywordChannelSyncReport {
   status: ChannelSyncStatus;
   collectedCount: number;
   fetchedCount?: number;
+  passedFilterCount?: number;
+  filteredOutCount?: number;
   addedCount?: number;
   message: string;
   syncedAt: string;
@@ -198,6 +202,8 @@ export interface Finding {
   referenceUrl: string;
   createdAt: string;
   status: FindingStatus;
+  sentimentLabel?: SentimentLabel | null;
+  isIncludedInAnalysis?: boolean;
   labels: string[];
   quadrant?: EmpathyQuadrant;
   empathySource?: 'ai' | 'manual';
@@ -227,6 +233,12 @@ export interface RunLocalClusteringRequestDto {
 export interface BulkUpdateFindingsStatusDto {
   findingIds: string[];
   status: FindingStatus;
+  isIncludedInAnalysis?: boolean;
+}
+
+export interface BulkUpdateFindingsAnalysisDto {
+  findingIds: string[];
+  isIncludedInAnalysis: boolean;
 }
 
 export interface AutoTriageFindingsDto {
@@ -817,6 +829,7 @@ export type WorkspaceRealtimeEventType =
   | 'version-updated'
   | 'keyword-updated'
   | 'finding-updated'
+  | 'cluster-reclustering'
   | 'cluster-updated'
   | 'point-updated'
   | 'moscow-updated'

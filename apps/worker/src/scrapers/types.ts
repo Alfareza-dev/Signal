@@ -6,6 +6,10 @@ import {
   SourcePlatform,
 } from '@signal/shared';
 
+export interface PlaywrightSessionPoolLike {
+  closeAll(): Promise<void>;
+}
+
 export interface SessionCookiesConfig {
   twitter?: string;
   instagram?: string;
@@ -23,6 +27,8 @@ export interface ScrapeAdapterContext {
   sessionCookies?: SessionCookiesConfig;
   monitoredAppIds?: string[];
   monitoredInstagramHandles?: string[];
+  brandAnchors?: string[];
+  projectTitle?: string;
   scopeType?: KeywordScopeType;
   targetAccounts?: KeywordScopeTargetAccount[];
   postUrls?: string[];
@@ -34,6 +40,7 @@ export interface ScrapeAdapterContext {
   timeoutMs?: number;
   partialItems?: RawScrapedItem[];
   capturedSetCookies?: string[];
+  sessionPool?: PlaywrightSessionPoolLike;
 }
 
 export class AdapterTimeoutError extends Error {
@@ -122,9 +129,142 @@ const USER_AGENTS = [
   'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0.0.0 Safari/537.36',
 ];
 
+export function sanitizeDesktopUserAgent(ua?: string): string {
+  const cleaned = (ua || '').replace(/HeadlessChrome\/\S*/gi, 'Chrome/131.0.0.0').trim();
+  if (!cleaned || /headless/i.test(cleaned)) {
+    return USER_AGENTS[0];
+  }
+  return cleaned;
+}
+
 export function pickUserAgent(rotate: boolean, index = 0): string {
   if (!rotate) return USER_AGENTS[0];
   return USER_AGENTS[index % USER_AGENTS.length];
+}
+
+const GENERIC_PROJECT_TOKENS = new Set([
+  'riset',
+  'research',
+  'project',
+  'proyek',
+  'uxr',
+  'signal',
+  'aplikasi',
+  'app',
+  'kendala',
+  'masalah',
+  'problem',
+  'error',
+  'bug',
+  'login',
+  'otp',
+  'gagal',
+  'susah',
+  'testing',
+  'test',
+  'qa',
+  'analisis',
+  'analisa',
+  'evaluasi',
+  'studi',
+  'study',
+  'versi',
+  'data',
+  'untuk',
+  'yang',
+  'dan',
+  'atau',
+  'dari',
+  'pada',
+  'tentang',
+  'pengguna',
+  'user',
+  'fitur',
+  'layanan',
+]);
+
+export function extractSmartBrandAnchors(input: {
+  targetAccounts?: KeywordScopeTargetAccount[];
+  monitoredHandles?: string[];
+  projectTitle?: string;
+}): string[] {
+  const anchors: string[] = [];
+  const seen = new Set<string>();
+  const pushAnchor = (raw: string) => {
+    const clean = raw
+      .replace(/^@+/, '')
+      .replace(/\s*\(.*?\)\s*$/, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    if (clean.length < 2 || clean.length > 32) return;
+    if (/^[a-z0-9_]+(\.[a-z0-9_]+)+$/i.test(clean)) return;
+    const firstWord = clean.split(/\s+/)[0] || clean;
+    if (firstWord.length < 2 || GENERIC_PROJECT_TOKENS.has(firstWord.toLowerCase())) {
+      return;
+    }
+    const key = firstWord.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      anchors.push(firstWord);
+    }
+  };
+
+  for (const acc of input.targetAccounts || []) {
+    if (acc.displayName) pushAnchor(acc.displayName);
+    if (acc.identifier) pushAnchor(acc.identifier);
+  }
+  for (const h of input.monitoredHandles || []) {
+    pushAnchor(h);
+  }
+
+  // Fallback to project title words only if no explicit account targets/mentions exist
+  if (anchors.length === 0 && input.projectTitle) {
+    const tokens = input.projectTitle
+      .replace(/[^a-zA-Z0-9À-ÖØ-öø-ÿ\s-]/g, ' ')
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !GENERIC_PROJECT_TOKENS.has(t.toLowerCase()));
+    for (const tok of tokens.slice(0, 2)) {
+      pushAnchor(tok);
+    }
+  }
+
+  return anchors.slice(0, 3);
+}
+
+export function expandTermsWithBrand(
+  terms: string[],
+  brandAnchors?: string[],
+  maxTerms = 4
+): string[] {
+  const cleanTerms = Array.from(
+    new Set(terms.map((t) => t.trim()).filter(Boolean))
+  );
+  if (!brandAnchors || brandAnchors.length === 0) {
+    return cleanTerms.slice(0, maxTerms);
+  }
+
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const pushTerm = (t: string) => {
+    const norm = t.replace(/\s+/g, ' ').trim();
+    const key = norm.toLowerCase();
+    if (!norm || seen.has(key)) return;
+    seen.add(key);
+    out.push(norm);
+  };
+
+  const primaryBrand = brandAnchors[0];
+  for (const term of cleanTerms) {
+    const lower = term.toLowerCase();
+    const alreadyHasBrand = brandAnchors.some((b) =>
+      lower.includes(b.toLowerCase())
+    );
+    if (!alreadyHasBrand && primaryBrand) {
+      pushTerm(`${primaryBrand} ${term}`);
+    }
+    pushTerm(term);
+  }
+  return out.slice(0, maxTerms);
 }
 
 export function extractCleanTerm(query: string): string {

@@ -11,7 +11,9 @@ import {
   calculateFindingScore,
   classifyFindingHeuristic,
   Finding,
+  fromSentimentLabelToStatus,
   ThresholdConfig,
+  toSentimentLabel,
 } from '@signal/shared';
 import {
   fromFindingStatusEnum,
@@ -20,6 +22,7 @@ import {
 import { EventsService } from '../events/events.service';
 import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { WorkerBridgeService } from '../queues/worker-bridge.service';
 import { CreateFindingDto, UpdateFindingDto } from './findings.dto';
 
 @Injectable()
@@ -27,8 +30,169 @@ export class FindingsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly ownership: OwnershipService,
-    private readonly events: EventsService
+    private readonly events: EventsService,
+    private readonly workerBridge: WorkerBridgeService
   ) {}
+
+  private async pruneExcludedFromClustersAndTriggerRecluster(params: {
+    versionId: string;
+    userId: string;
+    projectId: string;
+    excludedCodes?: string[];
+    triggerRecluster?: boolean;
+  }) {
+    const {
+      versionId,
+      userId,
+      projectId,
+      excludedCodes = [],
+      triggerRecluster = true,
+    } = params;
+
+    const activeFindings = await this.prisma.finding.findMany({
+      where: {
+        versionId,
+        isIncludedInAnalysis: true,
+        status: { not: FindingStatusEnum.noise },
+      },
+      select: { code: true },
+    });
+    const activeCodes = new Set(activeFindings.map((f) => f.code));
+
+    if (excludedCodes.length > 0 || activeCodes.size === 0) {
+      const excludedSet = new Set(excludedCodes);
+      const clusters = await this.prisma.cluster.findMany({
+        where: { versionId },
+      });
+      for (const c of clusters) {
+        const currentIds = Array.isArray(c.findingIds)
+          ? (c.findingIds as string[])
+          : [];
+        const filtered = currentIds.filter(
+          (code) => activeCodes.has(code) && !excludedSet.has(code)
+        );
+        if (filtered.length !== currentIds.length) {
+          if (filtered.length === 0 && !c.isManual) {
+            await this.prisma.cluster
+              .delete({ where: { id: c.id } })
+              .catch(() => undefined);
+          } else {
+            await this.prisma.cluster
+              .update({
+                where: { id: c.id },
+                data: {
+                  findingIds: filtered as Prisma.InputJsonValue,
+                  frequency: filtered.length,
+                },
+              })
+              .catch(() => undefined);
+          }
+        }
+      }
+
+      // Sinkronkan poin diskusi (ExtractedPoint) & Prioritas (MoscowItem)
+      // agar poin lama yang seluruh buktinya sudah diarsipkan/dicabut tidak menyangkut.
+      const existingPoints = await this.prisma.extractedPoint.findMany({
+        where: { versionId },
+        select: { id: true, evidenceIds: true, validationStatus: true },
+      });
+
+      const validPointIds = new Set<string>();
+      for (const pt of existingPoints) {
+        const rawIds = Array.isArray(pt.evidenceIds)
+          ? (pt.evidenceIds as string[])
+          : [];
+        if (rawIds.length > 0) {
+          const remainingIds = rawIds.filter(
+            (code) => activeCodes.has(code) && !excludedSet.has(code)
+          );
+          if (remainingIds.length === 0) {
+            await this.prisma.moscowItem
+              .deleteMany({ where: { versionId, sourcePointId: pt.id } })
+              .catch(() => undefined);
+            await this.prisma.extractedPoint
+              .delete({ where: { id: pt.id } })
+              .catch(() => undefined);
+            continue;
+          }
+          validPointIds.add(pt.id);
+          if (remainingIds.length !== rawIds.length) {
+            await this.prisma.extractedPoint
+              .update({
+                where: { id: pt.id },
+                data: {
+                  evidenceIds: remainingIds as Prisma.InputJsonValue,
+                },
+              })
+              .catch(() => undefined);
+          }
+        } else if (pt.validationStatus === 'manual') {
+          validPointIds.add(pt.id);
+        } else {
+          // Poin ekstraksi AI tanpa ID bukti sama sekali
+          await this.prisma.moscowItem
+            .deleteMany({ where: { versionId, sourcePointId: pt.id } })
+            .catch(() => undefined);
+          await this.prisma.extractedPoint
+            .delete({ where: { id: pt.id } })
+            .catch(() => undefined);
+        }
+      }
+
+      if (activeCodes.size === 0) {
+        await this.prisma.moscowItem
+          .deleteMany({
+            where: {
+              versionId,
+              OR: [
+                { sourcePointId: { not: null } },
+                { sourceType: { in: ['Sintesis AI', 'Rekomendasi', 'Cluster'] } },
+              ],
+            },
+          })
+          .catch(() => undefined);
+      } else {
+        const orphanMoscow = await this.prisma.moscowItem.findMany({
+          where: { versionId, sourcePointId: { not: null } },
+          select: { id: true, sourcePointId: true },
+        });
+        const orphanIds = orphanMoscow
+          .filter((m) => m.sourcePointId && !validPointIds.has(m.sourcePointId))
+          .map((m) => m.id);
+        if (orphanIds.length > 0) {
+          await this.prisma.moscowItem
+            .deleteMany({ where: { id: { in: orphanIds } } })
+            .catch(() => undefined);
+        }
+      }
+    }
+
+    await this.prisma.researchVersion
+      .update({
+        where: { id: versionId },
+        data:
+          activeCodes.size === 0
+            ? { isAiStale: false, brief: Prisma.DbNull }
+            : { isAiStale: true },
+      })
+      .catch(() => undefined);
+
+    if (triggerRecluster) {
+      const queued = await this.workerBridge
+        .enqueueDebouncedClustering(versionId, 2000)
+        .catch(() => null);
+      if (queued) {
+        await this.events.emitWorkspaceEvent({
+          type: 'cluster-reclustering',
+          ownerId: userId,
+          projectId,
+          versionId,
+        });
+      }
+      return queued;
+    }
+    return null;
+  }
 
   async create(versionId: string, userId: string, dto: CreateFindingDto) {
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
@@ -73,7 +237,19 @@ export class FindingsService {
       authorFreqMap
     );
 
-    const status = toFindingStatusEnum(dto.status);
+    const rawStatus = toFindingStatusEnum(dto.status);
+    const sentimentLabel =
+      dto.sentimentLabel !== undefined
+        ? toSentimentLabel(dto.sentimentLabel)
+        : toSentimentLabel(dto.status);
+    const status =
+      dto.status === undefined && sentimentLabel
+        ? toFindingStatusEnum(fromSentimentLabelToStatus(sentimentLabel))
+        : rawStatus;
+    const isIncludedInAnalysis =
+      status === FindingStatusEnum.noise
+        ? false
+        : Boolean(dto.isIncludedInAnalysis);
     let maxNum = 100;
     for (const f of version.findings) {
       const m = f.code.match(/FND-(\d+)/);
@@ -108,6 +284,8 @@ export class FindingsService {
             referenceUrl: normalizedUrl || 'local://manual',
             score: evalScore.totalScore,
             status,
+            sentimentLabel,
+            isIncludedInAnalysis,
             labels: (dto.labels || []) as Prisma.InputJsonValue,
             empathyQuadrant: dto.empathyQuadrant,
             isMentionCollection: evalScore.isMentionCollection,
@@ -160,14 +338,12 @@ export class FindingsService {
       }
     }
 
-    if (
-      status === FindingStatusEnum.pain ||
-      status === FindingStatusEnum.workaround ||
-      status === FindingStatusEnum.positive
-    ) {
-      await this.prisma.researchVersion.update({
-        where: { id: versionId },
-        data: { isAiStale: true },
+    if (isIncludedInAnalysis) {
+      await this.pruneExcludedFromClustersAndTriggerRecluster({
+        versionId,
+        userId,
+        projectId: owned.projectId,
+        triggerRecluster: true,
       });
     }
 
@@ -199,16 +375,48 @@ export class FindingsService {
       throw new NotFoundException(`Temuan ${idOrCode} tidak ditemukan.`);
     }
 
-    const nextStatus =
+    let nextStatus =
       dto.status !== undefined
         ? toFindingStatusEnum(dto.status)
         : existing.status;
+
+    let nextSentimentLabel: string | null = existing.sentimentLabel ?? null;
+    if (dto.sentimentLabel !== undefined) {
+      nextSentimentLabel = toSentimentLabel(dto.sentimentLabel);
+      if (dto.status === undefined && nextStatus !== FindingStatusEnum.noise) {
+        nextStatus = toFindingStatusEnum(
+          fromSentimentLabelToStatus(
+            nextSentimentLabel as 'pain' | 'workaround' | 'positive' | null
+          )
+        );
+      }
+    } else if (dto.status !== undefined) {
+      if (
+        nextStatus === FindingStatusEnum.pain ||
+        nextStatus === FindingStatusEnum.workaround ||
+        nextStatus === FindingStatusEnum.positive
+      ) {
+        nextSentimentLabel = toSentimentLabel(fromFindingStatusEnum(nextStatus));
+      } else if (nextStatus === FindingStatusEnum.raw) {
+        nextSentimentLabel = null;
+      }
+    }
+
+    // Changing sentiment label NEVER auto-includes finding into active analysis.
+    const nextIncluded =
+      nextStatus === FindingStatusEnum.noise
+        ? false
+        : dto.isIncludedInAnalysis !== undefined
+        ? Boolean(dto.isIncludedInAnalysis)
+        : Boolean(existing.isIncludedInAnalysis);
 
     const updated = await this.prisma.finding.update({
       where: { id: existing.id },
       data: {
         quote: dto.quote,
         status: nextStatus,
+        sentimentLabel: nextSentimentLabel,
+        isIncludedInAnalysis: nextIncluded,
         labels: dto.labels as Prisma.InputJsonValue | undefined,
         empathyQuadrant:
           dto.empathyQuadrant === undefined ? undefined : dto.empathyQuadrant,
@@ -225,16 +433,23 @@ export class FindingsService {
       },
     });
 
-    const isValidStatus = (s: FindingStatusEnum) =>
-      s === FindingStatusEnum.pain ||
-      s === FindingStatusEnum.workaround ||
-      s === FindingStatusEnum.positive;
+    const includedChanged =
+      Boolean(existing.isIncludedInAnalysis) !== nextIncluded;
+    const sentimentChangedWhileIncluded =
+      nextIncluded &&
+      (existing.status !== nextStatus ||
+        (existing.sentimentLabel ?? null) !== nextSentimentLabel);
 
-    if (isValidStatus(existing.status) || isValidStatus(nextStatus)) {
-      await this.prisma.researchVersion.update({
-        where: { id: existing.versionId },
-        data: { isAiStale: true },
+    let reclusterQueued = false;
+    if (includedChanged || sentimentChangedWhileIncluded) {
+      const queued = await this.pruneExcludedFromClustersAndTriggerRecluster({
+        versionId: existing.versionId,
+        userId,
+        projectId: owned.projectId,
+        excludedCodes: !nextIncluded ? [existing.code] : [],
+        triggerRecluster: true,
       });
+      reclusterQueued = Boolean(queued);
     }
 
     await this.events.emitWorkspaceEvent({
@@ -244,7 +459,10 @@ export class FindingsService {
       versionId: existing.versionId,
     });
 
-    return updated;
+    return {
+      ...updated,
+      reclusterQueued,
+    };
   }
 
   async remove(idOrCode: string, userId: string, versionId?: string) {
@@ -273,17 +491,14 @@ export class FindingsService {
         .catch(() => undefined);
     }
 
-    if (
-      existing.status === FindingStatusEnum.pain ||
-      existing.status === FindingStatusEnum.workaround ||
-      existing.status === FindingStatusEnum.positive
-    ) {
-      await this.prisma.researchVersion
-        .update({
-          where: { id: existing.versionId },
-          data: { isAiStale: true },
-        })
-        .catch(() => undefined);
+    if (existing.isIncludedInAnalysis) {
+      await this.pruneExcludedFromClustersAndTriggerRecluster({
+        versionId: existing.versionId,
+        userId,
+        projectId: owned.projectId,
+        excludedCodes: [existing.code],
+        triggerRecluster: true,
+      });
     }
 
     await this.events.emitWorkspaceEvent({
@@ -300,25 +515,68 @@ export class FindingsService {
     versionId: string,
     userId: string,
     findingIds: string[],
-    statusLabel: string
+    statusLabel: string,
+    isIncludedInAnalysis?: boolean
   ) {
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
     const nextStatus = toFindingStatusEnum(statusLabel);
-    const res = await this.prisma.finding.updateMany({
+    const affectedRows = await this.prisma.finding.findMany({
       where: {
         versionId,
         OR: [{ code: { in: findingIds } }, { id: { in: findingIds } }],
       },
-      data: { status: nextStatus },
+      select: { id: true, code: true, isIncludedInAnalysis: true },
     });
 
-    await this.prisma.researchVersion
-      .update({
-        where: { id: versionId },
-        data: { isAiStale: true },
-      })
-      .catch(() => undefined);
+    const data: Prisma.FindingUpdateManyMutationInput = {
+      status: nextStatus,
+    };
+    if (
+      nextStatus === FindingStatusEnum.pain ||
+      nextStatus === FindingStatusEnum.workaround ||
+      nextStatus === FindingStatusEnum.positive
+    ) {
+      data.sentimentLabel = toSentimentLabel(statusLabel);
+    } else if (nextStatus === FindingStatusEnum.raw) {
+      data.sentimentLabel = null;
+    }
+
+    if (nextStatus === FindingStatusEnum.noise) {
+      data.isIncludedInAnalysis = false;
+    } else if (isIncludedInAnalysis !== undefined) {
+      data.isIncludedInAnalysis = Boolean(isIncludedInAnalysis);
+    }
+
+    const res = await this.prisma.finding.updateMany({
+      where: {
+        versionId,
+        id: { in: affectedRows.map((r) => r.id) },
+      },
+      data,
+    });
+
+    const previouslyIncludedCodes = affectedRows
+      .filter((r) => r.isIncludedInAnalysis)
+      .map((r) => r.code);
+    const excludedCodes =
+      nextStatus === FindingStatusEnum.noise || isIncludedInAnalysis === false
+        ? previouslyIncludedCodes
+        : [];
+    const shouldRecluster =
+      excludedCodes.length > 0 ||
+      Boolean(isIncludedInAnalysis) ||
+      previouslyIncludedCodes.length > 0;
+
+    if (shouldRecluster) {
+      await this.pruneExcludedFromClustersAndTriggerRecluster({
+        versionId,
+        userId,
+        projectId: owned.projectId,
+        excludedCodes,
+        triggerRecluster: true,
+      });
+    }
 
     await this.events.emitWorkspaceEvent({
       type: 'finding-updated',
@@ -331,6 +589,99 @@ export class FindingsService {
       versionId,
       status: statusLabel,
       updatedCount: res.count,
+      reclusterQueued: shouldRecluster,
+    };
+  }
+
+  async bulkUpdateAnalysis(
+    versionId: string,
+    userId: string,
+    findingIds: string[],
+    isIncludedInAnalysis: boolean
+  ) {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
+
+    const matched = await this.prisma.finding.findMany({
+      where: {
+        versionId,
+        OR: [{ code: { in: findingIds } }, { id: { in: findingIds } }],
+      },
+      select: {
+        id: true,
+        code: true,
+        status: true,
+        sentimentLabel: true,
+        isIncludedInAnalysis: true,
+      },
+    });
+
+    if (matched.length === 0) {
+      return {
+        versionId,
+        isIncludedInAnalysis,
+        updatedCount: 0,
+        reclusterQueued: false,
+      };
+    }
+
+    let updatedCount = 0;
+    if (isIncludedInAnalysis) {
+      const normalIds = matched
+        .filter((r) => r.status !== FindingStatusEnum.noise)
+        .map((r) => r.id);
+      if (normalIds.length > 0) {
+        const res = await this.prisma.finding.updateMany({
+          where: { id: { in: normalIds } },
+          data: { isIncludedInAnalysis: true },
+        });
+        updatedCount += res.count;
+      }
+      const archivedRows = matched.filter(
+        (r) => r.status === FindingStatusEnum.noise
+      );
+      for (const row of archivedRows) {
+        const restoredStatus = toFindingStatusEnum(
+          fromSentimentLabelToStatus(
+            toSentimentLabel(row.sentimentLabel)
+          )
+        );
+        await this.prisma.finding.update({
+          where: { id: row.id },
+          data: { status: restoredStatus, isIncludedInAnalysis: true },
+        });
+        updatedCount += 1;
+      }
+    } else {
+      const res = await this.prisma.finding.updateMany({
+        where: { id: { in: matched.map((r) => r.id) } },
+        data: { isIncludedInAnalysis: false },
+      });
+      updatedCount = res.count;
+    }
+
+    const excludedCodes = !isIncludedInAnalysis
+      ? matched.map((r) => r.code)
+      : [];
+    const queued = await this.pruneExcludedFromClustersAndTriggerRecluster({
+      versionId,
+      userId,
+      projectId: owned.projectId,
+      excludedCodes,
+      triggerRecluster: true,
+    });
+
+    await this.events.emitWorkspaceEvent({
+      type: 'finding-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+
+    return {
+      versionId,
+      isIncludedInAnalysis,
+      updatedCount,
+      reclusterQueued: Boolean(queued),
     };
   }
 
@@ -387,7 +738,7 @@ export class FindingsService {
       if (targetIds.length > 0) {
         const res = await this.prisma.finding.updateMany({
           where: { id: { in: targetIds } },
-          data: { status: FindingStatusEnum.noise },
+          data: { status: FindingStatusEnum.noise, isIncludedInAnalysis: false },
         });
         updatedCount = res.count;
       }
@@ -416,9 +767,16 @@ export class FindingsService {
 
       for (const [targetStatus, ids] of buckets.entries()) {
         if (ids.length === 0) continue;
+        const nextSentiment = toSentimentLabel(fromFindingStatusEnum(targetStatus));
         const res = await this.prisma.finding.updateMany({
           where: { id: { in: ids } },
-          data: { status: targetStatus },
+          data: {
+            status: targetStatus,
+            ...(nextSentiment ? { sentimentLabel: nextSentiment } : {}),
+            ...(targetStatus === FindingStatusEnum.noise
+              ? { isIncludedInAnalysis: false }
+              : {}),
+          },
         });
         updatedCount += res.count;
       }
@@ -524,6 +882,13 @@ export class FindingsService {
         referenceUrl: row.referenceUrl,
         createdAt: row.createdAt.toISOString().slice(0, 10),
         status: fromFindingStatusEnum(row.status),
+        sentimentLabel:
+          row.sentimentLabel === 'pain' ||
+          row.sentimentLabel === 'workaround' ||
+          row.sentimentLabel === 'positive'
+            ? row.sentimentLabel
+            : toSentimentLabel(fromFindingStatusEnum(row.status)),
+        isIncludedInAnalysis: Boolean(row.isIncludedInAnalysis),
         labels: Array.isArray(row.labels) ? (row.labels as string[]) : [],
         quadrant: (row.empathyQuadrant as Finding['quadrant']) || undefined,
         interactions: row.interactions,

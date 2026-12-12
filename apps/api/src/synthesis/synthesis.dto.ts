@@ -105,4 +105,9 @@ export class UpdateClusterDto {
   @IsOptional()
   @IsString()
   description?: string;
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  findingIds?: string[];
 }

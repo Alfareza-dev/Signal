@@ -15,6 +15,12 @@ import {
   FindingStatus,
 } from '@/types/problemhub';
 import {
+  getFindingDisplayStatusLabel,
+  getQuadrantDisplayLabel,
+  isFindingIncludedInAnalysis,
+} from '@signal/shared';
+import { InfoTooltip } from '@/components/ui';
+import {
   getLabelColorClass,
   getQuadrantBadgeClass,
   SourceBadge,
@@ -37,10 +43,10 @@ const STATUSES: FindingStatus[] = [
 ];
 
 const QUADRANTS: { value: EmpathyQuadrant; label: string }[] = [
-  { value: 'Says', label: 'Says (Diucapkan)' },
-  { value: 'Thinks', label: 'Thinks (Dipikirkan)' },
-  { value: 'Feels', label: 'Feels (Dirasakan)' },
-  { value: 'Does', label: 'Does (Dilakukan)' },
+  { value: 'Says', label: getQuadrantDisplayLabel('Says') },
+  { value: 'Thinks', label: getQuadrantDisplayLabel('Thinks') },
+  { value: 'Feels', label: getQuadrantDisplayLabel('Feels') },
+  { value: 'Does', label: getQuadrantDisplayLabel('Does') },
 ];
 
 export function FindingDrawer({
@@ -164,7 +170,7 @@ export function FindingDrawer({
 
           <div>
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-2">
-              Status Triage
+              Label Sentimen
             </span>
             <div className="grid grid-cols-2 gap-2">
               {STATUSES.map((status) => {
@@ -173,23 +179,49 @@ export function FindingDrawer({
                   <button
                     key={status}
                     onClick={() => onUpdateFinding(finding.id, { status })}
-                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors ${
+                    className={`flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium text-left transition-colors cursor-pointer ${
                       active
                         ? 'border-[#1D28F2] bg-[#1D28F2] text-white'
                         : 'border-[#DFD7C5] bg-[#FCFBF7] text-[#5B5A6E] hover:bg-[#EFE9DA]'
                     }`}
                   >
                     <StatusIcon status={status} className="w-3.5 h-3.5 shrink-0" />
-                    <span className="truncate">{status}</span>
+                    <span className="truncate flex-1">
+                      {getFindingDisplayStatusLabel(status)}
+                    </span>
+                    {status === 'Workaround' && (
+                      <InfoTooltip
+                        text="Cara pengguna mengakali kendala saat fitur utama bermasalah"
+                        position="top"
+                      />
+                    )}
                   </button>
                 );
               })}
             </div>
+
+            {finding.status !== 'Noise / Archived' && (
+              <label className="mt-3 flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] hover:border-[#1D28F2]/50 cursor-pointer">
+                <span className="text-xs font-semibold text-[#121224]">
+                  Sertakan menjadi bahan analisa
+                </span>
+                <input
+                  type="checkbox"
+                  checked={isFindingIncludedInAnalysis(finding)}
+                  onChange={(e) =>
+                    onUpdateFinding(finding.id, {
+                      isIncludedInAnalysis: e.target.checked,
+                    })
+                  }
+                  className="w-4 h-4 accent-[#1D28F2] cursor-pointer"
+                />
+              </label>
+            )}
           </div>
 
           <div>
             <span className="text-[11px] font-semibold uppercase tracking-wider text-[#5B5A6E] block mb-2">
-              Kuadran Empathy Map
+              Kuadran Peta Empati
             </span>
             {finding.source === 'Jurnal (OpenAlex)' ? (
               <div

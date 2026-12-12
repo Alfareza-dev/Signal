@@ -10,6 +10,7 @@ import {
   Finding,
   findMatchedNoiseKeyword,
   findVerifiedMentionHandle,
+  formatScrapeBreakdown,
   isWithinDateRange,
   KeywordChannelSyncReport,
   KeywordScopeTargetAccount,
@@ -35,6 +36,10 @@ import {
 } from './account-pool';
 import { OpenAlexAdapter } from './openalex.adapter';
 import {
+  createPlaywrightSessionPool,
+  PlaywrightSessionPool,
+} from './playwright-fallback';
+import {
   InstagramAdapter,
   PlayStoreAdapter,
   XAdapter,
@@ -44,6 +49,7 @@ import { FacebookAdapter } from './facebook.adapter';
 import { TikTokAdapter } from './tiktok.adapter';
 import {
   AdapterTimeoutError,
+  extractSmartBrandAnchors,
   isAbortOrTimeoutError,
   pickUserAgent,
   RawScrapedItem,
@@ -110,6 +116,8 @@ export interface ScrapePipelineOptions {
   dateRangeDays?: 7 | 30 | 90 | null;
   excludeKeywords?: string[];
   keywordFilter?: string;
+  projectTitle?: string;
+  sessionPool?: PlaywrightSessionPool;
   existingFindings?: {
     code: string;
     author: string;
@@ -243,9 +251,19 @@ export async function runScrapePipeline(
     : [];
   const maxRating = options.maxRating ?? null;
   const dateRangeDays = options.dateRangeDays ?? null;
+  const brandAnchors = extractSmartBrandAnchors({
+    targetAccounts,
+    monitoredHandles: handles,
+    projectTitle: options.projectTitle,
+  });
+  const ownSessionPool = options.sessionPool
+    ? null
+    : createPlaywrightSessionPool();
+  const activeSessionPool = options.sessionPool || ownSessionPool || undefined;
   const collected: RawScrapedItem[] = [];
   const filteredOutBySource = new Map<string, number>();
   let cancelled = false;
+  try {
   for (let i = 0; i < activeAdapters.length; i++) {
     if (options.isCancelled && (await options.isCancelled())) {
       cancelled = true;
@@ -330,6 +348,8 @@ export async function runScrapePipeline(
         sessionCookies: adapterSessionCookies,
         monitoredAppIds,
         monitoredInstagramHandles,
+        brandAnchors,
+        projectTitle: options.projectTitle,
         scopeType,
         targetAccounts,
         postUrls,
@@ -341,6 +361,7 @@ export async function runScrapePipeline(
         timeoutMs,
         partialItems,
         capturedSetCookies,
+        sessionPool: activeSessionPool,
       };
 
       let timeoutHandle: ReturnType<typeof setTimeout> | null = null;
@@ -447,6 +468,7 @@ export async function runScrapePipeline(
 
     const targetBrandsForRelevance = Array.from(
       new Set([
+        ...brandAnchors,
         ...handles,
         ...targetAccounts.flatMap((acc) => [
           acc.identifier || '',
@@ -456,6 +478,7 @@ export async function runScrapePipeline(
     ).filter((b) => b.trim().length >= 2);
 
     const cappedItems = res.items.slice(0, perChannelTarget);
+    const rawFetchedCount = cappedItems.length;
     const relevantItems = cappedItems.filter((item) => {
       if (
         coreTerms.length > 0 &&
@@ -479,7 +502,7 @@ export async function runScrapePipeline(
       }
       return true;
     });
-    const filteredOutCount = cappedItems.length - relevantItems.length;
+    const filteredOutCount = Math.max(0, rawFetchedCount - relevantItems.length);
     if (filteredOutCount > 0) {
       filteredOutBySource.set(
         adapter.platform,
@@ -496,6 +519,9 @@ export async function runScrapePipeline(
       source: adapter.platform,
       status: res.status,
       collectedCount: relevantItems.length,
+      fetchedCount: rawFetchedCount,
+      passedFilterCount: relevantItems.length,
+      filteredOutCount,
       addedCount: 0,
       message:
         res.status === 'timeout'
@@ -503,6 +529,11 @@ export async function runScrapePipeline(
           : res.message,
       syncedAt: new Date().toISOString(),
     });
+  }
+  } finally {
+    if (ownSessionPool) {
+      await ownSessionPool.closeAll();
+    }
   }
 
   let maxNum = 100;
@@ -648,44 +679,72 @@ export async function runScrapePipeline(
 
   const finalReports: KeywordChannelSyncReport[] = channelReports.map((rep) => {
     const addedCount = addedBySource.get(rep.source) || 0;
-    const filteredOutCount = filteredOutBySource.get(rep.source) || 0;
-    const filterNote =
-      filteredOutCount > 0
-        ? ` ${filteredOutCount} kutipan di luar konteks kata kunci disaring otomatis.`
-        : '';
+    const filteredOutCount =
+      rep.filteredOutCount ?? filteredOutBySource.get(rep.source) ?? 0;
+    const fetchedCount = rep.fetchedCount ?? rep.collectedCount + filteredOutCount;
+    const passedFilterCount = rep.passedFilterCount ?? rep.collectedCount;
+    const breakdown = formatScrapeBreakdown({
+      fetchedCount,
+      passedFilterCount,
+      filteredOutCount,
+    });
+    const breakdownSuffix = breakdown ? ` (${breakdown})` : '';
 
     if (rep.status === 'timeout') {
       return {
         ...rep,
+        fetchedCount,
+        passedFilterCount,
+        filteredOutCount,
         addedCount,
-        message: `Batas waktu ${timeoutSeconds} detik tercapai (${addedCount} kutipan tersimpan)`,
+        message: `Batas waktu ${timeoutSeconds} detik tercapai · ${addedCount} baru tersimpan${breakdownSuffix}`,
       };
     }
 
     if (rep.status === 'success') {
-      if (rep.collectedCount > 0) {
+      if (passedFilterCount > 0) {
         const storedInChannel =
           (existingKeywordChannelCounts.get(rep.source) || 0) + addedCount;
         return {
           ...rep,
+          fetchedCount,
+          passedFilterCount,
+          filteredOutCount,
           addedCount,
           message:
             addedCount > 0
-              ? `Penarikan data selesai: ${addedCount} kutipan baru berhasil dikumpulkan.${filterNote}`
+              ? `${addedCount} kutipan baru tersimpan.${breakdown ? ` ${breakdown}.` : ''}`
               : storedInChannel > 0
-                ? `Penarikan data selesai: 0 kutipan baru (${storedInChannel} kutipan relevan sudah tersimpan).${filterNote}`
-                : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} item dilewati karena duplikat/tidak valid).${filterNote}`,
+                ? `0 kutipan baru (${storedInChannel} sudah tersimpan sebelumnya).${breakdown ? ` ${breakdown}.` : ''}`
+                : `0 kutipan baru (duplikat/tidak valid).${breakdown ? ` ${breakdown}.` : ''}`,
         };
       }
-      if (filteredOutCount > 0) {
+      if (fetchedCount > 0 || filteredOutCount > 0) {
         return {
           ...rep,
+          fetchedCount,
+          passedFilterCount: 0,
+          filteredOutCount,
           addedCount: 0,
-          message: `Penarikan data selesai: 0 kutipan baru.${filterNote}`,
+          message: `0 kutipan lolos filter.${breakdown ? ` ${breakdown}.` : ''}`,
         };
       }
+      return {
+        ...rep,
+        fetchedCount: 0,
+        passedFilterCount: 0,
+        filteredOutCount: 0,
+        addedCount: 0,
+        message: `${rep.message}${breakdown ? ` (${breakdown})` : ''}`,
+      };
     }
-    return { ...rep, addedCount };
+    return {
+      ...rep,
+      fetchedCount,
+      passedFilterCount,
+      filteredOutCount,
+      addedCount,
+    };
   });
 
   return {
@@ -726,6 +785,7 @@ export async function executeKeywordScrape(
     onlySources?: SourcePlatform[];
     batchId?: string;
     redis?: IORedis;
+    sessionPool?: PlaywrightSessionPool;
   }
 ): Promise<{
   versionId: string;
@@ -884,6 +944,8 @@ export async function executeKeywordScrape(
       dateRangeDays: scopeConfig.dateRangeDays,
       excludeKeywords: scopeConfig.excludeKeywords,
       keywordFilter: scopeConfig.keywordFilter,
+      projectTitle: kw.version.project.name,
+      sessionPool: options?.sessionPool,
       existingFindings,
       isCancelled,
       onChannelStart: async (platform) => {
@@ -999,6 +1061,8 @@ export async function executeKeywordScrape(
         referenceUrl: item.referenceUrl,
         score: item.score,
         status: autoNoise ? FindingStatusEnum.noise : FindingStatusEnum.raw,
+        sentimentLabel: null,
+        isIncludedInAnalysis: false,
         labels: [] as Prisma.InputJsonValue,
         isMentionCollection: item.isMentionCollection,
         interactions: item.interactions ?? 0,
@@ -1045,10 +1109,16 @@ export async function executeKeywordScrape(
         (rep.addedCount ?? 0) === 0
       ) {
         const verifiedStoredCount = dbCountBySource.get(rep.source) ?? 0;
+        const breakdown = formatScrapeBreakdown({
+          fetchedCount: rep.fetchedCount,
+          passedFilterCount: rep.passedFilterCount,
+          filteredOutCount: rep.filteredOutCount,
+        });
+        const suffix = breakdown ? ` ${breakdown}.` : '';
         rep.message =
           verifiedStoredCount > 0
-            ? `Penarikan data selesai: 0 kutipan baru (${verifiedStoredCount} kutipan relevan sudah tersimpan).`
-            : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} item dilewati karena duplikat/tidak valid).`;
+            ? `0 kutipan baru (${verifiedStoredCount} sudah tersimpan sebelumnya).${suffix}`
+            : `0 kutipan baru (duplikat/tidak valid).${suffix}`;
       }
       const logId = pipelineRes.channelLogIds.get(rep.source);
       const acctMeta = pipelineRes.channelAccountMeta.get(rep.source);

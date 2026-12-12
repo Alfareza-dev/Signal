@@ -252,28 +252,31 @@ model Finding {
   source              String
   referenceUrl        String            @default("")
   score               Int               @default(0)
-  status              FindingStatusEnum @default(raw)
-  labels              Json
-  empathyQuadrant     String?
-  empathySource       String?
-  empathyInsight      String?
-  empathyCleanedQuote String?
-  isMentionCollection Boolean           @default(false)
-  interactions        Int               @default(0)
-  likes               Int               @default(0)
-  shares              Int               @default(0)
-  comments            Int               @default(0)
-  isVerified          Boolean           @default(false)
-  hasMedia            Boolean           @default(false)
-  isDirectTag          Boolean            @default(false)
+  status               FindingStatusEnum @default(raw)
+  sentimentLabel       String?
+  isIncludedInAnalysis Boolean           @default(false)
+  labels               Json
+  empathyQuadrant      String?
+  empathySource        String?
+  empathyInsight       String?
+  empathyCleanedQuote  String?
+  isMentionCollection  Boolean           @default(false)
+  interactions         Int               @default(0)
+  likes                Int               @default(0)
+  shares               Int               @default(0)
+  comments             Int               @default(0)
+  isVerified           Boolean           @default(false)
+  hasMedia             Boolean           @default(false)
+  isDirectTag          Boolean           @default(false)
   mentionedAccount     String?
   suggestedStatus      FindingStatusEnum?
   suggestionConfidence Float?
   suggestionReason     String?
-  createdAt            DateTime           @default(now())
+  createdAt            DateTime          @default(now())
 
   @@unique([versionId, code])
   @@index([versionId])
+  @@index([versionId, isIncludedInAnalysis])
   @@index([keywordId])
 }
 

@@ -62,6 +62,7 @@ function finalizeFacebookItem(item: RawScrapedItem): RawScrapedItem {
 import {
   AdapterScrapeResult,
   AdapterTimeoutError,
+  expandTermsWithBrand,
   extractSubQueries,
   isAbortOrTimeoutError,
   RawScrapedItem,
@@ -351,7 +352,7 @@ export class FacebookAdapter implements SourceAdapter {
       const effectiveTerms =
         mentionTerms.length > 0
           ? Array.from(new Set(mentionTerms)).slice(0, 4)
-          : baseTerms;
+          : expandTermsWithBrand(baseTerms, ctx.brandAnchors, 4);
 
       const fbSearchResult = await runPlaywrightSocialFallback(
         'facebook',

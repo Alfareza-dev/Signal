@@ -13,6 +13,7 @@ import {
   deduplicateFindings,
   extractCoreQueryTerms,
   Finding,
+  formatScrapeBreakdown,
   isWithinDateRange,
   KeywordChannelSyncReport,
   KeywordSyncStatus,
@@ -713,25 +714,30 @@ export class KeywordsService {
           }
         }
 
-        const filterSuffix =
-          openAlexFilteredOut > 0
-            ? ` · ${openAlexFilteredOut} hasil melenceng disaring otomatis`
-            : '';
+        const oaFetchedCount = realCandidates.length + openAlexFilteredOut;
+        const oaBreakdown = formatScrapeBreakdown({
+          fetchedCount: oaFetchedCount,
+          passedFilterCount: realCandidates.length,
+          filteredOutCount: openAlexFilteredOut,
+        });
 
         channelReports.push({
           source: 'Jurnal (OpenAlex)',
           status:
             realCandidates.length === 0 && openAlexErr ? 'error' : 'success',
           collectedCount: realCandidates.length,
+          fetchedCount: oaFetchedCount,
+          passedFilterCount: realCandidates.length,
+          filteredOutCount: openAlexFilteredOut,
           addedCount: 0,
           message:
             realCandidates.length > 0
-              ? `${realCandidates.length} studi jurnal ditemukan${filterSuffix}`
+              ? `${realCandidates.length} studi jurnal ditemukan.${oaBreakdown ? ` ${oaBreakdown}.` : ''}`
               : openAlexErr
               ? `Gagal menghubungi OpenAlex (${openAlexErr})`
-              : openAlexFilteredOut > 0
-              ? `Penarikan data selesai: 0 kutipan baru. ${openAlexFilteredOut} kutipan di luar konteks kata kunci disaring otomatis.`
-              : 'Penarikan data selesai: tidak ada studi jurnal baru yang cocok.',
+              : oaFetchedCount > 0
+              ? `0 kutipan lolos filter.${oaBreakdown ? ` ${oaBreakdown}.` : ''}`
+              : 'Ditarik 0 mentah — belum ditemukan studi jurnal baru yang cocok.',
           syncedAt: nowIso,
         });
       }
@@ -884,16 +890,22 @@ export class KeywordsService {
 
     const finalReports = channelReports.map((rep) => {
       if (rep.source === 'Jurnal (OpenAlex)' && rep.status === 'success') {
+        const oaBreakdown = formatScrapeBreakdown({
+          fetchedCount: rep.fetchedCount,
+          passedFilterCount: rep.passedFilterCount,
+          filteredOutCount: rep.filteredOutCount,
+        });
+        const suffix = oaBreakdown ? ` ${oaBreakdown}.` : '';
         return {
           ...rep,
           addedCount: insertResult.count,
           message:
             insertResult.count > 0
-              ? `Penarikan data selesai: ${insertResult.count} kutipan baru berhasil dikumpulkan.`
+              ? `${insertResult.count} kutipan baru tersimpan.${suffix}`
               : rep.collectedCount > 0
               ? storedOpenAlexCount > 0
-                ? `Penarikan data selesai: 0 kutipan baru (${storedOpenAlexCount} kutipan relevan sudah tersimpan).`
-                : `Penarikan data selesai: 0 kutipan baru (${rep.collectedCount} item dilewati karena duplikat/tidak valid).`
+                ? `0 kutipan baru (${storedOpenAlexCount} sudah tersimpan sebelumnya).${suffix}`
+                : `0 kutipan baru (duplikat/tidak valid).${suffix}`
               : rep.message,
         };
       }

@@ -17,8 +17,10 @@ import {
   Heart,
   LayoutGrid,
   List,
+  Loader2,
   MessageCircle,
   Plus,
+  RotateCcw,
   Search,
   Share2,
   Square,
@@ -26,7 +28,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { Button, Dialog, Input, Select, Textarea } from '@/components/ui';
+import { Button, Dialog, InfoTooltip, Input, Select, Textarea } from '@/components/ui';
 import { useNotifications } from './NotificationProvider';
 import {
   EmpathyQuadrant,
@@ -44,7 +46,13 @@ import {
   classifyFindingHeuristic,
   decodeHtmlEntities,
   findVerifiedMentionHandle,
+  fromSentimentLabelToStatus,
+  getFindingDisplayStatusLabel,
+  getFindingShortStatusLabel,
+  getQuadrantDisplayLabel,
+  isFindingIncludedInAnalysis,
   isGenericNoiseFinding,
+  toSentimentLabel,
 } from '@signal/shared';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
 import { getActiveKeywords, HighlightQuote } from './HighlightQuote';
@@ -85,6 +93,11 @@ interface FindingsTabProps {
     findingIds: string[],
     status: FindingStatus
   ) => Promise<void> | void;
+  onBulkUpdateFindingsAnalysis?: (
+    findingIds: string[],
+    isIncludedInAnalysis: boolean
+  ) => Promise<void> | void;
+  isReclustering?: boolean;
   onAutoTriageFindings?: (
     mode: 'apply_suggestions' | 'archive_generic_noise'
   ) => Promise<void> | void;
@@ -115,6 +128,31 @@ const STATUS_GROUPS: FindingStatus[] = [
 ];
 
 const QUADRANTS: EmpathyQuadrant[] = ['Says', 'Thinks', 'Feels', 'Does'];
+
+const SOCIAL_METRIC_SOURCES = new Set<SourcePlatform>([
+  'TikTok',
+  'Instagram',
+  'X / Twitter',
+  'Threads',
+  'Facebook',
+]);
+
+function extractPlayStoreRating(finding: Finding): string | null {
+  const candidates = [finding.author, ...finding.labels, finding.quote];
+  for (const text of candidates) {
+    if (!text) continue;
+    const match =
+      text.match(/\bRating\s+(\d+(?:[.,]\d+)?)\s*\/\s*5\b/i) ||
+      text.match(/★\s*(\d+(?:[.,]\d+)?)/);
+    if (match) {
+      const parsed = parseFloat(match[1].replace(',', '.'));
+      if (Number.isFinite(parsed) && parsed > 0 && parsed <= 5) {
+        return parsed.toFixed(1);
+      }
+    }
+  }
+  return null;
+}
 
 function getStatusStripColor(status: FindingStatus): string {
   switch (status) {
@@ -155,12 +193,18 @@ export function FindingsTab({
   onAddManualFinding,
   onSelectFinding,
   onBulkUpdateFindingsStatus,
+  onBulkUpdateFindingsAnalysis,
+  isReclustering = false,
   onAutoTriageFindings,
   onOpenIntakeModal,
   onGoToEmpathyMap,
 }: FindingsTabProps) {
   const [viewMode, setViewMode] = useState<'cards' | 'list'>('cards');
   const [sourceFilter, setSourceFilter] = useState<'All' | SourcePlatform>('All');
+  const [analysisOnlyFilter, setAnalysisOnlyFilter] = useState(false);
+  const [sentimentFilter, setSentimentFilter] = useState<
+    'All' | 'Pain Point' | 'Workaround' | 'Positif / Delighter'
+  >('All');
   const [internalMentionOnly, setInternalMentionOnly] = useState(false);
   const mentionCollectionOnly = mentionOnly ?? internalMentionOnly;
   const setMentionCollectionOnly = (
@@ -205,13 +249,19 @@ export function FindingsTab({
   const [selectedFindingIds, setSelectedFindingIds] = useState<Set<string>>(
     new Set()
   );
-  const [isSelectionMode, setIsSelectionMode] = useState(false);
   const [isActionsMenuOpen, setIsActionsMenuOpen] = useState(false);
   const [isBulkProcessing, setIsBulkProcessing] = useState(false);
   const actionsMenuRef = useRef<HTMLDivElement>(null);
 
   const triggerTriageUpdate = (id: string, status: FindingStatus) => {
-    onUpdateFinding(id, { status });
+    const sentimentLabel =
+      status === 'Noise / Archived' ? undefined : toSentimentLabel(status);
+    onUpdateFinding(id, {
+      status,
+      ...(status === 'Noise / Archived'
+        ? { isIncludedInAnalysis: false }
+        : { sentimentLabel }),
+    });
     setFlashedFindingId(id);
     setTimeout(() => {
       setFlashedFindingId((prev) => (prev === id ? null : prev));
@@ -268,6 +318,28 @@ export function FindingsTab({
   // Stats
   const rawFindings = findings.filter((f) => f.status === 'Raw / Perlu Triage');
   const rawCount = rawFindings.length;
+  const archivedCount = findings.filter(
+    (f) => f.status === 'Noise / Archived'
+  ).length;
+  const painCount = findings.filter((f) => f.status === 'Pain Point').length;
+  const workaroundCount = findings.filter((f) => f.status === 'Workaround').length;
+  const positiveCount = findings.filter(
+    (f) => f.status === 'Positif / Delighter'
+  ).length;
+  const analysisIncludedCount = findings.filter((f) =>
+    isFindingIncludedInAnalysis(f)
+  ).length;
+
+  const activeSentimentFilter:
+    | 'All'
+    | 'Pain Point'
+    | 'Workaround'
+    | 'Positif / Delighter' =
+    statusFilter === 'Pain Point' ||
+    statusFilter === 'Workaround' ||
+    statusFilter === 'Positif / Delighter'
+      ? statusFilter
+      : sentimentFilter;
 
   const getSuggestionForFinding = (f: Finding) => {
     if (f.suggestedStatus && (f.suggestionConfidence ?? 0) > 0) {
@@ -352,7 +424,18 @@ export function FindingsTab({
       const matchesKeyword =
         selectedKeywordId === 'All' || f.keywordId === selectedKeywordId;
       const matchesStatus =
-        statusFilter === 'All' || f.status === statusFilter;
+        statusFilter === 'Noise / Archived'
+          ? f.status === 'Noise / Archived'
+          : statusFilter === 'Raw / Perlu Triage'
+            ? f.status === 'Raw / Perlu Triage'
+            : f.status !== 'Noise / Archived';
+      const matchesSentiment =
+        statusFilter === 'Noise / Archived' ||
+        statusFilter === 'Raw / Perlu Triage' ||
+        activeSentimentFilter === 'All' ||
+        f.status === activeSentimentFilter;
+      const matchesAnalysis =
+        !analysisOnlyFilter || isFindingIncludedInAnalysis(f);
       const matchesQuery =
         !q ||
         f.quote.toLowerCase().includes(q) ||
@@ -360,9 +443,22 @@ export function FindingsTab({
         f.author.toLowerCase().includes(q) ||
         (f.mentionedAccount && f.mentionedAccount.toLowerCase().includes(q)) ||
         f.labels.some((l) => l.toLowerCase().includes(q));
-      return matchesKeyword && matchesStatus && matchesQuery;
+      return (
+        matchesKeyword &&
+        matchesStatus &&
+        matchesSentiment &&
+        matchesAnalysis &&
+        matchesQuery
+      );
     });
-  }, [findings, selectedKeywordId, statusFilter, searchQuery]);
+  }, [
+    findings,
+    selectedKeywordId,
+    statusFilter,
+    activeSentimentFilter,
+    analysisOnlyFilter,
+    searchQuery,
+  ]);
 
   const sourceCounts = useMemo(() => {
     const counts = new Map<SourcePlatform, number>();
@@ -489,7 +585,30 @@ export function FindingsTab({
         await onBulkUpdateFindingsStatus(ids, status);
       } else {
         for (const id of ids) {
-          onUpdateFinding(id, { status });
+          onUpdateFinding(id, {
+            status,
+            ...(status === 'Noise / Archived'
+              ? { isIncludedInAnalysis: false }
+              : { sentimentLabel: toSentimentLabel(status) }),
+          });
+        }
+      }
+      setSelectedFindingIds(new Set());
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
+  const handleBulkAnalysis = async (include: boolean) => {
+    const ids = Array.from(selectedFindingIds);
+    if (ids.length === 0 || isBulkProcessing) return;
+    setIsBulkProcessing(true);
+    try {
+      if (onBulkUpdateFindingsAnalysis) {
+        await onBulkUpdateFindingsAnalysis(ids, include);
+      } else {
+        for (const id of ids) {
+          onUpdateFinding(id, { isIncludedInAnalysis: include });
         }
       }
       setSelectedFindingIds(new Set());
@@ -555,10 +674,16 @@ export function FindingsTab({
         const params = new URLSearchParams();
         if (anonymizeExport) params.set('anonymize', '1');
         if (selectedKeywordId !== 'All') params.set('keywordId', selectedKeywordId);
-        if (statusFilter !== 'All') params.set('status', statusFilter);
+        const exportStatus =
+          statusFilter !== 'All'
+            ? statusFilter
+            : activeSentimentFilter !== 'All'
+              ? activeSentimentFilter
+              : 'All';
+        if (exportStatus !== 'All') params.set('status', exportStatus);
         if (sourceFilter !== 'All') params.set('source', sourceFilter);
         if (searchQuery.trim()) params.set('q', searchQuery.trim());
-        if (mentionCollectionOnly) {
+        if (mentionCollectionOnly || analysisOnlyFilter) {
           params.set('codes', filteredFindings.map((f) => f.id).join(','));
         }
         const res = await apiFetch<{ filename: string; csv: string }>(
@@ -638,18 +763,42 @@ export function FindingsTab({
 
   return (
     <div className="flex flex-col h-full bg-[#F4EFE2]">
-      {/* Row 1: Search, Keyword Select & Main Actions */}
-      <div className="px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/85 flex flex-wrap items-center justify-between gap-2.5">
-        {/* Left: Search + Compact Keyword Select */}
+      {/* Baris 1: Search, Sumber, Keyword, Sort, View Toggle & Main Actions */}
+      <div className="px-5 sm:px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/85 flex flex-wrap items-center justify-between gap-2">
+        {/* Left: Search + Compact Dropdowns */}
         <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-          <div className="relative w-full sm:w-64">
+          <div className="relative flex-1 min-w-[165px] sm:max-w-[220px]">
             <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
-              placeholder="Cari temuan atau penulis..."
+              placeholder="Cari temuan..."
               className="w-full h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-3 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2]"
+            />
+          </div>
+
+          <div className="relative shrink-0">
+            <select
+              value={sourceFilter}
+              onChange={(e) =>
+                setSourceFilter(e.target.value as 'All' | SourcePlatform)
+              }
+              aria-label="Filter sumber"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[175px] truncate"
+            >
+              <option value="All">
+                Semua Sumber ({baseFindingsForChannels.length})
+              </option>
+              {visibleChannelOptions.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.shortLabel} ({sourceCounts.get(opt.value) ?? 0})
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
             />
           </div>
 
@@ -658,7 +807,7 @@ export function FindingsTab({
               value={selectedKeywordId}
               onChange={(e) => onSelectKeywordId(e.target.value)}
               aria-label="Filter keyword"
-              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[230px] truncate"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[190px] truncate"
             >
               <option value="All">Semua Keyword ({findings.length})</option>
               {versionKeywords.map((kw) => {
@@ -676,45 +825,67 @@ export function FindingsTab({
             />
           </div>
 
-          {statusFilter !== 'All' && onStatusFilterChange && (
-            <button
-              type="button"
-              onClick={() => onStatusFilterChange('All')}
-              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg text-xs font-medium bg-[#FCFBF7] text-[#121224] border border-[#DFD7C5] hover:bg-[#F4EFE2] transition-colors cursor-pointer"
+          {/* Sort Dropdown */}
+          <div className="relative flex items-center shrink-0">
+            <ArrowUpDown className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 pointer-events-none" />
+            <select
+              value={sortBy}
+              onChange={(e) =>
+                setSortBy(
+                  e.target.value as 'newest' | 'score' | 'likes' | 'interactions'
+                )
+              }
+              aria-label="Urutkan Temuan"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-7 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer"
             >
-              <span>Filter: {statusFilter}</span>
-              <X className="w-3 h-3" />
-            </button>
-          )}
+              <option value="newest">Terbaru</option>
+              <option value="score">Skor Tertinggi</option>
+              <option value="likes">Likes Terbanyak</option>
+              <option value="interactions">Interaksi Tertinggi</option>
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
+            />
+          </div>
         </div>
 
-        {/* Right: Pilih + Aksi & AI Dropdown + Triage Cepat CTA */}
-        <div className="flex items-center gap-2 shrink-0">
-          {filteredFindings.length > 0 && (
+        {/* Right: Reclustering badge + Kartu|Daftar + Aksi & AI Dropdown + Labeli Otomatis CTA */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {isReclustering && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2]">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>Sinkron klaster...</span>
+            </span>
+          )}
+
+          {/* Kartu | Daftar Toggle */}
+          <div className="inline-flex items-center h-9 rounded-lg bg-[#F4EFE2] p-0.5 border border-[#D5CCB8]">
             <button
               type="button"
-              onClick={() => {
-                if (isSelectionMode || selectedFindingIds.size > 0) {
-                  setIsSelectionMode(false);
-                  setSelectedFindingIds(new Set());
-                } else {
-                  setIsSelectionMode(true);
-                }
-              }}
-              className={`inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border text-xs font-semibold cursor-pointer transition-colors ${
-                isSelectionMode || selectedFindingIds.size > 0
-                  ? 'bg-[#EEF0FF] border-[#1D28F2] text-[#1D28F2]'
-                  : 'bg-[#FCFBF7] border-[#D5CCB8] text-[#4A4754] hover:bg-[#F4EFE2] hover:text-[#121224]'
+              onClick={() => setViewMode('cards')}
+              className={`inline-flex items-center gap-1 h-full px-2.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                viewMode === 'cards'
+                  ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                  : 'text-[#4A4754] border border-transparent hover:text-[#121224]'
               }`}
             >
-              {isSelectionMode || selectedFindingIds.size > 0 ? (
-                <CheckSquare className="w-3.5 h-3.5" aria-hidden="true" />
-              ) : (
-                <Square className="w-3.5 h-3.5" aria-hidden="true" />
-              )}
-              <span>Pilih</span>
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Kartu</span>
             </button>
-          )}
+            <button
+              type="button"
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1 h-full px-2.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+                viewMode === 'list'
+                  ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
+                  : 'text-[#4A4754] border border-transparent hover:text-[#121224]'
+              }`}
+            >
+              <List className="w-3.5 h-3.5" />
+              <span>Daftar</span>
+            </button>
+          </div>
 
           {/* Dropdown Aksi & AI */}
           <div className="relative" ref={actionsMenuRef}>
@@ -842,73 +1013,163 @@ export function FindingsTab({
               leadingIcon={<Zap className="w-3.5 h-3.5" />}
               onClick={() => setIsQuickTriageOpen(true)}
             >
-              Triage Cepat ({rawCount} Raw)
+              Labeli Otomatis ({rawCount})
             </Button>
           )}
         </div>
       </div>
 
-      {/* Row 2: Channel Filter Pills with Counts + Sort & View Toggle */}
-      <div className="px-6 py-2 border-b border-[#DFD7C5] flex flex-wrap items-center justify-between gap-2.5 bg-[#EFE9DA]/50">
+      {/* Baris 2: Pilih Semua, 4 Tab Status Utama, Dropdown Sentimen & Chip @ Mention */}
+      <div className="px-5 sm:px-6 py-2 border-b border-[#DFD7C5] bg-[#F4EFE2]/90 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 flex-wrap">
+          {filteredFindings.length > 0 && (
+            <label className="inline-flex items-center gap-1.5 h-8 px-2.5 mr-0.5 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] hover:border-[#1D28F2] text-xs font-semibold text-[#121224] cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleSelectAllVisible}
+                className="w-3.5 h-3.5 accent-[#1D28F2] cursor-pointer"
+              />
+              <span>Pilih Semua</span>
+              {selectedFindingIds.size > 0 && (
+                <span className="font-mono text-[10.5px] text-[#1D28F2] tabular-nums">
+                  ({selectedFindingIds.size})
+                </span>
+              )}
+            </label>
+          )}
+
           <button
             type="button"
-            onClick={() => setSourceFilter('All')}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              sourceFilter === 'All'
-                ? 'bg-[#1D28F2] text-white shadow-xs'
-                : 'bg-[#FCFBF7] text-[#4A4754] border border-[#DFD7C5] hover:text-[#121224] hover:bg-[#F4EFE2]'
+            onClick={() => {
+              setAnalysisOnlyFilter(false);
+              setSentimentFilter('All');
+              onStatusFilterChange?.('All');
+            }}
+            className={`inline-flex items-center h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+              statusFilter !== 'Raw / Perlu Triage' &&
+              statusFilter !== 'Noise / Archived' &&
+              !analysisOnlyFilter
+                ? 'bg-[#121224] text-white border-[#121224]'
+                : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#EFE9DA]'
             }`}
           >
-            <span>Semua</span>
-            <span
-              className={`font-mono text-[10.5px] tabular-nums ${
-                sourceFilter === 'All' ? 'text-white/90' : 'text-[#5B5A6E]'
-              }`}
-            >
-              {baseFindingsForChannels.length}
-            </span>
+            Aktif ({findings.length - archivedCount})
           </button>
 
-          {visibleChannelOptions.map((opt) => {
-            const active = sourceFilter === opt.value;
-            const count = sourceCounts.get(opt.value) ?? 0;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => setSourceFilter(opt.value)}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
-                  active
-                    ? 'bg-[#1D28F2] text-white shadow-xs'
-                    : 'bg-[#FCFBF7] text-[#4A4754] border border-[#DFD7C5] hover:text-[#121224] hover:bg-[#F4EFE2]'
-                }`}
-              >
-                <SourceIcon source={opt.value} className="w-3.5 h-3.5 shrink-0" />
-                <span>{opt.shortLabel}</span>
-                <span
-                  className={`font-mono text-[10.5px] tabular-nums ${
-                    active ? 'text-white/90' : 'text-[#5B5A6E]'
-                  }`}
-                >
-                  {count}
-                </span>
-              </button>
-            );
-          })}
+          <button
+            type="button"
+            onClick={() => {
+              setAnalysisOnlyFilter(false);
+              setSentimentFilter('All');
+              onStatusFilterChange?.(
+                statusFilter === 'Raw / Perlu Triage' ? 'All' : 'Raw / Perlu Triage'
+              );
+            }}
+            className={`inline-flex items-center h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+              statusFilter === 'Raw / Perlu Triage'
+                ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#EFE9DA]'
+            }`}
+          >
+            Perlu Label ({rawCount})
+          </button>
 
-          {/* Mention & Priority Pill */}
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                statusFilter === 'Raw / Perlu Triage' ||
+                statusFilter === 'Noise / Archived'
+              ) {
+                onStatusFilterChange?.('All');
+              }
+              setAnalysisOnlyFilter((v) => !v);
+            }}
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+              analysisOnlyFilter &&
+              statusFilter !== 'Raw / Perlu Triage' &&
+              statusFilter !== 'Noise / Archived'
+                ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
+                : 'bg-[#FCFBF7] text-[#1D28F2] border-[#CFD6FF] hover:bg-[#EEF0FF]'
+            }`}
+          >
+            <CheckSquare className="w-3 h-3" />
+            <span>Bahan Analisa ({analysisIncludedCount})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setAnalysisOnlyFilter(false);
+              setSentimentFilter('All');
+              onStatusFilterChange?.(
+                statusFilter === 'Noise / Archived' ? 'All' : 'Noise / Archived'
+              );
+            }}
+            className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+              statusFilter === 'Noise / Archived'
+                ? 'bg-zinc-700 text-white border-zinc-700'
+                : 'bg-[#FCFBF7] text-[#5B5A6E] border-[#DFD7C5] hover:bg-[#EFE9DA]'
+            }`}
+          >
+            <Archive className="w-3 h-3" />
+            <span>Diarsipkan ({archivedCount})</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0 flex-wrap">
+          <div className="relative shrink-0">
+            <select
+              value={
+                statusFilter === 'Raw / Perlu Triage' ||
+                statusFilter === 'Noise / Archived'
+                  ? 'All'
+                  : activeSentimentFilter
+              }
+              onChange={(e) => {
+                const nextVal = e.target.value as
+                  | 'All'
+                  | 'Pain Point'
+                  | 'Workaround'
+                  | 'Positif / Delighter';
+                if (statusFilter !== 'All') {
+                  onStatusFilterChange?.('All');
+                }
+                setSentimentFilter(nextVal);
+              }}
+              aria-label="Filter sentimen"
+              className={`appearance-none h-8 bg-[#FCFBF7] border rounded-lg pl-2.5 pr-7 text-xs font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer ${
+                activeSentimentFilter !== 'All' &&
+                statusFilter !== 'Raw / Perlu Triage' &&
+                statusFilter !== 'Noise / Archived'
+                  ? 'border-[#1D28F2] text-[#1D28F2] font-semibold bg-[#EEF0FF]'
+                  : 'border-[#D5CCB8] text-[#121224]'
+              }`}
+            >
+              <option value="All">Sentimen: Semua</option>
+              <option value="Pain Point">Kendala ({painCount})</option>
+              <option value="Workaround">Solusi Sementara ({workaroundCount})</option>
+              <option value="Positif / Delighter">Apresiasi / Positif ({positiveCount})</option>
+            </select>
+            <ChevronDown
+              aria-hidden="true"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
+            />
+          </div>
+
           <button
             type="button"
             onClick={() => setMentionCollectionOnly((prev) => !prev)}
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+            aria-pressed={mentionCollectionOnly}
+            title="Saring temuan prioritas yang menyebut akun/aplikasi terdaftar"
+            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
               mentionCollectionOnly
                 ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
-                : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#F4EFE2] hover:text-[#121224]'
+                : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#EFE9DA] hover:text-[#121224]'
             }`}
           >
-            <AtSign className="w-3.5 h-3.5" />
-            <span>Prioritas &amp; Mention</span>
+            <span>@ Mention</span>
             <span
               className={`font-mono text-[10.5px] tabular-nums ${
                 mentionCollectionOnly ? 'text-white/90' : 'text-[#5B5A6E]'
@@ -918,95 +1179,7 @@ export function FindingsTab({
             </span>
           </button>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Sort Dropdown */}
-          <div className="relative flex items-center">
-            <ArrowUpDown className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 pointer-events-none" />
-            <select
-              value={sortBy}
-              onChange={(e) =>
-                setSortBy(
-                  e.target.value as 'newest' | 'score' | 'likes' | 'interactions'
-                )
-              }
-              aria-label="Urutkan Temuan"
-              className="appearance-none h-8 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-7 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer"
-            >
-              <option value="newest">Terbaru</option>
-              <option value="score">Skor Tertinggi</option>
-              <option value="likes">Likes Terbanyak</option>
-              <option value="interactions">Interaksi Tertinggi</option>
-            </select>
-            <ChevronDown
-              aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
-            />
-          </div>
-
-          {/* Kartu | Daftar Toggle */}
-          <div className="inline-flex items-center rounded-lg bg-[#EFE9DA] p-0.5 border border-[#DFD7C5]">
-            <button
-              type="button"
-              onClick={() => setViewMode('cards')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'cards'
-                  ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
-                  : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Kartu</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-all cursor-pointer ${
-                viewMode === 'list'
-                  ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
-                  : 'text-[#4A4754] border border-transparent hover:bg-[#F4EFE2] hover:text-[#121224]'
-              }`}
-            >
-              <List className="w-3.5 h-3.5" />
-              <span>Daftar</span>
-            </button>
-          </div>
-        </div>
       </div>
-
-      {/* Contextual Selection Helper Bar (only when Pilih mode is active or items selected) */}
-      {(isSelectionMode || selectedFindingIds.size > 0) && (
-        <div className="px-6 py-2 border-b border-[#DFD7C5] bg-[#EEF0FF]/70 flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2.5">
-            <span className="font-semibold text-[#121224] tabular-nums">
-              {selectedFindingIds.size > 0
-                ? `${selectedFindingIds.size} temuan dipilih`
-                : 'Mode pilih aktif — klik kotak pada kartu atau daftar'}
-            </span>
-            {filteredFindings.length > 0 && (
-              <button
-                type="button"
-                onClick={toggleSelectAllVisible}
-                className="font-semibold text-[#1D28F2] hover:underline cursor-pointer"
-              >
-                {allVisibleSelected
-                  ? 'Batal Pilih Semua'
-                  : `Pilih Tampak (${filteredFindings.length})`}
-              </button>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedFindingIds(new Set());
-              setIsSelectionMode(false);
-            }}
-            className="text-xs font-medium text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
-          >
-            Selesai
-          </button>
-        </div>
-      )}
 
       {/* Main Content: Cards (Default) OR List */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -1043,36 +1216,34 @@ export function FindingsTab({
                   onClick={() => onSelectFinding(finding)}
                   className={`bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] ${getStatusStripColor(
                     finding.status
-                  )} p-4 hover:border-[#B9B6CC] transition-all duration-150 cursor-pointer flex flex-col justify-between gap-3.5 group ${
+                  )} p-3.5 hover:border-[#B9B6CC] transition-all duration-150 cursor-pointer flex flex-col justify-between gap-2.5 group ${
                     flashedFindingId === finding.id
                       ? 'ring-2 ring-[#18181B]/20'
                       : ''
                   }`}
                 >
-                  {/* Card Header: Checkbox + Brand Logo + ID + Status */}
+                  {/* Card Header: Checkbox + Brand Logo + ID + Status + Archive Icon */}
                   <div className="flex items-start justify-between gap-2">
                     <div
-                      className="relative flex items-center gap-2 flex-wrap"
+                      className="relative flex items-center gap-2 flex-wrap min-w-0"
                       onClick={(e) => e.stopPropagation()}
                     >
-                      {(isSelectionMode || selectedFindingIds.size > 0) && (
-                        <button
-                          type="button"
-                          onClick={() => toggleSelectFinding(finding.id)}
-                          aria-label={`Pilih ${finding.id}`}
-                          className={`p-0.5 rounded cursor-pointer transition-colors ${
-                            selectedFindingIds.has(finding.id)
-                              ? 'text-[#1D28F2]'
-                              : 'text-[#8C8798] hover:text-[#121224]'
-                          }`}
-                        >
-                          {selectedFindingIds.has(finding.id) ? (
-                            <CheckSquare className="w-4 h-4" />
-                          ) : (
-                            <Square className="w-4 h-4" />
-                          )}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        onClick={() => toggleSelectFinding(finding.id)}
+                        aria-label={`Pilih ${finding.id}`}
+                        className={`p-0.5 rounded cursor-pointer transition-colors ${
+                          selectedFindingIds.has(finding.id)
+                            ? 'text-[#1D28F2]'
+                            : 'text-[#8C8798] hover:text-[#121224]'
+                        }`}
+                      >
+                        {selectedFindingIds.has(finding.id) ? (
+                          <CheckSquare className="w-4 h-4" />
+                        ) : (
+                          <Square className="w-4 h-4" />
+                        )}
+                      </button>
                       <SourceIcon source={finding.source} className="w-4 h-4 shrink-0" />
                       <span
                         onClick={() => onSelectFinding(finding)}
@@ -1089,12 +1260,19 @@ export function FindingsTab({
                             statusMenuForId === finding.id ? null : finding.id
                           );
                         }}
-                        title={`Status: ${finding.status}`}
+                        title={`Label: ${getFindingDisplayStatusLabel(finding.status)}`}
                         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#F4EFE2] border border-[#E2E2DF] text-[11px] font-semibold text-[#121224] hover:border-[#1A1AFF] cursor-pointer"
                       >
                         <StatusIcon status={finding.status} className="w-3.5 h-3.5" />
-                        <span>{finding.status}</span>
+                        <span>{getFindingDisplayStatusLabel(finding.status)}</span>
                       </button>
+
+                      {isFindingIncludedInAnalysis(finding) && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[10.5px] font-semibold text-[#1D28F2]">
+                          <Check className="w-2.5 h-2.5" />
+                          <span>Bahan Analisa</span>
+                        </span>
+                      )}
 
                       {finding.status === 'Raw / Perlu Triage' && (() => {
                         const s = getSuggestionForFinding(finding);
@@ -1118,7 +1296,7 @@ export function FindingsTab({
                             title={`${s.reason} — klik untuk terapkan (${Math.round(s.confidence * 100)}%)`}
                             className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer hover:opacity-85 ${badgeCls}`}
                           >
-                            Saran: {s.suggestedStatus === 'Noise / Archived' ? 'Noise Generik' : s.suggestedStatus}
+                            Saran: {s.suggestedStatus === 'Noise / Archived' ? 'Noise Generik' : getFindingShortStatusLabel(s.suggestedStatus)}
                           </button>
                         );
                       })()}
@@ -1149,7 +1327,9 @@ export function FindingsTab({
                               >
                                 <span className="flex items-center gap-2 min-w-0">
                                   <StatusIcon status={st} className="w-3.5 h-3.5" />
-                                  <span className="truncate">{st}</span>
+                                  <span className="truncate">
+                                    {getFindingDisplayStatusLabel(st)}
+                                  </span>
                                 </span>
                                 {isCurrent && <Check className="w-3.5 h-3.5" />}
                               </button>
@@ -1157,6 +1337,49 @@ export function FindingsTab({
                           })}
                         </div>
                       )}
+                    </div>
+
+                    <div
+                      className="relative group/archive shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (finding.status === 'Noise / Archived') {
+                            triggerTriageUpdate(
+                              finding.id,
+                              fromSentimentLabelToStatus(finding.sentimentLabel)
+                            );
+                          } else {
+                            triggerTriageUpdate(finding.id, 'Noise / Archived');
+                          }
+                        }}
+                        aria-label={
+                          finding.status === 'Noise / Archived'
+                            ? 'Pulihkan temuan dari arsip'
+                            : 'Arsipkan temuan'
+                        }
+                        className={`inline-flex items-center justify-center w-7 h-7 rounded-lg border transition-colors cursor-pointer ${
+                          finding.status === 'Noise / Archived'
+                            ? 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF] hover:bg-[#DFE4FF]'
+                            : 'bg-transparent text-[#6B645C] border-transparent hover:bg-[#EFE9DA] hover:border-[#DFD7C5] hover:text-[#121224]'
+                        }`}
+                      >
+                        {finding.status === 'Noise / Archived' ? (
+                          <RotateCcw className="w-3.5 h-3.5" />
+                        ) : (
+                          <Archive className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <span
+                        role="tooltip"
+                        className="pointer-events-none opacity-0 group-hover/archive:opacity-100 group-focus-within/archive:opacity-100 transition-opacity duration-150 absolute right-0 top-full mt-1.5 z-30 whitespace-nowrap px-2 py-1 rounded-md bg-[#121224] text-[#FCFBF7] text-[10.5px] font-medium shadow-md"
+                      >
+                        {finding.status === 'Noise / Archived'
+                          ? 'Pulihkan dari arsip'
+                          : 'Arsipkan temuan'}
+                      </span>
                     </div>
                   </div>
 
@@ -1183,35 +1406,66 @@ export function FindingsTab({
                     </p>
                   </div>
 
-                  {/* Card Footer: Metrics, Labels, Quadrant & Tactile Quick Actions */}
+                  {/* Card Footer: Metrics, Labels, Quadrant & 1-Row Quick Controls */}
                   <div
-                    className="pt-2.5 border-t border-[#E2E2DF]/70 space-y-2.5"
+                    className="pt-2 border-t border-[#E2E2DF]/70 space-y-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      {/* Interaction Metrics + Mention Badge + Labels */}
+                      {/* Channel-Specific Metrics + Mention Badge + Labels */}
                       <div className="relative flex flex-wrap items-center gap-1.5">
-                        <span
-                          title="Likes"
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1"
-                        >
-                          <Heart className="w-3 h-3 text-[#1A1AFF]" />
-                          {(finding.likes ?? finding.interactions ?? 18).toLocaleString('id-ID')}
-                        </span>
-                        <span
-                          title="Shares / Reposts"
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1"
-                        >
-                          <Share2 className="w-3 h-3 text-[#E9B949]" />
-                          {(finding.shares ?? Math.max(1, Math.round((finding.interactions ?? 18) * 0.1))).toLocaleString('id-ID')}
-                        </span>
-                        <span
-                          title="Comments"
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1.5"
-                        >
-                          <MessageCircle className="w-3 h-3 text-[#1A1AFF]" />
-                          {(finding.comments ?? Math.max(2, Math.round((finding.interactions ?? 18) * 0.15))).toLocaleString('id-ID')}
-                        </span>
+                        {SOCIAL_METRIC_SOURCES.has(finding.source) ? (
+                          <>
+                            <span
+                              title="Likes"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1"
+                            >
+                              <Heart className="w-3 h-3 text-[#1A1AFF]" />
+                              {(finding.likes ?? finding.interactions ?? 0).toLocaleString('id-ID')}
+                            </span>
+                            <span
+                              title="Shares / Reposts"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1"
+                            >
+                              <Share2 className="w-3 h-3 text-[#E9B949]" />
+                              {(finding.shares ?? 0).toLocaleString('id-ID')}
+                            </span>
+                            <span
+                              title="Comments"
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#5B5A6E] mr-1.5"
+                            >
+                              <MessageCircle className="w-3 h-3 text-[#1A1AFF]" />
+                              {(finding.comments ?? 0).toLocaleString('id-ID')}
+                            </span>
+                          </>
+                        ) : finding.source === 'Jurnal (OpenAlex)' ? (
+                          (() => {
+                            const citationCount =
+                              finding.likes || finding.interactions || 0;
+                            if (citationCount <= 0) return null;
+                            return (
+                              <span
+                                title="Jumlah sitasi publikasi"
+                                className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] text-[10.5px] font-mono font-semibold text-[#5B5A6E] mr-1"
+                              >
+                                Sitasi: {citationCount.toLocaleString('id-ID')}
+                              </span>
+                            );
+                          })()
+                        ) : finding.source === 'Play Store' ? (
+                          (() => {
+                            const playRating = extractPlayStoreRating(finding);
+                            if (!playRating) return null;
+                            return (
+                              <span
+                                title="Rating ulasan Play Store"
+                                className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-[10.5px] font-mono font-semibold text-amber-800 mr-1"
+                              >
+                                ★ {playRating}
+                              </span>
+                            );
+                          })()
+                        ) : null}
                         {verifiedMentionHandle && (
                           <span className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#F4EFE2] text-[#1A1AFF] border border-[#1A1AFF]">
                             <AtSign className="w-2.5 h-2.5" />
@@ -1319,98 +1573,108 @@ export function FindingsTab({
                           <option value="">Pilih Kuadran</option>
                           {QUADRANTS.map((q) => (
                             <option key={q} value={q}>
-                              {q}
+                              {getQuadrantDisplayLabel(q)}
                             </option>
                           ))}
                         </select>
                       )}
                     </div>
 
-                    {/* Soft-Tinted 1-Click Triage Buttons */}
-                    <div className="flex items-center gap-1.5">
-                      <motion.button
-                        whileTap={{ scale: 0.97 }}
-                        type="button"
-                        onClick={() =>
-                          triggerTriageUpdate(
-                            finding.id,
+                    {/* Bottom 1-Row Control: Sentiment Buttons (left) & Sertakan ke Analisa (right) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <motion.button
+                          whileTap={{ scale: 0.97 }}
+                          type="button"
+                          onClick={() =>
+                            triggerTriageUpdate(
+                              finding.id,
+                              finding.status === 'Pain Point'
+                                ? 'Raw / Perlu Triage'
+                                : 'Pain Point'
+                            )
+                          }
+                          className={`inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                             finding.status === 'Pain Point'
-                              ? 'Raw / Perlu Triage'
-                              : 'Pain Point'
-                          )
-                        }
-                        className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                          finding.status === 'Pain Point'
-                            ? 'bg-rose-600 text-white border-rose-600'
-                            : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
-                        }`}
-                      >
-                        <AlertCircle className="w-3 h-3" />
-                        <span>Pain</span>
-                      </motion.button>
+                              ? 'bg-rose-600 text-white border-rose-600'
+                              : 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                          }`}
+                        >
+                          <AlertCircle className="w-3 h-3" />
+                          <span>Kendala</span>
+                        </motion.button>
 
-                      <motion.button
-                        whileTap={{ scale: 0.97 }}
-                        type="button"
-                        onClick={() =>
-                          triggerTriageUpdate(
-                            finding.id,
+                        <motion.button
+                          whileTap={{ scale: 0.97 }}
+                          type="button"
+                          onClick={() =>
+                            triggerTriageUpdate(
+                              finding.id,
+                              finding.status === 'Workaround'
+                                ? 'Raw / Perlu Triage'
+                                : 'Workaround'
+                            )
+                          }
+                          className={`inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                             finding.status === 'Workaround'
-                              ? 'Raw / Perlu Triage'
-                              : 'Workaround'
-                          )
-                        }
-                        className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                          finding.status === 'Workaround'
-                            ? 'bg-amber-600 text-white border-amber-600'
-                            : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
-                        }`}
-                      >
-                        <Wrench className="w-3 h-3" />
-                        <span>Workaround</span>
-                      </motion.button>
+                              ? 'bg-amber-600 text-white border-amber-600'
+                              : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
+                          }`}
+                        >
+                          <Wrench className="w-3 h-3" />
+                          <span>Solusi Sementara</span>
+                          <InfoTooltip
+                            text="Cara pengguna mengakali kendala saat fitur utama bermasalah"
+                            position="top"
+                          />
+                        </motion.button>
 
-                      <motion.button
-                        whileTap={{ scale: 0.97 }}
-                        type="button"
-                        onClick={() =>
-                          triggerTriageUpdate(
-                            finding.id,
+                        <motion.button
+                          whileTap={{ scale: 0.97 }}
+                          type="button"
+                          onClick={() =>
+                            triggerTriageUpdate(
+                              finding.id,
+                              finding.status === 'Positif / Delighter'
+                                ? 'Raw / Perlu Triage'
+                                : 'Positif / Delighter'
+                            )
+                          }
+                          className={`inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
                             finding.status === 'Positif / Delighter'
-                              ? 'Raw / Perlu Triage'
-                              : 'Positif / Delighter'
-                          )
-                        }
-                        className={`flex-1 inline-flex items-center justify-center gap-1 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                          finding.status === 'Positif / Delighter'
-                            ? 'bg-emerald-600 text-white border-emerald-600'
-                            : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                        }`}
-                      >
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Positif</span>
-                      </motion.button>
+                              ? 'bg-emerald-600 text-white border-emerald-600'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Apresiasi</span>
+                        </motion.button>
+                      </div>
 
-                      <motion.button
-                        whileTap={{ scale: 0.97 }}
-                        type="button"
-                        onClick={() =>
-                          triggerTriageUpdate(
-                            finding.id,
-                            finding.status === 'Noise / Archived'
-                              ? 'Raw / Perlu Triage'
-                              : 'Noise / Archived'
-                          )
-                        }
-                        title="Buang ke Noise / Archived"
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border transition-colors cursor-pointer ${
-                          finding.status === 'Noise / Archived'
-                            ? 'bg-zinc-700 text-white border-zinc-700'
-                            : 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5] hover:bg-[#EFE9DA]'
-                        }`}
-                      >
-                        <Archive className="w-3 h-3" />
-                      </motion.button>
+                      {finding.status !== 'Noise / Archived' && (
+                        <label
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold cursor-pointer transition-colors shrink-0 ${
+                            isFindingIncludedInAnalysis(finding)
+                              ? 'bg-[#EEF0FF]/90 border-[#1D28F2]/40 text-[#1D28F2]'
+                              : 'bg-[#F4EFE2]/70 border-[#DFD7C5] text-[#4A4754] hover:border-[#B5AD99]'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={isFindingIncludedInAnalysis(finding)}
+                            onChange={(e) =>
+                              onUpdateFinding(finding.id, {
+                                isIncludedInAnalysis: e.target.checked,
+                              })
+                            }
+                            className="w-3.5 h-3.5 accent-[#1D28F2] cursor-pointer"
+                          />
+                          <span>Sertakan ke Analisa</span>
+                          {isFindingIncludedInAnalysis(finding) && isReclustering && (
+                            <Loader2 className="w-3 h-3 animate-spin text-[#1D28F2]" />
+                          )}
+                        </label>
+                      )}
                     </div>
                   </div>
                 </motion.div>
@@ -1439,15 +1703,16 @@ export function FindingsTab({
                     )}
                     <StatusIcon status={status} className="w-4 h-4" />
                     <span className="text-[13px] font-bold text-[#121224]">
-                      {status}
+                      {getFindingDisplayStatusLabel(status)}
                     </span>
                     <span className="text-xs text-[#5B5A6E] font-semibold tabular-nums">
                       {groupItems.length}
                     </span>
                     {status === 'Workaround' && (
-                      <span className="text-[11px] text-[#5B5A6E]">
-                        · Akal-akalan pengguna (sinyal ide fitur)
-                      </span>
+                      <InfoTooltip
+                        text="Cara pengguna mengakali kendala saat fitur utama bermasalah"
+                        position="top"
+                      />
                     )}
                   </button>
 
@@ -1472,27 +1737,25 @@ export function FindingsTab({
                               className="px-5 py-3 flex items-center justify-between gap-4 hover:bg-[#F4EFE2] cursor-pointer transition-colors"
                             >
                               <div className="flex items-center gap-3 min-w-0 flex-1">
-                                {(isSelectionMode || selectedFindingIds.size > 0) && (
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      toggleSelectFinding(finding.id);
-                                    }}
-                                    aria-label={`Pilih ${finding.id}`}
-                                    className={`p-0.5 rounded cursor-pointer shrink-0 ${
-                                      selectedFindingIds.has(finding.id)
-                                        ? 'text-[#1D28F2]'
-                                        : 'text-[#8C8798] hover:text-[#121224]'
-                                    }`}
-                                  >
-                                    {selectedFindingIds.has(finding.id) ? (
-                                      <CheckSquare className="w-4 h-4" />
-                                    ) : (
-                                      <Square className="w-4 h-4" />
-                                    )}
-                                  </button>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleSelectFinding(finding.id);
+                                  }}
+                                  aria-label={`Pilih ${finding.id}`}
+                                  className={`p-0.5 rounded cursor-pointer shrink-0 ${
+                                    selectedFindingIds.has(finding.id)
+                                      ? 'text-[#1D28F2]'
+                                      : 'text-[#8C8798] hover:text-[#121224]'
+                                  }`}
+                                >
+                                  {selectedFindingIds.has(finding.id) ? (
+                                    <CheckSquare className="w-4 h-4" />
+                                  ) : (
+                                    <Square className="w-4 h-4" />
+                                  )}
+                                </button>
                                 <SourceIcon
                                   source={finding.source}
                                   className="w-4 h-4 shrink-0"
@@ -1521,7 +1784,9 @@ export function FindingsTab({
                                   </span>
                                 ) : (
                                   <span className="text-xs text-[#5B5A6E]">
-                                    {finding.quadrant || '-'}
+                                    {finding.quadrant
+                                      ? getQuadrantDisplayLabel(finding.quadrant)
+                                      : '-'}
                                   </span>
                                 )}
                               </div>
@@ -1669,10 +1934,10 @@ export function FindingsTab({
                 }
                 className="w-full"
               >
-                <option value="Raw / Perlu Triage">Raw</option>
-                <option value="Pain Point">Pain Point</option>
-                <option value="Workaround">Workaround</option>
-                <option value="Positif / Delighter">Positif / Delighter</option>
+                <option value="Raw / Perlu Triage">Perlu Label Sentimen</option>
+                <option value="Pain Point">Kendala</option>
+                <option value="Workaround">Solusi Sementara</option>
+                <option value="Positif / Delighter">Apresiasi / Positif</option>
               </Select>
             </div>
             <div>
@@ -1711,41 +1976,32 @@ export function FindingsTab({
           <button
             type="button"
             disabled={isBulkProcessing}
-            onClick={() => void handleBulkStatus('Pain Point')}
-            className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+            onClick={() => void handleBulkAnalysis(true)}
+            className="px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
           >
-            Tandai Pain Point
+            Sertakan ke Bahan Analisa ({selectedFindingIds.size})
           </button>
           <button
             type="button"
             disabled={isBulkProcessing}
-            onClick={() => void handleBulkStatus('Workaround')}
-            className="px-2.5 py-1 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+            onClick={() => void handleBulkAnalysis(false)}
+            className="px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#D5CCB8] text-[#121224] text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
           >
-            Tandai Workaround
-          </button>
-          <button
-            type="button"
-            disabled={isBulkProcessing}
-            onClick={() => void handleBulkStatus('Positif / Delighter')}
-            className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-          >
-            Tandai Positif
+            Keluarkan dari Analisa ({selectedFindingIds.size})
           </button>
           <button
             type="button"
             disabled={isBulkProcessing}
             onClick={() => void handleBulkStatus('Noise / Archived')}
-            className="px-2.5 py-1 rounded-lg bg-[#E5DDD0] hover:bg-[#D8CEBE] text-[#121224] text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+            className="px-3 py-1.5 rounded-lg bg-[#E5DDD0] hover:bg-[#D8CEBE] text-[#121224] text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
           >
-            Jadikan Noise
+            Arsipkan ({selectedFindingIds.size})
           </button>
           <button
             type="button"
             disabled={isBulkProcessing}
             onClick={() => {
               setSelectedFindingIds(new Set());
-              setIsSelectionMode(false);
             }}
             className="px-2 py-1 rounded-lg text-[11px] font-medium text-[#5B5A6E] hover:text-[#121224] cursor-pointer"
           >

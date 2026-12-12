@@ -106,7 +106,7 @@ export function Sidebar({
     label: string;
     Icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   }> = [
-    { id: 'threshold', label: 'Threshold & Parameter', Icon: Sliders },
+    { id: 'threshold', label: 'Aturan & Bobot Penilaian', Icon: Sliders },
     { id: 'accounts', label: 'Deteksi Mention', Icon: UserCheck },
     { id: 'settings', label: 'Pengaturan', Icon: Settings },
     ...(userRole === 'super_admin'
@@ -334,7 +334,7 @@ export function Sidebar({
                   className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
                 />
               )}
-              <span className="truncate">Threshold &amp; Parameter</span>
+              <span className="truncate">Aturan &amp; Bobot Penilaian</span>
             </button>
 
             <button
@@ -423,7 +423,7 @@ export function Sidebar({
         </div>
       </div>
 
-      <div className="p-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA]">
+      <div className="p-3.5 border-t border-[#DFD7C5] bg-[#EFE9DA] space-y-2">
         <div className="flex items-center justify-between gap-1.5">
           <button
             type="button"
@@ -671,7 +671,7 @@ export function Sidebar({
           <div className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-900 space-y-1">
             <p className="font-semibold">Data yang ikut terhapus permanen:</p>
             <p className="text-[11.5px] text-rose-800">
-              • {deleteTarget?.findingsCount ?? 0} temuan, seluruh versi, keyword, klaster lokal, Empathy Map, diskusi Human Talk, dan prioritas MoSCoW.
+              • {deleteTarget?.findingsCount ?? 0} temuan, seluruh versi, keyword, topik lokal, Peta Empati, Tinjau &amp; Diskusi, dan Prioritas Rencana.
             </p>
           </div>
         </div>

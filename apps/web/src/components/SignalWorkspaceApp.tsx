@@ -11,6 +11,7 @@ import {
   ChevronRight,
   FolderKanban,
   GitBranch,
+  HelpCircle,
   History,
   LayoutGrid,
   Loader2,
@@ -20,7 +21,7 @@ import {
   Square,
 } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Badge, DropdownMenu } from '@/components/ui';
+import { Badge, DropdownMenu, InfoTooltip } from '@/components/ui';
 import {
   AiExecutionOverrideMode,
   AutoPopulateEmpathyMapResponseDto,
@@ -28,11 +29,13 @@ import {
   calculateFindingScore,
   classifyFindingHeuristic,
   deduplicateFindings,
+  isFindingIncludedInAnalysis,
   isGenericNoiseFinding,
   KeywordChannelSyncReport,
   KeywordScopeTargetAccount,
   KeywordScopeType,
   RunLocalClusteringRequestDto,
+  toSentimentLabel,
   UserProfileDto,
   UserRole,
 } from '@signal/shared';
@@ -56,7 +59,9 @@ import { subscribeWorkspaceEvents } from '@/lib/realtime';
 import {
   DEFAULT_SETTINGS,
   DEFAULT_THRESHOLD_CONFIG,
+  getEffectiveExtractedPoints,
   getEffectiveMoscowItems,
+  getTabDisplayLabel,
 } from '@/lib/workspaceDefaults';
 import {
   ActiveTab,
@@ -92,6 +97,10 @@ import { ThresholdPage } from '@/components/ThresholdPage';
 import { MonitoredAccountsView } from '@/components/MonitoredAccountsView';
 import { SettingsPage, SettingsSectionId } from '@/components/SettingsPage';
 import { FindingDrawer } from '@/components/FindingDrawer';
+import {
+  APP_TOUR_STORAGE_KEY,
+  AppTourModal,
+} from '@/components/AppTourModal';
 import {
   KeywordConfigUpdatePayload,
   KeywordDetailDrawer,
@@ -312,6 +321,9 @@ export function SignalWorkspaceApp({
   );
   const [isNewVersionOpen, setIsNewVersionOpen] = useState(false);
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
+  const [isTourOpen, setIsTourOpen] = useState(false);
+  const [isReclustering, setIsReclustering] = useState(false);
+  const reclusterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isReaderMode, setIsReaderMode] = useState(false);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
@@ -994,17 +1006,14 @@ export function SignalWorkspaceApp({
   const empathyMapCount = useMemo(
     () =>
       (activeVersion?.findings || []).filter(
-        (f) => f.quadrant && f.status !== 'Noise / Archived'
+        (f) => Boolean(f.quadrant) && isFindingIncludedInAnalysis(f)
       ).length,
     [activeVersion]
   );
   const aiReadyCount = useMemo(
     () =>
-      (activeVersion?.findings || []).filter(
-        (f) =>
-          f.status === 'Pain Point' ||
-          f.status === 'Workaround' ||
-          f.status === 'Positif / Delighter'
+      (activeVersion?.findings || []).filter((f) =>
+        isFindingIncludedInAnalysis(f)
       ).length,
     [activeVersion]
   );
@@ -1079,6 +1088,16 @@ export function SignalWorkspaceApp({
       if (event.type === 'settings-updated') {
         scheduleSettingsRefresh();
       } else {
+        if (event.type === 'cluster-reclustering') {
+          setIsReclustering(true);
+          if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+          reclusterTimerRef.current = setTimeout(() => {
+            setIsReclustering(false);
+          }, 15000);
+        } else if (event.type === 'cluster-updated') {
+          if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+          setIsReclustering(false);
+        }
         scheduleRefresh();
       }
     });
@@ -1145,6 +1164,28 @@ export function SignalWorkspaceApp({
     refreshProjectsFromApi,
   ]);
 
+  useEffect(() => {
+    if (!isHydrated || !isAuthenticated || mustChangePassword || !userId) return;
+    if (typeof window === 'undefined') return;
+    try {
+      const tourKey = `${APP_TOUR_STORAGE_KEY}_${userId}`;
+      const done = window.localStorage.getItem(tourKey);
+      if (!done) {
+        setIsTourOpen(true);
+      }
+    } catch {
+      // Ignore storage access failure
+    }
+  }, [isHydrated, isAuthenticated, mustChangePassword, userId]);
+
+  const markReclusteringActive = useCallback(() => {
+    setIsReclustering(true);
+    if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+    reclusterTimerRef.current = setTimeout(() => {
+      setIsReclustering(false);
+    }, 15000);
+  }, []);
+
   const handleSelectProject = (projectId: string) => {
     setIsCreatingProject(false);
     setActiveAdminView(null);
@@ -1178,52 +1219,110 @@ export function SignalWorkspaceApp({
     const targetFinding = activeVersion?.findings.find(
       (f) => f.id === findingId
     );
-    updateActiveVersion((ver) => ({
-      ...ver,
-      findings: ver.findings.map((f) =>
-        f.id === findingId ? { ...f, ...updates } : f
-      ),
-    }));
+    const normalizedUpdates: Partial<Finding> = { ...updates };
+    if (updates.status !== undefined) {
+      if (updates.status === 'Noise / Archived') {
+        normalizedUpdates.isIncludedInAnalysis = false;
+      } else if (updates.sentimentLabel === undefined) {
+        normalizedUpdates.sentimentLabel = toSentimentLabel(updates.status);
+      }
+    }
+    const inclusionChanged =
+      normalizedUpdates.isIncludedInAnalysis !== undefined &&
+      Boolean(targetFinding?.isIncludedInAnalysis) !==
+        Boolean(normalizedUpdates.isIncludedInAnalysis);
+
+    updateActiveVersion((ver) => {
+      const nextFindings = ver.findings.map((f) =>
+        f.id === findingId ? { ...f, ...normalizedUpdates } : f
+      );
+      const nextClusters =
+        normalizedUpdates.isIncludedInAnalysis === false
+          ? ver.clusters
+              .map((c) => {
+                const filteredIds = c.findingIds.filter(
+                  (id) => id !== findingId
+                );
+                return {
+                  ...c,
+                  findingIds: filteredIds,
+                  frequency: filteredIds.length,
+                };
+              })
+              .filter((c) => c.isManual || c.frequency > 0)
+          : ver.clusters;
+      return {
+        ...ver,
+        findings: nextFindings,
+        clusters: nextClusters,
+      };
+    });
 
     if (DATA_MODE === 'api' && activeVersion) {
       const payload: Record<string, unknown> = {};
-      if (updates.quote !== undefined) payload.quote = updates.quote;
-      if (updates.status !== undefined) payload.status = updates.status;
-      if (updates.labels !== undefined) payload.labels = updates.labels;
-      if ('quadrant' in updates) {
-        payload.empathyQuadrant = updates.quadrant ?? null;
-        payload.empathySource = updates.quadrant
-          ? updates.empathySource ?? 'manual'
+      if (normalizedUpdates.quote !== undefined) {
+        payload.quote = normalizedUpdates.quote;
+      }
+      if (normalizedUpdates.status !== undefined) {
+        payload.status = normalizedUpdates.status;
+      }
+      if (normalizedUpdates.sentimentLabel !== undefined) {
+        payload.sentimentLabel = normalizedUpdates.sentimentLabel;
+      }
+      if (normalizedUpdates.isIncludedInAnalysis !== undefined) {
+        payload.isIncludedInAnalysis = normalizedUpdates.isIncludedInAnalysis;
+      }
+      if (normalizedUpdates.labels !== undefined) {
+        payload.labels = normalizedUpdates.labels;
+      }
+      if ('quadrant' in normalizedUpdates) {
+        payload.empathyQuadrant = normalizedUpdates.quadrant ?? null;
+        payload.empathySource = normalizedUpdates.quadrant
+          ? normalizedUpdates.empathySource ?? 'manual'
           : null;
       }
+      if (inclusionChanged) {
+        markReclusteringActive();
+      }
       const targetId = targetFinding?.dbId || findingId;
-      void apiFetch(
+      void apiFetch<{ reclusterQueued?: boolean }>(
         `/findings/${encodeURIComponent(targetId)}?versionId=${encodeURIComponent(activeVersion.id)}`,
         {
           method: 'PATCH',
           body: JSON.stringify(payload),
         }
-      ).catch((err) => {
-        notify({
-          type: 'error',
-          title: 'Gagal Menyimpan Temuan',
-          message: extractApiErrorMessage(
-            err,
-            `Gagal menyimpan perubahan ${findingId} ke server`
-          ),
+      )
+        .then((res) => {
+          if (inclusionChanged && res && res.reclusterQueued === false) {
+            if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+            setIsReclustering(false);
+          }
+        })
+        .catch((err) => {
+          if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+          setIsReclustering(false);
+          notify({
+            type: 'error',
+            title: 'Gagal Menyimpan Temuan',
+            message: extractApiErrorMessage(
+              err,
+              `Gagal menyimpan perubahan ${findingId} ke server`
+            ),
+          });
         });
-      });
     }
 
-    if (updates.quadrant && activeTab === 'Hasil Temuan') {
+    if (normalizedUpdates.quadrant && activeTab === 'Hasil Temuan') {
       showToast(
-        `${findingId} dipetakan ke Kuadran ${updates.quadrant}`,
-        'Buka Empathy Map',
+        `${findingId} dipetakan ke Kuadran ${normalizedUpdates.quadrant}`,
+        'Buka Peta Empati',
         () => setActiveTab('Empathy Map'),
         'success'
       );
-    } else if (updates.status === 'Raw / Perlu Triage') {
-      showToast(`${findingId} dikembalikan ke Raw / Perlu Triage`);
+    } else if (normalizedUpdates.status === 'Raw / Perlu Triage') {
+      showToast(`${findingId} dikembalikan ke Perlu Label Sentimen`);
+    } else if (normalizedUpdates.status === 'Noise / Archived') {
+      showToast(`${findingId} diarsipkan`);
     }
   };
 
@@ -2269,21 +2368,54 @@ export function SignalWorkspaceApp({
   ) => {
     if (!activeVersion || findingIds.length === 0) return;
     const idSet = new Set(findingIds);
+    const sentimentLabel =
+      status === 'Noise / Archived' ? undefined : toSentimentLabel(status);
     updateActiveVersion((ver) => ({
       ...ver,
       findings: ver.findings.map((f) =>
-        idSet.has(f.id) ? { ...f, status } : f
+        idSet.has(f.id)
+          ? {
+              ...f,
+              status,
+              ...(status === 'Noise / Archived'
+                ? { isIncludedInAnalysis: false }
+                : { sentimentLabel }),
+            }
+          : f
       ),
+      clusters:
+        status === 'Noise / Archived'
+          ? ver.clusters
+              .map((c) => {
+                const filteredIds = c.findingIds.filter((id) => !idSet.has(id));
+                return {
+                  ...c,
+                  findingIds: filteredIds,
+                  frequency: filteredIds.length,
+                };
+              })
+              .filter((c) => c.isManual || c.frequency > 0)
+          : ver.clusters,
     }));
 
     if (DATA_MODE === 'api') {
       try {
-        await apiFetch(`/versions/${activeVersion.id}/findings/bulk-status`, {
-          method: 'POST',
-          body: JSON.stringify({ findingIds, status }),
-        });
+        if (status === 'Noise / Archived') markReclusteringActive();
+        const res = await apiFetch<{ reclusterQueued?: boolean }>(
+          `/versions/${activeVersion.id}/findings/bulk-status`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ findingIds, status }),
+          }
+        );
+        if (!res?.reclusterQueued) {
+          if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+          setIsReclustering(false);
+        }
         await refreshProjectsFromApi();
       } catch (err) {
+        if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+        setIsReclustering(false);
         await refreshProjectsFromApi().catch(() => undefined);
         notify({
           type: 'error',
@@ -2296,7 +2428,81 @@ export function SignalWorkspaceApp({
         return;
       }
     }
-    showToast(`${findingIds.length} temuan diubah menjadi ${status}`);
+    showToast(
+      status === 'Noise / Archived'
+        ? `${findingIds.length} temuan diarsipkan`
+        : `${findingIds.length} temuan diberi label ${status}`
+    );
+  };
+
+  const handleBulkUpdateFindingsAnalysis = async (
+    findingIds: string[],
+    isIncludedInAnalysis: boolean
+  ) => {
+    if (!activeVersion || findingIds.length === 0) return;
+    const idSet = new Set(findingIds);
+    updateActiveVersion((ver) => ({
+      ...ver,
+      findings: ver.findings.map((f) =>
+        idSet.has(f.id)
+          ? {
+              ...f,
+              isIncludedInAnalysis,
+              ...(isIncludedInAnalysis && f.status === 'Noise / Archived'
+                ? { status: 'Raw / Perlu Triage' as FindingStatus }
+                : {}),
+            }
+          : f
+      ),
+      clusters: !isIncludedInAnalysis
+        ? ver.clusters
+            .map((c) => {
+              const filteredIds = c.findingIds.filter((id) => !idSet.has(id));
+              return {
+                ...c,
+                findingIds: filteredIds,
+                frequency: filteredIds.length,
+              };
+            })
+            .filter((c) => c.isManual || c.frequency > 0)
+        : ver.clusters,
+    }));
+
+    if (DATA_MODE === 'api') {
+      try {
+        markReclusteringActive();
+        const res = await apiFetch<{ reclusterQueued?: boolean }>(
+          `/versions/${activeVersion.id}/findings/bulk-analysis`,
+          {
+            method: 'POST',
+            body: JSON.stringify({ findingIds, isIncludedInAnalysis }),
+          }
+        );
+        if (!res?.reclusterQueued) {
+          if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+          setIsReclustering(false);
+        }
+        await refreshProjectsFromApi();
+      } catch (err) {
+        if (reclusterTimerRef.current) clearTimeout(reclusterTimerRef.current);
+        setIsReclustering(false);
+        await refreshProjectsFromApi().catch(() => undefined);
+        notify({
+          type: 'error',
+          title: 'Aksi Massal Gagal',
+          message: extractApiErrorMessage(
+            err,
+            'Gagal memperbarui status bahan analisa'
+          ),
+        });
+        return;
+      }
+    }
+    showToast(
+      isIncludedInAnalysis
+        ? `${findingIds.length} temuan disertakan ke bahan analisa`
+        : `${findingIds.length} temuan dikeluarkan dari bahan analisa`
+    );
   };
 
   const handleAutoTriageFindings = async (
@@ -2526,21 +2732,21 @@ export function SignalWorkspaceApp({
         type: res.totalAdded > 0 ? 'success' : 'info',
         title:
           res.totalAdded > 0
-            ? 'Auto-Isi Empathy Map Selesai'
+            ? 'Auto-Isi Peta Empati Selesai'
             : 'Tidak Ada Temuan Baru',
-        source: 'Empathy Map',
+        source: 'Peta Empati',
         message: res.message,
       });
       return res;
     } catch (err) {
       const message = extractApiErrorMessage(
         err,
-        'Gagal menjalankan Auto-Isi Empathy Map.'
+        'Gagal menjalankan Auto-Isi Peta Empati.'
       );
       notify({
         type: 'error',
-        title: 'Auto-Isi Empathy Map Gagal',
-        source: 'Empathy Map',
+        title: 'Auto-Isi Peta Empati Gagal',
+        source: 'Peta Empati',
         message,
         actionLabel: 'Cek Pengaturan AI →',
         actionTarget: 'settings_ai',
@@ -2566,7 +2772,7 @@ export function SignalWorkspaceApp({
             : f
         ),
       }));
-      showToast('Draf AI di Empathy Map dibersihkan');
+      showToast('Draf AI di Peta Empati dibersihkan');
       return;
     }
 
@@ -2578,17 +2784,17 @@ export function SignalWorkspaceApp({
       await refreshProjectsFromApi();
       showToast(
         res.clearedCount > 0
-          ? `${res.clearedCount} draf AI di Empathy Map dibersihkan`
+          ? `${res.clearedCount} draf AI di Peta Empati dibersihkan`
           : 'Tidak ada draf AI untuk dihapus'
       );
     } catch (err) {
       notify({
         type: 'error',
         title: 'Gagal Menghapus Draf AI',
-        source: 'Empathy Map',
+        source: 'Peta Empati',
         message: extractApiErrorMessage(
           err,
-          'Gagal membersihkan draf AI pada Empathy Map.'
+          'Gagal membersihkan draf AI pada Peta Empati.'
         ),
       });
       throw err;
@@ -2623,16 +2829,16 @@ export function SignalWorkspaceApp({
       await refreshProjectsFromApi();
       notify({
         type: 'success',
-        title: 'Sintesis AI Selesai',
-        source: 'AI Synthesis',
+        title: 'Ringkasan AI Selesai',
+        source: 'Topik & Ringkasan AI',
         message:
-          'Ringkasan AI Synthesis, Human Talk, MoSCoW, & Resume berhasil diperbarui.',
+          'Topik & Ringkasan AI, Tinjau & Diskusi, Prioritas Rencana, & Laporan Akhir berhasil diperbarui.',
       });
     } catch (err) {
       notify({
         type: 'error',
-        title: 'Sintesis AI Gagal',
-        source: 'AI Synthesis',
+        title: 'Ringkasan AI Gagal',
+        source: 'Topik & Ringkasan AI',
         message: extractApiErrorMessage(
           err,
           'Gagal menjalankan ekstraksi sintesis AI'
@@ -2965,6 +3171,7 @@ export function SignalWorkspaceApp({
     setHasAppliedInitialSlug(false);
     setActiveAdminView(null);
     setIsReaderMode(false);
+    setIsTourOpen(false);
     setMustChangePassword(false);
     setUserId('');
     setUserName('');
@@ -3158,7 +3365,7 @@ export function SignalWorkspaceApp({
                     />
                     <span className="truncate">
                       {activeAdminView === 'threshold'
-                        ? 'Threshold & Parameter'
+                        ? 'Aturan & Bobot Penilaian'
                         : activeAdminView === 'accounts'
                         ? 'Deteksi Mention'
                         : activeAdminView === 'settings'
@@ -3344,6 +3551,16 @@ export function SignalWorkspaceApp({
                       <span>Project Baru</span>
                     </button>
                   ) : null}
+                  <button
+                    type="button"
+                    onClick={() => setIsTourOpen(true)}
+                    title="Buka panduan penggunaan Signal"
+                    aria-label="Panduan"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer shrink-0"
+                  >
+                    <HelpCircle className="w-3.5 h-3.5 text-[#1D28F2]" aria-hidden="true" />
+                    <span className="hidden sm:inline">Panduan</span>
+                  </button>
                   <NotificationCenterBell />
                 </div>
               </div>
@@ -3362,7 +3579,7 @@ export function SignalWorkspaceApp({
                         : tab === 'AI Synthesis'
                         ? aiReadyCount
                         : tab === 'Human Talk'
-                        ? (activeVersion.extractedPoints?.length ?? 0) || null
+                        ? getEffectiveExtractedPoints(activeVersion).length || null
                         : tab === 'MoSCoW'
                         ? getEffectiveMoscowItems(activeVersion).length || null
                         : null;
@@ -3388,7 +3605,21 @@ export function SignalWorkspaceApp({
                             className="absolute inset-0 rounded-full bg-[#1D28F2] shadow-xs"
                           />
                         )}
-                        <span className="relative z-10">{tab}</span>
+                        <span className="relative z-10 inline-flex items-center gap-1">
+                          <span>{getTabDisplayLabel(tab)}</span>
+                          {tab === 'Empathy Map' && (
+                            <InfoTooltip
+                              text="Kelompokkan suara pengguna: ucapan, pikiran, perasaan, dan tindakan"
+                              position="bottom"
+                            />
+                          )}
+                          {tab === 'MoSCoW' && (
+                            <InfoTooltip
+                              text="Susun urutan prioritas: Wajib Segera, Penting Berikutnya, Opsional, hingga Ditunda"
+                              position="bottom"
+                            />
+                          )}
+                        </span>
                         {badgeCount !== null && (
                           <span
                             className={`relative z-10 font-mono text-[11px] px-1.5 py-0.5 rounded-full tabular-nums leading-none ${
@@ -3432,7 +3663,13 @@ export function SignalWorkspaceApp({
                   setSelectedKeywordId('All');
                   setFindingsStatusFilter('Raw / Perlu Triage');
                   setActiveTab('Hasil Temuan');
-                } else if (actionType === 'go_findings_keyword') {
+                } else if (
+                  actionType === 'go_findings_keyword' ||
+                  actionType === 'go_findings_all'
+                ) {
+                  if (actionType === 'go_findings_all') {
+                    setSelectedKeywordId('All');
+                  }
                   setFindingsStatusFilter('All');
                   setActiveTab('Hasil Temuan');
                 } else if (actionType === 'go_empathy') {
@@ -3776,6 +4013,10 @@ export function SignalWorkspaceApp({
                         onBulkUpdateFindingsStatus={
                           handleBulkUpdateFindingsStatus
                         }
+                        onBulkUpdateFindingsAnalysis={
+                          handleBulkUpdateFindingsAnalysis
+                        }
+                        isReclustering={isReclustering}
                         onAutoTriageFindings={handleAutoTriageFindings}
                         onAddManualFinding={(newFnd) => {
                           const versionId = activeVersion.id;
@@ -3860,6 +4101,11 @@ export function SignalWorkspaceApp({
                           }
                         }}
                         onSelectFinding={(f) => setSelectedFindingId(f.id)}
+                        onGoToFindings={() => {
+                          setSelectedKeywordId('All');
+                          setFindingsStatusFilter('All');
+                          setActiveTab('Hasil Temuan');
+                        }}
                         onGoToAISynthesis={() => setActiveTab('AI Synthesis')}
                       />
                     )}
@@ -3870,7 +4116,7 @@ export function SignalWorkspaceApp({
                         findings={activeVersion.findings}
                         clusters={activeVersion.clusters}
                         brief={activeVersion.brief}
-                        extractedPoints={activeVersion.extractedPoints || []}
+                        extractedPoints={getEffectiveExtractedPoints(activeVersion)}
                         settings={settings}
                         onUpdateClusters={handleUpdateClusters}
                         onUpdateBriefAndPoints={(
@@ -3940,6 +4186,31 @@ export function SignalWorkspaceApp({
                                     message: extractApiErrorMessage(
                                       err,
                                       'Gagal memperbarui status cluster.'
+                                    ),
+                                  });
+                                  throw err;
+                                }
+                              }
+                            : undefined
+                        }
+                        onUpdateClusterFindingIdsApi={
+                          DATA_MODE === 'api'
+                            ? async (id, findingIds) => {
+                                try {
+                                  await apiFetch(`/clusters/${id}`, {
+                                    method: 'PATCH',
+                                    body: JSON.stringify({ findingIds }),
+                                  });
+                                  await refreshProjectsFromApi();
+                                } catch (err) {
+                                  void refreshProjectsFromApi();
+                                  notify({
+                                    type: 'error',
+                                    title: 'Gagal Memperbarui Kutipan Cluster',
+                                    source: 'AI Synthesis',
+                                    message: extractApiErrorMessage(
+                                      err,
+                                      'Gagal memperbarui daftar kutipan cluster.'
                                     ),
                                   });
                                   throw err;
@@ -4041,12 +4312,13 @@ export function SignalWorkspaceApp({
                             ],
                           }));
                           showToast(
-                            `"${cluster.theme}" dikirim ke Human Talk & MoSCoW`
+                            `"${cluster.theme}" dikirim ke Tinjau & Diskusi dan Prioritas Rencana`
                           );
                         }}
                         onOpenSettings={() => setActiveAdminView('settings')}
                         onGoToFindings={() => {
-                          setFindingsStatusFilter('Raw / Perlu Triage');
+                          setSelectedKeywordId('All');
+                          setFindingsStatusFilter('All');
                           setActiveTab('Hasil Temuan');
                         }}
                         onGoToHumanTalk={() => setActiveTab('Human Talk')}
@@ -4055,7 +4327,7 @@ export function SignalWorkspaceApp({
 
                     {activeTab === 'Human Talk' && (
                       <HumanTalkTab
-                        extractedPoints={activeVersion.extractedPoints || []}
+                        extractedPoints={getEffectiveExtractedPoints(activeVersion)}
                         humanComments={activeVersion.humanComments || []}
                         findings={activeVersion.findings}
                         settings={settings}
@@ -4333,7 +4605,7 @@ export function SignalWorkspaceApp({
                             })
                               .then(() => {
                                 showToast(
-                                  'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di MoSCoW & Resume).'
+                                  'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di Prioritas Rencana & Laporan Akhir).'
                                 );
                               })
                               .catch((err) => {
@@ -4341,7 +4613,7 @@ export function SignalWorkspaceApp({
                                 notify({
                                   type: 'error',
                                   title: 'Gagal Menyimpan Catatan',
-                                  source: 'Human Talk',
+                                  source: 'Tinjau & Diskusi',
                                   message: extractApiErrorMessage(
                                     err,
                                     'Gagal menambahkan kesimpulan ke catatan riset.'
@@ -4350,7 +4622,7 @@ export function SignalWorkspaceApp({
                               });
                           } else {
                             showToast(
-                              'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di MoSCoW & Resume).'
+                              'Simpulan ditambahkan ke Catatan Riset versi ini (tampil di Prioritas Rencana & Laporan Akhir).'
                             );
                           }
                         }}
@@ -4391,8 +4663,8 @@ export function SignalWorkspaceApp({
                                 } catch (err) {
                                   notify({
                                     type: 'error',
-                                    title: 'Gagal Menambah Poin MoSCoW',
-                                    source: 'MoSCoW',
+                                    title: 'Gagal Menambah Poin Prioritas',
+                                    source: 'Prioritas Rencana',
                                     message: extractApiErrorMessage(
                                       err,
                                       'Gagal menambahkan poin prioritas.'
@@ -4417,7 +4689,7 @@ export function SignalWorkspaceApp({
                                   notify({
                                     type: 'error',
                                     title: 'Gagal Memperbarui Poin',
-                                    source: 'MoSCoW',
+                                    source: 'Prioritas Rencana',
                                     message: extractApiErrorMessage(
                                       err,
                                       'Gagal memperbarui poin prioritas.'
@@ -4441,7 +4713,7 @@ export function SignalWorkspaceApp({
                                   notify({
                                     type: 'error',
                                     title: 'Gagal Menghapus Poin',
-                                    source: 'MoSCoW',
+                                    source: 'Prioritas Rencana',
                                     message: extractApiErrorMessage(
                                       err,
                                       'Gagal menghapus poin prioritas.'
@@ -4585,6 +4857,36 @@ export function SignalWorkspaceApp({
             />
           </>
         )}
+
+        <AppTourModal
+          isOpen={isTourOpen}
+          onClose={() => {
+            setIsTourOpen(false);
+            if (typeof window !== 'undefined' && userId) {
+              try {
+                window.localStorage.setItem(
+                  `${APP_TOUR_STORAGE_KEY}_${userId}`,
+                  '1'
+                );
+              } catch {
+                // ignore
+              }
+            }
+          }}
+          onComplete={() => {
+            setIsTourOpen(false);
+            if (typeof window !== 'undefined' && userId) {
+              try {
+                window.localStorage.setItem(
+                  `${APP_TOUR_STORAGE_KEY}_${userId}`,
+                  '1'
+                );
+              } catch {
+                // ignore
+              }
+            }
+          }}
+        />
       </div>
     </MotionConfig>
   );

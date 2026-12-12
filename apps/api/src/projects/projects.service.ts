@@ -18,7 +18,7 @@ import {
   clampTimeoutSeconds,
   recoverStaleRunningKeywords,
 } from '../common/keyword-recovery';
-import { normalizeKeywordScopeConfig } from '@signal/shared';
+import { normalizeKeywordScopeConfig, toSentimentLabel } from '@signal/shared';
 import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
@@ -197,6 +197,13 @@ export class ProjectsService {
               ? f.createdAt.toISOString().slice(0, 10)
               : String(f.createdAt || ''),
           status: fromFindingStatusEnum(f.status),
+          sentimentLabel:
+            f.sentimentLabel === 'pain' ||
+            f.sentimentLabel === 'workaround' ||
+            f.sentimentLabel === 'positive'
+              ? f.sentimentLabel
+              : toSentimentLabel(fromFindingStatusEnum(f.status)),
+          isIncludedInAnalysis: Boolean(f.isIncludedInAnalysis),
           labels: Array.isArray(f.labels) ? f.labels : [],
           quadrant: f.empathyQuadrant || undefined,
           empathySource:
@@ -667,6 +674,25 @@ export class ProjectsService {
                     code = `FND-${fallbackIdx++}`;
                   }
                   usedCodes.add(code);
+                  const mappedStatus = toFindingStatusEnum(
+                    typeof f.status === 'string' ? f.status : undefined
+                  );
+                  const importedSentiment =
+                    f.sentimentLabel === 'pain' ||
+                    f.sentimentLabel === 'workaround' ||
+                    f.sentimentLabel === 'positive'
+                      ? f.sentimentLabel
+                      : toSentimentLabel(
+                          typeof f.status === 'string' ? f.status : undefined
+                        );
+                  const importedIncluded =
+                    mappedStatus === 'noise'
+                      ? false
+                      : typeof f.isIncludedInAnalysis === 'boolean'
+                      ? f.isIncludedInAnalysis
+                      : mappedStatus === 'pain' ||
+                        mappedStatus === 'workaround' ||
+                        mappedStatus === 'positive';
                   return {
                     code,
                     versionId: createdVersion.id,
@@ -683,9 +709,9 @@ export class ProjectsService {
                     referenceUrl:
                       typeof f.referenceUrl === 'string' ? f.referenceUrl : '',
                     score: typeof f.score === 'number' ? f.score : 0,
-                    status: toFindingStatusEnum(
-                      typeof f.status === 'string' ? f.status : undefined
-                    ),
+                    status: mappedStatus,
+                    sentimentLabel: importedSentiment,
+                    isIncludedInAnalysis: importedIncluded,
                     labels: Array.isArray(f.labels)
                       ? (f.labels as Prisma.InputJsonValue)
                       : [],

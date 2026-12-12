@@ -6,6 +6,7 @@ import {
 } from './playwright-fallback';
 import {
   AdapterScrapeResult,
+  expandTermsWithBrand,
   extractSubQueries,
   fetchWithSessionCookie,
   inspectSocialResponse,
@@ -118,118 +119,158 @@ export class TikTokAdapter implements SourceAdapter {
     }
 
     const terms = extractSubQueries(kwFilter, 3);
+    const baseGlobalTerms =
+      terms.length > 0 ? terms : [kwFilter || ctx.query];
     const searchTerms =
       scopeType === 'account_mentions'
         ? targetHandles.map((h) => (kwFilter ? `@${h} ${kwFilter}` : `@${h}`))
-        : terms.length > 0
-          ? terms
-          : [kwFilter || ctx.query];
+        : expandTermsWithBrand(baseGlobalTerms, ctx.brandAnchors, 4);
     const limit = Math.max(1, ctx.limit);
     const collected: RawScrapedItem[] = [];
     const seenUrls = new Set<string>();
     let needsPlaywrightFallback = false;
 
+    type TikTokApiItem = {
+      desc?: string;
+      createTime?: number;
+      create_time?: number;
+      author?: {
+        uniqueId?: string;
+        unique_id?: string;
+        verified?: boolean;
+        customVerify?: string;
+      };
+      stats?: {
+        diggCount?: number;
+        digg_count?: number;
+        shareCount?: number;
+        share_count?: number;
+        commentCount?: number;
+        comment_count?: number;
+      };
+      id?: string;
+      aweme_id?: string;
+    };
+
     for (const term of searchTerms) {
       if (ctx.signal?.aborted || collected.length >= limit) break;
-      try {
-        const searchUrl = `https://www.tiktok.com/api/search/general/full/?keyword=${encodeURIComponent(
-          term
-        )}&offset=0`;
-        const res = await fetchWithSessionCookie(
-          searchUrl,
-          cookie,
-          ctx.userAgent,
-          ctx.proxyEndpoint,
-          Math.min(10000, ctx.timeoutMs ?? 10000),
-          undefined,
-          ctx.signal,
-          ctx.capturedSetCookies
-        );
-        const rawText = await res.text().catch(() => '');
-        const sessionIssue = inspectSocialResponse(res, this.platform, rawText);
-        if (sessionIssue) {
-          return { items: [], ...sessionIssue };
-        }
-        if (!res.ok) {
-          needsPlaywrightFallback = true;
-          break;
-        }
+      const searchEndpoints = [
+        `https://www.tiktok.com/api/search/general/full/?keyword=${encodeURIComponent(term)}&offset=0`,
+        `https://www.tiktok.com/api/search/item/full/?keyword=${encodeURIComponent(term)}&offset=0`,
+      ];
 
-        let json: {
-          status_code?: number;
-          data?: {
-            item?: {
-              desc?: string;
-              createTime?: number;
-              author?: { uniqueId?: string };
-              stats?: {
-                diggCount?: number;
-                shareCount?: number;
-                commentCount?: number;
-              };
-              id?: string;
-            };
-          }[];
-        } | null = null;
+      for (const searchUrl of searchEndpoints) {
+        if (ctx.signal?.aborted || collected.length >= limit) break;
         try {
-          json = JSON.parse(rawText);
-        } catch {
-          const sessionStillValid = await isTikTokSessionStillValid(
+          const res = await fetchWithSessionCookie(
+            searchUrl,
             cookie,
-            ctx.userAgent
+            ctx.userAgent,
+            ctx.proxyEndpoint,
+            Math.min(10000, ctx.timeoutMs ?? 10000),
+            { Referer: `https://www.tiktok.com/search?q=${encodeURIComponent(term)}` },
+            ctx.signal,
+            ctx.capturedSetCookies
           );
-          if (sessionStillValid === false) {
+          const rawText = await res.text().catch(() => '');
+          const sessionIssue = inspectSocialResponse(res, this.platform, rawText);
+          if (sessionIssue) {
+            return { items: [], ...sessionIssue };
+          }
+          if (!res.ok) {
+            needsPlaywrightFallback = true;
+            continue;
+          }
+
+          let json: {
+            status_code?: number;
+            status_msg?: string;
+            verify_data?: unknown;
+            data?: { item?: TikTokApiItem; aweme_info?: TikTokApiItem }[];
+            item_list?: TikTokApiItem[];
+            itemList?: TikTokApiItem[];
+          } | null = null;
+          try {
+            json = JSON.parse(rawText);
+          } catch {
+            const sessionStillValid = await isTikTokSessionStillValid(
+              cookie,
+              ctx.userAgent
+            );
+            if (sessionStillValid === false) {
+              return {
+                items: [],
+                status: 'session_expired',
+                message:
+                  'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+              };
+            }
+            needsPlaywrightFallback = true;
+            continue;
+          }
+
+          if (
+            json?.status_code === 10000 ||
+            Boolean(json?.verify_data) ||
+            /captcha|verify/i.test(json?.status_msg || '')
+          ) {
             return {
               items: [],
-              status: 'session_expired',
+              status: 'rate_limited',
               message:
-                'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+                'TikTok meminta verifikasi puzzle/CAPTCHA pada pencarian otomatis. Coba lagi nanti atau pakai akun lain.',
             };
           }
+
+          const rawItems: TikTokApiItem[] = [
+            ...(json?.data || []).map((entry) => entry.item || entry.aweme_info).filter((v): v is TikTokApiItem => Boolean(v)),
+            ...(json?.item_list || []),
+            ...(json?.itemList || []),
+          ];
+
+          for (const item of rawItems) {
+            if (ctx.signal?.aborted || collected.length >= limit) break;
+            if (!item?.desc) continue;
+            const handle = item.author?.uniqueId || item.author?.unique_id || 'tiktok_user';
+            const vidId = item.id || item.aweme_id || '';
+            const refUrl = vidId
+              ? `https://www.tiktok.com/@${handle}/video/${vidId}`
+              : `https://www.tiktok.com/search?q=${encodeURIComponent(term)}`;
+            if (seenUrls.has(refUrl)) continue;
+            seenUrls.add(refUrl);
+
+            const likes = item.stats?.diggCount ?? item.stats?.digg_count ?? 0;
+            const shares = item.stats?.shareCount ?? item.stats?.share_count ?? 0;
+            const comments = item.stats?.commentCount ?? item.stats?.comment_count ?? 0;
+            const scrapedItem: RawScrapedItem = {
+              quote: item.desc,
+              author: `@${handle}`,
+              source: this.platform,
+              referenceUrl: refUrl,
+              likes,
+              shares,
+              comments,
+              interactions: likes + shares + comments,
+              isVerified: Boolean(item.author?.verified || item.author?.customVerify),
+              hasMedia: true,
+              isDirectTag: scopeType !== 'global',
+              mentionedAccount:
+                targetHandles[0] ? `@${targetHandles[0]}` : undefined,
+              publishedAt: item.createTime ?? item.create_time,
+            };
+            collected.push(scrapedItem);
+            ctx.partialItems?.push(scrapedItem);
+          }
+
+          if (rawItems.length > 0) break;
+        } catch (err) {
+          if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
+            throw err;
+          }
+          const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
+          console.warn(`[scraper:tiktok] Direct cookie request gagal:`, msg);
           needsPlaywrightFallback = true;
-          break;
         }
-
-        for (const entry of json?.data || []) {
-          if (ctx.signal?.aborted || collected.length >= limit) break;
-          const item = entry.item;
-          if (!item?.desc) continue;
-          const handle = item.author?.uniqueId || 'tiktok_user';
-          const refUrl = item.id
-            ? `https://www.tiktok.com/@${handle}/video/${item.id}`
-            : `https://www.tiktok.com/search?q=${encodeURIComponent(term)}`;
-          if (seenUrls.has(refUrl)) continue;
-          seenUrls.add(refUrl);
-
-          const likes = item.stats?.diggCount ?? 0;
-          const shares = item.stats?.shareCount ?? 0;
-          const comments = item.stats?.commentCount ?? 0;
-          const scrapedItem: RawScrapedItem = {
-            quote: item.desc,
-            author: `@${handle}`,
-            source: this.platform,
-            referenceUrl: refUrl,
-            likes,
-            shares,
-            comments,
-            interactions: likes + shares + comments,
-            hasMedia: true,
-            isDirectTag: scopeType !== 'global',
-            mentionedAccount:
-              targetHandles[0] ? `@${targetHandles[0]}` : undefined,
-            publishedAt: item.createTime,
-          };
-          collected.push(scrapedItem);
-          ctx.partialItems?.push(scrapedItem);
-        }
-      } catch (err) {
-        if (ctx.signal?.aborted || isAbortOrTimeoutError(err)) {
-          throw err;
-        }
-        const msg = err instanceof Error ? err.message : 'kesalahan jaringan';
-        console.warn(`[scraper:tiktok] Direct cookie request gagal:`, msg);
-        needsPlaywrightFallback = true;
-        break;
       }
     }
 

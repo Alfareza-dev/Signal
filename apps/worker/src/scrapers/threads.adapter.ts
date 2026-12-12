@@ -7,6 +7,7 @@ import {
 } from './playwright-fallback';
 import {
   AdapterScrapeResult,
+  expandTermsWithBrand,
   extractSubQueries,
   RawScrapedItem,
   ScrapeAdapterContext,
@@ -131,12 +132,12 @@ export class ThreadsAdapter implements SourceAdapter {
     }
 
     const terms = extractSubQueries(kwFilter, 3);
+    const baseGlobalTerms =
+      terms.length > 0 ? terms : [kwFilter || ctx.query];
     const searchTerms =
       scopeType === 'account_mentions'
         ? targetHandles.map((h) => (kwFilter ? `@${h} ${kwFilter}` : `@${h}`))
-        : terms.length > 0
-          ? terms
-          : [kwFilter || ctx.query];
+        : expandTermsWithBrand(baseGlobalTerms, ctx.brandAnchors, 4);
     const limit = Math.max(1, ctx.limit);
     const fb = await runPlaywrightSocialFallback('threads', cookie, searchTerms, {
       ...ctx,

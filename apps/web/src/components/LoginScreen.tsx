@@ -182,7 +182,7 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
           <p className="mt-4 mx-7 sm:mx-14 text-[14.5px] sm:text-[15.5px] leading-[1.55] max-w-[470px] text-[#FBF8F0]/85">
             Tarik keluhan dan ulasan dari Play Store, X, TikTok, Instagram,
             Threads, Facebook, hingga jurnal riset, lalu petakan bukti nyata ke
-            keputusan MoSCoW.
+            prioritas rencana produk.
           </p>
         </div>
 

@@ -5,6 +5,7 @@ import {
   ClusteringScope,
   extractAuthorRating,
   Finding,
+  isFindingIncludedInAnalysis,
   isGenericNoiseFinding,
   LocalCluster,
   MoscowItem,
@@ -361,21 +362,8 @@ export function buildLocalClusters(
   findings: Finding[],
   options?: { scope?: ClusteringScope }
 ): LocalCluster[] {
-  const scope = options?.scope || 'valid_only';
-  const eligible = findings.filter((f) => {
-    if (scope === 'valid_and_raw') {
-      if (f.status === 'Noise / Archived') return false;
-      if (f.status === 'Raw / Perlu Triage' && isGenericNoiseFinding(f)) {
-        return false;
-      }
-      return true;
-    }
-    return (
-      f.status === 'Pain Point' ||
-      f.status === 'Workaround' ||
-      f.status === 'Positif / Delighter'
-    );
-  });
+  const _scope = options?.scope || 'valid_only';
+  const eligible = findings.filter((f) => isFindingIncludedInAnalysis(f));
 
   const map = new Map<
     string,
@@ -406,7 +394,7 @@ export function buildLocalClusters(
       lane === 'positive'
         ? 'Apresiasi'
         : lane === 'workaround'
-        ? 'Workaround & Saran'
+        ? 'Solusi Sementara'
         : 'Kendala';
     const rawTopic = f.labels[0] || f.keywordLabel || 'Topik Umum';
     const theme = rawTopic.startsWith(prefix)
@@ -426,10 +414,10 @@ export function buildLocalClusters(
     const rawCount = entry.items.filter((i) => i.status === 'Raw / Perlu Triage').length;
     const description =
       rawCount > 0
-        ? `${entry.items.length} temuan (${entry.items.length - rawCount} valid, ${rawCount} raw) pada ${theme}.`
+        ? `${entry.items.length} temuan (${entry.items.length - rawCount} valid, ${rawCount} perlu label) pada ${theme}.`
         : entry.items.length === 1
         ? 'Satu temuan terkelompok pada tema ini.'
-        : `${painCount} Pain Point dan ${workaroundCount} Workaround dikelompokkan secara lokal.`;
+        : `${painCount} Kendala dan ${workaroundCount} Solusi Sementara dikelompokkan secara lokal.`;
 
     clusters.push({
       id: `CLU-${idx++}`,
@@ -464,12 +452,69 @@ export function normalizeMoscowSourceType(
   return 'Manual';
 }
 
+export function getTabDisplayLabel(tab: string): string {
+  switch (tab) {
+    case 'Empathy Map':
+      return 'Peta Empati';
+    case 'AI Synthesis':
+      return 'Topik & Ringkasan AI';
+    case 'Human Talk':
+      return 'Tinjau & Diskusi';
+    case 'MoSCoW':
+      return 'Prioritas Rencana';
+    case 'Resume':
+      return 'Laporan Akhir';
+    default:
+      return tab;
+  }
+}
+
+export function getEffectiveExtractedPoints(
+  version: ResearchVersion
+): NonNullable<ResearchVersion['extractedPoints']> {
+  const rawPoints = version.extractedPoints || [];
+  if (rawPoints.length === 0) return [];
+
+  const hasFindingsArray = Array.isArray(version.findings);
+  if (!hasFindingsArray) return rawPoints;
+
+  const activeAnalysisIds = new Set(
+    version.findings
+      .filter((f) => isFindingIncludedInAnalysis(f))
+      .map((f) => f.id)
+  );
+
+  const result: NonNullable<ResearchVersion['extractedPoints']> = [];
+  for (const pt of rawPoints) {
+    const rawEvidence = Array.isArray(pt.evidenceIds) ? pt.evidenceIds : [];
+    if (rawEvidence.length > 0) {
+      const remaining = rawEvidence.filter((id) => activeAnalysisIds.has(id));
+      if (remaining.length === 0) continue;
+      result.push({ ...pt, evidenceIds: remaining });
+    } else if (pt.validationStatus === 'manual') {
+      result.push(pt);
+    }
+  }
+  return result;
+}
+
 export function getEffectiveMoscowItems(version: ResearchVersion): MoscowItem[] {
   const rawItems = version.moscowItems || [];
   if (rawItems.length === 0) return [];
 
-  const pointById = new Map(
-    (version.extractedPoints || []).map((pt) => [pt.id, pt])
+  const hasFindingsArray = Array.isArray(version.findings);
+  const activeAnalysisIds = hasFindingsArray
+    ? new Set(
+        version.findings
+          .filter((f) => isFindingIncludedInAnalysis(f))
+          .map((f) => f.id)
+      )
+    : null;
+
+  const effectivePoints = getEffectiveExtractedPoints(version);
+  const pointById = new Map(effectivePoints.map((pt) => [pt.id, pt]));
+  const rawPointIds = new Set(
+    (version.extractedPoints || []).map((pt) => pt.id)
   );
   const seenIds = new Set<string>();
   const result: MoscowItem[] = [];
@@ -478,27 +523,49 @@ export function getEffectiveMoscowItems(version: ResearchVersion): MoscowItem[] 
     if (!item.id || seenIds.has(item.id)) continue;
     seenIds.add(item.id);
 
+    if (item.sourcePointId && hasFindingsArray) {
+      // Skip points whose underlying evidence findings were all archived/unchecked
+      if (rawPointIds.has(item.sourcePointId) && !pointById.has(item.sourcePointId)) {
+        continue;
+      }
+      const linkedRaw = (version.extractedPoints || []).find(
+        (p) => p.id === item.sourcePointId
+      );
+      if (linkedRaw?.validationStatus === 'rejected') {
+        continue;
+      }
+    }
+
     const linked = item.sourcePointId
       ? pointById.get(item.sourcePointId)
       : undefined;
-    const evidenceIds = linked?.evidenceIds ?? item.evidenceIds ?? [];
-    const evidenceCount =
-      typeof linked?.evidenceIds?.length === 'number'
-        ? linked.evidenceIds.length
-        : typeof item.evidenceCount === 'number'
-        ? item.evidenceCount
-        : evidenceIds.length;
+    const rawEvidenceIds = linked?.evidenceIds ?? item.evidenceIds ?? [];
+    const evidenceIds = activeAnalysisIds
+      ? rawEvidenceIds.filter((id) => activeAnalysisIds.has(id))
+      : rawEvidenceIds;
+    const evidenceCount = evidenceIds.length;
     const validationStatus =
       linked?.validationStatus ??
       item.validationStatus ??
       (item.sourcePointId ? undefined : 'manual');
 
+    const normalizedSource = normalizeMoscowSourceType(
+      item.sourceType,
+      item.sourcePointId
+    );
+    if (
+      hasFindingsArray &&
+      activeAnalysisIds &&
+      activeAnalysisIds.size === 0 &&
+      !item.sourcePointId &&
+      normalizedSource === 'Sintesis AI'
+    ) {
+      continue;
+    }
+
     result.push({
       ...item,
-      sourceType: normalizeMoscowSourceType(
-        item.sourceType,
-        item.sourcePointId
-      ),
+      sourceType: normalizedSource,
       evidenceIds,
       evidenceCount,
       validationStatus,

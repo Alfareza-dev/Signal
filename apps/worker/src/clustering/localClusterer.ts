@@ -3,7 +3,9 @@ import {
   classifyFindingHeuristic,
   ClusteringScope,
   extractAuthorRating,
+  fromSentimentLabelToStatus,
   isGenericNoiseFinding,
+  toSentimentLabel,
 } from '@signal/shared';
 import { prisma } from '../prisma';
 import { publishWorkspaceEvent } from '../queues/events-publisher';
@@ -81,6 +83,7 @@ export interface LocalClusterInputFinding {
   author?: string;
   source?: string;
   status?: string;
+  isIncludedInAnalysis?: boolean;
   suggestedStatus?: string;
   labels?: string[];
   keywordLabel?: string;
@@ -105,9 +108,9 @@ function resolveFindingLane(
   if (s === 'workaround') return 'workaround';
   if (s === 'positive' || s === 'positif / delighter') return 'positive';
 
-  // Raw finding (valid_and_raw scope): infer sentiment lane from suggestion or heuristics
+  // Raw finding (or explicitly opted-in without explicit sentiment): infer sentiment lane from suggestion or heuristics
   const suggested = (f.suggestedStatus || '').toLowerCase();
-  if (suggested === 'noise / archived' || suggested === 'noise') {
+  if (!f.isIncludedInAnalysis && (suggested === 'noise / archived' || suggested === 'noise')) {
     return null;
   }
   if (suggested === 'workaround') return 'workaround';
@@ -118,7 +121,7 @@ function resolveFindingLane(
     return 'pain';
   }
 
-  if (isGenericNoiseFinding(f)) {
+  if (!f.isIncludedInAnalysis && isGenericNoiseFinding(f)) {
     return null;
   }
 
@@ -127,7 +130,11 @@ function resolveFindingLane(
     author: f.author,
     source: f.source,
   });
-  if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
+  if (
+    !f.isIncludedInAnalysis &&
+    h.suggestedStatus === 'Noise / Archived' &&
+    h.confidence >= 0.85
+  ) {
     return null;
   }
   if (h.lane === 'workaround') return 'workaround';
@@ -426,7 +433,7 @@ export async function clusterFindingsLocally(
       statusLower === 'positive' ||
       statusLower === 'positif / delighter';
 
-    if (scope === 'valid_only' && f.status && !isValidStatus) {
+    if (!f.isIncludedInAnalysis && scope === 'valid_only' && f.status && !isValidStatus) {
       continue;
     }
 
@@ -556,16 +563,33 @@ export async function runLocalSemanticClustering(
     options?.similarityThreshold ?? settings?.clusteringSimilarityThreshold ?? 0.52
   );
 
-  const candidateFindings = version.findings.filter((f) => {
-    if (scope === 'valid_and_raw') {
-      return f.status !== FindingStatusEnum.noise;
-    }
-    return (
-      f.status === FindingStatusEnum.pain ||
-      f.status === FindingStatusEnum.workaround ||
-      f.status === FindingStatusEnum.positive
-    );
+  // Strictly include ONLY findings opted into active analysis (isIncludedInAnalysis === true and not archived)
+  const candidateFindings = version.findings.filter(
+    (f) => Boolean(f.isIncludedInAnalysis) && f.status !== FindingStatusEnum.noise
+  );
+  const activeCodes = new Set(candidateFindings.map((f) => f.code));
+
+  // Prune any excluded / unchecked findings out of existing manual clusters too
+  const manualClusters = await prisma.cluster.findMany({
+    where: { versionId, isManual: true },
   });
+  for (const mc of manualClusters) {
+    const currentIds = Array.isArray(mc.findingIds)
+      ? (mc.findingIds as string[])
+      : [];
+    const prunedIds = currentIds.filter((code) => activeCodes.has(code));
+    if (prunedIds.length !== currentIds.length) {
+      await prisma.cluster
+        .update({
+          where: { id: mc.id },
+          data: {
+            findingIds: prunedIds as Prisma.InputJsonValue,
+            frequency: prunedIds.length,
+          },
+        })
+        .catch(() => undefined);
+    }
+  }
 
   await prisma.cluster.deleteMany({
     where: { versionId, isManual: false },
@@ -575,6 +599,12 @@ export async function runLocalSemanticClustering(
     await prisma.researchVersion.update({
       where: { id: versionId },
       data: { isAiStale: false },
+    });
+    await publishWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: version.project.ownerId,
+      projectId: version.projectId,
+      versionId,
     });
     return { engine: 'none', clusterCount: 0 };
   }
@@ -588,16 +618,23 @@ export async function runLocalSemanticClustering(
   };
 
   const { engine, clusters } = await clusterFindingsLocally(
-    candidateFindings.map((f) => ({
-      code: f.code,
-      quote: f.quote,
-      author: f.author,
-      source: f.source,
-      status: statusMap[f.status],
-      suggestedStatus: f.suggestedStatus ? statusMap[f.suggestedStatus] : undefined,
-      labels: Array.isArray(f.labels) ? (f.labels as string[]) : [],
-      keywordLabel: f.keywordLabel,
-    })),
+    candidateFindings.map((f) => {
+      const explicitSentiment = toSentimentLabel(f.sentimentLabel);
+      const resolvedStatus = explicitSentiment
+        ? fromSentimentLabelToStatus(explicitSentiment)
+        : statusMap[f.status];
+      return {
+        code: f.code,
+        quote: f.quote,
+        author: f.author,
+        source: f.source,
+        status: resolvedStatus,
+        isIncludedInAnalysis: Boolean(f.isIncludedInAnalysis),
+        suggestedStatus: f.suggestedStatus ? statusMap[f.suggestedStatus] : undefined,
+        labels: Array.isArray(f.labels) ? (f.labels as string[]) : [],
+        keywordLabel: f.keywordLabel,
+      };
+    }),
     {
       similarityThreshold: threshold,
       modelPreference: settings?.localClusteringModel || 'minilm-l12-v2',

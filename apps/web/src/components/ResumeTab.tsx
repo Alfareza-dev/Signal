@@ -22,8 +22,15 @@ import {
   ResearchVersion,
   WorkspaceSettings,
 } from '@/types/problemhub';
-import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
+import {
+  getEffectiveExtractedPoints,
+  getEffectiveMoscowItems,
+} from '@/lib/workspaceDefaults';
 import { AiActionControl } from './AiActionControl';
+import {
+  getQuadrantDisplayLabel,
+  isFindingIncludedInAnalysis,
+} from '@signal/shared';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
 import { Badge, Button, DropdownMenu } from '@/components/ui';
@@ -43,10 +50,10 @@ interface ResumeTabProps {
 }
 
 const QUADRANTS: { key: EmpathyQuadrant; label: string }[] = [
-  { key: 'Says', label: 'Says (Dikatakan)' },
-  { key: 'Thinks', label: 'Thinks (Dipikirkan)' },
-  { key: 'Feels', label: 'Feels (Dirasakan)' },
-  { key: 'Does', label: 'Does (Dilakukan)' },
+  { key: 'Says', label: getQuadrantDisplayLabel('Says') },
+  { key: 'Thinks', label: getQuadrantDisplayLabel('Thinks') },
+  { key: 'Feels', label: getQuadrantDisplayLabel('Feels') },
+  { key: 'Does', label: getQuadrantDisplayLabel('Does') },
 ];
 
 const MOSCOW_ORDER: {
@@ -56,22 +63,22 @@ const MOSCOW_ORDER: {
 }[] = [
   {
     category: 'Must-Have',
-    title: 'Must-Have',
+    title: 'Wajib Segera',
     accentCls: 'border-l-4 border-l-rose-500 pl-3',
   },
   {
     category: 'Should-Have',
-    title: 'Should-Have',
+    title: 'Penting Berikutnya',
     accentCls: 'border-l-4 border-l-amber-500 pl-3',
   },
   {
     category: 'Could-Have',
-    title: 'Could-Have (Nice-to-Have)',
+    title: 'Opsional',
     accentCls: 'border-l-2 border-l-zinc-400 pl-3',
   },
   {
     category: "Won't-Have",
-    title: "Won't-Have",
+    title: 'Ditunda Dulu',
     accentCls: 'border-l-2 border-l-zinc-300 pl-3',
   },
 ];
@@ -115,24 +122,23 @@ export function ResumeTab({
   const activeExportCount = Object.values(exportSections).filter(Boolean).length;
 
   const validFindings = useMemo(
-    () =>
-      findings.filter(
-        (f) =>
-          f.status === 'Pain Point' ||
-          f.status === 'Workaround' ||
-          f.status === 'Positif / Delighter'
-      ),
+    () => findings.filter((f) => isFindingIncludedInAnalysis(f)),
     [findings]
   );
 
-  const painCount = findings.filter((f) => f.status === 'Pain Point').length;
-  const workCount = findings.filter((f) => f.status === 'Workaround').length;
-  const posCount = findings.filter(
-    (f) => f.status === 'Positif / Delighter'
+  const painCount = validFindings.filter(
+    (f) => f.sentimentLabel === 'pain' || f.status === 'Pain Point'
+  ).length;
+  const workCount = validFindings.filter(
+    (f) => f.sentimentLabel === 'workaround' || f.status === 'Workaround'
+  ).length;
+  const posCount = validFindings.filter(
+    (f) =>
+      f.sentimentLabel === 'positive' || f.status === 'Positif / Delighter'
   ).length;
   const sentimentTotal = Math.max(1, painCount + workCount + posCount);
 
-  const aiPoints = (version.extractedPoints || []).filter(
+  const aiPoints = getEffectiveExtractedPoints(version).filter(
     (p) => p.validationStatus !== 'manual'
   );
   const accurateCount = aiPoints.filter(
@@ -159,13 +165,13 @@ export function ResumeTab({
   );
 
   const fallbackSummary = useMemo(() => {
+    if (validFindings.length === 0) {
+      return 'Belum ada temuan aktif yang dirangkum. Tarik data dari tab Keyword lalu centang “Sertakan menjadi bahan analisa” di Hasil Temuan.';
+    }
     if (version.brief?.problemStatement) {
       return version.brief.problemStatement;
     }
-    if (validFindings.length === 0) {
-      return 'Belum ada temuan valid yang dirangkum. Tarik data dari tab Keyword lalu pilah di Hasil Temuan.';
-    }
-    return `Dari ${validFindings.length} temuan valid pada ${keywords.length} keyword riset, tercatat ${painCount} Pain Point, ${workCount} Workaround, dan ${posCount} apresiasi. Jalankan AI Synthesis untuk menyusun ringkasan terstruktur.`;
+    return `Dari ${validFindings.length} temuan aktif pada ${keywords.length} keyword riset, tercatat ${painCount} Kendala, ${workCount} Solusi Sementara, dan ${posCount} Apresiasi. Jalankan Topik & Ringkasan AI untuk menyusun laporan terstruktur.`;
   }, [
     version.brief,
     validFindings.length,
@@ -209,22 +215,22 @@ export function ResumeTab({
     }
 
     return [
-      `# Executive Research Resume: ${projectName} (${version.label})`,
+      `# Laporan Akhir Riset: ${projectName} (${version.label})`,
       `Tanggal: ${todayFormatted}`,
       `Deskripsi: ${projectDescription}`,
       ``,
       `## Metrik Kunci`,
       `- Keyword: ${keywords.length}`,
-      `- Temuan Valid: ${validFindings.length}`,
+      `- Bahan Analisa Aktif: ${validFindings.length}`,
       ...(pdfSections.humanTalkAccuracy
-        ? [`- Akurasi Validasi Human Talk: ${accurateCount}/${aiPoints.length} (${accuracyPct}%)`]
+        ? [`- Akurasi Tinjau & Diskusi: ${accurateCount}/${aiPoints.length} (${accuracyPct}%)`]
         : []),
-      `- Poin Prioritas MoSCoW: ${moscowItems.length}`,
+      `- Poin Prioritas Rencana: ${moscowItems.length}`,
       ``,
       `## 01 · Intisari Masalah`,
       fallbackSummary,
       ``,
-      `## 02 · Keputusan Prioritas (MoSCoW)`,
+      `## 02 · Keputusan Prioritas Rencana`,
       ...MOSCOW_ORDER.map((col) => {
         const items = moscowItems
           .filter((i) => i.category === col.category)
@@ -234,7 +240,7 @@ export function ResumeTab({
       ...(pdfSections.empathySummary
         ? [
             ``,
-            `## 03 · Intisari Suara Pengguna (Empathy Map)`,
+            `## 03 · Intisari Suara Pengguna (Peta Empati)`,
             ...QUADRANTS.map((q) => {
               const items = userVoiceFindings
                 .filter((f) => f.quadrant === q.key)
@@ -391,10 +397,10 @@ export function ResumeTab({
                     {(
                       [
                         { key: 'keywords', label: 'Daftar Keyword' },
-                        { key: 'empathySummary', label: 'Ringkasan Empathy Map' },
+                        { key: 'empathySummary', label: 'Ringkasan Peta Empati' },
                         {
                           key: 'humanTalkAccuracy',
-                          label: 'Skor Validasi Human Talk',
+                          label: 'Skor Akurasi Tinjau & Diskusi',
                         },
                         { key: 'researchNotes', label: 'Catatan Riset' },
                         {
@@ -482,7 +488,7 @@ export function ResumeTab({
             <div className="flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <span className="font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#1A1AFF]">
-                  EXECUTIVE RESEARCH RESUME · {version.label}
+                  LAPORAN AKHIR RISET · {version.label}
                 </span>
                 <span className="text-[#B9B6CC]">·</span>
                 <span className="font-mono text-[10.5px] text-[#5B5A6E]">
@@ -564,9 +570,9 @@ export function ResumeTab({
 
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5B5A6E]">
                 <div className="flex items-center gap-4">
-                  <span>Pain Point: {painCount}</span>
-                  <span>Workaround: {workCount}</span>
-                  <span>Positif: {posCount}</span>
+                  <span>Kendala: {painCount}</span>
+                  <span>Solusi Sementara: {workCount}</span>
+                  <span>Apresiasi: {posCount}</span>
                 </div>
                 {version.brief && (
                   <div className="font-mono text-[11px] text-[#121224]">
@@ -580,15 +586,15 @@ export function ResumeTab({
             </div>
           </section>
 
-          {/* 3. 02 · Keputusan Prioritas (MoSCoW) */}
+          {/* 3. 02 · Keputusan Prioritas Rencana */}
           <section className="space-y-3.5 pt-2 border-t border-[#DFD7C5] print-avoid-break">
             <h2 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E]">
-              02 · Keputusan Prioritas (MoSCoW)
+              02 · Keputusan Prioritas Rencana
             </h2>
 
             {moscowItems.length === 0 ? (
               <p className="text-xs text-[#5B5A6E] italic">
-                Belum ada poin prioritas MoSCoW pada versi ini.
+                Belum ada poin prioritas rencana pada versi ini.
               </p>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -664,7 +670,7 @@ export function ResumeTab({
             }`}
           >
             <h2 className="font-mono text-[11px] font-bold uppercase tracking-wider text-[#5B5A6E]">
-              03 · Intisari Suara Pengguna (Empathy Map)
+              03 · Intisari Suara Pengguna (Peta Empati)
             </h2>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">

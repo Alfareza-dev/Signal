@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  AlertTriangle,
   ArrowRight,
   CalendarClock,
   ChevronDown,
@@ -26,6 +27,7 @@ import {
 import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
+  formatScrapeBreakdown,
   getChannelReadiness,
   normalizeKeywordScopeConfig,
 } from '@signal/shared';
@@ -323,7 +325,7 @@ export function KeywordTab({
               </span>
             )}
             <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
-              <span>Perlu Triage (Raw)</span>
+              <span>Perlu Label Sentimen</span>
               {rawCount > 0 && (
                 <span
                   aria-hidden="true"
@@ -361,35 +363,35 @@ export function KeywordTab({
               [
                 {
                   status: 'Pain Point' as FindingStatus,
-                  label: 'Pain Point',
+                  label: 'Kendala',
                   pct: segments.pain,
                   count: painCount,
                   cls: 'bg-rose-500',
                 },
                 {
                   status: 'Workaround' as FindingStatus,
-                  label: 'Workaround',
+                  label: 'Solusi Sementara',
                   pct: segments.work,
                   count: workCount,
                   cls: 'bg-amber-400',
                 },
                 {
                   status: 'Positif / Delighter' as FindingStatus,
-                  label: 'Positif',
+                  label: 'Apresiasi',
                   pct: segments.pos,
                   count: posCount,
                   cls: 'bg-emerald-500',
                 },
                 {
                   status: 'Raw / Perlu Triage' as FindingStatus,
-                  label: 'Raw (Perlu Triage)',
+                  label: 'Perlu Label Sentimen',
                   pct: segments.raw,
                   count: rawCount,
                   cls: 'bg-zinc-400',
                 },
                 {
                   status: 'Noise / Archived' as FindingStatus,
-                  label: 'Noise',
+                  label: 'Diarsipkan',
                   pct: segments.noise,
                   count: noiseCount,
                   cls: 'bg-zinc-200',
@@ -437,27 +439,27 @@ export function KeywordTab({
                     { label: string; count: number; pct: number }
                   > = {
                     'Pain Point': {
-                      label: 'Pain Point',
+                      label: 'Kendala',
                       count: painCount,
                       pct: segments.pain,
                     },
                     Workaround: {
-                      label: 'Workaround',
+                      label: 'Solusi Sementara',
                       count: workCount,
                       pct: segments.work,
                     },
                     'Positif / Delighter': {
-                      label: 'Positif',
+                      label: 'Apresiasi',
                       count: posCount,
                       pct: segments.pos,
                     },
                     'Raw / Perlu Triage': {
-                      label: 'Raw (Perlu Triage)',
+                      label: 'Perlu Label Sentimen',
                       count: rawCount,
                       pct: segments.raw,
                     },
                     'Noise / Archived': {
-                      label: 'Noise',
+                      label: 'Diarsipkan',
                       count: noiseCount,
                       pct: segments.noise,
                     },
@@ -486,35 +488,35 @@ export function KeywordTab({
                 [
                   {
                     status: 'Pain Point' as FindingStatus,
-                    label: 'Pain Point',
+                    label: 'Kendala',
                     pct: segments.pain,
                     count: painCount,
                     dot: 'bg-rose-500',
                   },
                   {
                     status: 'Workaround' as FindingStatus,
-                    label: 'Workaround',
+                    label: 'Solusi Sementara',
                     pct: segments.work,
                     count: workCount,
                     dot: 'bg-amber-400',
                   },
                   {
                     status: 'Positif / Delighter' as FindingStatus,
-                    label: 'Positif',
+                    label: 'Apresiasi',
                     pct: segments.pos,
                     count: posCount,
                     dot: 'bg-emerald-500',
                   },
                   {
                     status: 'Raw / Perlu Triage' as FindingStatus,
-                    label: 'Raw',
+                    label: 'Perlu Label',
                     pct: segments.raw,
                     count: rawCount,
                     dot: 'bg-zinc-400',
                   },
                   {
                     status: 'Noise / Archived' as FindingStatus,
-                    label: 'Noise',
+                    label: 'Diarsipkan',
                     pct: segments.noise,
                     count: noiseCount,
                     dot: 'bg-zinc-200',
@@ -750,7 +752,7 @@ export function KeywordTab({
                           isPlayStoreOnly
                             ? 'Memindai ulasan…'
                             : 'Memindai kanal…',
-                          'Menyaring sinyal…',
+                          'Menyaring data…',
                           'Menghitung skor…',
                         ];
                         const currentStage = stages[stageTick % stages.length];
@@ -833,6 +835,92 @@ export function KeywordTab({
                           );
                         })}
                       </div>
+                      {(() => {
+                        const checkedChannels = Array.from(
+                          new Set(
+                            (kw.sources || []).filter((s) =>
+                              [
+                                'X / Twitter',
+                                'Instagram',
+                                'TikTok',
+                                'Threads',
+                                'Facebook',
+                              ].includes(s)
+                            )
+                          )
+                        );
+                        const unauthenticatedSocials = checkedChannels.filter(
+                          (src) =>
+                            getChannelReadiness(
+                              src as SourcePlatform,
+                              settings
+                            ).reason === 'unauthenticated'
+                        );
+                        if (unauthenticatedSocials.length === 0) return null;
+                        const label =
+                          unauthenticatedSocials.length === 1
+                            ? `Akun ${unauthenticatedSocials[0]} belum terhubung`
+                            : `Akun medsos belum terhubung (${unauthenticatedSocials.length})`;
+                        return (
+                          <span
+                            title={`Hubungkan akun di Pengaturan > Sumber Data (${unauthenticatedSocials.join(', ')}) agar penarikan medsos menghasilkan data.`}
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-medium"
+                          >
+                            <AlertTriangle
+                              className="w-3 h-3 text-amber-600 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>{label}</span>
+                          </span>
+                        );
+                      })()}
+                      {!isRowSyncing &&
+                        Array.isArray(kw.lastSyncReport) &&
+                        (() => {
+                          const syncedWithCounts = kw.lastSyncReport.filter(
+                            (r) =>
+                              (r.source as string) !== 'system' &&
+                              typeof r.fetchedCount === 'number'
+                          );
+                          if (syncedWithCounts.length === 0) return null;
+                          const totalFetched = syncedWithCounts.reduce(
+                            (acc, r) => acc + (r.fetchedCount ?? 0),
+                            0
+                          );
+                          const totalPassed = syncedWithCounts.reduce(
+                            (acc, r) =>
+                              acc + (r.passedFilterCount ?? r.collectedCount ?? 0),
+                            0
+                          );
+                          const totalFiltered = syncedWithCounts.reduce(
+                            (acc, r) => acc + (r.filteredOutCount ?? 0),
+                            0
+                          );
+                          const summaryText = formatScrapeBreakdown({
+                            fetchedCount: totalFetched,
+                            passedFilterCount: totalPassed,
+                            filteredOutCount: totalFiltered,
+                          });
+                          if (!summaryText) return null;
+                          return (
+                            <span
+                              title={syncedWithCounts
+                                .map((r) => {
+                                  const b = formatScrapeBreakdown({
+                                    fetchedCount: r.fetchedCount,
+                                    passedFilterCount:
+                                      r.passedFilterCount ?? r.collectedCount,
+                                    filteredOutCount: r.filteredOutCount,
+                                  });
+                                  return `${r.source}: ${b || r.message}`;
+                                })
+                                .join('\n')}
+                              className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FCFBF7] text-[#5B5A6E] border border-[#DFD7C5] font-mono text-[10px] font-medium"
+                            >
+                              {summaryText}
+                            </span>
+                          );
+                        })()}
                       {kw.schedule?.enabled && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-medium">
                           <CalendarClock className="w-3 h-3" />

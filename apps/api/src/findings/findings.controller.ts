@@ -17,6 +17,7 @@ import {
 } from '../prisma/ownership.service';
 import {
   AutoTriageFindingsDto,
+  BulkUpdateFindingsAnalysisDto,
   BulkUpdateFindingsStatusDto,
   CreateFindingDto,
   UpdateFindingDto,
@@ -74,7 +75,22 @@ export class FindingsController {
       versionId,
       requireActorId(req),
       dto.findingIds,
-      dto.status
+      dto.status,
+      dto.isIncludedInAnalysis
+    );
+  }
+
+  @Post('versions/:versionId/findings/bulk-analysis')
+  bulkUpdateAnalysis(
+    @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: BulkUpdateFindingsAnalysisDto
+  ) {
+    return this.findingsService.bulkUpdateAnalysis(
+      versionId,
+      requireActorId(req),
+      dto.findingIds,
+      dto.isIncludedInAnalysis
     );
   }
 

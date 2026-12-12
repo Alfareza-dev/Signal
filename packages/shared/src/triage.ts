@@ -1,4 +1,10 @@
-import { Finding, FindingStatus } from './types';
+import {
+  EmpathyQuadrant,
+  Finding,
+  FindingStatus,
+  MoscowCategory,
+  SentimentLabel,
+} from './types';
 
 export interface TriageSuggestionResult {
   suggestedStatus: FindingStatus;
@@ -384,4 +390,139 @@ export function isGenericNoiseFinding(
     noiseKeywords,
   });
   return h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85;
+}
+
+export function toSentimentLabel(val?: string | null): SentimentLabel | null {
+  switch ((val || '').trim()) {
+    case 'pain':
+    case 'Pain Point':
+      return 'pain';
+    case 'workaround':
+    case 'Workaround':
+      return 'workaround';
+    case 'positive':
+    case 'Positif / Delighter':
+      return 'positive';
+    default:
+      return null;
+  }
+}
+
+export function fromSentimentLabelToStatus(
+  label?: SentimentLabel | null
+): FindingStatus {
+  switch (label) {
+    case 'pain':
+      return 'Pain Point';
+    case 'workaround':
+      return 'Workaround';
+    case 'positive':
+      return 'Positif / Delighter';
+    default:
+      return 'Raw / Perlu Triage';
+  }
+}
+
+export function isFindingIncludedInAnalysis(f: {
+  status?: FindingStatus | string;
+  isIncludedInAnalysis?: boolean;
+}): boolean {
+  if (f.status === 'Noise / Archived' || f.status === 'noise') {
+    return false;
+  }
+  if (typeof f.isIncludedInAnalysis === 'boolean') {
+    return f.isIncludedInAnalysis;
+  }
+  return (
+    f.status === 'Pain Point' ||
+    f.status === 'Workaround' ||
+    f.status === 'Positif / Delighter'
+  );
+}
+
+export function getFindingDisplayStatusLabel(status: FindingStatus): string {
+  switch (status) {
+    case 'Raw / Perlu Triage':
+      return 'Perlu Label Sentimen';
+    case 'Pain Point':
+      return 'Kendala';
+    case 'Workaround':
+      return 'Solusi Sementara';
+    case 'Positif / Delighter':
+      return 'Apresiasi / Positif';
+    case 'Noise / Archived':
+      return 'Diarsipkan';
+    default:
+      return status;
+  }
+}
+
+export function getFindingShortStatusLabel(status: FindingStatus): string {
+  switch (status) {
+    case 'Raw / Perlu Triage':
+      return 'Perlu Label';
+    case 'Pain Point':
+      return 'Kendala';
+    case 'Workaround':
+      return 'Solusi Sementara';
+    case 'Positif / Delighter':
+      return 'Apresiasi';
+    case 'Noise / Archived':
+      return 'Diarsipkan';
+    default:
+      return status;
+  }
+}
+
+export function getQuadrantDisplayLabel(quadrant: EmpathyQuadrant): string {
+  switch (quadrant) {
+    case 'Says':
+      return 'Yang Dikatakan';
+    case 'Thinks':
+      return 'Yang Dipikirkan';
+    case 'Feels':
+      return 'Yang Dirasakan';
+    case 'Does':
+      return 'Yang Dilakukan';
+    default:
+      return quadrant;
+  }
+}
+
+export function getMoscowDisplayLabel(category: MoscowCategory): string {
+  switch (category) {
+    case 'Must-Have':
+      return 'Wajib Segera';
+    case 'Should-Have':
+      return 'Penting Berikutnya';
+    case 'Could-Have':
+      return 'Opsional';
+    case "Won't-Have":
+      return 'Ditunda Dulu';
+    default:
+      return category;
+  }
+}
+
+export function formatScrapeBreakdown(params: {
+  fetchedCount?: number;
+  passedFilterCount?: number;
+  filteredOutCount?: number;
+}): string | null {
+  if (
+    typeof params.fetchedCount !== 'number' ||
+    !Number.isFinite(params.fetchedCount)
+  ) {
+    return null;
+  }
+  const fetched = Math.max(0, Math.round(params.fetchedCount));
+  const passed = Math.max(
+    0,
+    Math.min(fetched, Math.round(params.passedFilterCount ?? fetched))
+  );
+  const filtered = Math.max(
+    0,
+    Math.round(params.filteredOutCount ?? fetched - passed)
+  );
+  return `Ditarik ${fetched} mentah · ${passed} lolos filter · ${filtered} dibuang spam`;
 }

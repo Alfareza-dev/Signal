@@ -131,11 +131,11 @@ export function QuickTriageModal({
             </div>
             <div>
               <h2 className="text-sm font-bold text-[#121224]">
-                Mode Triage Cepat
+                Mode Labeli Otomatis
               </h2>
               <p className="text-xs text-[#5B5A6E]">
                 {filteredQueue.length > 0
-                  ? `${filteredQueue.length} temuan dalam antrean (diurutkan skor tertinggi) · Tekan 1-4`
+                  ? `${filteredQueue.length} temuan belum berlabel sentimen (urut skor tertinggi) · Tekan 1-4`
                   : 'Antrean filter saat ini kosong'}
               </p>
             </div>
@@ -280,7 +280,7 @@ export function QuickTriageModal({
                 className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-600 hover:text-white hover:border-rose-600 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <AlertCircle className="w-4 h-4" />
-                <span>1 · Pain Point</span>
+                <span>1 · Kendala</span>
               </button>
 
               <button
@@ -289,7 +289,7 @@ export function QuickTriageModal({
                 className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-500 hover:text-white hover:border-amber-500 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Wrench className="w-4 h-4" />
-                <span>2 · Workaround</span>
+                <span>2 · Solusi Sementara</span>
               </button>
 
               <button
@@ -300,7 +300,7 @@ export function QuickTriageModal({
                 className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-600 hover:text-white hover:border-emerald-600 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>3 · Positif</span>
+                <span>3 · Apresiasi</span>
               </button>
 
               <button
@@ -309,17 +309,17 @@ export function QuickTriageModal({
                 className="flex flex-col items-center justify-center gap-1 py-3 px-3 rounded-lg bg-[#EAE5D6] text-zinc-700 border border-[#DFD7C5] hover:bg-zinc-700 hover:text-white hover:border-zinc-700 text-xs font-semibold transition-colors cursor-pointer"
               >
                 <Archive className="w-4 h-4" />
-                <span>4 · Noise</span>
+                <span>4 · Arsipkan</span>
               </button>
             </div>
           </div>
         ) : rawFindings.length > 0 ? (
           <div className="bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] p-6 text-center space-y-3">
             <p className="text-sm font-bold text-[#121224]">
-              Tidak ada temuan Raw pada filter ini
+              Tidak ada temuan Perlu Label Sentimen pada filter ini
             </p>
             <p className="text-xs text-[#5B5A6E]">
-              Masih ada {rawFindings.length} temuan Raw di filter lain.
+              Masih ada {rawFindings.length} temuan yang perlu label sentimen di filter lain.
             </p>
             <button
               type="button"
@@ -329,7 +329,7 @@ export function QuickTriageModal({
               }}
               className="px-4 py-2 rounded-lg bg-[#1A1AFF] hover:bg-[#0F0FD6] text-white text-xs font-semibold cursor-pointer"
             >
-              Tampilkan Semua Raw ({rawFindings.length})
+              Tampilkan Semua ({rawFindings.length})
             </button>
           </div>
         ) : (
@@ -345,13 +345,13 @@ export function QuickTriageModal({
             <div className="space-y-1">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-emerald-50 text-emerald-700 text-xs font-semibold border border-emerald-200">
                 <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Inbox Triage Bersih</span>
+                <span>Semua Temuan Sudah Berlabel</span>
               </div>
               <h3 className="text-base font-bold text-[#121224] pt-1">
-                Semua temuan Raw sudah selesai di-triage
+                Seluruh temuan sudah diberi label sentimen
               </h3>
               <p className="text-xs text-[#5B5A6E] max-w-sm mx-auto">
-                Lanjutkan pemetaan ke Empathy Map atau pengelompokan di AI Synthesis.
+                Centang “Sertakan menjadi bahan analisa” pada temuan yang relevan untuk melanjutkan ke Peta Empati &amp; Topik &amp; Ringkasan AI.
               </p>
             </div>
             <button

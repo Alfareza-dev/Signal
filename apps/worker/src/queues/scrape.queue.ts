@@ -3,6 +3,7 @@ import { Queue, Worker } from 'bullmq';
 import IORedis from 'ioredis';
 import { prisma } from '../prisma';
 import { executeKeywordScrape } from '../scrapers';
+import { createPlaywrightSessionPool } from '../scrapers/playwright-fallback';
 
 export const SCRAPE_QUEUE_NAME = 'scrape-queue';
 
@@ -47,28 +48,36 @@ export function createScrapeWorker(
           where: { versionId: job.data.versionId },
         });
         let totalAdded = 0;
-        for (const kw of keywords) {
-          const cancelVal =
-            connection.status === 'ready'
-              ? await connection
-                  .get(`signal:cancel:keyword:${kw.id}`)
-                  .catch(() => null)
-              : null;
-          if (cancelVal === '1') {
-            await connection
-              .del(`signal:cancel:keyword:${kw.id}`)
-              .catch(() => undefined);
-            continue;
+        const sessionPool = createPlaywrightSessionPool();
+        try {
+          for (const kw of keywords) {
+            const cancelVal =
+              connection.status === 'ready'
+                ? await connection
+                    .get(`signal:cancel:keyword:${kw.id}`)
+                    .catch(() => null)
+                : null;
+            if (cancelVal === '1') {
+              await connection
+                .del(`signal:cancel:keyword:${kw.id}`)
+                .catch(() => undefined);
+              continue;
+            }
+            try {
+              const res = await executeKeywordScrape(kw.id, {
+                redis: connection,
+                sessionPool,
+              });
+              totalAdded += res.addedCount;
+            } catch (err) {
+              console.warn(
+                `[scrape-queue] Keyword ${kw.id} failed in sync-version:`,
+                err instanceof Error ? err.message : ''
+              );
+            }
           }
-          try {
-            const res = await executeKeywordScrape(kw.id, { redis: connection });
-            totalAdded += res.addedCount;
-          } catch (err) {
-            console.warn(
-              `[scrape-queue] Keyword ${kw.id} failed in sync-version:`,
-              err instanceof Error ? err.message : ''
-            );
-          }
+        } finally {
+          await sessionPool.closeAll();
         }
         if (totalAdded > 0 && clusterQueue) {
           await clusterQueue.add('run-local-clustering', {

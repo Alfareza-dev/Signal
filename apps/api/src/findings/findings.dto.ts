@@ -19,6 +19,7 @@ const VALID_FINDING_STATUSES = [
 ] as const;
 
 const VALID_EMPATHY_QUADRANTS = ['Says', 'Thinks', 'Feels', 'Does'] as const;
+const VALID_SENTIMENT_LABELS = ['pain', 'workaround', 'positive'] as const;
 
 export class CreateFindingDto {
   @IsOptional()
@@ -52,6 +53,14 @@ export class CreateFindingDto {
   @IsOptional()
   @IsIn(VALID_FINDING_STATUSES)
   status?: string;
+
+  @IsOptional()
+  @IsIn(VALID_SENTIMENT_LABELS)
+  sentimentLabel?: 'pain' | 'workaround' | 'positive' | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isIncludedInAnalysis?: boolean;
 
   @IsOptional()
   @IsArray()
@@ -95,6 +104,14 @@ export class UpdateFindingDto {
   status?: string;
 
   @IsOptional()
+  @IsIn(VALID_SENTIMENT_LABELS)
+  sentimentLabel?: 'pain' | 'workaround' | 'positive' | null;
+
+  @IsOptional()
+  @IsBoolean()
+  isIncludedInAnalysis?: boolean;
+
+  @IsOptional()
   @IsArray()
   @IsString({ each: true })
   labels?: string[];
@@ -123,6 +140,20 @@ export class BulkUpdateFindingsStatusDto {
     'Noise / Archived',
   ])
   status!: string;
+
+  @IsOptional()
+  @IsBoolean()
+  isIncludedInAnalysis?: boolean;
+}
+
+export class BulkUpdateFindingsAnalysisDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsString({ each: true })
+  findingIds!: string[];
+
+  @IsBoolean()
+  isIncludedInAnalysis!: boolean;
 }
 
 export class AutoTriageFindingsDto {

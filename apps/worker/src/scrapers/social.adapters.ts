@@ -7,6 +7,7 @@ import {
 } from './playwright-fallback';
 import {
   AdapterScrapeResult,
+  expandTermsWithBrand,
   extractSubQueries,
   fetchWithSessionCookie,
   inspectSocialResponse,
@@ -73,14 +74,12 @@ export class InstagramAdapter implements SourceAdapter {
     }
 
     const subTerms = extractSubQueries(kwFilter, 3);
+    const baseGlobalTerms =
+      subTerms.length > 0 ? subTerms : kwFilter ? [kwFilter] : [];
     const searchTerms =
       scopeType === 'account_mentions'
         ? scopedHandles.map((h) => (kwFilter ? `@${h} ${kwFilter}` : `@${h}`))
-        : subTerms.length > 0
-          ? subTerms
-          : kwFilter
-            ? [kwFilter]
-            : [];
+        : expandTermsWithBrand(baseGlobalTerms, ctx.brandAnchors, 4);
     const limit = Math.max(1, ctx.limit);
 
     const igHeaders = {

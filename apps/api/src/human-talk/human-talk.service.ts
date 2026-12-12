@@ -42,7 +42,7 @@ export class HumanTalkService {
     private readonly events: EventsService
   ) {}
 
-  private async syncPointToMoscow(pointId: string) {
+  private async syncPointToMoscow(pointId: string, syncCategory = false) {
     const point = await this.prisma.extractedPoint.findUnique({
       where: { id: pointId },
     });
@@ -74,7 +74,8 @@ export class HumanTalkService {
           notes,
           decisionNote: point.decisionNote,
           sourceType: nextSourceType,
-          category: point.moscowRevisionApplied ? category : undefined,
+          category:
+            syncCategory || point.moscowRevisionApplied ? category : undefined,
         },
       });
     } else {
@@ -143,12 +144,18 @@ export class HumanTalkService {
         editedTitle: dto.editedTitle,
         editedDescription: dto.editedDescription,
         decisionNote: dto.decisionNote,
-        moscowRevisionApplied: dto.moscowRevisionApplied,
+        moscowRevisionApplied:
+          dto.suggestedMoscow !== undefined
+            ? true
+            : dto.moscowRevisionApplied,
       },
       include: { discussions: true },
     });
 
-    await this.syncPointToMoscow(id);
+    await this.syncPointToMoscow(
+      id,
+      dto.suggestedMoscow !== undefined || Boolean(dto.moscowRevisionApplied)
+    );
     await this.events.emitWorkspaceEvent({
       type: 'point-updated',
       ownerId: userId,

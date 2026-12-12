@@ -231,7 +231,7 @@ export function VersionHistoryDrawer({
                     </p>
                   </div>
                   <div className="p-2 rounded-lg bg-[#F4EFE2] border border-[#DFD7C5]">
-                    <p className="text-[10px] text-[#5B5A6E]">MoSCoW</p>
+                    <p className="text-[10px] text-[#5B5A6E]">Prioritas</p>
                     <p className="text-xs font-mono font-bold text-[#121224] tabular-nums">
                       {moscowCount}
                     </p>

@@ -961,7 +961,7 @@ export function SettingsPage({
                       Mesin AI &amp; Analisis Otomatis
                     </h2>
                     <p className="text-xs text-[#5B5A6E] mt-0.5">
-                      Pilih mesin AI untuk Auto-Isi Empathy Map, AI Synthesis, dan diskusi Human Talk.
+                      Pilih mesin AI untuk Auto-Isi Peta Empati, Topik &amp; Ringkasan AI, dan Tinjau &amp; Diskusi.
                     </p>
                   </div>
 
@@ -2602,7 +2602,7 @@ export function SettingsPage({
                       <span>Metodologi Riset</span>
                     </h2>
                     <p className="text-xs text-[#5B5A6E] mt-0.5">
-                      Atur penyajian kutipan riset pada Empathy Map dan Hasil Temuan.
+                      Atur penyajian kutipan riset pada Peta Empati dan Hasil Temuan.
                     </p>
                   </div>
 
@@ -2610,10 +2610,10 @@ export function SettingsPage({
                     <label className="flex items-center justify-between gap-3 p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2] cursor-pointer">
                       <div>
                         <p className="text-xs font-semibold text-[#121224]">
-                          Pisahkan Jurnal Ilmiah dari Empathy Map
+                          Pisahkan Jurnal Ilmiah dari Peta Empati
                         </p>
                         <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
-                          Jaga 4 kuadran Empathy Map hanya berisi suara pengguna langsung.
+                          Jaga 4 bagian Peta Empati hanya berisi suara pengguna langsung.
                         </p>
                       </div>
                       <input

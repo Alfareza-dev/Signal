@@ -28,6 +28,10 @@ import {
   MoscowCategory,
   WorkspaceSettings,
 } from '@/types/problemhub';
+import {
+  getMoscowDisplayLabel,
+  isFindingIncludedInAnalysis,
+} from '@signal/shared';
 import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import {
@@ -518,7 +522,7 @@ export function HumanTalkTab({
         setAiError(
           err instanceof Error
             ? err.message
-            : 'Gagal menerapkan revisi AI ke MoSCoW.'
+            : 'Gagal menerapkan revisi AI ke Prioritas Rencana.'
         );
       } finally {
         setApplyingRevisionId(null);
@@ -607,7 +611,7 @@ export function HumanTalkTab({
       suggestedMoscow: idea.suggestedMoscow,
       evidenceIds: selectedPoint?.evidenceIds || [],
       validationStatus: 'accurate',
-      decisionNote: `Poin baru dari diskusi ${selectedPointCode || 'Human Talk'}`,
+      decisionNote: `Poin baru dari diskusi ${selectedPointCode || 'Tinjau & Diskusi'}`,
     };
     onUpdateExtractedPoints([newPt, ...extractedPoints]);
     onUpdateHumanComments(
@@ -666,7 +670,7 @@ export function HumanTalkTab({
         <div className="space-y-1">
           <div className="flex items-center gap-2.5 flex-wrap">
             <h2 className="text-base font-bold text-[#121224]">
-              Review &amp; Validasi AI
+              Tinjau &amp; Diskusi Poin
             </h2>
             <Badge
               variant={
@@ -682,7 +686,7 @@ export function HumanTalkTab({
             </Badge>
           </div>
           <p className="text-xs text-[#5B5A6E]">
-            Tinjau akurasi poin AI, tambah catatan koreksi, atau diskusikan langsung sebelum dibawa ke MoSCoW.
+            Periksa keakuratan poin hasil AI, ubah jika perlu, atau diskusikan langsung sebelum masuk ke Prioritas Rencana.
           </p>
         </div>
 
@@ -765,10 +769,10 @@ export function HumanTalkTab({
                       setManualMoscow(e.target.value as MoscowCategory)
                     }
                   >
-                    <option value="Must-Have">Must-Have</option>
-                    <option value="Should-Have">Should-Have</option>
-                    <option value="Could-Have">Could-Have</option>
-                    <option value="Won't-Have">Won&apos;t-Have</option>
+                    <option value="Must-Have">Wajib Segera</option>
+                    <option value="Should-Have">Penting Berikutnya</option>
+                    <option value="Could-Have">Opsional</option>
+                    <option value="Won't-Have">Ditunda Dulu</option>
                   </Select>
                   <Button type="submit" variant="primary" size="sm">
                     Simpan Poin
@@ -780,7 +784,7 @@ export function HumanTalkTab({
 
           {extractedPoints.length === 0 ? (
             <Card className="p-8 text-center text-xs text-[#5B5A6E]">
-              Belum ada poin sintesis. Jalankan ekstraksi di AI Synthesis atau tambah poin manual.
+              Belum ada poin prioritas. Jalankan Ringkasan AI di Topik &amp; Ringkasan AI atau tambah poin manual.
             </Card>
           ) : (
             extractedPoints.map((pt) => {
@@ -791,8 +795,10 @@ export function HumanTalkTab({
                 (c) => c.pointId === pt.id
               ).length;
               const isEvidenceExpanded = expandedEvidenceIds.has(pt.id);
-              const linkedFindings = findings.filter((f) =>
-                pt.evidenceIds.includes(f.id)
+              const linkedFindings = findings.filter(
+                (f) =>
+                  isFindingIncludedInAnalysis(f) &&
+                  pt.evidenceIds.includes(f.id)
               );
               const discussionState = getPointDiscussionState(pt);
 
@@ -826,7 +832,7 @@ export function HumanTalkTab({
                           ? 'Ekstraksi AI'
                           : 'Manual'}
                       </Badge>
-                      <Badge variant="outline">{pt.suggestedMoscow}</Badge>
+                      <Badge variant="outline">{getMoscowDisplayLabel(pt.suggestedMoscow)}</Badge>
                       <Badge variant={discussionState.variant}>
                         {discussionState.label}
                       </Badge>
@@ -855,10 +861,10 @@ export function HumanTalkTab({
                             setEditMoscow(e.target.value as MoscowCategory)
                           }
                         >
-                          <option value="Must-Have">Must-Have</option>
-                          <option value="Should-Have">Should-Have</option>
-                          <option value="Could-Have">Could-Have</option>
-                          <option value="Won't-Have">Won&apos;t-Have</option>
+                          <option value="Must-Have">Wajib Segera</option>
+                          <option value="Should-Have">Penting Berikutnya</option>
+                          <option value="Could-Have">Opsional</option>
+                          <option value="Won't-Have">Ditunda Dulu</option>
                         </Select>
                         <div className="flex gap-1.5">
                           <Button
@@ -1032,7 +1038,7 @@ export function HumanTalkTab({
                 <h3 className="font-semibold text-sm text-[#121224] line-clamp-1">
                   {selectedPoint
                     ? selectedPoint.editedTitle || selectedPoint.title
-                    : 'Ruang Diskusi Human Talk'}
+                    : 'Ruang Diskusi & Catatan Poin'}
                 </h3>
               </div>
 
@@ -1114,8 +1120,10 @@ export function HumanTalkTab({
                 >
                   <div className="max-h-40 overflow-y-auto px-4 py-2.5 space-y-1.5">
                     {(() => {
-                      const headerFindings = findings.filter((f) =>
-                        selectedPoint.evidenceIds.includes(f.id)
+                      const headerFindings = findings.filter(
+                        (f) =>
+                          isFindingIncludedInAnalysis(f) &&
+                          selectedPoint.evidenceIds.includes(f.id)
                       );
                       if (headerFindings.length === 0) {
                         return (
@@ -1146,14 +1154,14 @@ export function HumanTalkTab({
             <div className="px-4 py-2 bg-emerald-50 border-b border-emerald-200 flex items-center justify-between gap-2 text-xs text-emerald-800 shrink-0">
               <span className="inline-flex items-center gap-1.5 font-medium">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
-                Diperbarui di MoSCoW &amp; Resume
+                Diperbarui di Prioritas Rencana &amp; Laporan Akhir
               </span>
               <button
                 type="button"
                 onClick={onGoToMoscow}
                 className="font-semibold underline cursor-pointer shrink-0"
               >
-                Lihat di MoSCoW →
+                Lihat di Prioritas Rencana →
               </button>
             </div>
           )}

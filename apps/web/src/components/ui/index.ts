@@ -11,3 +11,4 @@ export type { SwitchProps, SliderProps, TabOption } from './Controls';
 export { Dialog, Drawer, DropdownMenu, Tooltip } from './Overlay';
 export type { DialogProps, DrawerProps } from './Overlay';
 export { AnimatedNumber } from './AnimatedNumber';
+export { InfoTooltip } from './InfoTooltip';

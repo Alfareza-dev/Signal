@@ -7,6 +7,7 @@ import {
 } from './playwright-fallback';
 import {
   AdapterScrapeResult,
+  expandTermsWithBrand,
   extractSubQueries,
   mergeFallbackItems,
   RawScrapedItem,
@@ -126,7 +127,8 @@ export class XAdapter implements SourceAdapter {
       );
     } else {
       const terms = extractSubQueries(ctx.query, 3);
-      searchTerms = terms.length > 0 ? terms : [ctx.query];
+      const baseTerms = terms.length > 0 ? terms : [ctx.query];
+      searchTerms = expandTermsWithBrand(baseTerms, ctx.brandAnchors, 4);
     }
 
     const limit = Math.max(1, ctx.limit);

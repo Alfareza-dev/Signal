@@ -245,15 +245,14 @@ export function ThresholdPage({
           <div className="space-y-1">
             <div className="inline-flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-[#1D28F2]">
               <Sliders className="w-3.5 h-3.5" aria-hidden="true" />
-              <span>Penilaian Sinyal Otomatis</span>
+              <span>Penilaian Temuan Otomatis</span>
             </div>
             <h1 className="disp text-2xl font-bold tracking-tight text-[#121224]">
-              Threshold &amp; Parameter Skor
+              Aturan &amp; Bobot Penilaian
             </h1>
             <p className="text-xs text-[#5B5A6E] max-w-2xl leading-relaxed">
-              Skor setiap temuan dihitung otomatis; temuan yang mencapai ambang batas ditandai{' '}
-              <span className="font-semibold text-[#121224]">Prioritas</span>{' '}
-              di tab Hasil Temuan.
+              Atur kata kunci penting dan bobot poin otomatis untuk membantu menilai temuan mana yang paling mendesak dan masuk{' '}
+              <span className="font-semibold text-[#121224]">Prioritas</span>.
             </p>
           </div>
 
@@ -435,7 +434,7 @@ export function ThresholdPage({
               <div className="px-5 sm:px-6 py-4 border-b border-[#DFD7C5] flex items-center justify-between gap-2">
                 <div>
                   <h2 className="disp text-base font-bold text-[#121224]">
-                    Kriteria &amp; Bobot Poin Sinyal
+                    Kriteria &amp; Bobot Poin Temuan
                   </h2>
                   <p className="text-xs text-[#5B5A6E]">
                     Aktifkan parameter yang relevan dengan project riset dan sesuaikan bobot poinnya.

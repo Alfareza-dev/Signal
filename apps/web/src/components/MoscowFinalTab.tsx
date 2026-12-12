@@ -24,7 +24,7 @@ import {
   normalizeMoscowSourceType,
 } from '@/lib/workspaceDefaults';
 import { AiActionControl } from './AiActionControl';
-import { Button } from '@/components/ui';
+import { Button, InfoTooltip } from '@/components/ui';
 
 interface MoscowFinalTabProps {
   version: ResearchVersion;
@@ -60,29 +60,29 @@ const MOSCOW_COLUMNS: {
 }[] = [
   {
     category: 'Must-Have',
-    title: 'Must-Have',
-    subtitle: 'Wajib rilis sprint ini',
+    title: 'Wajib Segera',
+    subtitle: 'Harus dikerjakan pada rilis ini',
     bgCls: 'bg-rose-50/75 border-rose-200',
     badgeCls: 'bg-rose-600 text-white',
   },
   {
     category: 'Should-Have',
-    title: 'Should-Have',
-    subtitle: 'Sebaiknya ada berikutnya',
+    title: 'Penting Berikutnya',
+    subtitle: 'Dikerjakan setelah prioritas wajib selesai',
     bgCls: 'bg-amber-50/75 border-amber-200',
     badgeCls: 'bg-[#E9B949] text-white',
   },
   {
     category: 'Could-Have',
-    title: 'Could-Have (Nice-to-Have)',
-    subtitle: 'Nilai tambah bila sempat',
+    title: 'Opsional',
+    subtitle: 'Nilai tambah bila waktu masih cukup',
     bgCls: 'bg-[#EFE9DA]/60 border-[#DFD7C5]',
     badgeCls: 'bg-[#EFE9DA] text-[#4A4754] border border-[#DFD7C5]',
   },
   {
     category: "Won't-Have",
-    title: "Won't-Have",
-    subtitle: 'Ditunda di luar cakupan',
+    title: 'Ditunda Dulu',
+    subtitle: 'Belum masuk rencana rilis saat ini',
     bgCls: 'bg-stone-50 border-stone-200',
     badgeCls: 'bg-stone-600 text-white',
   },
@@ -219,11 +219,15 @@ export function MoscowFinalTab({
         {/* Screen Header + Single Flow CTA */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#DFD7C5]">
           <div>
-            <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224]">
-              Prioritas MoSCoW
+            <h2 className="text-lg font-bold tracking-[-0.02em] text-[#121224] inline-flex items-center gap-1.5">
+              <span>Prioritas Rencana</span>
+              <InfoTooltip
+                text="Susun urutan pengerjaan: Wajib Segera, Penting Berikutnya, Opsional, hingga Ditunda Dulu"
+                position="bottom"
+              />
             </h2>
             <p className="text-xs text-[#5B5A6E] mt-0.5">
-              Otomatis menarik poin Akurat, Diedit, &amp; Manual dari Human Talk sebelum dirangkum di Resume.
+              Otomatis terisi dari Topik &amp; Ringkasan AI dan poin valid di Tinjau &amp; Diskusi sebelum dirangkum ke Laporan Akhir.
             </p>
           </div>
 
@@ -246,15 +250,15 @@ export function MoscowFinalTab({
               trailingIcon={<ArrowRight className="w-3.5 h-3.5" />}
               onClick={onGoToResume}
             >
-              Lihat Resume Akhir
+              Lihat Laporan Akhir
             </Button>
           </div>
         </div>
 
-        {/* 4-Column MoSCoW Board */}
+        {/* 4-Column Priority Board */}
         <section className="space-y-3 print-avoid-break">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E]">
-            Papan Prioritas MoSCoW ({moscowItems.length} Poin)
+            Papan Prioritas Rencana ({moscowItems.length} Poin)
           </h3>
 
           {boardError && (
@@ -267,7 +271,7 @@ export function MoscowFinalTab({
           {moscowItems.length === 0 && (
             <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] text-xs text-[#5B5A6E] flex flex-wrap items-center justify-between gap-2">
               <span>
-                Belum ada poin prioritas. Ekstrak poin di AI Synthesis atau tambah langsung di salah satu kolom.
+                Belum ada poin prioritas. Buat ringkasan otomatis di Topik &amp; Ringkasan AI atau tambah langsung di salah satu kolom.
               </span>
             </div>
           )}
@@ -325,7 +329,7 @@ export function MoscowFinalTab({
                             void handleAddItem(col.category);
                           }
                         }}
-                        placeholder={`Judul poin ${col.category}...`}
+                        placeholder={`Judul poin ${col.title}...`}
                         className="w-full px-2.5 py-1.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs focus:border-[#1D28F2] focus:outline-none"
                       />
                       <div className="flex justify-end gap-1.5">
@@ -492,7 +496,7 @@ export function MoscowFinalTab({
                               >
                                 {MOSCOW_COLUMNS.map((c) => (
                                   <option key={c.category} value={c.category}>
-                                    → {c.category}
+                                    → {c.title}
                                   </option>
                                 ))}
                               </select>
@@ -517,7 +521,7 @@ export function MoscowFinalTab({
                 <span>CATATAN RISET VERSI · {version.label.toUpperCase()}</span>
               </h3>
               <p className="text-[11px] text-[#5B5A6E]">
-                Rangkuman kesimpulan diskusi dan konteks riset yang otomatis disertakan ke laporan akhir Resume.
+                Rangkuman kesimpulan diskusi dan konteks riset yang otomatis disertakan ke Laporan Akhir.
               </p>
             </div>
             <span className="text-[11px] text-[#5B5A6E] print:hidden">

@@ -10,13 +10,20 @@ import {
   buildAuthorFrequencyMap,
   calculateFindingScore,
   classifyFindingHeuristic,
+  getMoscowDisplayLabel,
+  getQuadrantDisplayLabel,
+  isFindingIncludedInAnalysis,
 } from '@signal/shared';
-import { getEffectiveMoscowItems } from '@/lib/workspaceDefaults';
+import {
+  getEffectiveExtractedPoints,
+  getEffectiveMoscowItems,
+} from '@/lib/workspaceDefaults';
 import type { PenguinMood } from '@/components/AnimatedPenguinCharacter';
 
 export type PenguinActionType =
   | 'open_intake'
   | 'go_findings_raw'
+  | 'go_findings_all'
   | 'go_findings_keyword'
   | 'go_empathy'
   | 'auto_populate_empathy'
@@ -47,7 +54,7 @@ export function generateTabInsights(
   const keywords = version.keywords || [];
   const findings = version.findings || [];
   const stickyNotes = version.stickyNotes || [];
-  const extractedPoints = version.extractedPoints || [];
+  const extractedPoints = getEffectiveExtractedPoints(version);
   const humanComments = version.humanComments || [];
   const monitoredHandles = Array.from(
     new Set(
@@ -73,7 +80,9 @@ export function generateTabInsights(
     (f) => f.status === 'Positif / Delighter'
   ).length;
   const noiseCount = findings.filter((f) => f.status === 'Noise / Archived').length;
-  const validCount = painCount + workCount + posCount;
+  const validCount = findings.filter((f) =>
+    isFindingIncludedInAnalysis(f)
+  ).length;
 
   const mentionCount = findings.filter(
     (f) =>
@@ -95,7 +104,7 @@ export function generateTabInsights(
           mood: 'curious',
           statusLabel: 'ANALISIS SIGNAL · MENARIK DATA AKTIF',
           parts: [
-            { text: 'Sedang menarik dan menilai sinyal dari ' },
+            { text: 'Sedang menarik dan menilai data dari ' },
             { text: `${syncingCount} keyword aktif`, bold: true },
             {
               text: '. Hasil temuan akan muncul otomatis di tab Hasil Temuan begitu selesai.',
@@ -153,10 +162,10 @@ export function generateTabInsights(
       insights.push({
         id: 'kw-raw',
         mood: 'alert',
-        statusLabel: 'ANALISIS SIGNAL · PERLU TRIAGE',
+        statusLabel: 'ANALISIS SIGNAL · PERLU LABEL SENTIMEN',
         parts: [
-          { text: `${rawCount} temuan menunggu triage. Mayoritas mengarah ke ` },
-          { text: `Pain Point (${painPct}%)`, bold: true },
+          { text: `${rawCount} temuan perlu label sentimen. Mayoritas mengarah ke ` },
+          { text: `Kendala (${painPct}%)`, bold: true },
           ...(topPainKw && topPainKw.pain > 0
             ? [
                 { text: ' pada keyword ' },
@@ -165,7 +174,7 @@ export function generateTabInsights(
               ]
             : [{ text: '.' }]),
         ],
-        ctaLabel: `Mulai Triage ${rawCount} Raw`,
+        ctaLabel: `Labeli ${rawCount} Temuan`,
         actionType: 'go_findings_raw',
       });
     }
@@ -195,10 +204,10 @@ export function generateTabInsights(
           { text: 'Semua ' },
           { text: `${validCount} temuan valid`, bold: true },
           { text: ' sudah ditriage. Lanjutkan ke ' },
-          { text: 'Empathy Map', bold: true },
-          { text: ' atau AI Synthesis.' },
+          { text: 'Peta Empati', bold: true },
+          { text: ' atau Topik & Ringkasan AI.' },
         ],
-        ctaLabel: 'Lanjut ke Empathy Map',
+        ctaLabel: 'Lanjut ke Peta Empati',
         actionType: 'go_empathy',
       });
     }
@@ -240,7 +249,7 @@ export function generateTabInsights(
     const topFinding = scored[0];
     const unmappedCount = findings.filter(
       (f) =>
-        f.status !== 'Noise / Archived' &&
+        isFindingIncludedInAnalysis(f) &&
         !f.quadrant &&
         (!settings.separateJournalFromEmpathy ||
           f.source !== 'Jurnal (OpenAlex)')
@@ -248,10 +257,10 @@ export function generateTabInsights(
 
     const dominantLabel =
       painCount >= workCount && painCount >= posCount
-        ? `Pain Point (${painCount})`
+        ? `Kendala (${painCount})`
         : workCount >= posCount
-        ? `Workaround (${workCount})`
-        : `Positif (${posCount})`;
+        ? `Solusi Sementara (${workCount})`
+        : `Apresiasi (${posCount})`;
 
     const rawFindingsList = findings.filter(
       (f) => f.status === 'Raw / Perlu Triage'
@@ -272,17 +281,17 @@ export function generateTabInsights(
     const sentimentParts: Array<{ text: string; bold?: boolean }> =
       validCount === 0 && rawCount > 0
         ? [
-            { text: `${rawCount} temuan menunggu triage`, bold: true },
+            { text: `${rawCount} temuan perlu label sentimen`, bold: true },
             ...(indicatedPainCount > 0
               ? [
                   { text: ' (terdeteksi ' },
-                  { text: `${indicatedPainCount} indikasi Pain Point`, bold: true },
+                  { text: `${indicatedPainCount} indikasi Kendala`, bold: true },
                   { text: ')' },
                 ]
               : []),
             ...(topFinding
               ? [
-                  { text: '. Sinyal dengan skor tertinggi adalah ' },
+                  { text: '. Temuan dengan skor tertinggi adalah ' },
                   { text: `${topFinding.f.id} (${topFinding.score} poin)`, bold: true },
                   { text: '.' },
                 ]
@@ -293,7 +302,7 @@ export function generateTabInsights(
             { text: dominantLabel, bold: true },
             ...(topFinding
               ? [
-                  { text: '. Sinyal dengan skor tertinggi adalah ' },
+                  { text: '. Temuan dengan skor tertinggi adalah ' },
                   { text: `${topFinding.f.id} (${topFinding.score} poin)`, bold: true },
                   { text: '.' },
                 ]
@@ -306,32 +315,32 @@ export function generateTabInsights(
         mood: rawCount > 0 ? 'alert' : 'curious',
         statusLabel:
           rawCount > 0
-            ? 'ANALISIS SIGNAL · PERLU TRIAGE'
+            ? 'ANALISIS SIGNAL · PERLU LABEL SENTIMEN'
             : 'ANALISIS SIGNAL · RINGKASAN SENTIMEN',
         parts: sentimentParts,
         ctaLabel:
           rawCount > 0
-            ? `Filter ${rawCount} Raw`
-            : 'Petakan ke Empathy Map',
+            ? `Filter ${rawCount} Perlu Label`
+            : 'Petakan ke Peta Empati',
         actionType: rawCount > 0 ? 'go_findings_raw' : 'go_empathy',
       },
       {
         id: 'fnd-unmapped',
         mood: unmappedCount > 0 ? 'curious' : 'ready',
-        statusLabel: 'ANALISIS SIGNAL · EMPATHY MAP',
+        statusLabel: 'ANALISIS SIGNAL · PETA EMPATI',
         parts:
           unmappedCount > 0
             ? [
                 { text: 'Masih ada ' },
                 { text: `${unmappedCount} temuan aktif`, bold: true },
-                { text: ' belum masuk ke kuadran Empathy Map.' },
+                { text: ' belum masuk ke kuadran Peta Empati.' },
               ]
             : [
                 { text: 'Seluruh temuan aktif sudah terpetakan ke ' },
-                { text: 'Empathy Map', bold: true },
+                { text: 'Peta Empati', bold: true },
                 { text: '.' },
               ],
-        ctaLabel: 'Buka Empathy Map',
+        ctaLabel: 'Buka Peta Empati',
         actionType: 'go_empathy',
       },
     ];
@@ -340,7 +349,7 @@ export function generateTabInsights(
 
   // 3. TAB EMPATHY MAP
   if (activeTab === 'Empathy Map') {
-    const active = findings.filter((f) => f.status !== 'Noise / Archived');
+    const active = findings.filter((f) => isFindingIncludedInAnalysis(f));
     const userVoice = settings.separateJournalFromEmpathy
       ? active.filter((f) => f.source !== 'Jurnal (OpenAlex)')
       : active;
@@ -365,30 +374,42 @@ export function generateTabInsights(
         mood: emptiest.count === 0 ? 'alert' : 'ready',
         statusLabel:
           emptiest.count === 0
-            ? 'ANALISIS SIGNAL · KESEIMBANGAN KUADRAN'
-            : 'ANALISIS SIGNAL · EMPATHY MAP SEIMBANG',
+            ? 'ANALISIS SIGNAL · KESEIMBANGAN PETA EMPATI'
+            : 'ANALISIS SIGNAL · PETA EMPATI SEIMBANG',
         parts:
           densest.count === 0
             ? [
-                { text: 'Keempat kuadran masih kosong. Gunakan ' },
+                { text: 'Keempat kotak Peta Empati masih kosong. Gunakan ' },
                 { text: 'Auto-Isi dengan AI', bold: true },
                 { text: ' atau Tambah manual untuk mulai memetakan suara pengguna.' },
               ]
             : [
-                { text: 'Kuadran ' },
-                { text: `${emptiest.q} (${emptiest.count})`, bold: true },
+                { text: 'Bagian ' },
+                {
+                  text: `${getQuadrantDisplayLabel(emptiest.q)} (${emptiest.count})`,
+                  bold: true,
+                },
                 { text: ' paling sedikit terisi dibanding ' },
-                { text: `${densest.q} (${densest.count})`, bold: true },
-                { text: '. Pastikan empati tidak bias ke satu sudut pandang.' },
+                {
+                  text: `${getQuadrantDisplayLabel(densest.q)} (${densest.count})`,
+                  bold: true,
+                },
+                { text: '. Pastikan pemetaan tidak berat sebelah ke satu sudut pandang.' },
               ],
         ctaLabel:
           densest.count === 0
-            ? 'Auto-Isi dari Hasil Temuan'
+            ? userVoice.length === 0
+              ? 'Buka Hasil Temuan'
+              : 'Auto-Isi dari Hasil Temuan'
             : academicCount > 0 && settings.separateJournalFromEmpathy
             ? 'Lihat Validasi Jurnal'
-            : 'Lanjut ke AI Synthesis',
+            : 'Lanjut ke Topik & Ringkasan AI',
         actionType:
-          densest.count === 0 ? 'auto_populate_empathy' : 'go_ai_synthesis',
+          densest.count === 0
+            ? userVoice.length === 0
+              ? 'go_findings_all'
+              : 'auto_populate_empathy'
+            : 'go_ai_synthesis',
       },
       {
         id: 'emp-academic',
@@ -403,7 +424,7 @@ export function generateTabInsights(
               : ' yang ikut digabungkan ke pemetaan kuadran.',
           },
         ],
-        ctaLabel: 'Lanjut ke AI Synthesis',
+        ctaLabel: 'Lanjut ke Topik & Ringkasan AI',
         actionType: 'go_ai_synthesis',
       },
     ];
@@ -411,62 +432,42 @@ export function generateTabInsights(
 
   // 4. TAB AI SYNTHESIS
   if (activeTab === 'AI Synthesis') {
-    const cleanFindings = findings.filter(
-      (f) => f.status === 'Pain Point' || f.status === 'Workaround'
+    const activeAnalysis = findings.filter((f) =>
+      isFindingIncludedInAnalysis(f)
     );
-    const nonNoiseFindings = findings.filter(
-      (f) =>
-        f.status === 'Pain Point' ||
-        f.status === 'Workaround' ||
-        f.status === 'Positif / Delighter' ||
-        f.status === 'Raw / Perlu Triage'
+    const activeAnalysisIds = new Set(activeAnalysis.map((f) => f.id));
+    const readyCount = activeAnalysis.length;
+    const activeClusters = (version.clusters || []).filter((c) =>
+      c.findingIds.some((id) => activeAnalysisIds.has(id))
     );
-    const autoClusterIds = version.clusters
-      .filter((c) => !c.isManual)
-      .flatMap((c) => c.findingIds)
-      .sort()
-      .join(',');
-    const cleanIdKey = cleanFindings
-      .map((f) => f.id)
-      .sort()
-      .join(',');
-    const nonNoiseIdKey = nonNoiseFindings
-      .map((f) => f.id)
-      .sort()
-      .join(',');
-    const isStale =
-      version.clusters.length > 0 &&
-      (Boolean(version.isAiStale) ||
-        (autoClusterIds !== cleanIdKey && autoClusterIds !== nonNoiseIdKey));
+    const isStale = Boolean(version.isAiStale) && activeClusters.length > 0;
 
-    if (version.clusters.length === 0) {
-      const readyCount =
-        cleanFindings.length > 0 ? cleanFindings.length : nonNoiseFindings.length;
-      const readyDesc =
-        cleanFindings.length > 0
-          ? `${readyCount} temuan valid`
-          : `${readyCount} temuan (Valid + Raw)`;
+    if (readyCount === 0 || activeClusters.length === 0) {
       return [
         {
           id: 'ai-no-cluster',
           mood: readyCount > 0 ? 'curious' : 'idle',
-          statusLabel: 'ANALISIS SIGNAL · SINTESIS AI',
+          statusLabel:
+            readyCount > 0
+              ? 'ANALISIS SIGNAL · TOPIK & RINGKASAN AI'
+              : 'ANALISIS SIGNAL · MENUNGGU BAHAN ANALISA',
           parts:
             readyCount > 0
               ? [
                   { text: 'Tersedia ' },
-                  { text: readyDesc, bold: true },
+                  { text: `${readyCount} bahan analisa aktif`, bold: true },
                   {
                     text: ' siap dianalisis. Klik Generate Sintesis AI atau jalankan Clustering Lokal terlebih dahulu.',
                   },
                 ]
               : [
                   {
-                    text: 'Belum ada temuan aktif. Tarik atau tambahkan temuan terlebih dahulu.',
+                    text: 'Belum ada temuan yang dicentang “Sertakan ke Analisa” di tab Hasil Temuan.',
                   },
                 ],
-          ctaLabel: 'Review di Human Talk',
-          actionType: 'go_human_talk',
+          ctaLabel:
+            readyCount > 0 ? 'Buka Tinjau & Diskusi' : 'Buka Hasil Temuan',
+          actionType: readyCount > 0 ? 'go_human_talk' : 'go_findings_all',
         },
       ];
     }
@@ -482,7 +483,7 @@ export function generateTabInsights(
             { text: 'Clustering Lokal', bold: true },
             { text: ' agar topik terbaru ikut masuk.' },
           ],
-          ctaLabel: 'Review di Human Talk',
+          ctaLabel: 'Buka Tinjau & Diskusi',
           actionType: 'go_human_talk',
         },
       ];
@@ -499,7 +500,7 @@ export function generateTabInsights(
     const resolvedThemes =
       briefThemes.length > 0
         ? briefThemes
-        : (version.clusters || []).map((c) => c.theme).filter(Boolean);
+        : activeClusters.map((c) => c.theme).filter(Boolean);
     const themeSummary =
       resolvedThemes.slice(0, 2).join(', ') || 'Ringkasan masalah';
 
@@ -521,14 +522,14 @@ export function generateTabInsights(
                 }`,
                 bold: true,
               },
-              { text: '. Lanjutkan tinjauan poin di tab Human Talk.' },
+              { text: '. Lanjutkan tinjauan poin di tab Tinjau & Diskusi.' },
             ]
           : [
               { text: 'Terbentuk ' },
-              { text: `${version.clusters.length} cluster`, bold: true },
-              { text: '. Pilih cluster relevan lalu klik Ekstrak & Sintesis AI.' },
+              { text: `${activeClusters.length} topik`, bold: true },
+              { text: '. Pilih topik relevan lalu klik Generate Sintesis AI.' },
             ],
-        ctaLabel: 'Review di Human Talk',
+        ctaLabel: 'Buka Tinjau & Diskusi',
         actionType: 'go_human_talk',
       },
     ];
@@ -559,11 +560,11 @@ export function generateTabInsights(
           mood: 'idle',
           statusLabel: 'ANALISIS SIGNAL · BELUM ADA POIN',
           parts: [
-            { text: 'Belum ada poin kandidat. Ekstrak dari ' },
-            { text: 'AI Synthesis', bold: true },
+            { text: 'Belum ada poin kandidat. Buat ringkasan dari ' },
+            { text: 'Topik & Ringkasan AI', bold: true },
             { text: ' atau buat poin manual.' },
           ],
-          ctaLabel: 'Kembali ke AI Synthesis',
+          ctaLabel: 'Kembali ke Topik & Ringkasan AI',
           actionType: 'go_ai_synthesis',
         },
       ];
@@ -576,7 +577,7 @@ export function generateTabInsights(
         statusLabel:
           pendingPoints.length > 0
             ? 'ANALISIS SIGNAL · PERLU TINJAUAN'
-            : 'ANALISIS SIGNAL · SIAP KE MOSCOW',
+            : 'ANALISIS SIGNAL · SIAP KE PRIORITAS RENCANA',
         parts:
           pendingPoints.length > 0
             ? [
@@ -589,20 +590,20 @@ export function generateTabInsights(
                         text: (topPending.editedTitle || topPending.title).trim(),
                         bold: true,
                       },
-                      { text: '” sebelum menyusun MoSCoW.' },
+                      { text: '” sebelum menyusun Prioritas Rencana.' },
                     ]
-                  : [{ text: ' Tinjau poin sebelum menyusun MoSCoW.' }]),
+                  : [{ text: ' Tinjau poin sebelum menyusun Prioritas Rencana.' }]),
               ]
             : [
                 { text: 'Seluruh ' },
                 { text: `${extractedPoints.length} poin`, bold: true },
                 {
-                  text: ` telah ditinjau (${agreedCount} disepakati, ${rejectedCount} ditolak). Lanjutkan penyusunan prioritas di `,
+                  text: ` telah ditinjau (${agreedCount} disepakati, ${rejectedCount} ditolak). Lanjutkan penyusunan urutan di `,
                 },
-                { text: 'MoSCoW', bold: true },
+                { text: 'Prioritas Rencana', bold: true },
                 { text: '.' },
               ],
-        ctaLabel: 'Lanjut ke MoSCoW',
+        ctaLabel: 'Lanjut ke Prioritas Rencana',
         actionType: 'go_moscow',
       },
     ];
@@ -630,10 +631,10 @@ export function generateTabInsights(
             { text: 'Belum ada poin prioritas pada versi ' },
             { text: version.label, bold: true },
             {
-              text: '. Validasi poin di Human Talk atau tambah poin langsung di kolom.',
+              text: '. Validasi poin di Tinjau & Diskusi atau tambah poin langsung di kolom.',
             },
           ],
-          ctaLabel: 'Cek Human Talk',
+          ctaLabel: 'Cek Tinjau & Diskusi',
           actionType: 'go_human_talk',
         },
       ];
@@ -649,10 +650,10 @@ export function generateTabInsights(
             { text: 'Dari ' },
             { text: `${items.length} poin`, bold: true },
             {
-              text: ' di papan, belum ada satu pun di Must-Have. Pindahkan minimal 1 poin paling kritis ke Must-Have agar target rilis jelas.',
+              text: ` di papan, belum ada satu pun di ${getMoscowDisplayLabel('Must-Have')}. Pindahkan minimal 1 poin paling kritis ke Wajib Segera agar target rilis jelas.`,
             },
           ],
-          ctaLabel: 'Tinjau di Human Talk',
+          ctaLabel: 'Buka Tinjau & Diskusi',
           actionType: 'go_human_talk',
         },
       ];
@@ -668,10 +669,10 @@ export function generateTabInsights(
             { text: 'Masih ada ' },
             { text: `${pendingCount} poin kandidat AI`, bold: true },
             {
-              text: ' berstatus Perlu Validasi. Konfirmasi poin tersebut di Human Talk sebelum mengunci keputusan akhir di Resume.',
+              text: ' berstatus Perlu Validasi. Konfirmasi poin tersebut di Tinjau & Diskusi sebelum mengunci keputusan akhir di Laporan Akhir.',
             },
           ],
-          ctaLabel: 'Validasi di Human Talk',
+          ctaLabel: 'Validasi di Tinjau & Diskusi',
           actionType: 'go_human_talk',
         },
       ];
@@ -692,7 +693,7 @@ export function generateTabInsights(
               { text: 'Semua ' },
               { text: `${items.length} poin`, bold: true },
               {
-                text: " menumpuk di Must/Should tanpa pembatasan ruang lingkup. Geser sebagian fitur ke Could-Have atau Won't-Have agar sprint realistis.",
+                text: " menumpuk di Wajib Segera / Penting Berikutnya tanpa batas cakupan. Geser sebagian ke Opsional atau Ditunda Dulu agar target realistis.",
               },
             ]
           : isScopeCreep
@@ -703,17 +704,17 @@ export function generateTabInsights(
                 bold: true,
               },
               {
-                text: ' menumpuk di Must-Have. Pindahkan sebagian ke Should-Have agar cakupan rilis tetap realistis.',
+                text: ' menumpuk di Wajib Segera. Pindahkan sebagian ke Penting Berikutnya agar beban rilis tetap realistis.',
               },
             ]
           : [
               { text: 'Distribusi prioritas seimbang dengan ' },
-              { text: `${mustCount} Must-Have (${mustPct}%)`, bold: true },
+              { text: `${mustCount} Wajib Segera (${mustPct}%)`, bold: true },
               { text: ' dari total ' },
               { text: `${items.length} poin`, bold: true },
-              { text: ' tervalidasi. Tinjau hasil akhir di Resume.' },
+              { text: ' tervalidasi. Lihat ringkasannya di Laporan Akhir.' },
             ],
-        ctaLabel: 'Lihat Resume Akhir',
+        ctaLabel: 'Lihat Laporan Akhir',
         actionType: 'go_resume',
       },
     ];
@@ -742,7 +743,7 @@ export function generateTabInsights(
         { text: ', akurasi ' },
         { text: `${accPct}%`, bold: true },
         { text: ', dan ' },
-        { text: `${mustCount} prioritas Must-Have`, bold: true },
+        { text: `${mustCount} prioritas Wajib Segera`, bold: true },
         { text: '.' },
       ],
       ctaLabel: 'Aktifkan Mode Baca Penuh',

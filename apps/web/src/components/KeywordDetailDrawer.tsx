@@ -14,6 +14,7 @@ import {
 import {
   ChannelSyncStatus,
   FarmingSchedule,
+  formatScrapeBreakdown,
   getChannelReadiness,
   KeywordEntry,
   ScrapeLogEntryDto,
@@ -689,6 +690,18 @@ export function KeywordDetailDrawer({
                           <p className="text-[11.5px] text-[#5B5A6E] leading-snug">
                             {rep.message}
                           </p>
+                          {!isSystemEntry &&
+                            typeof rep.fetchedCount === 'number' &&
+                            !rep.message.includes('Ditarik ') && (
+                              <p className="font-mono text-[10.5px] text-[#4A4754]">
+                                {formatScrapeBreakdown({
+                                  fetchedCount: rep.fetchedCount,
+                                  passedFilterCount:
+                                    rep.passedFilterCount ?? rep.collectedCount,
+                                  filteredOutCount: rep.filteredOutCount,
+                                })}
+                              </p>
+                            )}
                         </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
