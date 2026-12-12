@@ -420,11 +420,14 @@ export class LlmClientService {
             : {}),
         });
 
+      let useTemp = true;
+      let useJsonFormat = shouldForceJsonObject;
+
       let res = await fetch(endpoint, {
         method: 'POST',
         headers,
         signal: controller.signal,
-        body: buildOpenAiBody(true, shouldForceJsonObject),
+        body: buildOpenAiBody(useTemp, useJsonFormat),
       });
 
       let body = (await res.json().catch(() => ({}))) as {
@@ -446,11 +449,12 @@ export class LlmClientService {
         (res.status === 400 || res.status === 422) &&
         /response_format|json_object/i.test(body.error?.message || '')
       ) {
+        useJsonFormat = false;
         res = await fetch(endpoint, {
           method: 'POST',
           headers,
           signal: controller.signal,
-          body: buildOpenAiBody(true, false),
+          body: buildOpenAiBody(useTemp, useJsonFormat),
         });
         body = (await res.json().catch(() => ({}))) as typeof body;
       }
@@ -463,11 +467,12 @@ export class LlmClientService {
         this.logger.warn(
           `Endpoint (${provider}) menolak parameter temperature; mengulang tanpa temperature.`
         );
+        useTemp = false;
         res = await fetch(endpoint, {
           method: 'POST',
           headers,
           signal: controller.signal,
-          body: buildOpenAiBody(false, shouldForceJsonObject),
+          body: buildOpenAiBody(useTemp, useJsonFormat),
         });
         body = (await res.json().catch(() => ({}))) as typeof body;
       }
@@ -479,19 +484,26 @@ export class LlmClientService {
       }
 
       let text = this.extractOpenAiMessageText(body);
-      if (!text.trim() && shouldForceJsonObject) {
+      if (!text.trim() && useJsonFormat) {
         this.logger.warn(
           `Endpoint (${provider}/${model}) mengembalikan konten kosong dengan response_format=json_object; mencoba ulang tanpa response_format.`
         );
-        res = await fetch(endpoint, {
-          method: 'POST',
-          headers,
-          signal: controller.signal,
-          body: buildOpenAiBody(true, false),
-        });
-        if (res.ok) {
-          body = (await res.json().catch(() => ({}))) as typeof body;
-          text = this.extractOpenAiMessageText(body);
+        useJsonFormat = false;
+        const retryController = new AbortController();
+        const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
+        try {
+          res = await fetch(endpoint, {
+            method: 'POST',
+            headers,
+            signal: retryController.signal,
+            body: buildOpenAiBody(useTemp, false),
+          });
+          if (res.ok) {
+            body = (await res.json().catch(() => ({}))) as typeof body;
+            text = this.extractOpenAiMessageText(body);
+          }
+        } finally {
+          clearTimeout(retryTimer);
         }
       }
       const tokensUsed =

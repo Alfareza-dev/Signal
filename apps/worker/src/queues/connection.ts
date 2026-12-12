@@ -2,10 +2,12 @@ import IORedis from 'ioredis';
 import { workerEnv } from '../config/env';
 
 export async function createRedisConnectionSafely(): Promise<IORedis | null> {
+  let everConnected = false;
   const client = new IORedis(workerEnv.redisUrl, {
     maxRetriesPerRequest: null,
     lazyConnect: true,
-    retryStrategy: () => null, // Do not hang or crash if Redis is offline
+    retryStrategy: (times) =>
+      everConnected ? Math.min(times * 500, 15_000) : null,
   });
 
   client.on('error', () => {
@@ -15,6 +17,7 @@ export async function createRedisConnectionSafely(): Promise<IORedis | null> {
   try {
     await client.connect();
     await client.ping();
+    everConnected = true;
     console.log('[worker:redis] Redis connected.');
     return client;
   } catch (err) {

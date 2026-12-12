@@ -540,10 +540,17 @@ export class ConfigService implements OnModuleInit {
           where: { platform: socialPlatform },
         });
         if (existingCount === 0) {
-          const detected = await probeUsernameFromCookie(
-            socialPlatform,
-            trimmed
-          ).catch(() => undefined);
+          let plainCookie = trimmed;
+          try {
+            plainCookie = decryptSecret(trimmed);
+          } catch {
+            plainCookie = '';
+          }
+          const detected = plainCookie
+            ? await probeUsernameFromCookie(socialPlatform, plainCookie).catch(
+                () => undefined
+              )
+            : undefined;
           await this.prisma.socialScraperAccount.create({
             data: {
               platform: socialPlatform,
@@ -725,9 +732,16 @@ export class ConfigService implements OnModuleInit {
     const externalSnapshot = this.aiOrchestrator.resolveConfig(row, {
       mode: 'cloud_token',
     });
+    const safeDecrypt = (val?: string | null): string => {
+      try {
+        return decryptSecret(val);
+      } catch {
+        return '';
+      }
+    };
     const plainApiKey =
-      decryptSecret(row.apiKey) ||
-      (row.aiProviderMode === 'local_ollama' ? decryptSecret(row.localApiKey) : '');
+      safeDecrypt(row.apiKey) ||
+      (row.aiProviderMode === 'local_ollama' ? safeDecrypt(row.localApiKey) : '');
     const hasApiKey = Boolean(plainApiKey && plainApiKey.trim().length > 0);
     const maskedApiKey = formatMaskedApiKey(plainApiKey);
 
@@ -1063,7 +1077,11 @@ export class ConfigService implements OnModuleInit {
       );
       if (!normalized) {
         const expectedKey =
-          dto.platform === 'twitter' ? 'auth_token' : 'sessionid';
+          dto.platform === 'twitter'
+            ? 'auth_token'
+            : dto.platform === 'facebook'
+            ? 'c_user dan xs'
+            : 'sessionid';
         return {
           status: 'error',
           platform: dto.platform,
@@ -2054,11 +2072,27 @@ export class ConfigService implements OnModuleInit {
       throw new NotFoundException(`Akun pantauan ${id} tidak ditemukan.`);
     }
 
+    let normalizedHandle = dto.handle;
+    if (dto.handle !== undefined) {
+      const targetPlatform = dto.platform ?? existing.platform;
+      const raw = dto.handle.trim();
+      const isSocial = targetPlatform !== 'Play Store' && targetPlatform !== 'Jurnal (OpenAlex)' && targetPlatform !== 'CSV / Manual';
+      if (targetPlatform === 'Play Store') {
+        normalizedHandle = extractPlayStorePackageId(raw) || raw;
+      } else if (isSocial) {
+        const parsed = normalizeSocialQuery(raw);
+        const token = (parsed.cleanHandle || raw.replace(/^@+/, '')).replace(/\s+/g, '');
+        normalizedHandle = token ? (token.startsWith('@') ? token : `@${token}`) : raw;
+      } else {
+        normalizedHandle = raw;
+      }
+    }
+
     try {
       const updated = await this.prisma.monitoredAccount.update({
         where: { id },
         data: {
-          handle: dto.handle,
+          handle: normalizedHandle,
           platform: dto.platform,
           category: dto.category,
           displayName:

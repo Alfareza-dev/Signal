@@ -518,7 +518,9 @@ export function MonitoredAccountsView({
   const filteredAccounts = useMemo(() => {
     const q = searchFilter.trim().toLowerCase();
     return accounts.filter((acc) => {
-      if (platformFilter !== 'All' && acc.platform !== platformFilter) {
+      if (platformFilter === 'Semua Medsos') {
+        if (acc.platform === 'Play Store') return false;
+      } else if (platformFilter !== 'All' && acc.platform !== platformFilter) {
         return false;
       }
       if (!q) return true;
@@ -1367,9 +1369,7 @@ export function MonitoredAccountsView({
                                 type="button"
                                 onClick={() =>
                                   onInspectAccountFindings(
-                                    acc.platform === 'Play Store'
-                                      ? ''
-                                      : acc.handle,
+                                    acc.handle,
                                     acc.platform !== 'Play Store'
                                   )
                                 }

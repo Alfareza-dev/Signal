@@ -555,6 +555,17 @@ export function FindingsTab({
     sortBy,
   ]);
 
+  useEffect(() => {
+    setSelectedFindingIds(new Set());
+  }, [
+    statusFilter,
+    activeSentimentFilter,
+    sourceFilter,
+    selectedKeywordId,
+    mentionCollectionOnly,
+    analysisOnlyFilter,
+  ]);
+
   const toggleSelectFinding = (id: string) => {
     setSelectedFindingIds((prev) => {
       const next = new Set(prev);
@@ -683,7 +694,11 @@ export function FindingsTab({
         if (exportStatus !== 'All') params.set('status', exportStatus);
         if (sourceFilter !== 'All') params.set('source', sourceFilter);
         if (searchQuery.trim()) params.set('q', searchQuery.trim());
-        if (mentionCollectionOnly || analysisOnlyFilter) {
+        if (
+          mentionCollectionOnly ||
+          analysisOnlyFilter ||
+          statusFilter === 'All'
+        ) {
           params.set('codes', filteredFindings.map((f) => f.id).join(','));
         }
         const res = await apiFetch<{ filename: string; csv: string }>(
@@ -729,6 +744,154 @@ export function FindingsTab({
     });
   };
 
+  const manualFindingDialog = (
+    <Dialog
+      open={isManualModalOpen}
+      onClose={() => setIsManualModalOpen(false)}
+      title="Tambah Temuan Manual"
+      maxWidthClass="max-w-md"
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (!manualQuote.trim()) return;
+          const targetKw = versionKeywords.find(
+            (k) => k.id === manualKeywordId
+          );
+          onAddManualFinding({
+            id: `FND-${nextCodeStart}`,
+            keywordId: targetKw?.id || 'kw-manual',
+            keywordLabel: targetKw?.query || 'Input Manual',
+            quote: manualQuote.trim(),
+            author: manualAuthor.trim() || 'Responden UXR',
+            source: manualSource,
+            referenceUrl: 'local://manual-input',
+            createdAt: new Date().toISOString().slice(0, 10),
+            status: manualStatus,
+            labels: manualLabel.trim() ? [manualLabel.trim()] : [],
+            likes: 1,
+            shares: 0,
+            comments: 0,
+            interactions: 1,
+          });
+          setManualQuote('');
+          setManualLabel('');
+          setIsManualModalOpen(false);
+        }}
+        className="space-y-4"
+      >
+        <div className="grid grid-cols-2 gap-3">
+          <div>
+            <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
+              Keyword Terkait
+            </label>
+            <Select
+              value={manualKeywordId}
+              onChange={(e) => setManualKeywordId(e.target.value)}
+              className="w-full"
+            >
+              {versionKeywords.map((kw) => (
+                <option key={kw.id} value={kw.id}>
+                  {kw.query}
+                </option>
+              ))}
+              {versionKeywords.length === 0 && (
+                <option value="kw-manual">Input Manual</option>
+              )}
+            </Select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
+              Sumber
+            </label>
+            <Select
+              value={manualSource}
+              onChange={(e) =>
+                setManualSource(e.target.value as SourcePlatform)
+              }
+              className="w-full"
+            >
+              <option value="CSV / Manual">CSV / Manual</option>
+              <option value="X / Twitter">X / Twitter</option>
+              <option value="Instagram">Instagram</option>
+              <option value="TikTok">TikTok</option>
+              <option value="Threads">Threads</option>
+              <option value="Facebook">Facebook</option>
+              <option value="Play Store">Play Store</option>
+              <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
+            </Select>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
+            Konten / Kutipan Temuan
+          </label>
+          <Textarea
+            rows={3}
+            required
+            value={manualQuote}
+            onChange={(e) => setManualQuote(e.target.value)}
+            placeholder="Tempel kutipan user interview, chat CS, atau observasi langsung..."
+          />
+        </div>
+
+        <div className="grid grid-cols-3 gap-2.5">
+          <div>
+            <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
+              Responden
+            </label>
+            <Input
+              type="text"
+              value={manualAuthor}
+              onChange={(e) => setManualAuthor(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
+              Status
+            </label>
+            <Select
+              value={manualStatus}
+              onChange={(e) =>
+                setManualStatus(e.target.value as FindingStatus)
+              }
+              className="w-full"
+            >
+              <option value="Raw / Perlu Triage">Perlu Label Sentimen</option>
+              <option value="Pain Point">Kendala</option>
+              <option value="Workaround">Solusi Sementara</option>
+              <option value="Positif / Delighter">Apresiasi / Positif</option>
+            </Select>
+          </div>
+          <div>
+            <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
+              Label
+            </label>
+            <Input
+              type="text"
+              value={manualLabel}
+              onChange={(e) => setManualLabel(e.target.value)}
+              placeholder="Misal: QRIS"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button
+            variant="ghost"
+            onClick={() => setIsManualModalOpen(false)}
+          >
+            Batal
+          </Button>
+          <Button type="submit" variant="primary">
+            Simpan Temuan
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+
   if (findings.length === 0) {
     return (
       <div className="flex-1 h-full flex items-center justify-center p-8 bg-[#F4EFE2]">
@@ -748,15 +911,26 @@ export function FindingsTab({
               Tarik data dari media sosial, jurnal OpenAlex, atau impor CSV untuk mulai memilah temuan.
             </p>
           </div>
-          <Button
-            variant="primary"
-            size="lg"
-            leadingIcon={<Plus className="w-4 h-4" />}
-            onClick={onOpenIntakeModal}
-          >
-            Tambah Keyword
-          </Button>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <Button
+              variant="primary"
+              size="lg"
+              leadingIcon={<Plus className="w-4 h-4" />}
+              onClick={onOpenIntakeModal}
+            >
+              Tambah Keyword
+            </Button>
+            <Button
+              variant="secondary"
+              size="lg"
+              leadingIcon={<Plus className="w-4 h-4" />}
+              onClick={() => setIsManualModalOpen(true)}
+            >
+              Tambah Manual
+            </Button>
+          </div>
         </div>
+        {manualFindingDialog}
       </div>
     );
   }
@@ -1821,151 +1995,7 @@ export function FindingsTab({
       />
 
       {/* D. Modal Tambah Temuan Manual */}
-      <Dialog
-        open={isManualModalOpen}
-        onClose={() => setIsManualModalOpen(false)}
-        title="Tambah Temuan Manual"
-        maxWidthClass="max-w-md"
-      >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!manualQuote.trim()) return;
-            const targetKw = versionKeywords.find(
-              (k) => k.id === manualKeywordId
-            );
-            onAddManualFinding({
-              id: `FND-${nextCodeStart}`,
-              keywordId: targetKw?.id || 'kw-manual',
-              keywordLabel: targetKw?.query || 'Input Manual',
-              quote: manualQuote.trim(),
-              author: manualAuthor.trim() || 'Responden UXR',
-              source: manualSource,
-              referenceUrl: 'local://manual-input',
-              createdAt: new Date().toISOString().slice(0, 10),
-              status: manualStatus,
-              labels: manualLabel.trim() ? [manualLabel.trim()] : [],
-              likes: 1,
-              shares: 0,
-              comments: 0,
-              interactions: 1,
-            });
-            setManualQuote('');
-            setManualLabel('');
-            setIsManualModalOpen(false);
-          }}
-          className="space-y-4"
-        >
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
-                Keyword Terkait
-              </label>
-              <Select
-                value={manualKeywordId}
-                onChange={(e) => setManualKeywordId(e.target.value)}
-                className="w-full"
-              >
-                {versionKeywords.map((kw) => (
-                  <option key={kw.id} value={kw.id}>
-                    {kw.query}
-                  </option>
-                ))}
-                {versionKeywords.length === 0 && (
-                  <option value="kw-manual">Input Manual</option>
-                )}
-              </Select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
-                Sumber
-              </label>
-              <Select
-                value={manualSource}
-                onChange={(e) =>
-                  setManualSource(e.target.value as SourcePlatform)
-                }
-                className="w-full"
-              >
-                <option value="CSV / Manual">CSV / Manual</option>
-                <option value="X / Twitter">X / Twitter</option>
-                <option value="Instagram">Instagram</option>
-                <option value="TikTok">TikTok</option>
-                <option value="Threads">Threads</option>
-                <option value="Facebook">Facebook</option>
-                <option value="Play Store">Play Store</option>
-                <option value="Jurnal (OpenAlex)">Jurnal (OpenAlex)</option>
-              </Select>
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
-              Konten / Kutipan Temuan
-            </label>
-            <Textarea
-              rows={3}
-              required
-              value={manualQuote}
-              onChange={(e) => setManualQuote(e.target.value)}
-              placeholder="Tempel kutipan user interview, chat CS, atau observasi langsung..."
-            />
-          </div>
-
-          <div className="grid grid-cols-3 gap-2.5">
-            <div>
-              <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
-                Responden
-              </label>
-              <Input
-                type="text"
-                value={manualAuthor}
-                onChange={(e) => setManualAuthor(e.target.value)}
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
-                Status
-              </label>
-              <Select
-                value={manualStatus}
-                onChange={(e) =>
-                  setManualStatus(e.target.value as FindingStatus)
-                }
-                className="w-full"
-              >
-                <option value="Raw / Perlu Triage">Perlu Label Sentimen</option>
-                <option value="Pain Point">Kendala</option>
-                <option value="Workaround">Solusi Sementara</option>
-                <option value="Positif / Delighter">Apresiasi / Positif</option>
-              </Select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-[#5B5A6E] mb-1">
-                Label
-              </label>
-              <Input
-                type="text"
-                value={manualLabel}
-                onChange={(e) => setManualLabel(e.target.value)}
-                placeholder="Misal: QRIS"
-              />
-            </div>
-          </div>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              variant="ghost"
-              onClick={() => setIsManualModalOpen(false)}
-            >
-              Batal
-            </Button>
-            <Button type="submit" variant="primary">
-              Simpan Temuan
-            </Button>
-          </div>
-        </form>
-      </Dialog>
+      {manualFindingDialog}
 
       {/* Floating Bulk Action Bar */}
       {selectedFindingIds.size > 0 && (

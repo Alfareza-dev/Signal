@@ -266,6 +266,8 @@ export class SynthesisService {
             : targetStatus === FindingStatusEnum.workaround
             ? 'workaround'
             : 'positive';
+      } else if (targetStatus === FindingStatusEnum.raw) {
+        updateData.sentimentLabel = null;
       } else if (targetStatus === FindingStatusEnum.noise) {
         updateData.isIncludedInAnalysis = false;
       }
@@ -335,14 +337,24 @@ export class SynthesisService {
         ? await this.prisma.finding.findMany({
             where: {
               versionId,
-              code: { in: requestedIds },
+              OR: [{ code: { in: requestedIds } }, { id: { in: requestedIds } }],
               status: { not: FindingStatusEnum.noise },
             },
-            select: { code: true, isIncludedInAnalysis: true },
+            select: { id: true, code: true, isIncludedInAnalysis: true },
           })
         : [];
-    const validCodeSet = new Set(validVersionFindings.map((f) => f.code));
-    const ids = requestedIds.filter((id) => validCodeSet.has(id));
+    const byKey = new Map<string, string>();
+    for (const f of validVersionFindings) {
+      byKey.set(f.code, f.code);
+      byKey.set(f.id, f.code);
+    }
+    const ids = Array.from(
+      new Set(
+        requestedIds
+          .map((id) => byKey.get(id))
+          .filter((code): code is string => Boolean(code))
+      )
+    );
 
     const toIncludeCodes = validVersionFindings
       .filter((f) => !f.isIncludedInAnalysis)
@@ -391,14 +403,24 @@ export class SynthesisService {
           ? await this.prisma.finding.findMany({
               where: {
                 versionId: owned.versionId,
-                code: { in: requestedIds },
+                OR: [{ code: { in: requestedIds } }, { id: { in: requestedIds } }],
                 status: { not: FindingStatusEnum.noise },
               },
-              select: { code: true, isIncludedInAnalysis: true },
+              select: { id: true, code: true, isIncludedInAnalysis: true },
             })
           : [];
-      const validCodeSet = new Set(validVersionFindings.map((f) => f.code));
-      nextFindingIds = requestedIds.filter((fid) => validCodeSet.has(fid));
+      const byKey = new Map<string, string>();
+      for (const f of validVersionFindings) {
+        byKey.set(f.code, f.code);
+        byKey.set(f.id, f.code);
+      }
+      nextFindingIds = Array.from(
+        new Set(
+          requestedIds
+            .map((fid) => byKey.get(fid))
+            .filter((code): code is string => Boolean(code))
+        )
+      );
 
       const toIncludeCodes = validVersionFindings
         .filter((f) => !f.isIncludedInAnalysis)
@@ -665,6 +687,7 @@ export class SynthesisService {
           await this.prisma.researchVersion.update({
             where: { id: versionId },
             data: {
+              isAiStale: false,
               brief: {
                 ...cachedPayload.brief,
                 clusterThemes: cachedThemes,
@@ -844,6 +867,7 @@ export class SynthesisService {
     await this.prisma.researchVersion.update({
       where: { id: versionId },
       data: {
+        isAiStale: false,
         aiObjective: dto.objective,
         aiExtraContext: dto.extraContext,
         brief: briefObject as unknown as Prisma.InputJsonValue,

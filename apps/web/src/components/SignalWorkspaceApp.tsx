@@ -1404,7 +1404,7 @@ export function SignalWorkspaceApp({
             quote,
             author,
             source: 'CSV / Manual',
-            keywordLabel: 'Upload CSV Manual',
+            keywordLabel: query.trim() || 'Upload CSV Manual',
           }),
         });
       }
@@ -2858,6 +2858,10 @@ export function SignalWorkspaceApp({
     saveSettingsMutation.mutate(newSettings, {
       onSuccess: (saved) => {
         setSettings(saved);
+        queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
+          ['workspace', DATA_MODE],
+          (prev) => (prev ? { ...prev, settings: saved } : prev)
+        );
         notify({
           type: 'success',
           title: 'Pengaturan Disimpan',
@@ -3160,6 +3164,28 @@ export function SignalWorkspaceApp({
   };
 
   const handleLogout = () => {
+    const activeJwt = DATA_MODE === 'api' ? getAuthToken() : null;
+    if (activeJwt) {
+      const apiBase =
+        process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000/api/v1';
+      void fetch(`${apiBase}/auth/sessions`, {
+        headers: { Authorization: `Bearer ${activeJwt}` },
+      })
+        .then((r) => (r.ok ? r.json() : []))
+        .then((sessions: Array<{ id: string; isCurrent?: boolean }>) => {
+          const curr = Array.isArray(sessions)
+            ? sessions.find((s) => s.isCurrent)
+            : null;
+          if (curr?.id) {
+            return fetch(`${apiBase}/auth/sessions/${curr.id}`, {
+              method: 'DELETE',
+              headers: { Authorization: `Bearer ${activeJwt}` },
+            });
+          }
+          return undefined;
+        })
+        .catch(() => undefined);
+    }
     prevUserIdRef.current = '';
     setAuthToken(null);
     localStorage.removeItem(STORAGE_KEY_AUTH);
@@ -3713,7 +3739,14 @@ export function SignalWorkspaceApp({
                       const enforced = { ...next, enabled: true };
                       setThresholdConfig(enforced);
                       saveThresholdMutation.mutate(enforced, {
-                        onSuccess: () => {
+                        onSuccess: (savedThreshold) => {
+                          const synced = savedThreshold || enforced;
+                          setThresholdConfig(synced);
+                          queryClient.setQueryData<
+                            WorkspaceBootstrapData | undefined
+                          >(['workspace', DATA_MODE], (prev) =>
+                            prev ? { ...prev, thresholdConfig: synced } : prev
+                          );
                           if (DATA_MODE === 'api') {
                             void refreshProjectsFromApi();
                           }
@@ -3758,7 +3791,15 @@ export function SignalWorkspaceApp({
                                   body: JSON.stringify(payload),
                                 }
                               );
-                              setMonitoredAccounts((prev) => [created, ...prev]);
+                              setMonitoredAccounts((prev) => {
+                                const next = [created, ...prev];
+                                queryClient.setQueryData<
+                                  WorkspaceBootstrapData | undefined
+                                >(['workspace', DATA_MODE], (curr) =>
+                                  curr ? { ...curr, monitoredAccounts: next } : curr
+                                );
+                                return next;
+                              });
                               void refreshProjectsFromApi();
                               showToast(`Mention "${created.handle}" ditambahkan`);
                             } catch (err) {
@@ -3785,11 +3826,17 @@ export function SignalWorkspaceApp({
                                 method: 'PATCH',
                                 body: JSON.stringify({ active }),
                               });
-                              setMonitoredAccounts((prev) =>
-                                prev.map((a) =>
+                              setMonitoredAccounts((prev) => {
+                                const next = prev.map((a) =>
                                   a.id === id ? { ...a, active } : a
-                                )
-                              );
+                                );
+                                queryClient.setQueryData<
+                                  WorkspaceBootstrapData | undefined
+                                >(['workspace', DATA_MODE], (curr) =>
+                                  curr ? { ...curr, monitoredAccounts: next } : curr
+                                );
+                                return next;
+                              });
                               void refreshProjectsFromApi();
                             } catch (err) {
                               notify({
@@ -3813,9 +3860,15 @@ export function SignalWorkspaceApp({
                               await apiFetch(`/monitored-accounts/${id}`, {
                                 method: 'DELETE',
                               });
-                              setMonitoredAccounts((prev) =>
-                                prev.filter((a) => a.id !== id)
-                              );
+                              setMonitoredAccounts((prev) => {
+                                const next = prev.filter((a) => a.id !== id);
+                                queryClient.setQueryData<
+                                  WorkspaceBootstrapData | undefined
+                                >(['workspace', DATA_MODE], (curr) =>
+                                  curr ? { ...curr, monitoredAccounts: next } : curr
+                                );
+                                return next;
+                              });
                               void refreshProjectsFromApi();
                               showToast('Akun deteksi mention dihapus');
                             } catch (err) {
@@ -3842,7 +3895,14 @@ export function SignalWorkspaceApp({
                     onSectionChange={setSettingsSection}
                     isSaving={saveSettingsMutation.isPending}
                     onSaveSettings={handleSaveSettings}
-                    onSyncSavedSettings={setSettings}
+                    onSyncSavedSettings={(nextSettings) => {
+                      setSettings(nextSettings);
+                      queryClient.setQueryData<
+                        WorkspaceBootstrapData | undefined
+                      >(['workspace', DATA_MODE], (curr) =>
+                        curr ? { ...curr, settings: nextSettings } : curr
+                      );
+                    }}
                     onImportBackup={handleImportBackup}
                   />
                 ) : activeAdminView === 'users' && userRole === 'super_admin' ? (
@@ -3953,7 +4013,10 @@ export function SignalWorkspaceApp({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setActiveAdminView('settings')}
+                          onClick={() => {
+                            setSettingsSection('scraping-worker');
+                            setActiveAdminView('settings');
+                          }}
                           className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] text-[#121224] text-xs font-semibold border border-[#DFD7C5] transition-colors cursor-pointer"
                         >
                           <span>Atur Sumber Data</span>
@@ -4028,6 +4091,12 @@ export function SignalWorkspaceApp({
                             void apiFetch(`/versions/${versionId}/findings`, {
                               method: 'POST',
                               body: JSON.stringify({
+                                keywordId:
+                                  newFnd.keywordId &&
+                                  newFnd.keywordId !== 'kw-manual'
+                                    ? newFnd.keywordId
+                                    : undefined,
+                                keywordLabel: newFnd.keywordLabel || undefined,
                                 quote: newFnd.quote,
                                 author: newFnd.author,
                                 source: newFnd.source,
@@ -4813,7 +4882,10 @@ export function SignalWorkspaceApp({
               onSaveAndRescrape={handleSaveAndRescrapeKeyword}
               onRetrySource={handleRetryKeywordSource}
               onStopKeyword={handleStopKeyword}
-              onOpenSettings={() => setActiveAdminView('settings')}
+              onOpenSettings={() => {
+                setSettingsSection('scraping-worker');
+                setActiveAdminView('settings');
+              }}
             />
 
             <IntakeModal
@@ -4826,7 +4898,10 @@ export function SignalWorkspaceApp({
               maxItemsPerScrape={settings.maxItemsPerScrape}
               farmingPresets={activeProject.farmingPresets || []}
               onClose={() => setIsIntakeOpen(false)}
-              onOpenSettings={() => setActiveAdminView('settings')}
+              onOpenSettings={() => {
+                setSettingsSection('scraping-worker');
+                setActiveAdminView('settings');
+              }}
               onAddFindings={handleAddFindings}
               onExecuteLiveIntake={
                 DATA_MODE === 'api' ? handleExecuteLiveIntake : undefined

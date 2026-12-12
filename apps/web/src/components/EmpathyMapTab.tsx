@@ -192,7 +192,7 @@ export function EmpathyMapTab({
     [settings]
   );
 
-  const { unmappedEligibleCount, aiMappedEligibleCount } = useMemo(() => {
+  const { unmappedEligibleCount, aiMappedEligibleCount, manualMappedEligibleCount } = useMemo(() => {
     const eligibleBase = findings.filter(
       (f) =>
         isFindingIncludedInAnalysis(f) &&
@@ -205,10 +205,14 @@ export function EmpathyMapTab({
       (f) => Boolean(f.quadrant) && f.empathySource !== 'manual'
     );
     const aiMappedCount = aiMappedPool.length;
+    const manualMappedCount = eligibleBase.filter(
+      (f) => Boolean(f.quadrant) && f.empathySource === 'manual'
+    ).length;
 
     return {
       unmappedEligibleCount: unmappedCount,
       aiMappedEligibleCount: aiMappedCount,
+      manualMappedEligibleCount: manualMappedCount,
     };
   }, [findings, separateJournalFromEmpathy]);
 
@@ -508,6 +512,8 @@ export function EmpathyMapTab({
           <span>
             {activeFindings.length === 0
               ? 'Belum ada temuan berstatus Bahan Analisa Aktif untuk Auto-Isi Kuadran. Centang “Sertakan ke Analisa” di Hasil Temuan terlebih dahulu.'
+              : manualMappedEligibleCount > 0
+              ? 'Semua Bahan Analisa non-jurnal sudah dipetakan secara manual ke kuadran Peta Empati.'
               : 'Bahan Analisa saat ini hanya berasal dari Jurnal (OpenAlex) yang dipisahkan ke bagian Validasi Akademik.'}
           </span>
           {onGoToFindings && (

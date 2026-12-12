@@ -62,6 +62,9 @@ export class VersionsService {
             schedule: kw.schedule
               ? (kw.schedule as Prisma.InputJsonValue)
               : undefined,
+            scopeConfig: kw.scopeConfig
+              ? (kw.scopeConfig as Prisma.InputJsonValue)
+              : undefined,
             targetPerChannel: kw.targetPerChannel,
             timeoutSeconds: kw.timeoutSeconds,
             totalScraped: 0,

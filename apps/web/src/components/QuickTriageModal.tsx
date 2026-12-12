@@ -90,13 +90,14 @@ export function QuickTriageModal({
   const keywords = getActiveKeywords(thresholdConfig);
 
   useEffect(() => {
-    if (!isOpen || !currentItem) return;
+    if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         onClose();
         return;
       }
+      if (!currentItem) return;
       if (e.key === '1') {
         onTriageItem(currentItem.id, 'Pain Point');
       } else if (e.key === '2') {
@@ -262,11 +263,11 @@ export function QuickTriageModal({
                 <div className="flex items-center gap-4 text-xs text-[#5B5A6E] pt-3 border-t border-[#DFD7C5]">
                   <span className="inline-flex items-center gap-1.5">
                     <Heart className="w-3.5 h-3.5 text-rose-500" />
-                    {currentItem.likes ?? currentItem.interactions ?? 18}
+                    {currentItem.likes ?? currentItem.interactions ?? 0}
                   </span>
                   <span className="inline-flex items-center gap-1.5">
                     <MessageCircle className="w-3.5 h-3.5 text-[#5B5A6E]" />
-                    {currentItem.comments ?? 3}
+                    {currentItem.comments ?? 0}
                   </span>
                 </div>
               </motion.div>

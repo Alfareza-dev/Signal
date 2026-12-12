@@ -826,6 +826,12 @@ export async function executeKeywordScrape(
 
   if (await isCancelled()) {
     await clearCancelFlag();
+    await prisma.keyword
+      .update({
+        where: { id: kw.id },
+        data: { syncStatus: 'idle', syncStartedAt: null },
+      })
+      .catch(() => undefined);
     return {
       versionId: kw.versionId,
       addedCount: 0,
@@ -914,23 +920,23 @@ export async function executeKeywordScrape(
       rotateUserAgent: settings?.rotateUserAgent ?? true,
       language: settings?.synthesisLanguage === 'en' ? 'en' : 'id',
       proxyEndpoint: settings?.proxyEndpoint || undefined,
-      sessionCookies: {
-        twitter: decryptSecret(
-          ((settings?.sessionCookies || {}) as SessionCookiesConfig).twitter
-        ),
-        instagram: decryptSecret(
-          ((settings?.sessionCookies || {}) as SessionCookiesConfig).instagram
-        ),
-        tiktok: decryptSecret(
-          ((settings?.sessionCookies || {}) as SessionCookiesConfig).tiktok
-        ),
-        threads: decryptSecret(
-          ((settings?.sessionCookies || {}) as SessionCookiesConfig).threads
-        ),
-        facebook: decryptSecret(
-          ((settings?.sessionCookies || {}) as SessionCookiesConfig).facebook
-        ),
-      },
+      sessionCookies: (() => {
+        const safeDecrypt = (val?: string): string => {
+          try {
+            return decryptSecret(val);
+          } catch {
+            return '';
+          }
+        };
+        const raw = (settings?.sessionCookies || {}) as SessionCookiesConfig;
+        return {
+          twitter: safeDecrypt(raw.twitter),
+          instagram: safeDecrypt(raw.instagram),
+          tiktok: safeDecrypt(raw.tiktok),
+          threads: safeDecrypt(raw.threads),
+          facebook: safeDecrypt(raw.facebook),
+        };
+      })(),
       thresholdConfig,
       monitoredHandles: accounts.map((a) => a.handle),
       monitoredInstagramHandles: accounts

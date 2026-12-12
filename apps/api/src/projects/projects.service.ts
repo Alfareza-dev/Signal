@@ -717,6 +717,18 @@ export class ProjectsService {
                       : [],
                     empathyQuadrant:
                       typeof f.quadrant === 'string' ? f.quadrant : null,
+                    empathySource:
+                      f.empathySource === 'ai' || f.empathySource === 'manual'
+                        ? f.empathySource
+                        : null,
+                    empathyInsight:
+                      typeof f.empathyInsight === 'string'
+                        ? f.empathyInsight
+                        : null,
+                    empathyCleanedQuote:
+                      typeof f.empathyCleanedQuote === 'string'
+                        ? f.empathyCleanedQuote
+                        : null,
                     isMentionCollection: Boolean(f.isMentionCollection),
                     interactions:
                       typeof f.interactions === 'number' ? f.interactions : 0,

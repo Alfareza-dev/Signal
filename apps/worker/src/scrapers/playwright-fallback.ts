@@ -1234,83 +1234,83 @@ async function runSingleTermPlatform(
     }
 
     // Threads (threads.com)
-    await page.goto(
-      `https://www.threads.com/search?q=${encodeURIComponent(term)}&serp_type=default`,
-      { waitUntil: 'domcontentloaded', timeout: 15000 }
-    );
-    await waitWithAbort(3800, signal);
+    if (platformKey === 'threads') {
+      await page.goto(
+        `https://www.threads.com/search?q=${encodeURIComponent(term)}&serp_type=default`,
+        { waitUntil: 'domcontentloaded', timeout: 15000 }
+      );
+      await waitWithAbort(3800, signal);
 
-    if (/\/login/i.test(page.url())) {
-      return {
-        status: 'session_expired',
-        message:
-          'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
-      };
-    }
-    if (await detectCaptchaGate(page)) {
-      return {
-        status: 'rate_limited',
-        message:
-          'Threads meminta verifikasi keamanan di browser. Coba akun lain atau hubungkan ulang.',
-      };
-    }
-
-    // Extract SSR inline JSON script blocks (Relay __bbox) before scrolling DOM
-    const threadsSsrBlocks = await page
-      .evaluate(() =>
-        Array.from(document.querySelectorAll('script[type="application/json"]'))
-          .map((s) => s.textContent || '')
-          .filter((t) => t.includes('thread_items') || t.includes('text_post_app_info'))
-      )
-      .catch(() => []);
-    for (const raw of threadsSsrBlocks) {
-      for (const chunk of parseMetaJsonPayload(raw)) {
-        collectThreadsFromJson(chunk, collector, limit);
+      if (/\/login/i.test(page.url())) {
+        return {
+          status: 'session_expired',
+          message:
+            'Sesi login berakhir. Hubungkan ulang akun di Pengaturan > Sumber Data.',
+        };
       }
-    }
+      if (await detectCaptchaGate(page)) {
+        return {
+          status: 'rate_limited',
+          message:
+            'Threads meminta verifikasi keamanan di browser. Coba akun lain atau hubungkan ulang.',
+        };
+      }
 
-    let stale = 0;
-    while (collector.size < limit && stale < 3 && !signal?.aborted) {
-      const before = collector.size;
-      const cards = await page
+      // Extract SSR inline JSON script blocks (Relay __bbox) before scrolling DOM
+      const threadsSsrBlocks = await page
         .evaluate(() =>
-          Array.from(
-            document.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]:has(time)')
-          ).map((a) => {
-            let n: HTMLElement | null = a;
-            for (let i = 0; i < 12 && n && n.innerText.length < 60; i++) {
-              n = n.parentElement;
-            }
-            return {
-              href: a.getAttribute('href') || '',
-              dt: a.querySelector('time')?.getAttribute('datetime') || undefined,
-              text: n?.innerText || '',
-            };
-          })
+          Array.from(document.querySelectorAll('script[type="application/json"]'))
+            .map((s) => s.textContent || '')
+            .filter((t) => t.includes('thread_items') || t.includes('text_post_app_info'))
         )
         .catch(() => []);
-
-      for (const c of cards) {
-        if (collector.size >= limit) break;
-        const authorMatch = c.href.match(/\/@([^/]+)\/post\//);
-        const author = authorMatch?.[1] || '';
-        const body = parseThreadsCardText(c.text, author);
-        if (!author || !body) continue;
-        collector.push({
-          quote: body,
-          author: `@${author}`,
-          source: 'Threads',
-          referenceUrl: new URL(c.href, 'https://www.threads.com').href,
-          publishedAt: c.dt,
-        });
+      for (const raw of threadsSsrBlocks) {
+        for (const chunk of parseMetaJsonPayload(raw)) {
+          collectThreadsFromJson(chunk, collector, limit);
+        }
       }
 
-      stale = collector.size === before ? stale + 1 : 0;
-      if (collector.size >= limit) break;
-      await page.mouse.wheel(0, 2600);
-      await jitterWait(signal);
-    }
-    if (platformKey === 'threads') {
+      let stale = 0;
+      while (collector.size < limit && stale < 3 && !signal?.aborted) {
+        const before = collector.size;
+        const cards = await page
+          .evaluate(() =>
+            Array.from(
+              document.querySelectorAll<HTMLAnchorElement>('a[href*="/post/"]:has(time)')
+            ).map((a) => {
+              let n: HTMLElement | null = a;
+              for (let i = 0; i < 12 && n && n.innerText.length < 60; i++) {
+                n = n.parentElement;
+              }
+              return {
+                href: a.getAttribute('href') || '',
+                dt: a.querySelector('time')?.getAttribute('datetime') || undefined,
+                text: n?.innerText || '',
+              };
+            })
+          )
+          .catch(() => []);
+
+        for (const c of cards) {
+          if (collector.size >= limit) break;
+          const authorMatch = c.href.match(/\/@([^/]+)\/post\//);
+          const author = authorMatch?.[1] || '';
+          const body = parseThreadsCardText(c.text, author);
+          if (!author || !body) continue;
+          collector.push({
+            quote: body,
+            author: `@${author}`,
+            source: 'Threads',
+            referenceUrl: new URL(c.href, 'https://www.threads.com').href,
+            publishedAt: c.dt,
+          });
+        }
+
+        stale = collector.size === before ? stale + 1 : 0;
+        if (collector.size >= limit) break;
+        await page.mouse.wheel(0, 2600);
+        await jitterWait(signal);
+      }
       return {};
     }
 

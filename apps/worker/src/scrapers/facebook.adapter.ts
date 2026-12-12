@@ -401,6 +401,9 @@ export class FacebookAdapter implements SourceAdapter {
       };
     } catch (err) {
       if (isAbortOrTimeoutError(err)) {
+        if (ctx.signal?.aborted) {
+          throw err;
+        }
         return {
           items,
           status: 'timeout',

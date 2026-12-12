@@ -363,9 +363,7 @@ export async function fetchWithSessionCookie(
       Cookie: cookie,
       ...extraHeaders,
     };
-    if (proxyEndpoint) {
-      headers['X-Forwarded-Host-Proxy'] = proxyEndpoint;
-    }
+    void proxyEndpoint;
     const res = await fetch(url, { headers, signal: controller.signal });
     if (capturedSetCookies && typeof res.headers?.getSetCookie === 'function') {
       const incoming = res.headers.getSetCookie();

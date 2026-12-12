@@ -399,7 +399,7 @@ export function IntakeModal({
         }
       }
     }
-    if (sourceTab === 'csv' && !rawCsvText.trim() && !effectiveSingleKeyword) {
+    if (sourceTab === 'csv' && !rawCsvText.trim()) {
       setSubmitError('Masukkan minimal 1 baris kutipan pada kolom CSV / Teks.');
       return;
     }

@@ -11,7 +11,9 @@ import {
   calculateFindingScore,
   classifyFindingHeuristic,
   Finding,
+  findVerifiedMentionHandle,
   fromSentimentLabelToStatus,
+  normalizeNoiseKeywords,
   ThresholdConfig,
   toSentimentLabel,
 } from '@signal/shared';
@@ -209,14 +211,34 @@ export class FindingsService {
       this.prisma.monitoredAccount.findMany({ where: { active: true } }),
     ]);
 
+    const noiseKeywords = normalizeNoiseKeywords(
+      thresholdRow?.noiseKeywords as string[] | undefined
+    );
     const thresholdConfig: ThresholdConfig = {
+      enabled: thresholdRow?.enabled ?? true,
+      autoArchiveBelowThreshold:
+        thresholdRow?.autoArchiveBelowThreshold ?? false,
       scoreThreshold: thresholdRow?.scoreThreshold ?? 10,
       parameters:
         (thresholdRow?.parameters as unknown as ThresholdConfig['parameters']) ||
         [],
+      noiseKeywords,
     };
 
     const authorName = dto.author || 'Manual Input';
+    const monitoredHandles = accounts.map((a) => a.handle);
+    const detectedMention = findVerifiedMentionHandle(
+      {
+        quote: dto.quote,
+        author: authorName,
+        mentionedAccount: dto.mentionedAccount,
+      },
+      monitoredHandles
+    );
+    const resolvedIsDirectTag = Boolean(dto.isDirectTag) || detectedMention !== null;
+    const resolvedMentionedAccount =
+      dto.mentionedAccount?.trim() || detectedMention || undefined;
+
     const authorFreqMap = buildAuthorFrequencyMap([
       ...version.findings,
       { author: authorName },
@@ -229,11 +251,11 @@ export class FindingsService {
         interactions: dto.interactions,
         isVerified: dto.isVerified,
         hasMedia: dto.hasMedia,
-        isDirectTag: dto.isDirectTag,
-        mentionedAccount: dto.mentionedAccount,
+        isDirectTag: resolvedIsDirectTag,
+        mentionedAccount: resolvedMentionedAccount,
       },
       thresholdConfig,
-      accounts.map((a) => a.handle),
+      monitoredHandles,
       authorFreqMap
     );
 
@@ -292,13 +314,14 @@ export class FindingsService {
             interactions: dto.interactions ?? 0,
             isVerified: Boolean(dto.isVerified),
             hasMedia: Boolean(dto.hasMedia),
-            isDirectTag: Boolean(dto.isDirectTag),
-            mentionedAccount: dto.mentionedAccount,
+            isDirectTag: resolvedIsDirectTag,
+            mentionedAccount: resolvedMentionedAccount,
             ...(() => {
               const h = classifyFindingHeuristic({
                 quote: dto.quote,
                 author: authorName,
                 source: dto.source || 'CSV / Manual',
+                noiseKeywords,
               });
               return {
                 suggestedStatus: toFindingStatusEnum(h.suggestedStatus),
@@ -568,8 +591,9 @@ export class FindingsService {
       Boolean(isIncludedInAnalysis) ||
       previouslyIncludedCodes.length > 0;
 
+    let queued: unknown = null;
     if (shouldRecluster) {
-      await this.pruneExcludedFromClustersAndTriggerRecluster({
+      queued = await this.pruneExcludedFromClustersAndTriggerRecluster({
         versionId,
         userId,
         projectId: owned.projectId,
@@ -589,7 +613,7 @@ export class FindingsService {
       versionId,
       status: statusLabel,
       updatedCount: res.count,
-      reclusterQueued: shouldRecluster,
+      reclusterQueued: Boolean(queued),
     };
   }
 
@@ -704,6 +728,7 @@ export class FindingsService {
           suggestedStatus: true,
           suggestionConfidence: true,
           suggestionReason: true,
+          isIncludedInAnalysis: true,
         },
       }),
       this.prisma.thresholdConfig.findUnique({ where: { id: 'default' } }),
@@ -714,6 +739,7 @@ export class FindingsService {
       : [];
 
     let updatedCount = 0;
+    const archivedExcludedCodes: string[] = [];
 
     if (mode === 'archive_generic_noise') {
       const targetIds: string[] = [];
@@ -723,6 +749,7 @@ export class FindingsService {
           (row.suggestionConfidence ?? 0.9) >= 0.72
         ) {
           targetIds.push(row.id);
+          if (row.isIncludedInAnalysis) archivedExcludedCodes.push(row.code);
           continue;
         }
         const h = classifyFindingHeuristic({
@@ -733,6 +760,7 @@ export class FindingsService {
         });
         if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
           targetIds.push(row.id);
+          if (row.isIncludedInAnalysis) archivedExcludedCodes.push(row.code);
         }
       }
       if (targetIds.length > 0) {
@@ -763,6 +791,9 @@ export class FindingsService {
         const arr = buckets.get(targetStatus) || [];
         arr.push(row.id);
         buckets.set(targetStatus, arr);
+        if (targetStatus === FindingStatusEnum.noise && row.isIncludedInAnalysis) {
+          archivedExcludedCodes.push(row.code);
+        }
       }
 
       for (const [targetStatus, ids] of buckets.entries()) {
@@ -780,6 +811,16 @@ export class FindingsService {
         });
         updatedCount += res.count;
       }
+    }
+
+    if (archivedExcludedCodes.length > 0) {
+      await this.pruneExcludedFromClustersAndTriggerRecluster({
+        versionId,
+        userId,
+        projectId: owned.projectId,
+        excludedCodes: archivedExcludedCodes,
+        triggerRecluster: true,
+      });
     }
 
     if (updatedCount > 0) {

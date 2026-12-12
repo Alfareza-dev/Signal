@@ -192,20 +192,16 @@ export class HumanTalkService {
       throw new NotFoundException(`Poin ${pointId} tidak ditemukan.`);
     }
 
-    const userMsg = await this.prisma.discussionMessage.create({
-      data: {
-        pointId,
-        sender: DiscussionSenderEnum.user,
-        messageType:
-          dto.messageType === 'ai_chat'
-            ? DiscussionMessageTypeEnum.ai_chat
-            : DiscussionMessageTypeEnum.note,
-        text: dto.text.trim(),
-        tokensUsed: 0,
-      },
-    });
-
     if (dto.messageType === 'note') {
+      const userMsg = await this.prisma.discussionMessage.create({
+        data: {
+          pointId,
+          sender: DiscussionSenderEnum.user,
+          messageType: DiscussionMessageTypeEnum.note,
+          text: dto.text.trim(),
+          tokensUsed: 0,
+        },
+      });
       await this.events.emitWorkspaceEvent({
         type: 'point-updated',
         ownerId: userId,
@@ -215,11 +211,11 @@ export class HumanTalkService {
       return { userMessage: userMsg, aiReply: null };
     }
 
-    // AI Chat mode: check guardrails
+    // AI Chat mode: check guardrails BEFORE persisting user message
     const settings = await this.prisma.workspaceSetting.findUnique({
       where: { id: 'default' },
     });
-    if (settings?.strictZeroAI) {
+    if (settings?.strictZeroAI && dto.providerMode !== 'local') {
       throw new BadRequestException(
         'Strict 0% AI Mode aktif. Gunakan mode Catatan (0 token).'
       );
@@ -247,6 +243,7 @@ export class HumanTalkService {
       Boolean(settings?.blockOnQuotaFull);
     if (
       enforceTokenBudget &&
+      dto.providerMode !== 'local' &&
       usedTokens >= (settings?.monthlyTokenCap ?? 20000)
     ) {
       throw new BadRequestException(
@@ -255,7 +252,35 @@ export class HumanTalkService {
     }
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
-    const resolvedConfig = this.aiOrchestrator.resolveConfig(settings);
+    const overrideMode =
+      dto.providerMode === 'local'
+        ? 'local_heuristic'
+        : dto.providerMode === 'external'
+        ? 'cloud_token'
+        : undefined;
+    const resolvedConfig = this.aiOrchestrator.resolveConfig(
+      settings,
+      overrideMode ? { mode: overrideMode } : undefined
+    );
+
+    if (
+      resolvedConfig.mode !== 'local_heuristic' &&
+      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
+    ) {
+      throw new BadRequestException(
+        'API Key / AI Endpoint belum diatur di Pengaturan AI. Gunakan tombol Simpan Catatan atau pilih AI Lokal Bawaan.'
+      );
+    }
+
+    const userMsg = await this.prisma.discussionMessage.create({
+      data: {
+        pointId,
+        sender: DiscussionSenderEnum.user,
+        messageType: DiscussionMessageTypeEnum.ai_chat,
+        text: dto.text.trim(),
+        tokensUsed: 0,
+      },
+    });
 
     const evidenceCodes = Array.isArray(point.evidenceIds)
       ? (point.evidenceIds as string[])
@@ -282,6 +307,7 @@ export class HumanTalkService {
         ? this.prisma.finding.findMany({
             where: {
               versionId: point.versionId,
+              isIncludedInAnalysis: true,
               status: { not: FindingStatusEnum.noise },
               ...(evidenceCodes.length > 0
                 ? { code: { notIn: evidenceCodes } }
@@ -304,16 +330,6 @@ export class HumanTalkService {
 
     const baseTitle = point.editedTitle || point.title;
     const baseDesc = point.editedDescription || point.description;
-
-    if (
-      resolvedConfig.mode !== 'local_heuristic' &&
-      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
-    ) {
-      await this.prisma.discussionMessage.delete({ where: { id: userMsg.id } });
-      throw new BadRequestException(
-        'API Key / AI Endpoint belum diatur di Pengaturan AI. Gunakan tombol Simpan Catatan atau pilih AI Lokal Bawaan.'
-      );
-    }
 
     let replyText = '';
     let suggestedRevision: HumanTalkRevision | null = null;
@@ -396,6 +412,11 @@ export class HumanTalkService {
       decisionSummary?: string;
     };
 
+    await this.prisma.discussionMessage.update({
+      where: { id: messageId },
+      data: { applied: true, resolved: true },
+    });
+
     const updatedPoint = await this.prisma.extractedPoint.update({
       where: { id: pointId },
       data: {
@@ -407,11 +428,6 @@ export class HumanTalkService {
         validationStatus: 'edited',
       },
       include: { discussions: true },
-    });
-
-    await this.prisma.discussionMessage.update({
-      where: { id: messageId },
-      data: { applied: true, resolved: true },
     });
 
     await this.syncPointToMoscow(pointId);
@@ -433,6 +449,11 @@ export class HumanTalkService {
       throw new NotFoundException(`Poin ${pointId} tidak ditemukan.`);
     }
 
+    await this.prisma.discussionMessage.updateMany({
+      where: { pointId },
+      data: { resolved: true },
+    });
+
     const updated = await this.prisma.extractedPoint.update({
       where: { id: pointId },
       data: {
@@ -442,14 +463,10 @@ export class HumanTalkService {
             : existing.validationStatus,
         decisionNote: dto.decisionNote ?? existing.decisionNote,
         suggestedMoscow: dto.suggestedMoscow ?? existing.suggestedMoscow,
-        moscowRevisionApplied: Boolean(dto.suggestedMoscow),
+        moscowRevisionApplied:
+          existing.moscowRevisionApplied || Boolean(dto.suggestedMoscow),
       },
       include: { discussions: true },
-    });
-
-    await this.prisma.discussionMessage.updateMany({
-      where: { pointId },
-      data: { resolved: true },
     });
 
     await this.syncPointToMoscow(pointId);
@@ -483,6 +500,7 @@ export class HumanTalkService {
     if (
       updates.resolved !== undefined &&
       current.sender === 'user' &&
+      current.messageType === DiscussionMessageTypeEnum.ai_chat &&
       nextMsg &&
       nextMsg.sender === 'ai' &&
       nextMsg.messageType === 'ai_chat'

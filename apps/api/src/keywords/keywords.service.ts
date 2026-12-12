@@ -343,9 +343,10 @@ export class KeywordsService {
           dto.schedule === undefined
             ? undefined
             : (dto.schedule as Prisma.InputJsonValue),
-        scopeConfig: hasScopeChanges
-          ? (mergedScope as unknown as Prisma.InputJsonValue)
-          : undefined,
+        scopeConfig:
+          hasScopeChanges || dto.query !== undefined
+            ? (mergedScope as unknown as Prisma.InputJsonValue)
+            : undefined,
         targetPerChannel:
           dto.targetPerChannel !== undefined
             ? clampTargetPerChannel(dto.targetPerChannel)
@@ -373,28 +374,61 @@ export class KeywordsService {
       throw new NotFoundException(`Keyword ${id} tidak ditemukan.`);
     }
 
-    const validFindingsCount = await this.prisma.finding.count({
-      where: {
-        keywordId: id,
-        status: {
-          in: [
-            FindingStatusEnum.pain,
-            FindingStatusEnum.workaround,
-            FindingStatusEnum.positive,
-          ],
-        },
-      },
+    const removedFindings = await this.prisma.finding.findMany({
+      where: { keywordId: id },
+      select: { code: true, isIncludedInAnalysis: true },
     });
+    const removedActiveCodes = new Set(
+      removedFindings.filter((f) => f.isIncludedInAnalysis).map((f) => f.code)
+    );
 
     await this.prisma.finding.deleteMany({ where: { keywordId: id } });
     await this.prisma.keyword.delete({ where: { id } });
 
-    if (validFindingsCount > 0) {
+    if (removedActiveCodes.size > 0) {
+      const [clusters, points] = await Promise.all([
+        this.prisma.cluster.findMany({ where: { versionId: existing.versionId } }),
+        this.prisma.extractedPoint.findMany({ where: { versionId: existing.versionId } }),
+      ]);
+      for (const c of clusters) {
+        const currentIds = Array.isArray(c.findingIds) ? (c.findingIds as string[]) : [];
+        const nextIds = currentIds.filter((code) => !removedActiveCodes.has(code));
+        if (nextIds.length !== currentIds.length) {
+          if (nextIds.length === 0 && !c.isManual) {
+            await this.prisma.cluster.delete({ where: { id: c.id } }).catch(() => undefined);
+          } else {
+            await this.prisma.cluster
+              .update({
+                where: { id: c.id },
+                data: {
+                  findingIds: nextIds as Prisma.InputJsonValue,
+                  frequency: nextIds.length,
+                },
+              })
+              .catch(() => undefined);
+          }
+        }
+      }
+      for (const pt of points) {
+        const currentEv = Array.isArray(pt.evidenceIds) ? (pt.evidenceIds as string[]) : [];
+        const nextEv = currentEv.filter((code) => !removedActiveCodes.has(code));
+        if (nextEv.length !== currentEv.length) {
+          await this.prisma.extractedPoint
+            .update({
+              where: { id: pt.id },
+              data: { evidenceIds: nextEv as Prisma.InputJsonValue },
+            })
+            .catch(() => undefined);
+        }
+      }
       await this.prisma.researchVersion
         .update({
           where: { id: existing.versionId },
           data: { isAiStale: true },
         })
+        .catch(() => undefined);
+      await this.workerBridge
+        .enqueueDebouncedClustering(existing.versionId, 2000)
         .catch(() => undefined);
     }
 

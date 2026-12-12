@@ -95,7 +95,11 @@ export async function syncWorkspaceSessionCookiesCache(): Promise<void> {
     if (platformRows.length === 0) {
       const legacyVal =
         typeof existing[key] === 'string' ? (existing[key] as string).trim() : '';
-      nextCookies[key] = legacyVal ? encryptSecret(decryptSecret(legacyVal)) : '';
+      try {
+        nextCookies[key] = legacyVal ? encryptSecret(decryptSecret(legacyVal)) : '';
+      } catch {
+        nextCookies[key] = '';
+      }
       continue;
     }
     const activeRow = platformRows.find(
@@ -125,7 +129,12 @@ export async function pickSocialAccountForScrape(
   });
 
   if (allRows.length === 0) {
-    const fallbackCookie = decryptSecret(fallbackCookies[platformKey]);
+    let fallbackCookie = '';
+    try {
+      fallbackCookie = decryptSecret(fallbackCookies[platformKey]);
+    } catch {
+      fallbackCookie = '';
+    }
     return {
       accountId: null,
       label: null,
@@ -152,12 +161,19 @@ export async function pickSocialAccountForScrape(
     });
 
   for (const candidate of eligible) {
-    const cookie = decryptSecret(candidate.sessionEnc);
+    let cookie = '';
+    try {
+      cookie = decryptSecret(candidate.sessionEnc);
+    } catch {
+      continue;
+    }
     if (!cookie) continue;
-    await prisma.socialScraperAccount.update({
-      where: { id: candidate.id },
-      data: { lastUsedAt: new Date() },
-    });
+    await prisma.socialScraperAccount
+      .update({
+        where: { id: candidate.id },
+        data: { lastUsedAt: new Date() },
+      })
+      .catch(() => undefined);
     return {
       accountId: candidate.id,
       label: candidate.label,

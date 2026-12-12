@@ -68,7 +68,11 @@ interface HumanTalkTabProps {
   ) => Promise<void>;
   onSendMessageApi?: (
     pointId: string,
-    payload: { messageType: 'note' | 'ai_chat'; text: string }
+    payload: {
+      messageType: 'note' | 'ai_chat';
+      text: string;
+      providerMode?: AiExecutionOverrideMode;
+    }
   ) => Promise<void>;
   onApplyRevisionApi?: (pointId: string, messageId: string) => Promise<void>;
   onToggleCommentResolveApi?: (
@@ -232,7 +236,9 @@ export function HumanTalkTab({
         p.id === pointId ? { ...p, validationStatus: status } : p
       )
     );
-    void onUpdatePointApi?.(pointId, { validationStatus: status });
+    void onUpdatePointApi?.(pointId, { validationStatus: status }).catch(
+      () => undefined
+    );
   };
 
   const handleRejectAndClose = (pointId: string) => {
@@ -246,7 +252,9 @@ export function HumanTalkTab({
         c.pointId === pointId ? { ...c, resolved: true } : c
       )
     );
-    void onUpdatePointApi?.(pointId, { validationStatus: 'rejected' });
+    void onUpdatePointApi?.(pointId, { validationStatus: 'rejected' }).catch(
+      () => undefined
+    );
   };
 
   const startEditing = (pt: ExtractedCandidatePoint) => {
@@ -277,15 +285,17 @@ export function HumanTalkTab({
           : p
       )
     );
-    void onUpdatePointApi?.(pointId, {
-      title: editTitle.trim(),
-      description: editDesc.trim(),
-      editedTitle: editTitle.trim(),
-      editedDescription: editDesc.trim(),
-      suggestedMoscow: editMoscow,
-      moscowRevisionApplied: true,
-      validationStatus: nextStatus,
-    });
+    void onUpdatePointApi
+      ?.(pointId, {
+        title: editTitle.trim(),
+        description: editDesc.trim(),
+        editedTitle: editTitle.trim(),
+        editedDescription: editDesc.trim(),
+        suggestedMoscow: editMoscow,
+        moscowRevisionApplied: true,
+        validationStatus: nextStatus,
+      })
+      .catch(() => undefined);
     setEditingPointId(null);
   };
 
@@ -486,6 +496,7 @@ export function HumanTalkTab({
         await onSendMessageApi(targetPoint.id, {
           messageType: 'ai_chat',
           text: promptText,
+          providerMode: aiMode,
         });
       } catch (err) {
         setAiError(

@@ -36,9 +36,16 @@ export function createScrapeWorker(
           redis: connection,
         });
         if (!res.cancelled && res.addedCount > 0 && clusterQueue) {
-          await clusterQueue.add('run-local-clustering', {
-            versionId: res.versionId,
+          const activeAnalysisCount = await prisma.finding.count({
+            where: { versionId: res.versionId, isIncludedInAnalysis: true },
           });
+          if (activeAnalysisCount > 0) {
+            await clusterQueue.add(
+              'run-local-clustering',
+              { versionId: res.versionId },
+              { removeOnComplete: 50, removeOnFail: 100 }
+            );
+          }
         }
         return res;
       }
@@ -80,9 +87,16 @@ export function createScrapeWorker(
           await sessionPool.closeAll();
         }
         if (totalAdded > 0 && clusterQueue) {
-          await clusterQueue.add('run-local-clustering', {
-            versionId: job.data.versionId,
+          const activeAnalysisCount = await prisma.finding.count({
+            where: { versionId: job.data.versionId, isIncludedInAnalysis: true },
           });
+          if (activeAnalysisCount > 0) {
+            await clusterQueue.add(
+              'run-local-clustering',
+              { versionId: job.data.versionId },
+              { removeOnComplete: 50, removeOnFail: 100 }
+            );
+          }
         }
         return { versionId: job.data.versionId, addedCount: totalAdded };
       }

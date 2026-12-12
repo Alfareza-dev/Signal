@@ -555,7 +555,7 @@ export async function runLocalSemanticClustering(
   ]);
 
   if (!version) {
-    throw new Error(`ResearchVersion ${versionId} not found`);
+    return { engine: 'none', clusterCount: 0 };
   }
 
   const scope: ClusteringScope = options?.scope || 'valid_only';
@@ -591,15 +591,16 @@ export async function runLocalSemanticClustering(
     }
   }
 
-  await prisma.cluster.deleteMany({
-    where: { versionId, isManual: false },
-  });
-
   if (candidateFindings.length === 0) {
-    await prisma.researchVersion.update({
-      where: { id: versionId },
-      data: { isAiStale: false },
-    });
+    await prisma.$transaction([
+      prisma.cluster.deleteMany({
+        where: { versionId, isManual: false },
+      }),
+      prisma.researchVersion.update({
+        where: { id: versionId },
+        data: { isAiStale: false },
+      }),
+    ]);
     await publishWorkspaceEvent({
       type: 'cluster-updated',
       ownerId: version.project.ownerId,
@@ -642,25 +643,37 @@ export async function runLocalSemanticClustering(
     }
   );
 
-  for (let i = 0; i < clusters.length; i++) {
-    const cluster = clusters[i];
-    await prisma.cluster.create({
-      data: {
-        versionId,
-        theme: cluster.theme,
-        description: cluster.description,
-        findingIds: cluster.findingIds as Prisma.InputJsonValue,
-        frequency: cluster.frequency,
-        selected: cluster.lane !== 'positive' && i < 5,
-        isManual: false,
-      },
+  try {
+    await prisma.$transaction(async (tx) => {
+      await tx.cluster.deleteMany({
+        where: { versionId, isManual: false },
+      });
+      for (let i = 0; i < clusters.length; i++) {
+        const cluster = clusters[i];
+        await tx.cluster.create({
+          data: {
+            versionId,
+            theme: cluster.theme,
+            description: cluster.description,
+            findingIds: cluster.findingIds as Prisma.InputJsonValue,
+            frequency: cluster.frequency,
+            selected: cluster.lane !== 'positive' && i < 5,
+            isManual: false,
+          },
+        });
+      }
+      await tx.researchVersion.update({
+        where: { id: versionId },
+        data: { isAiStale: false },
+      });
     });
+  } catch (err) {
+    const code = (err as { code?: string })?.code;
+    if (code === 'P2003' || code === 'P2025') {
+      return { engine: 'none', clusterCount: 0 };
+    }
+    throw err;
   }
-
-  await prisma.researchVersion.update({
-    where: { id: versionId },
-    data: { isAiStale: false },
-  });
   await publishWorkspaceEvent({
     type: 'cluster-updated',
     ownerId: version.project.ownerId,

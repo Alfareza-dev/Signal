@@ -71,6 +71,10 @@ export class CreateMessageDto {
   @MinLength(1)
   @MaxLength(4000)
   text!: string;
+
+  @IsOptional()
+  @IsIn(['local', 'external'])
+  providerMode?: 'local' | 'external';
 }
 
 export class ResolvePointDto {

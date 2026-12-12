@@ -267,7 +267,8 @@ export function KeywordDetailDrawer({
 
   const buildPayload = (): KeywordConfigUpdatePayload | null => {
     const cleanQuery = query.trim();
-    if (!queryValidation.isValid) {
+    const isGlobalScope = !keyword.scopeType || keyword.scopeType === 'global';
+    if ((isGlobalScope || cleanQuery.length > 0) && !queryValidation.isValid) {
       setErrorMsg(
         queryValidation.errorMessage ||
           'Kata kunci minimal 3 karakter agar hasil riset tetap relevan.'

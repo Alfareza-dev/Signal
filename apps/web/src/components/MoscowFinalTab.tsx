@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -113,6 +113,42 @@ export function MoscowFinalTab({
     [version]
   );
   const researchNotes = version.researchNotes || '';
+  const [notesDraft, setNotesDraft] = useState(researchNotes);
+  const notesDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSavedNotesRef = useRef(researchNotes);
+
+  useEffect(() => {
+    setNotesDraft(researchNotes);
+    lastSavedNotesRef.current = researchNotes;
+  }, [version.id, researchNotes]);
+
+  useEffect(() => {
+    return () => {
+      if (notesDebounceRef.current) clearTimeout(notesDebounceRef.current);
+    };
+  }, []);
+
+  const handleNotesChange = (val: string) => {
+    setNotesDraft(val);
+    if (notesDebounceRef.current) clearTimeout(notesDebounceRef.current);
+    notesDebounceRef.current = setTimeout(() => {
+      if (val !== lastSavedNotesRef.current) {
+        lastSavedNotesRef.current = val;
+        onUpdateResearchNotes(val);
+      }
+    }, 450);
+  };
+
+  const flushNotesNow = () => {
+    if (notesDebounceRef.current) {
+      clearTimeout(notesDebounceRef.current);
+      notesDebounceRef.current = null;
+    }
+    if (notesDraft !== lastSavedNotesRef.current) {
+      lastSavedNotesRef.current = notesDraft;
+      onUpdateResearchNotes(notesDraft);
+    }
+  };
 
   const handleAddItem = async (category: MoscowCategory) => {
     if (!draftTitle.trim() || isAdding) return;
@@ -281,7 +317,7 @@ export function MoscowFinalTab({
               const colItems = moscowItems.filter(
                 (m) => m.category === col.category
               );
-              const isAdding = addingCol === col.category;
+              const isAddingCol = addingCol === col.category;
 
               return (
                 <div
@@ -316,7 +352,7 @@ export function MoscowFinalTab({
                     <span>Tambah Poin</span>
                   </button>
 
-                  {isAdding && (
+                  {isAddingCol && (
                     <div className="p-2.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2 print:hidden">
                       <input
                         type="text"
@@ -342,10 +378,11 @@ export function MoscowFinalTab({
                         </button>
                         <button
                           type="button"
+                          disabled={isAdding || !draftTitle.trim()}
                           onClick={() => handleAddItem(col.category)}
-                          className="px-3 py-1 rounded-lg bg-[#1A1AFF] text-white text-[11px] font-bold cursor-pointer"
+                          className="px-3 py-1 rounded-lg bg-[#1A1AFF] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
                         >
-                          Simpan
+                          {isAdding ? 'Menyimpan...' : 'Simpan'}
                         </button>
                       </div>
                     </div>
@@ -530,8 +567,9 @@ export function MoscowFinalTab({
           </div>
           <textarea
             rows={4}
-            value={researchNotes}
-            onChange={(e) => onUpdateResearchNotes(e.target.value)}
+            value={notesDraft}
+            onChange={(e) => handleNotesChange(e.target.value)}
+            onBlur={flushNotesNow}
             placeholder="Tulis catatan keputusan produk, kesimpulan rapat, atau hal yang perlu dipantau pada versi berikutnya..."
             className="w-full rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] p-3.5 text-xs text-[#121224] leading-relaxed focus:outline-none focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15"
           />
