@@ -388,6 +388,10 @@ export function SignalWorkspaceApp({
   );
   const saveSettingsMutation = useSaveSettingsMutation();
   const saveThresholdMutation = useSaveThresholdMutation();
+  const saveSettingsPendingRef = useRef(false);
+  const saveThresholdPendingRef = useRef(false);
+  saveSettingsPendingRef.current = saveSettingsMutation.isPending;
+  saveThresholdPendingRef.current = saveThresholdMutation.isPending;
 
   const showToast = useCallback(
     (
@@ -694,8 +698,12 @@ export function SignalWorkspaceApp({
     if (DATA_MODE === 'api' && bootstrapQuery.data) {
       const incomingProjects = bootstrapQuery.data.projects;
       setProjects(incomingProjects);
-      setSettings(bootstrapQuery.data.settings);
-      setThresholdConfig(bootstrapQuery.data.thresholdConfig);
+      if (!saveSettingsPendingRef.current) {
+        setSettings(bootstrapQuery.data.settings);
+      }
+      if (!saveThresholdPendingRef.current) {
+        setThresholdConfig(bootstrapQuery.data.thresholdConfig);
+      }
       setMonitoredAccounts(bootstrapQuery.data.monitoredAccounts);
 
       const currentRoute =
@@ -1092,7 +1100,9 @@ export function SignalWorkspaceApp({
   }, [queryClient, userId]);
 
   const refreshSettingsFromApi = useCallback(async (): Promise<void> => {
+    if (saveSettingsPendingRef.current) return;
     const freshSettings = await apiFetch<WorkspaceSettings>('/settings');
+    if (saveSettingsPendingRef.current) return;
     const merged = { ...DEFAULT_SETTINGS, ...freshSettings };
     setSettings(merged);
     queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
@@ -3283,32 +3293,36 @@ export function SignalWorkspaceApp({
     }
   };
 
-  const handleSaveSettings = (newSettings: WorkspaceSettings) => {
-    const prevSettings = settings;
-    setSettings(newSettings);
-    saveSettingsMutation.mutate(newSettings, {
-      onSuccess: (saved) => {
-        setSettings(saved);
-        queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
-          ['workspace', DATA_MODE, userId || 'anon'],
-          (prev) => (prev ? { ...prev, settings: saved } : prev)
-        );
-        notify({
-          type: 'success',
-          title: 'Pengaturan Disimpan',
-          source: 'Pengaturan',
-          message: 'Pengaturan riset berhasil disimpan ke server.',
-        });
-      },
-      onError: (err) => {
-        setSettings(prevSettings);
-        notify({
-          type: 'error',
-          title: 'Gagal Menyimpan Pengaturan',
-          source: 'Pengaturan',
-          message: extractApiErrorMessage(err, 'Gagal menyimpan pengaturan.'),
-        });
-      },
+  const handleSaveSettings = (
+    newSettings: WorkspaceSettings
+  ): Promise<WorkspaceSettings | null> => {
+    return new Promise<WorkspaceSettings | null>((resolve) => {
+      saveSettingsMutation.mutate(newSettings, {
+        onSuccess: (saved) => {
+          const merged = { ...DEFAULT_SETTINGS, ...saved };
+          setSettings(merged);
+          queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
+            ['workspace', DATA_MODE, userId || 'anon'],
+            (prev) => (prev ? { ...prev, settings: merged } : prev)
+          );
+          notify({
+            type: 'success',
+            title: 'Pengaturan Disimpan',
+            source: 'Pengaturan',
+            message: 'Pengaturan riset berhasil disimpan ke server.',
+          });
+          resolve(merged);
+        },
+        onError: (err) => {
+          notify({
+            type: 'error',
+            title: 'Gagal Menyimpan Pengaturan',
+            source: 'Pengaturan',
+            message: extractApiErrorMessage(err, 'Gagal menyimpan pengaturan.'),
+          });
+          resolve(null);
+        },
+      });
     });
   };
 
@@ -3626,6 +3640,10 @@ export function SignalWorkspaceApp({
     setAuthToken(null);
     localStorage.removeItem(STORAGE_KEY_AUTH);
     sessionStorage.removeItem(STORAGE_KEY_AUTH);
+    if (userId) {
+      sessionStorage.removeItem(`signal_settings_draft_${userId}`);
+      sessionStorage.removeItem(`signal_threshold_draft_${userId}`);
+    }
     setProjects([]);
     setActiveProjectId('');
     setSettings(DEFAULT_SETTINGS);
@@ -4182,6 +4200,7 @@ export function SignalWorkspaceApp({
               >
                 {activeAdminView === 'threshold' ? (
                   <ThresholdPage
+                    userId={userId}
                     config={thresholdConfig}
                     monitoredAccounts={monitoredAccounts}
                     isSaving={saveThresholdMutation.isPending}
@@ -4219,6 +4238,7 @@ export function SignalWorkspaceApp({
                   />
                 ) : activeAdminView === 'settings' ? (
                   <SettingsPage
+                    userId={userId}
                     settings={settings}
                     projects={projects}
                     initialSection={settingsSection}

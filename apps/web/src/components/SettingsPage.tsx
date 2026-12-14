@@ -54,12 +54,15 @@ import { SourceIcon } from './SourceBadge';
 import { Dialog } from '@/components/ui';
 
 interface SettingsPageProps {
+  userId?: string;
   settings: WorkspaceSettings;
   projects: Project[];
   initialSection?: SettingsSectionId;
   onSectionChange?: (section: SettingsSectionId) => void;
   isSaving?: boolean;
-  onSaveSettings: (next: WorkspaceSettings) => void;
+  onSaveSettings: (
+    next: WorkspaceSettings
+  ) => Promise<WorkspaceSettings | null> | void;
   onSyncSavedSettings?: (saved: WorkspaceSettings) => void;
   onImportBackup?: (payload: {
     projects: Project[];
@@ -176,6 +179,32 @@ function hydrateAiDraft(s: WorkspaceSettings): WorkspaceSettings {
       includeRawFindings,
     },
   };
+}
+
+function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return false;
+  }
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i += 1) {
+      if (!deepEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA).filter((k) => objA[k] !== undefined);
+  const keysB = Object.keys(objB).filter((k) => objB[k] !== undefined);
+  if (keysA.length !== keysB.length) return false;
+  for (const key of keysA) {
+    if (!Object.prototype.hasOwnProperty.call(objB, key)) return false;
+    if (!deepEqual(objA[key], objB[key])) return false;
+  }
+  return true;
 }
 
 function AccountRowActionMenu({
@@ -302,6 +331,7 @@ function AccountRowActionMenu({
 }
 
 export function SettingsPage({
+  userId,
   settings,
   projects,
   initialSection,
@@ -311,26 +341,75 @@ export function SettingsPage({
   onSyncSavedSettings,
   onImportBackup,
 }: SettingsPageProps) {
-  const [draft, setDraft] = useState<WorkspaceSettings>(() =>
-    hydrateAiDraft(settings)
-  );
+  const draftStorageKey = userId
+    ? `signal_settings_draft_${userId}`
+    : 'signal_settings_draft_anon';
+
+  const [draft, setDraft] = useState<WorkspaceSettings>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = window.sessionStorage.getItem(draftStorageKey);
+        if (raw) {
+          const parsed = JSON.parse(raw) as Partial<WorkspaceSettings> | null;
+          if (parsed && typeof parsed === 'object') {
+            return hydrateAiDraft({
+              ...settings,
+              ...parsed,
+              sessionCookies: settings.sessionCookies,
+            });
+          }
+        }
+      } catch {
+        // ignore corrupted sessionStorage draft
+      }
+    }
+    return hydrateAiDraft(settings);
+  });
   const prevSettingsRef = useRef<WorkspaceSettings>(settings);
+  const isDirtyRef = useRef(false);
 
   useEffect(() => {
     const prev = prevSettingsRef.current;
     prevSettingsRef.current = settings;
     const { sessionCookies: prevCookies, ...prevRest } = prev;
     const { sessionCookies: nextCookies, ...nextRest } = settings;
-    const onlySessionChanged =
-      JSON.stringify(prevRest) === JSON.stringify(nextRest) &&
-      JSON.stringify(prevCookies) !== JSON.stringify(nextCookies);
+    const restChanged = !deepEqual(prevRest, nextRest);
+    const cookiesChanged = !deepEqual(prevCookies, nextCookies);
 
-    if (onlySessionChanged) {
-      setDraft((curr) => ({ ...curr, sessionCookies: nextCookies }));
-    } else {
-      setDraft(hydrateAiDraft(settings));
+    if (isDirtyRef.current) {
+      if (cookiesChanged) {
+        setDraft((curr) => ({ ...curr, sessionCookies: nextCookies }));
+      }
+      return;
     }
-  }, [settings]);
+
+    if (restChanged) {
+      setDraft(hydrateAiDraft(settings));
+    } else if (cookiesChanged) {
+      setDraft((curr) => ({ ...curr, sessionCookies: nextCookies }));
+    }
+  }, [settings, draftStorageKey]);
+
+  useEffect(() => {
+    if (!userId || typeof window === 'undefined' || isDirtyRef.current) return;
+    try {
+      const raw = window.sessionStorage.getItem(draftStorageKey);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as Partial<WorkspaceSettings> | null;
+      if (parsed && typeof parsed === 'object') {
+        setDraft(
+          hydrateAiDraft({
+            ...settings,
+            ...parsed,
+            sessionCookies: settings.sessionCookies,
+          })
+        );
+      }
+    } catch {
+      // ignore corrupted storage draft
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey, userId]);
 
   const refreshSocialAccounts = useCallback(async () => {
     if (DATA_MODE !== 'api') return;
@@ -446,9 +525,51 @@ export function SettingsPage({
   );
 
   const isDirty = useMemo(
-    () => JSON.stringify(draft) !== JSON.stringify(normalizedOriginal),
+    () => !deepEqual(draft, normalizedOriginal),
     [draft, normalizedOriginal]
   );
+  isDirtyRef.current = isDirty;
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      if (isDirty) {
+        window.sessionStorage.setItem(draftStorageKey, JSON.stringify(draft));
+      } else {
+        window.sessionStorage.removeItem(draftStorageKey);
+      }
+    } catch {
+      // ignore storage quota/security error
+    }
+  }, [draft, isDirty, draftStorageKey]);
+
+  const handleSaveClick = async (nextSettings: WorkspaceSettings) => {
+    const saved = await onSaveSettings(nextSettings);
+    if (!saved || typeof saved !== 'object') {
+      return;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        // ignore storage error
+      }
+    }
+    const hydratedSaved = hydrateAiDraft(saved);
+    prevSettingsRef.current = saved;
+    setDraft(hydratedSaved);
+  };
+
+  const handleDiscardChanges = () => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+      } catch {
+        // ignore storage error
+      }
+    }
+    setDraft(hydrateAiDraft(settings));
+  };
 
   const activeCloudVendor: CloudAiVendor =
     draft.aiConfig?.cloudVendor || draft.cloudAiVendor || 'custom';
@@ -896,6 +1017,45 @@ export function SettingsPage({
     setModelsStatus({ state: 'idle' });
     setDraft((p) => ({ ...p, llmBaseUrl: value }));
   };
+
+  const renderUnsavedActions = (sectionDirty: boolean, allowSaveWhenClean = false) => (
+    <div className="flex flex-wrap items-center gap-2 shrink-0">
+      {sectionDirty && (
+        <>
+          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
+            Perubahan belum disimpan
+          </span>
+          <button
+            type="button"
+            disabled={isSaving}
+            onClick={handleDiscardChanges}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] hover:bg-[#EFE9DA] text-xs font-semibold text-[#121224] cursor-pointer disabled:opacity-50 transition-colors"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-[#5B5A6E]" aria-hidden="true" />
+            <span>Reset</span>
+          </button>
+        </>
+      )}
+      <button
+        type="button"
+        disabled={(!allowSaveWhenClean && !sectionDirty) || isSaving}
+        onClick={() => void handleSaveClick(draft)}
+        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
+      >
+        {isSaving ? (
+          <>
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>Menyimpan...</span>
+          </>
+        ) : (
+          <>
+            <Save className="w-3.5 h-3.5" />
+            <span>Simpan Konfigurasi</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
 
   return (
     <div
@@ -1375,24 +1535,7 @@ export function SettingsPage({
                         />
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={isSaving}
-                        onClick={() => onSaveSettings(draft)}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors disabled:opacity-60 shrink-0"
-                      >
-                        {isSaving ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            <span>Menyimpan...</span>
-                          </>
-                        ) : (
-                          <>
-                            <Save className="w-3.5 h-3.5" />
-                            <span>Simpan Konfigurasi</span>
-                          </>
-                        )}
-                      </button>
+                      {renderUnsavedActions(isDirty, true)}
                     </div>
                     <p className="text-[11px] text-[#5B5A6E] mt-1.5">
                       Sitasi <code className="font-mono text-[#121224]">FND-xxx</code> ditautkan otomatis.
@@ -1535,15 +1678,7 @@ export function SettingsPage({
                     </div>
 
                     <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
-                      <button
-                        type="button"
-                        disabled={!dirtySections['scraping-worker'] || isSaving}
-                        onClick={() => onSaveSettings(draft)}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
-                      </button>
+                      {renderUnsavedActions(dirtySections['scraping-worker'])}
                     </div>
                   </section>
 
@@ -2450,15 +2585,7 @@ export function SettingsPage({
                     </div>
 
                     <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
-                      <button
-                        type="button"
-                        disabled={!dirtySections['scraping-worker'] || isSaving}
-                        onClick={() => onSaveSettings(draft)}
-                        className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
-                      >
-                        <Save className="w-3.5 h-3.5" />
-                        <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
-                      </button>
+                      {renderUnsavedActions(dirtySections['scraping-worker'])}
                     </div>
                   </section>
 
@@ -2547,15 +2674,7 @@ export function SettingsPage({
                       </div>
 
                       <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
-                        <button
-                          type="button"
-                          disabled={!dirtySections['scraping-worker'] || isSaving}
-                          onClick={() => onSaveSettings(draft)}
-                          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
-                        >
-                          <Save className="w-3.5 h-3.5" />
-                          <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
-                        </button>
+                        {renderUnsavedActions(dirtySections['scraping-worker'])}
                       </div>
                     </div>
                   </details>
@@ -2621,15 +2740,7 @@ export function SettingsPage({
                   </div>
 
                   <div className="pt-3.5 border-t border-[#DFD7C5] flex items-center justify-end gap-2.5">
-                    <button
-                      type="button"
-                      disabled={!dirtySections['methodology-pdf'] || isSaving}
-                      onClick={() => onSaveSettings(draft)}
-                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] disabled:bg-[#F4EFE2] disabled:text-[#5B5A6E] disabled:border-[#DFD7C5] border border-transparent text-white text-xs font-semibold cursor-pointer disabled:cursor-not-allowed transition-colors"
-                    >
-                      <Save className="w-3.5 h-3.5" />
-                      <span>{isSaving ? 'Menyimpan...' : 'Simpan Konfigurasi'}</span>
-                    </button>
+                    {renderUnsavedActions(dirtySections['methodology-pdf'])}
                   </div>
                 </section>
               )}
@@ -2937,7 +3048,7 @@ export function SettingsPage({
               type="button"
               onClick={() => {
                 setDraft(DEFAULT_SETTINGS);
-                onSaveSettings(DEFAULT_SETTINGS);
+                void handleSaveClick(DEFAULT_SETTINGS);
                 setIsResetConfirmOpen(false);
               }}
               className="px-4 h-9 rounded-xl bg-rose-700 hover:bg-rose-800 text-xs font-semibold text-white cursor-pointer transition-colors"

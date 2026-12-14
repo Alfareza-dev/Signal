@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Ban,
   Check,
@@ -30,6 +30,7 @@ import { Dialog } from '@/components/ui';
 import { SourceBadge } from './SourceBadge';
 
 interface ThresholdPageProps {
+  userId?: string;
   config: ThresholdConfig;
   monitoredAccounts?: MonitoredAccount[];
   isSaving?: boolean;
@@ -91,16 +92,87 @@ function getDisplayParameterMeta(param: ScoringParameter): {
 }
 
 export function ThresholdPage({
+  userId,
   config,
   monitoredAccounts = [],
   isSaving = false,
   onUpdateConfig,
 }: ThresholdPageProps) {
+  const draftStorageKey = userId
+    ? `signal_threshold_draft_${userId}`
+    : 'signal_threshold_draft_anon';
+
+  const readStoredBuffers = (): {
+    newKeywordMap: Record<string, string>;
+    newNoiseKeyword: string;
+  } => {
+    if (typeof window === 'undefined') {
+      return { newKeywordMap: {}, newNoiseKeyword: '' };
+    }
+    try {
+      const raw = window.sessionStorage.getItem(draftStorageKey);
+      if (!raw) return { newKeywordMap: {}, newNoiseKeyword: '' };
+      const parsed = JSON.parse(raw) as {
+        newKeywordMap?: Record<string, string>;
+        newNoiseKeyword?: string;
+      };
+      return {
+        newKeywordMap:
+          parsed.newKeywordMap && typeof parsed.newKeywordMap === 'object'
+            ? parsed.newKeywordMap
+            : {},
+        newNoiseKeyword:
+          typeof parsed.newNoiseKeyword === 'string'
+            ? parsed.newNoiseKeyword
+            : '',
+      };
+    } catch {
+      return { newKeywordMap: {}, newNoiseKeyword: '' };
+    }
+  };
+
   const [newKeywordMap, setNewKeywordMap] = useState<Record<string, string>>(
-    {}
+    () => readStoredBuffers().newKeywordMap
   );
-  const [newNoiseKeyword, setNewNoiseKeyword] = useState('');
+  const [newNoiseKeyword, setNewNoiseKeyword] = useState(
+    () => readStoredBuffers().newNoiseKeyword
+  );
   const [isResetConfirmOpen, setIsResetConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    if (!userId || typeof window === 'undefined') return;
+    const stored = readStoredBuffers();
+    if (
+      Object.values(stored.newKeywordMap).some((v) => v.trim().length > 0) &&
+      Object.keys(newKeywordMap).length === 0
+    ) {
+      setNewKeywordMap(stored.newKeywordMap);
+    }
+    if (stored.newNoiseKeyword.trim().length > 0 && !newNoiseKeyword) {
+      setNewNoiseKeyword(stored.newNoiseKeyword);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftStorageKey, userId]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const hasKeywordDraft = Object.values(newKeywordMap).some(
+      (v) => v.trim().length > 0
+    );
+    const hasNoiseDraft = newNoiseKeyword.trim().length > 0;
+    try {
+      if (hasKeywordDraft || hasNoiseDraft) {
+        window.sessionStorage.setItem(
+          draftStorageKey,
+          JSON.stringify({ newKeywordMap, newNoiseKeyword })
+        );
+      } else {
+        window.sessionStorage.removeItem(draftStorageKey);
+      }
+    } catch {
+      // ignore storage error
+    }
+  }, [newKeywordMap, newNoiseKeyword, draftStorageKey]);
 
   // Live Simulator State
   const [simSource, setSimSource] = useState<SourcePlatform>('Play Store');
