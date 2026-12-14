@@ -22,10 +22,12 @@ const {
   LlmClientService,
   DEFAULT_LLM_TIMEOUT_MS,
   DEFAULT_LLM_RETRY_DELAYS_MS,
+  parseRetryAfterMs,
 } = require('../apps/api/dist/ai/llm-client.service.js');
 const {
   AiOrchestratorService,
   AI_BATCH_SIZE,
+  AI_INTER_BATCH_DELAY_MS,
 } = require('../apps/api/dist/ai/ai-orchestrator.service.js');
 
 // 1. Scoring & mention radar check
@@ -172,10 +174,24 @@ assert.equal(isWithinDateRange(nowIso, 30), true);
 assert.equal(isWithinDateRange(sixtyDaysAgoIso, 30), false);
 assert.equal(isWithinDateRange(undefined, 30), true);
 
-// 6. LLM 150s timeout, 2x auto-retry (429/timeout), cancellation, and @5 batching verification
+// 6. LLM 150s timeout, Retry-After / reset-after parser, 4x auto-retry, cancellation, & @8 batching
 assert.equal(DEFAULT_LLM_TIMEOUT_MS, 150_000);
-assert.deepEqual([...DEFAULT_LLM_RETRY_DELAYS_MS], [3000, 7000]);
-assert.equal(AI_BATCH_SIZE, 5);
+assert.deepEqual([...DEFAULT_LLM_RETRY_DELAYS_MS], [4000, 8000, 14000, 20000]);
+assert.equal(AI_BATCH_SIZE, 8);
+assert.equal(AI_INTER_BATCH_DELAY_MS, 2000);
+
+assert.equal(parseRetryAfterMs(new Headers({ 'retry-after': '8' }), ''), 9500);
+assert.equal(
+  parseRetryAfterMs(
+    new Headers(),
+    '[dahl/zai-org/GLM-5.3-Flash] [429]: This model is at concurrency capacity (reset after 8s)'
+  ),
+  9500
+);
+assert.equal(
+  parseRetryAfterMs(new Headers(), 'Please try again in 90s'),
+  60_000
+);
 
 const originalFetch = globalThis.fetch;
 try {
@@ -230,6 +246,55 @@ try {
     retryEvents.map((e) => e.attempt),
     [1, 2]
   );
+
+  // 6a-4x. Up to 4 retries (5 attempts total) parsing body "reset after Xs"
+  let fourRetryAttempts = 0;
+  const fourRetryDelays = [];
+  globalThis.fetch = async () => {
+    fourRetryAttempts += 1;
+    if (fourRetryAttempts <= 4) {
+      return new Response(
+        JSON.stringify({
+          error: {
+            message: `[503] model_concurrency (reset after 0.01s)`,
+          },
+        }),
+        { status: 503, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: '{"recovered":true}' } }],
+        usage: { total_tokens: 33 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  };
+  const fourRetryRes = await llm.complete(
+    'sys',
+    'usr',
+    {
+      llmProvider: 'custom-openai',
+      apiKey: 'sk-test-1234',
+      llmBaseUrl: 'http://localhost:20128/v1',
+      llmModelName: 'Inference',
+      ollamaBaseUrl: 'http://localhost:11434',
+      temperature: 0.2,
+      maxOutputTokens: 128,
+      strictStructuredJson: true,
+    },
+    150_000,
+    [10, 10, 10, 10],
+    {
+      onRetry: (evt) => {
+        fourRetryDelays.push(evt.delayMs);
+      },
+    }
+  );
+  assert.equal(fourRetryAttempts, 5);
+  assert.equal(fourRetryRes.text, '{"recovered":true}');
+  assert.equal(fourRetryDelays.length, 4);
+  assert.ok(fourRetryDelays.every((ms) => ms >= 1500));
 
   // 6b. Timeout exhaustion produces distinct timeout error
   let timeoutAttempts = 0;
@@ -330,7 +395,7 @@ try {
   globalThis.fetch = originalFetch;
 }
 
-// 6d. Verify 71 findings batch in chunks of 5 with concise fields, stage events, & cancellation
+// 6d. Verify 71 findings batch in chunks of 8 (9 batches) with concise fields, stage events, & cancellation
 const batchCalls = [];
 const mockLlmClient = {
   canCallProvider: () => true,
@@ -390,6 +455,7 @@ const empathyResult = await orchestrator.classifyEmpathyQuadrants(
   },
   'id',
   {
+    interBatchDelayMs: 0,
     onStageChange: (evt) => {
       stageEvents.push(evt);
     },
@@ -399,10 +465,10 @@ const empathyResult = await orchestrator.classifyEmpathyQuadrants(
   }
 );
 assert.equal(empathyResult.size, 71);
-assert.equal(batchCalls.length, 15);
+assert.equal(batchCalls.length, 9);
 assert.deepEqual(
   batchCalls.map((b) => b.length),
-  [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 1]
+  [8, 8, 8, 8, 8, 8, 8, 8, 7]
 );
 assert.deepEqual(Object.keys(batchCalls[0][0]).sort(), [
   'code',
@@ -410,17 +476,17 @@ assert.deepEqual(Object.keys(batchCalls[0][0]).sort(), [
   'sentimentLabel',
   'text',
 ]);
-assert.equal(batchEvents.length, 15);
+assert.equal(batchEvents.length, 9);
 assert.deepEqual(
   batchEvents.map((e) => e.processedItems),
-  [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 71]
+  [8, 16, 24, 32, 40, 48, 56, 64, 71]
 );
 assert.equal(
   stageEvents.some((e) => e.stage === 'waiting_llm' && e.modelName === 'gpt-4o-mini'),
   true
 );
 assert.equal(
-  stageEvents.some((e) => e.stage === 'saving' && e.currentBatch === 15),
+  stageEvents.some((e) => e.stage === 'saving' && e.currentBatch === 9),
   true
 );
 
@@ -439,7 +505,7 @@ const midCancelOrchestrator = new AiOrchestratorService({
 await assert.rejects(
   () =>
     midCancelOrchestrator.classifyEmpathyQuadrants(
-      sample71.slice(0, 12),
+      sample71.slice(0, 18),
       {
         mode: 'cloud_token',
         cloudVendor: 'openai',
@@ -459,7 +525,7 @@ await assert.rejects(
         },
       },
       'id',
-      { signal: midCancelController.signal }
+      { signal: midCancelController.signal, interBatchDelayMs: 0 }
     ),
   (err) => err instanceof LlmCancelledError
 );

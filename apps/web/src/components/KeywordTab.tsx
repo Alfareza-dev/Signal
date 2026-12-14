@@ -293,15 +293,6 @@ export function KeywordTab({
             </span>
           </div>
           <div className="relative px-2 space-y-1.5">
-            {activeSyncCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1 right-2 inline-flex h-2 w-2"
-              >
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#1D28F2]" />
-              </span>
-            )}
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Total Mentah
             </span>
@@ -315,15 +306,6 @@ export function KeywordTab({
             className="relative px-2 text-left hover:bg-[#F4EFE2] rounded-xl transition-colors cursor-pointer space-y-1.5"
             title="Klik untuk mulai pilah temuan mentah"
           >
-            {activeSyncCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1 right-2 inline-flex h-2 w-2"
-              >
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#1D28F2]" />
-              </span>
-            )}
             <span className="flex items-center gap-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               <span>Perlu Label Sentimen</span>
               {rawCount > 0 && (
@@ -338,15 +320,6 @@ export function KeywordTab({
             </span>
           </button>
           <div className="relative px-2 space-y-1.5">
-            {activeSyncCount > 0 && (
-              <span
-                aria-hidden="true"
-                className="absolute top-1 right-2 inline-flex h-2 w-2"
-              >
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-[#1D28F2] opacity-75" />
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-[#1D28F2]" />
-              </span>
-            )}
             <span className="block font-mono text-[10.5px] font-semibold uppercase tracking-[0.1em] text-[#5B5A6E]">
               Temuan Valid
             </span>

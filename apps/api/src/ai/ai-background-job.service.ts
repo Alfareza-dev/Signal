@@ -1,5 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import {
   AiBulkJobKind,
   AiBulkJobStage,
@@ -7,7 +12,10 @@ import {
 } from '@signal/shared';
 import { EventsService } from '../events/events.service';
 import { OwnershipService } from '../prisma/ownership.service';
-import { isLlmCancelledError } from './llm-client.service';
+import {
+  DEFAULT_LLM_RETRY_DELAYS_MS,
+  isLlmCancelledError,
+} from './llm-client.service';
 
 interface StoredAiJob {
   ownerId: string;
@@ -73,6 +81,19 @@ export class AiBackgroundJobService {
         entry.ownerId === ownerId &&
         entry.state.versionId === versionId &&
         entry.state.kind === kind &&
+        (entry.state.status === 'running' || entry.state.status === 'queued')
+      ) {
+        return { ...entry.state };
+      }
+    }
+    return null;
+  }
+
+  findRunningExternalJobForOwner(ownerId: string): AiBulkJobStateDto | null {
+    for (const entry of this.jobs.values()) {
+      if (
+        entry.ownerId === ownerId &&
+        entry.state.isExternal &&
         (entry.state.status === 'running' || entry.state.status === 'queued')
       ) {
         return { ...entry.state };
@@ -157,6 +178,16 @@ export class AiBackgroundJobService {
     if (existing) {
       return existing;
     }
+    if (params.isExternal) {
+      const concurrentExternal = this.findRunningExternalJobForOwner(
+        params.ownerId
+      );
+      if (concurrentExternal) {
+        throw new ConflictException(
+          'Proses AI eksternal lain masih berjalan. Tunggu hingga selesai atau batalkan terlebih dahulu agar tidak terkena batas concurrency provider AI.'
+        );
+      }
+    }
 
     const now = new Date().toISOString();
     const jobId = `ai-${params.kind}-${randomUUID().slice(0, 8)}`;
@@ -178,7 +209,7 @@ export class AiBackgroundJobService {
       model: params.model,
       modelName: params.modelName || params.model,
       isExternal: Boolean(params.isExternal),
-      maxRetryAttempts: 3,
+      maxRetryAttempts: DEFAULT_LLM_RETRY_DELAYS_MS.length + 1,
       queuedItemIds: params.queuedItemIds,
       message: params.initialMessage,
       startedAt: now,

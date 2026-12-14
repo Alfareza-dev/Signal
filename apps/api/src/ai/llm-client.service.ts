@@ -56,7 +56,42 @@ export function normalizeOllamaOpenAiBase(rawUrl?: string): string {
 }
 
 export const DEFAULT_LLM_TIMEOUT_MS = 150_000;
-export const DEFAULT_LLM_RETRY_DELAYS_MS = [3000, 7000] as const;
+export const DEFAULT_LLM_RETRY_DELAYS_MS = [4000, 8000, 14000, 20000] as const;
+
+export function parseRetryAfterMs(
+  headers?: Headers | null,
+  errorMessage?: string,
+  bufferMs = 1500,
+  maxMs = 60_000
+): number | undefined {
+  const headerVal = headers?.get?.('retry-after')?.trim();
+  if (headerVal) {
+    const asSeconds = Number(headerVal);
+    if (Number.isFinite(asSeconds) && asSeconds > 0) {
+      return Math.min(maxMs, Math.ceil(asSeconds * 1000) + bufferMs);
+    }
+    const asDateMs = Date.parse(headerVal);
+    if (Number.isFinite(asDateMs)) {
+      const diff = Math.max(1000, asDateMs - Date.now());
+      return Math.min(maxMs, diff + bufferMs);
+    }
+  }
+
+  const msg = String(errorMessage || '');
+  if (!msg) return undefined;
+  const secMatch =
+    msg.match(/reset\s+after\s+(\d+(?:\.\d+)?)\s*s/i) ||
+    msg.match(/try\s+again\s+in\s+(\d+(?:\.\d+)?)\s*s/i) ||
+    msg.match(/retry[\s_-]*after[:\s]+(\d+(?:\.\d+)?)\s*s?/i) ||
+    msg.match(/wait\s+(\d+(?:\.\d+)?)\s*s/i);
+  if (secMatch) {
+    const sec = Number(secMatch[1]);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(maxMs, Math.ceil(sec * 1000) + bufferMs);
+    }
+  }
+  return undefined;
+}
 
 export interface LlmRetryEvent {
   attempt: number;
@@ -85,16 +120,23 @@ class LlmRequestError extends Error {
   readonly status?: number;
   readonly retryable: boolean;
   readonly isTimeout: boolean;
+  readonly retryAfterMs?: number;
 
   constructor(
     message: string,
-    opts?: { status?: number; retryable?: boolean; isTimeout?: boolean }
+    opts?: {
+      status?: number;
+      retryable?: boolean;
+      isTimeout?: boolean;
+      retryAfterMs?: number;
+    }
   ) {
     super(message);
     this.name = 'LlmRequestError';
     this.status = opts?.status;
     this.retryable = Boolean(opts?.retryable);
     this.isTimeout = Boolean(opts?.isTimeout);
+    this.retryAfterMs = opts?.retryAfterMs;
   }
 }
 
@@ -306,7 +348,7 @@ export class LlmClientService {
     options?: LlmCompletionOptions
   ): Promise<LlmCompletionResult> {
     const provider = (config.llmProvider || 'claude').toLowerCase();
-    const maxRetries = Math.max(0, Math.min(2, retryDelaysMs.length));
+    const maxRetries = Math.max(0, Math.min(4, retryDelaysMs.length));
     const signal = options?.signal;
     let lastError: unknown;
 
@@ -331,7 +373,9 @@ export class LlmClientService {
         if (!canRetry) {
           throw err;
         }
-        const delayMs = retryDelaysMs[attempt] ?? 3000;
+        const parsedRetryAfter =
+          err instanceof LlmRequestError ? err.retryAfterMs : undefined;
+        const delayMs = parsedRetryAfter ?? retryDelaysMs[attempt] ?? 4000;
         const reason = err instanceof Error ? err.message : String(err);
         this.logger.warn(
           `LLM transient error (${provider}, percobaan ${attempt + 1}/${maxRetries + 1}): ${reason}. Retry dalam ${delayMs}ms...`
@@ -435,6 +479,7 @@ export class LlmClientService {
           throw new LlmRequestError(msg, {
             status: res.status,
             retryable: isRetryableHttpStatus(res.status, msg),
+            retryAfterMs: parseRetryAfterMs(res.headers, msg),
           });
         }
 
@@ -493,6 +538,7 @@ export class LlmClientService {
           throw new LlmRequestError(msg, {
             status: res.status,
             retryable: isRetryableHttpStatus(res.status, msg),
+            retryAfterMs: parseRetryAfterMs(res.headers, msg),
           });
         }
 
@@ -637,14 +683,31 @@ export class LlmClientService {
         throw new LlmRequestError(msg, {
           status: res.status,
           retryable: isRetryableHttpStatus(res.status, msg),
+          retryAfterMs: parseRetryAfterMs(res.headers, msg),
         });
       }
 
       let text = this.extractOpenAiMessageText(body);
       if (!text.trim() && useJsonFormat) {
         this.logger.warn(
-          `Endpoint (${provider}/${model}) mengembalikan konten kosong dengan response_format=json_object; mencoba ulang tanpa response_format.`
+          `Endpoint (${provider}/${model}) mengembalikan konten kosong dengan response_format=json_object; menunggu 1,5 dtk sebelum mencoba ulang tanpa response_format.`
         );
+        await new Promise<void>((resolve, reject) => {
+          if (externalSignal?.aborted) {
+            reject(new LlmCancelledError());
+            return;
+          }
+          const onAbortWait = () => {
+            clearTimeout(waitTimer);
+            externalSignal?.removeEventListener('abort', onAbortWait);
+            reject(new LlmCancelledError());
+          };
+          const waitTimer = setTimeout(() => {
+            externalSignal?.removeEventListener('abort', onAbortWait);
+            resolve();
+          }, 1500);
+          externalSignal?.addEventListener('abort', onAbortWait, { once: true });
+        });
         useJsonFormat = false;
         const retryController = new AbortController();
         const onRetryExternalAbort = () => retryController.abort();

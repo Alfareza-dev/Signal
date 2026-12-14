@@ -42,8 +42,28 @@ export interface ResolvedAiExecutionConfig {
   runtimeConfig: LlmRuntimeConfig;
 }
 
-export const AI_BATCH_SIZE = 5;
+export const AI_BATCH_SIZE = 8;
+export const AI_INTER_BATCH_DELAY_MS = 2000;
 const MAX_QUOTES_PER_LLM_BATCH = AI_BATCH_SIZE;
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  if (signal?.aborted) {
+    return Promise.reject(new LlmCancelledError());
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(new LlmCancelledError());
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 export interface AiBatchStageEvent {
   stage: AiBulkJobStage;
@@ -465,6 +485,7 @@ export class AiOrchestratorService {
     lang: 'id' | 'en',
     options?: {
       signal?: AbortSignal;
+      interBatchDelayMs?: number;
       onStageChange?: (event: AiBatchStageEvent) => Promise<void> | void;
       onBatchComplete?: (info: {
         batchIndex: number;
@@ -492,6 +513,7 @@ export class AiOrchestratorService {
 
     const batchSize = AI_BATCH_SIZE;
     const totalBatches = Math.max(1, Math.ceil(items.length / batchSize));
+    const interBatchDelayMs = options?.interBatchDelayMs ?? AI_INTER_BATCH_DELAY_MS;
 
     if (config.mode === 'local_heuristic') {
       throw new Error(
@@ -509,26 +531,13 @@ export class AiOrchestratorService {
 
     const systemPrompt =
       lang === 'en'
-        ? [
-            'You are Signal UXR Empathy Map Classifier.',
-            'Classify each user quote into the single best Empathy Map quadrant based on the user primary intent—NEVER dump quotes into "says" just because they are written text. Aim for balanced, accurate distribution across all 4 quadrants:',
-            '- "says": Explicit factual issue or technical symptom experienced ("OTP did not arrive", "App logged me out randomly").',
-            '- "thinks": Confusion questions, suspected cause, hidden expectations, or risk worries ("Why did this happen?", "Afraid my account is blocked", "Trying to understand the error").',
-            '- "feels": Frustration, panic, anger, disappointment, or relief shown via words or emojis ("Please help why is this happening 😭", "Tired of failing login").',
-            '- "does": Concrete steps, retries, community help-seeking, or workarounds ("Already uninstalled and reinstalled", "Asking community for tips", "Tried logging in via web").',
-            'Also return concise "insightSummary" (max 12 words UX empathy takeaway) and "cleanedQuote" (remove trailing promo/spam hashtags while keeping the real sentence intact).',
-            'Respond strictly with valid JSON: {"items":[{"code":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.',
-          ].join(' ')
-        : [
-            'Anda adalah Signal UXR Empathy Map Classifier.',
-            'Klasifikasikan tiap kutipan pengguna ke 1 kuadran Empathy Map terbaik berdasarkan maksud utama pengguna. JANGAN memasukkan semua kutipan ke "says" hanya karena berbentuk teks ucapan—kelompokkan secara proporsional ke keempat kuadran:',
-            '- "says": Laporan faktual atau gejala teknis eksplisit yang dialami pengguna ("OTP tidak masuk", "Akun tiba-tiba logout sendiri").',
-            '- "thinks": Pertanyaan kebingungan, kecurigaan penyebab masalah, kekhawatiran risiko, atau ekspektasi tersembunyi ("Kenapa bisa begini?", "Takut akun kena blokir/PM", "Mencari tahu penyebab error").',
-            '- "feels": Emosi frustrasi, panik, kesal, kecewa, atau kelegaan yang tampak dari pilihan kata maupun ekspresi/emoji ("Tolong lah kok jadi gini 😭", "Capek gagal login berkali-kali").',
-            '- "does": Langkah nyata, percobaan ulang, bertanya ke komunitas, atau workaround pengguna ("Sudah uninstall dan install ulang", "Bertanya/minta tips ke komunitas", "Mencoba daftar/login ulang lewat cara lain").',
-            'Sertakan pula "insightSummary" (1 kalimat singkat poin empati UXR, maksimal 12 kata) dan "cleanedQuote" (bersihkan deretan hashtag promo/viral berlebihan di akhir kalimat tanpa mengubah inti ucapan).',
-            'Balas ketat dengan JSON valid: {"items":[{"code":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.',
-          ].join(' ');
+        ? 'Classify each UXR quote proportionally into 1 Empathy Map quadrant (says=factual bug/symptom, thinks=question/doubt/expectation, feels=emotion/frustration/relief, does=action/retry/workaround; never dump all into says). Include insightSummary (<=10 words) and cleanedQuote (strip trailing spam hashtags). Reply ONLY with valid JSON: {"items":[{"code":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.'
+        : 'Klasifikasikan tiap kutipan UXR proporsional ke 1 kuadran Empathy Map (says=fakta/gejala error, thinks=tanya/dugaan/ekspektasi, feels=emosi/frustrasi/lega, does=aksi/coba ulang/workaround; jangan semua ke says). Sertakan insightSummary (<=10 kata, Bahasa Indonesia) dan cleanedQuote (hapus tagar spam di akhir). Balas HANYA JSON valid: {"items":[{"code":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.';
+
+    const empathyRuntimeConfig: LlmRuntimeConfig = {
+      ...config.runtimeConfig,
+      maxOutputTokens: Math.max(config.runtimeConfig.maxOutputTokens || 0, 3000),
+    };
 
     for (let i = 0; i < items.length; i += batchSize) {
       if (options?.signal?.aborted) {
@@ -548,7 +557,7 @@ export class AiOrchestratorService {
       const userPrompt = JSON.stringify({
         quotes: batch.map((b) => ({
           code: b.code,
-          text: b.quote.slice(0, 420),
+          text: b.quote.replace(/\s+/g, ' ').trim().slice(0, 280),
           sentimentLabel: b.sentimentLabel ?? null,
           score: b.score ?? 0,
         })),
@@ -565,7 +574,7 @@ export class AiOrchestratorService {
       }>(
         systemPrompt,
         userPrompt,
-        config.runtimeConfig,
+        empathyRuntimeConfig,
         DEFAULT_LLM_TIMEOUT_MS,
         DEFAULT_LLM_RETRY_DELAYS_MS,
         {
@@ -580,7 +589,7 @@ export class AiOrchestratorService {
               retryAttempt: retry.attempt,
               maxRetryAttempts: retry.maxAttempts,
               modelName: config.model,
-              message: `Antrean provider AI (${config.model}) penuh atau lambat, mencoba ulang otomatis (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
+              message: `Antrean provider AI (${config.model}) penuh, menunggu ${Math.ceil(retry.delayMs / 1000)} dtk sebelum coba ulang (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
             });
           },
         }
@@ -642,6 +651,10 @@ export class AiOrchestratorService {
         totalItems: items.length,
         batchResults,
       });
+
+      if (i + batchSize < items.length && interBatchDelayMs > 0) {
+        await sleepWithSignal(interBatchDelayMs, options?.signal);
+      }
     }
 
     return result;
@@ -654,6 +667,7 @@ export class AiOrchestratorService {
     config?: ResolvedAiExecutionConfig;
     lang?: 'id' | 'en';
     signal?: AbortSignal;
+    interBatchDelayMs?: number;
     onStageChange?: (event: AiBatchStageEvent) => Promise<void> | void;
     onBatchComplete?: (info: {
       batchIndex: number;
@@ -670,6 +684,7 @@ export class AiOrchestratorService {
       config,
       lang = 'id',
       signal,
+      interBatchDelayMs = AI_INTER_BATCH_DELAY_MS,
       onStageChange,
       onBatchComplete,
     } = input;
@@ -699,8 +714,8 @@ export class AiOrchestratorService {
 
     const systemPrompt =
       lang === 'en'
-        ? 'You are Signal UXR Finding Triage Classifier. Classify each raw finding concisely into one label: "Pain Point", "Workaround", "Positif / Delighter", or "Noise / Archived". Respond strictly with valid JSON: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"short 6-word note"}]}.'
-        : 'Anda adalah Signal UXR Finding Triage Classifier. Klasifikasikan tiap temuan mentah ke salah satu label: "Pain Point", "Workaround", "Positif / Delighter", atau "Noise / Archived". Balas ketat dengan JSON valid: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"alasan singkat max 6 kata"}]}.';
+        ? 'Classify each raw UXR finding into 1 label ("Pain Point", "Workaround", "Positif / Delighter", or "Noise / Archived"). Reply ONLY with valid JSON: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"max 6 words"}]}.'
+        : 'Klasifikasikan tiap temuan UXR ke 1 label ("Pain Point", "Workaround", "Positif / Delighter", atau "Noise / Archived"). Balas HANYA JSON valid: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"alasan max 6 kata"}]}.';
 
     const activeModelName =
       useExternalLlm && config
@@ -731,11 +746,15 @@ export class AiOrchestratorService {
         const userPrompt = JSON.stringify({
           findings: batch.map((b) => ({
             code: b.code,
-            text: b.quote.slice(0, 420),
+            text: b.quote.replace(/\s+/g, ' ').trim().slice(0, 280),
             sentimentLabel: b.sentimentLabel ?? null,
             score: b.score ?? 0,
           })),
         });
+        const findingsRuntimeConfig: LlmRuntimeConfig = {
+          ...config.runtimeConfig,
+          maxOutputTokens: Math.max(config.runtimeConfig.maxOutputTokens || 0, 3000),
+        };
         const res = await this.llmClient.completeJson<{
           items?: {
             code?: string;
@@ -747,7 +766,7 @@ export class AiOrchestratorService {
         }>(
           systemPrompt,
           userPrompt,
-          config.runtimeConfig,
+          findingsRuntimeConfig,
           DEFAULT_LLM_TIMEOUT_MS,
           DEFAULT_LLM_RETRY_DELAYS_MS,
           {
@@ -762,7 +781,7 @@ export class AiOrchestratorService {
                 retryAttempt: retry.attempt,
                 maxRetryAttempts: retry.maxAttempts,
                 modelName: activeModelName,
-                message: `Antrean provider AI (${activeModelName}) penuh atau lambat, mencoba ulang otomatis (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
+                message: `Antrean provider AI (${activeModelName}) penuh, menunggu ${Math.ceil(retry.delayMs / 1000)} dtk sebelum coba ulang (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
               });
             },
           }
@@ -877,6 +896,9 @@ export class AiOrchestratorService {
         totalItems: items.length,
         decisions: batchDecisions,
       });
+      if (useExternalLlm && i + batchSize < items.length && interBatchDelayMs > 0) {
+        await sleepWithSignal(interBatchDelayMs, signal);
+      }
     }
 
     return allDecisions;
@@ -890,6 +912,7 @@ export class AiOrchestratorService {
     clustersContext: SynthesisClusterContextInput[];
     allValidCodes: string[];
     signal?: AbortSignal;
+    interBatchDelayMs?: number;
     onStageChange?: (event: AiBatchStageEvent) => Promise<void> | void;
     onBatchComplete?: (info: {
       batchIndex: number;
@@ -917,6 +940,7 @@ export class AiOrchestratorService {
       clustersContext,
       allValidCodes,
       signal,
+      interBatchDelayMs = AI_INTER_BATCH_DELAY_MS,
       onStageChange,
       onBatchComplete,
     } = input;
@@ -1029,7 +1053,7 @@ export class AiOrchestratorService {
           frequency: c.frequency,
           evidenceQuotes: c.evidenceQuotes.map((q) => ({
             code: q.id,
-            text: q.quote.slice(0, 420),
+            text: q.quote.replace(/\s+/g, ' ').trim().slice(0, 280),
             sentimentLabel: q.sentimentLabel ?? null,
             score: q.score ?? 0,
           })),
@@ -1046,6 +1070,7 @@ export class AiOrchestratorService {
         onRetry: async (retry: {
           attempt: number;
           maxAttempts: number;
+          delayMs: number;
         }) => {
           await onStageChange?.({
             stage: 'retrying',
@@ -1056,7 +1081,7 @@ export class AiOrchestratorService {
             retryAttempt: retry.attempt,
             maxRetryAttempts: retry.maxAttempts,
             modelName: config.model,
-            message: `Antrean provider AI (${config.model}) penuh atau lambat, mencoba ulang otomatis (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
+            message: `Antrean provider AI (${config.model}) penuh, menunggu ${Math.ceil(retry.delayMs / 1000)} dtk sebelum coba ulang (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
           });
         },
       };
@@ -1122,8 +1147,9 @@ export class AiOrchestratorService {
       let normalized = normalizeSynthesisJson(llmRes.data);
       if (!normalized || normalized.points.length === 0) {
         this.logger.warn(
-          `LLM synthesis response (${lastProvider}/${lastModel}) tidak valid atau points kosong (raw=${llmRes.rawText.slice(0, 220).replace(/\s+/g, ' ')}); mengulang tanpa response_format.`
+          `LLM synthesis response (${lastProvider}/${lastModel}) tidak valid atau points kosong (raw=${llmRes.rawText.slice(0, 220).replace(/\s+/g, ' ')}); menunggu 1,5 dtk sebelum mengulang tanpa response_format.`
         );
+        await sleepWithSignal(1500, signal);
         llmRes = await this.llmClient.completeJson<unknown>(
           `${systemPrompt} CRITICAL: Output ONLY one valid raw JSON object starting with { and ending with }. Do NOT include <think> blocks, prose, or markdown fences.`,
           userPrompt,
@@ -1249,6 +1275,10 @@ export class AiOrchestratorService {
         providerLabel: lastProvider,
         model: lastModel,
       });
+
+      if (batchIndex + 1 < clusterBatches.length && interBatchDelayMs > 0) {
+        await sleepWithSignal(interBatchDelayMs, signal);
+      }
     }
 
     const avg = (vals: number[], def: number) =>
