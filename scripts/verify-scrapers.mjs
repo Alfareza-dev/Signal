@@ -20,6 +20,7 @@ const {
   parseCompactCount,
 } = require('../apps/worker/dist/scrapers/types.js');
 const { computeRateLimitCooldownMs } = require('../apps/worker/dist/scrapers/account-pool.js');
+const { SCRAPE_WORKER_CONCURRENCY } = require('../apps/worker/dist/queues/scrape.queue.js');
 const {
   buildMatchingDesktopUserAgent,
   collectFacebookFromJson,
@@ -28,6 +29,8 @@ const {
   collectThreadsFromJson,
   collectTikTokItemsFromJson,
   collectTweetsFromJson,
+  getActivePlaywrightSessionCount,
+  MAX_CONCURRENT_PLAYWRIGHT_SESSIONS,
   createItemCollector,
   parseMetaJsonPayload,
 } = require('../apps/worker/dist/scrapers/playwright-fallback.js');
@@ -498,5 +501,12 @@ assert.equal(x2026Collector.items[0].comments, 81);
 assert.equal(x2026Collector.items[0].isVerified, true);
 assert.equal(x2026Collector.items[0].hasMedia, true);
 assert.equal(x2026Collector.items[0].publishedAt, new Date(1796606945000).toISOString());
+
+// 13. Bounded sequential worker & Playwright concurrency guards
+assert.ok(SCRAPE_WORKER_CONCURRENCY >= 1 && SCRAPE_WORKER_CONCURRENCY <= 2);
+assert.equal(SCRAPE_WORKER_CONCURRENCY, 1);
+assert.ok(MAX_CONCURRENT_PLAYWRIGHT_SESSIONS >= 1 && MAX_CONCURRENT_PLAYWRIGHT_SESSIONS <= 2);
+assert.equal(MAX_CONCURRENT_PLAYWRIGHT_SESSIONS, 1);
+assert.equal(getActivePlaywrightSessionCount(), 0);
 
 console.log('[verify-scrapers] All offline scraper parser, cookie V2, cooldown & metric assertions passed.');

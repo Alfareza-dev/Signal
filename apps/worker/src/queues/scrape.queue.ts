@@ -7,7 +7,7 @@ import { createPlaywrightSessionPool } from '../scrapers/playwright-fallback';
 
 export const SCRAPE_QUEUE_NAME = 'scrape-queue';
 export const SCRAPE_WORKER_CONCURRENCY = Math.min(
-  3,
+  2,
   Math.max(
     1,
     Number.parseInt(process.env.SCRAPE_WORKER_CONCURRENCY || '1', 10) || 1

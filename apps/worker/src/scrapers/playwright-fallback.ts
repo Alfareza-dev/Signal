@@ -2195,16 +2195,55 @@ async function runSingleTermPlatform(
   }
 }
 
+export const MAX_CONCURRENT_PLAYWRIGHT_SESSIONS = Math.min(
+  2,
+  Math.max(
+    1,
+    Number.parseInt(process.env.PLAYWRIGHT_MAX_CONCURRENCY || '1', 10) || 1
+  )
+);
+
+let activePlaywrightSessions = 0;
+const playwrightWaiters: Array<() => void> = [];
+
+export function getActivePlaywrightSessionCount(): number {
+  return activePlaywrightSessions;
+}
+
+async function acquirePlaywrightSlot(signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    throw new AdapterTimeoutError();
+  }
+  while (activePlaywrightSessions >= MAX_CONCURRENT_PLAYWRIGHT_SESSIONS) {
+    await new Promise<void>((resolve, reject) => {
+      const wake = () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const idx = playwrightWaiters.indexOf(wake);
+        if (idx >= 0) playwrightWaiters.splice(idx, 1);
+        reject(new AdapterTimeoutError());
+      };
+      playwrightWaiters.push(wake);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+    if (signal?.aborted) {
+      throw new AdapterTimeoutError();
+    }
+  }
+  activePlaywrightSessions += 1;
+}
+
+function releasePlaywrightSlot(): void {
+  activePlaywrightSessions = Math.max(0, activePlaywrightSessions - 1);
+  const next = playwrightWaiters.shift();
+  if (next) next();
+}
+
 interface PooledBrowserEntry {
   browser: Browser;
   isNativeChrome: boolean;
-}
-
-interface PooledSessionEntry {
-  proxyKey: string;
-  context: BrowserContext;
-  page: Page;
-  lastUsedAt: number;
 }
 
 export interface PlaywrightSessionPool extends PlaywrightSessionPoolLike {
@@ -2213,19 +2252,8 @@ export interface PlaywrightSessionPool extends PlaywrightSessionPoolLike {
     cookieHeader: string,
     ctx: ScrapeAdapterContext
   ): Promise<{ context: BrowserContext; page: Page; isReused: boolean }>;
+  release(context: BrowserContext, page?: Page): Promise<void>;
   closeAll(): Promise<void>;
-}
-
-function buildPoolKey(
-  platformKey: SocialPlatformKey,
-  cookieHeader: string,
-  proxyEndpoint?: string
-): string {
-  const cookieHash = createHash('sha1')
-    .update(cookieHeader)
-    .digest('hex')
-    .slice(0, 12);
-  return `${platformKey}:${proxyEndpoint || ''}:${cookieHash}`;
 }
 
 async function createConfiguredPlaywrightContext(
@@ -2281,7 +2309,7 @@ async function createConfiguredPlaywrightContext(
 
 export function createPlaywrightSessionPool(): PlaywrightSessionPool {
   const browsersByProxy = new Map<string, PooledBrowserEntry>();
-  const entries = new Map<string, PooledSessionEntry>();
+  const activeContexts = new Set<BrowserContext>();
 
   const getOrLaunchBrowser = async (
     proxyEndpoint?: string
@@ -2306,28 +2334,6 @@ export function createPlaywrightSessionPool(): PlaywrightSessionPool {
 
   return {
     async acquire(platformKey, cookieHeader, ctx) {
-      const key = buildPoolKey(platformKey, cookieHeader, ctx.proxyEndpoint);
-      const proxyKey = (ctx.proxyEndpoint || '').trim();
-      const existing = entries.get(key);
-      const sharedBrowser = browsersByProxy.get(proxyKey);
-      if (
-        existing &&
-        sharedBrowser &&
-        sharedBrowser.browser.isConnected() &&
-        !existing.page.isClosed()
-      ) {
-        existing.lastUsedAt = Date.now();
-        return {
-          context: existing.context,
-          page: existing.page,
-          isReused: true,
-        };
-      }
-      if (existing) {
-        await existing.context.close().catch(() => undefined);
-        entries.delete(key);
-      }
-
       const launched = await getOrLaunchBrowser(ctx.proxyEndpoint);
       const { context, page } = await createConfiguredPlaywrightContext(
         launched.browser,
@@ -2336,21 +2342,23 @@ export function createPlaywrightSessionPool(): PlaywrightSessionPool {
         cookieHeader,
         ctx
       );
-      entries.set(key, {
-        proxyKey,
-        context,
-        page,
-        lastUsedAt: Date.now(),
-      });
+      activeContexts.add(context);
       return { context, page, isReused: false };
     },
+    async release(context, page) {
+      activeContexts.delete(context);
+      if (page && !page.isClosed()) {
+        await page.close().catch(() => undefined);
+      }
+      await context.close().catch(() => undefined);
+    },
     async closeAll() {
-      const allContexts = Array.from(entries.values());
+      const allContexts = Array.from(activeContexts);
       const allBrowsers = Array.from(browsersByProxy.values());
-      entries.clear();
+      activeContexts.clear();
       browsersByProxy.clear();
       await Promise.allSettled(
-        allContexts.map((entry) => entry.context.close().catch(() => undefined))
+        allContexts.map((context) => context.close().catch(() => undefined))
       );
       await Promise.allSettled(
         allBrowsers.map((entry) => entry.browser.close().catch(() => undefined))
@@ -2394,25 +2402,29 @@ async function withPlaywrightSocialSession(
   let browser: Browser | null = null;
   let context: BrowserContext | null = null;
   let page: Page | null = null;
+  let slotAcquired = false;
 
   const onAbort = () => {
-    if (!pool) {
+    if (page && !page.isClosed()) {
+      void page.close().catch(() => undefined);
+    }
+    if (pool && context) {
+      void pool.release(context, page ?? undefined).catch(() => undefined);
+    } else {
       void context?.close().catch(() => undefined);
       void browser?.close().catch(() => undefined);
-    } else if (page && !page.isClosed()) {
-      void page.goto('about:blank').catch(() => undefined);
     }
   };
   ctx.signal?.addEventListener('abort', onAbort, { once: true });
 
   try {
+    await acquirePlaywrightSlot(ctx.signal);
+    slotAcquired = true;
+
     if (pool) {
       const leased = await pool.acquire(platformKey, cookieHeader, ctx);
       context = leased.context;
       page = leased.page;
-      if (leased.isReused) {
-        await jitterWait(ctx.signal, 1500, 3000);
-      }
     } else {
       const launched = await launchHeadlessBrowserWithMeta(ctx.proxyEndpoint);
       browser = launched.browser;
@@ -2496,9 +2508,20 @@ async function withPlaywrightSocialSession(
     };
   } finally {
     ctx.signal?.removeEventListener('abort', onAbort);
-    if (!pool) {
-      await context?.close().catch(() => undefined);
-      await browser?.close().catch(() => undefined);
+    try {
+      if (page && !page.isClosed()) {
+        await page.close().catch(() => undefined);
+      }
+      if (pool && context) {
+        await pool.release(context, page ?? undefined).catch(() => undefined);
+      } else {
+        await context?.close().catch(() => undefined);
+        await browser?.close().catch(() => undefined);
+      }
+    } finally {
+      if (slotAcquired) {
+        releasePlaywrightSlot();
+      }
     }
   }
 }

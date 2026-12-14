@@ -12,6 +12,7 @@ import { parseProxyConfig } from '../common/browser-launcher';
 
 export interface PlaywrightSessionPoolLike {
   closeAll(): Promise<void>;
+  release?(context: unknown, page?: unknown): Promise<void>;
 }
 
 export interface SessionCookiesConfig {
