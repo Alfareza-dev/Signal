@@ -36,7 +36,9 @@ import {
   getActiveAiEngineDisplay,
 } from '@/lib/workspaceDefaults';
 import { Button, Dialog, Input } from '@/components/ui';
+import { AiBulkJobStateDto } from '@signal/shared';
 import { AiActionControl } from './AiActionControl';
+import { AiJobProgressBanner } from './AiJobProgressBanner';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { useNotifications } from './NotificationProvider';
 
@@ -56,6 +58,10 @@ interface AISynthesisTabProps {
     options?: RunLocalClusteringRequestDto
   ) => Promise<void>;
   aiMode?: AiExecutionOverrideMode;
+  activeAiJob?: AiBulkJobStateDto | null;
+  cancellingAiJobId?: string | null;
+  onCancelAiJob?: (job: AiBulkJobStateDto) => Promise<void> | void;
+  onDismissAiJob?: (job: AiBulkJobStateDto) => void;
   onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
   onExecuteSynthesis?: (
     selectedClusterIds: string[],
@@ -121,8 +127,10 @@ export function AISynthesisTab({
   onUpdateClusters,
   onUpdateBriefAndPoints,
   onExecuteLocalClustering,
-  aiMode: controlledAiMode,
-  onAiModeChange,
+  activeAiJob,
+  cancellingAiJobId = null,
+  onCancelAiJob,
+  onDismissAiJob,
   onExecuteSynthesis,
   onCreateManualClusterApi,
   onToggleClusterSelectedApi,
@@ -136,11 +144,6 @@ export function AISynthesisTab({
 }: AISynthesisTabProps) {
   const { notify } = useNotifications();
   const [synthesisError, setSynthesisError] = useState<string | null>(null);
-  const [localAiMode, setLocalAiMode] = useState<AiExecutionOverrideMode>(() =>
-    settings.aiProviderMode === 'cloud_token' ? 'external' : 'local'
-  );
-  const effectiveAiMode = controlledAiMode ?? localAiMode;
-  const setEffectiveAiMode = onAiModeChange ?? setLocalAiMode;
   const aiEngine = getActiveAiEngineDisplay(settings);
   const hasExternalCredentials = Boolean(
     settings.hasApiKey ||
@@ -148,11 +151,15 @@ export function AISynthesisTab({
       settings.apiKey?.trim() ||
       (settings.cloudAiVendor === 'custom' && settings.llmBaseUrl?.trim())
   );
-  const needsLlmCredentials =
-    effectiveAiMode === 'external' && !hasExternalCredentials;
+  const needsLlmCredentials = !hasExternalCredentials;
   const [isClustering, setIsClustering] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
   const [progressStep, setProgressStep] = useState<0 | 1 | 2 | 3>(0);
+  const isSynthesisJobRunning = Boolean(
+    activeAiJob &&
+      (activeAiJob.status === 'running' || activeAiJob.status === 'queued')
+  );
+  const isProcessingSynthesis = isSynthesizing || isSynthesisJobRunning;
 
   // Manual cluster creator & quote picker
   const [isAddingCluster, setIsAddingCluster] = useState(false);
@@ -386,11 +393,14 @@ export function AISynthesisTab({
     setIsAddingCluster(false);
   };
 
-  const handleExtractAndSynthesize = async (
-    overrideMode?: AiExecutionOverrideMode
-  ) => {
-    const modeToUse = overrideMode ?? effectiveAiMode;
+  const handleExtractAndSynthesize = async () => {
     if (selectedClusters.length === 0 && nonNoiseFindings.length === 0) return;
+    if (needsLlmCredentials) {
+      setSynthesisError(
+        'Generate Sintesis AI membutuhkan LLM Eksternal. Silakan atur API Key atau Endpoint di Pengaturan > Mesin AI.'
+      );
+      return;
+    }
     setSynthesisError(null);
     setIsSynthesizing(true);
     setProgressStep(1);
@@ -401,7 +411,7 @@ export function AISynthesisTab({
       try {
         await onExecuteSynthesis(
           selectedClusters.map((c) => c.id),
-          modeToUse
+          'external'
         );
       } catch (err) {
         setSynthesisError(
@@ -439,46 +449,77 @@ export function AISynthesisTab({
     <div className="h-full overflow-y-auto p-6 space-y-6 bg-[#F4EFE2]">
       {/* Live Step-by-Step Progress Bar */}
       <AnimatePresence>
-        {(isClustering || isSynthesizing) && (
+        {(activeAiJob &&
+          (activeAiJob.status === 'running' ||
+            activeAiJob.status === 'queued' ||
+            activeAiJob.status === 'failed' ||
+            activeAiJob.status === 'cancelled')) ||
+        isSynthesizing ? (
           <motion.div
+            key="ai-synthesis-job-progress"
             initial={{ opacity: 0, y: -6 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-4 shadow-sm space-y-2.5"
           >
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <DotMatrixPenguin mode="morphing" size={24} />
-                <span className="text-xs font-semibold text-[#121224]">
-                  {progressStep === 1 &&
-                    `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & Empathy Map...`}
-                  {progressStep === 2 &&
-                    'Mendeteksi pola masalah & keterlacakan bukti (FND)...'}
-                  {progressStep === 3 &&
-                    'Menyusun kandidat prioritas untuk Human Talk...'}
+            <AiJobProgressBanner
+              job={activeAiJob}
+              isActiveFallback={isSynthesizing && !activeAiJob}
+              fallbackMessage="Menyiapkan sintesis AI & mendeteksi keterlacakan bukti (FND)..."
+              onCancel={onCancelAiJob}
+              isCancelling={Boolean(
+                activeAiJob && cancellingAiJobId === activeAiJob.jobId
+              )}
+              onDismiss={
+                activeAiJob && onDismissAiJob
+                  ? () => onDismissAiJob(activeAiJob)
+                  : undefined
+              }
+            />
+          </motion.div>
+        ) : (
+          isClustering && (
+            <motion.div
+              key="local-clustering-progress"
+              initial={{ opacity: 0, y: -6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+              className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-4 shadow-sm space-y-2.5"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <DotMatrixPenguin mode="morphing" size={24} />
+                  <span className="text-xs font-semibold text-[#121224]">
+                    {progressStep === 1 &&
+                      `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & Empathy Map...`}
+                    {progressStep === 2 &&
+                      'Mendeteksi pola masalah & keterlacakan bukti (FND)...'}
+                    {progressStep === 3 &&
+                      'Menyusun kandidat klaster topik riset...'}
+                  </span>
+                </div>
+                <span className="font-mono text-[11px] font-semibold text-[#5B5A6E]">
+                  {progressStep}/3
                 </span>
               </div>
-              <span className="font-mono text-[11px] font-semibold text-[#5B5A6E]">
-                {progressStep}/3
-              </span>
-            </div>
-            <div className="w-full h-1.5 rounded-full bg-[#EAE5D6] overflow-hidden">
-              <motion.div
-                initial={{ width: '0%' }}
-                animate={{
-                  width:
-                    progressStep === 1
-                      ? '35%'
-                      : progressStep === 2
-                      ? '70%'
-                      : '100%',
-                }}
-                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                className="h-full bg-[#1A1AFF] rounded-full"
-              />
-            </div>
-          </motion.div>
+              <div className="w-full h-1.5 rounded-full bg-[#EAE5D6] overflow-hidden">
+                <motion.div
+                  initial={{ width: '0%' }}
+                  animate={{
+                    width:
+                      progressStep === 1
+                        ? '35%'
+                        : progressStep === 2
+                        ? '70%'
+                        : '100%',
+                  }}
+                  transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                  className="h-full bg-[#1A1AFF] rounded-full"
+                />
+              </div>
+            </motion.div>
+          )
         )}
       </AnimatePresence>
       {/* Part 1: Pengelompokan Topik Lokal */}
@@ -1053,7 +1094,7 @@ export function AISynthesisTab({
           <div className="flex items-center gap-3">
             <DotMatrixPenguin
               mode={
-                isSynthesizing
+                isProcessingSynthesis
                   ? 'morphing'
                   : settings.strictZeroAI
                   ? 'outline'
@@ -1066,14 +1107,20 @@ export function AISynthesisTab({
                 <h3 className="text-sm font-bold text-[#121224]">
                   2. Ringkasan Masalah &amp; Pembuatan Prioritas Otomatis
                 </h3>
-                <span className="px-2 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] font-mono text-[10.5px] font-semibold text-[#1D28F2]">
-                  {effectiveAiMode === 'external'
+                <span
+                  className={`px-2 py-0.5 rounded-md border font-mono text-[10.5px] font-semibold ${
+                    hasExternalCredentials
+                      ? 'bg-[#EEF0FF] border-[#CFD6FF] text-[#1D28F2]'
+                      : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  {hasExternalCredentials
                     ? aiEngine.mode === 'cloud_token'
                       ? aiEngine.shortBadge
-                      : hasExternalCredentials
-                      ? 'AI Eksternal'
-                      : 'Atur API di Pengaturan'
-                    : 'paraphrase-multilingual-MiniLM-L12-v2'}
+                      : settings.aiConfig?.model ||
+                        settings.llmModelName ||
+                        'LLM Eksternal'
+                    : 'Atur LLM di Pengaturan'}
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">
@@ -1084,12 +1131,11 @@ export function AISynthesisTab({
 
           <AiActionControl
             settings={settings}
-            mode={effectiveAiMode}
-            onModeChange={setEffectiveAiMode}
-            onExecute={(mode) => handleExtractAndSynthesize(mode)}
+            onExecute={() => handleExtractAndSynthesize()}
+            onOpenSettings={onOpenSettings}
             buttonLabel="Generate Sintesis AI"
             loadingLabel="Menyintesis…"
-            isLoading={isSynthesizing}
+            isLoading={isProcessingSynthesis}
             disabled={selectedClusters.length === 0 && nonNoiseFindings.length === 0}
             variant="primary"
           />

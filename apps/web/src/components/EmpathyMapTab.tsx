@@ -27,10 +27,12 @@ import {
 import { extractHttpErrorMessage } from '@/lib/apiClient';
 import { getSelectedAiModelBadge } from '@/lib/workspaceDefaults';
 import {
+  AiBulkJobStateDto,
   getFindingDisplayStatusLabel,
   isFindingIncludedInAnalysis,
 } from '@signal/shared';
 import { AiActionControl } from './AiActionControl';
+import { AiJobProgressBanner } from './AiJobProgressBanner';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { SourceBadge } from './SourceBadge';
 import {
@@ -52,12 +54,17 @@ interface EmpathyMapTabProps {
   separateJournalFromEmpathy?: boolean;
   settings?: WorkspaceSettings;
   aiMode?: AiExecutionOverrideMode;
+  activeAiJob?: AiBulkJobStateDto | null;
+  cancellingAiJobId?: string | null;
+  onCancelAiJob?: (job: AiBulkJobStateDto) => Promise<void> | void;
+  onDismissAiJob?: (job: AiBulkJobStateDto) => void;
   onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
   onAutoPopulate?: (
     providerMode?: AiExecutionOverrideMode,
     replaceExistingAiDrafts?: boolean
   ) => Promise<AutoPopulateEmpathyMapResponseDto | void>;
   onClearAiDrafts?: () => Promise<void>;
+  onOpenSettings?: () => void;
   onUpdateFinding: (findingId: string, updates: Partial<Finding>) => void;
   onUpdateStickyNotes: (notes: StickyNote[]) => void;
   onSelectFinding: (finding: Finding) => void;
@@ -135,21 +142,19 @@ export function EmpathyMapTab({
   stickyNotes,
   separateJournalFromEmpathy = true,
   settings,
-  aiMode: controlledAiMode,
-  onAiModeChange,
+  activeAiJob,
+  cancellingAiJobId = null,
+  onCancelAiJob,
+  onDismissAiJob,
   onAutoPopulate,
   onClearAiDrafts,
+  onOpenSettings,
   onUpdateFinding,
   onUpdateStickyNotes,
   onSelectFinding,
   onGoToFindings,
   onGoToAISynthesis,
 }: EmpathyMapTabProps) {
-  const [localAiMode, setLocalAiMode] = useState<AiExecutionOverrideMode>(() =>
-    settings?.aiProviderMode === 'cloud_token' ? 'external' : 'local'
-  );
-  const effectiveAiMode = controlledAiMode ?? localAiMode;
-  const setEffectiveAiMode = onAiModeChange ?? setLocalAiMode;
   const [modalQuad, setModalQuad] = useState<EmpathyQuadrant | null>(null);
   const [modalTab, setModalTab] = useState<'findings' | 'manual'>('findings');
   const [modalSourcePool, setModalSourcePool] = useState<'analysis' | 'all_active'>('analysis');
@@ -186,6 +191,11 @@ export function EmpathyMapTab({
   const [autoMapMsg, setAutoMapMsg] = useState<string | null>(null);
   const [autoMapError, setAutoMapError] = useState<string | null>(null);
   const [isAutoPopulating, setIsAutoPopulating] = useState(false);
+  const isJobRunning = Boolean(
+    activeAiJob &&
+      (activeAiJob.status === 'running' || activeAiJob.status === 'queued')
+  );
+  const isProcessingEmpathy = isAutoPopulating || isJobRunning;
 
   const selectedExternalBadge = useMemo(
     () => getSelectedAiModelBadge(settings, 'external'),
@@ -222,11 +232,16 @@ export function EmpathyMapTab({
     : unmappedEligibleCount;
 
   const handleAutoMapToQuadrants = async (
-    overrideMode?: AiExecutionOverrideMode,
+    _overrideMode?: AiExecutionOverrideMode,
     forceReplaceDrafts?: boolean
   ) => {
-    if (isAutoPopulating) return;
-    const modeToUse = overrideMode ?? effectiveAiMode;
+    if (isProcessingEmpathy) return;
+    if (selectedExternalBadge.isUnconfigured) {
+      setAutoMapError(
+        'Auto-Isi Empathy Map membutuhkan LLM Eksternal. Silakan atur API Key atau Endpoint di Pengaturan > Mesin AI.'
+      );
+      return;
+    }
     const shouldReplaceDrafts = Boolean(forceReplaceDrafts || isRemapMode);
     setAutoMapError(null);
     setAutoMapMsg(null);
@@ -234,8 +249,8 @@ export function EmpathyMapTab({
     if (onAutoPopulate) {
       setIsAutoPopulating(true);
       try {
-        const res = await onAutoPopulate(modeToUse, shouldReplaceDrafts);
-        if (res?.message) {
+        const res = await onAutoPopulate('external', shouldReplaceDrafts);
+        if (res?.message && !res?.job) {
           setAutoMapMsg(res.message);
           setTimeout(() => setAutoMapMsg(null), 5000);
         }
@@ -406,7 +421,7 @@ export function EmpathyMapTab({
   const [isClearingDrafts, setIsClearingDrafts] = useState(false);
 
   const handleClearDraftsClick = async () => {
-    if (isClearingDrafts || isAutoPopulating) return;
+    if (isClearingDrafts || isProcessingEmpathy) return;
     setAutoMapError(null);
     setAutoMapMsg(null);
     if (onClearAiDrafts) {
@@ -454,17 +469,18 @@ export function EmpathyMapTab({
         <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
           <AiActionControl
             settings={settings}
-            mode={effectiveAiMode}
-            onModeChange={setEffectiveAiMode}
-            onExecute={(mode) => handleAutoMapToQuadrants(mode)}
+            onExecute={() => handleAutoMapToQuadrants('external')}
+            onOpenSettings={onOpenSettings}
             buttonLabel="Auto-Isi Kuadran"
             loadingLabel="Memetakan…"
-            isLoading={isAutoPopulating}
+            isLoading={isProcessingEmpathy}
             disabled={targetEligibleCount === 0 || isClearingDrafts}
             showModelBadge
             title={
               targetEligibleCount === 0
                 ? 'Belum ada temuan aktif yang bisa dipetakan oleh AI.'
+                : selectedExternalBadge.isUnconfigured
+                ? 'LLM Eksternal belum dikonfigurasi — atur di Pengaturan > Mesin AI'
                 : isRemapMode
                 ? `Petakan ulang ${aiMappedEligibleCount} draf AI (penempatan manual tetap aman).`
                 : undefined
@@ -475,20 +491,20 @@ export function EmpathyMapTab({
                 <>
                   <button
                     type="button"
-                    disabled={isAutoPopulating || isClearingDrafts}
-                    onClick={() => void handleAutoMapToQuadrants(effectiveAiMode, true)}
+                    disabled={isProcessingEmpathy || isClearingDrafts}
+                    onClick={() => void handleAutoMapToQuadrants('external', true)}
                     title="Ganti seluruh Draf AI lama dengan analisis AI terbaru (catatan manual tetap aman)."
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#F4EFE2] hover:bg-[#EFE9DA] border border-[#DFD8C8] text-[11px] font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <RotateCcw className="w-3 h-3 text-[#5B5A6E]" aria-hidden="true" />
                     <span>Ulangi</span>
                   </button>
                   <button
                     type="button"
-                    disabled={isAutoPopulating || isClearingDrafts}
+                    disabled={isProcessingEmpathy || isClearingDrafts}
                     onClick={() => void handleClearDraftsClick()}
                     title="Hapus seluruh kartu Draf AI dari 4 kuadran (penempatan manual tetap dipertahankan)."
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-rose-50 border border-[#DFD7C5] hover:border-rose-200 text-[11px] font-semibold text-[#5B5A6E] hover:text-rose-700 transition-colors cursor-pointer disabled:opacity-50"
+                    className="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-[#F4EFE2] hover:bg-rose-50 border border-[#DFD8C8] hover:border-rose-200 text-[11px] font-semibold text-[#5B5A6E] hover:text-rose-700 transition-colors cursor-pointer disabled:opacity-50"
                   >
                     <Trash2 className="w-3 h-3" aria-hidden="true" />
                     <span>Hapus Draf</span>
@@ -507,7 +523,7 @@ export function EmpathyMapTab({
         </div>
       </div>
 
-      {targetEligibleCount === 0 && !isAutoPopulating && (
+      {targetEligibleCount === 0 && !isProcessingEmpathy && (
         <div className="px-4 py-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex flex-wrap items-center justify-between gap-2.5">
           <span>
             {activeFindings.length === 0
@@ -529,28 +545,21 @@ export function EmpathyMapTab({
         </div>
       )}
 
-      {isAutoPopulating && (
-        <div className="px-4 py-2.5 rounded-xl bg-[#EEF0FF]/75 border border-[#CFD6FF] text-xs font-medium text-[#1D28F2] flex items-center gap-2.5">
-          <Loader2 className="w-4 h-4 animate-spin shrink-0" />
-          <span>
-            Menganalisis{' '}
-            {(() => {
-              const rawMax =
-                settings?.aiConfig?.maxQuotesPerRun ??
-                settings?.aiMaxQuotesPerRun ??
-                0;
-              return effectiveAiMode === 'local' || rawMax === 0
-                ? targetEligibleCount
-                : Math.min(targetEligibleCount, rawMax);
-            })()}{' '}
-            kutipan ke 4 kuadran menggunakan{' '}
-            {effectiveAiMode === 'external'
-              ? selectedExternalBadge.label
-              : 'paraphrase-multilingual-MiniLM-L12-v2'}
-            …
-          </span>
-        </div>
-      )}
+      <AiJobProgressBanner
+        job={activeAiJob}
+        isActiveFallback={isAutoPopulating && !activeAiJob}
+        fallbackMessage={`Menganalisis ${targetEligibleCount} kutipan ke 4 kuadran menggunakan ${selectedExternalBadge.label}…`}
+        compact
+        onCancel={onCancelAiJob}
+        isCancelling={Boolean(
+          activeAiJob && cancellingAiJobId === activeAiJob.jobId
+        )}
+        onDismiss={
+          activeAiJob && onDismissAiJob
+            ? () => onDismissAiJob(activeAiJob)
+            : undefined
+        }
+      />
 
       {autoMapMsg && (
         <div className="px-4 py-2.5 rounded-xl bg-emerald-50 border border-emerald-300 text-xs font-medium text-emerald-900 flex items-center gap-2">
@@ -562,13 +571,24 @@ export function EmpathyMapTab({
       {autoMapError && (
         <div className="px-4 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800 flex items-center justify-between gap-2">
           <span>{autoMapError}</span>
-          <button
-            type="button"
-            onClick={() => setAutoMapError(null)}
-            className="text-rose-700 hover:text-rose-900 cursor-pointer"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="underline font-bold text-rose-900 cursor-pointer"
+              >
+                Atur AI →
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setAutoMapError(null)}
+              className="text-rose-700 hover:text-rose-900 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -752,8 +772,8 @@ export function EmpathyMapTab({
                     {targetEligibleCount > 0 && (
                       <button
                         type="button"
-                        disabled={isAutoPopulating || isClearingDrafts}
-                        onClick={() => void handleAutoMapToQuadrants(effectiveAiMode)}
+                        disabled={isProcessingEmpathy || isClearingDrafts}
+                        onClick={() => void handleAutoMapToQuadrants('external')}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EEF0FF] hover:bg-[#E1E5FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2] transition-colors cursor-pointer disabled:opacity-50"
                       >
                         <Cpu className="w-3 h-3" />

@@ -43,10 +43,27 @@ export function startKeywordScheduler(
     if (!scrapeQueue) return;
 
     try {
-      const [settings, keywords] = await Promise.all([
-        prisma.workspaceSetting.findUnique({ where: { id: 'default' } }),
-        prisma.keyword.findMany(),
-      ]);
+      const keywords = await prisma.keyword.findMany({
+        include: {
+          version: {
+            select: {
+              project: { select: { ownerId: true } },
+            },
+          },
+        },
+      });
+      const ownerIds = Array.from(
+        new Set(keywords.map((k) => k.version.project.ownerId).filter(Boolean))
+      );
+      const settingsRows =
+        ownerIds.length > 0
+          ? await prisma.workspaceSetting.findMany({
+              where: { userId: { in: ownerIds } },
+            })
+          : [];
+      const settingsByUserId = new Map(
+        settingsRows.map((row) => [row.userId, row])
+      );
 
       if (missingSchemaWarned) {
         missingSchemaWarned = false;
@@ -55,12 +72,7 @@ export function startKeywordScheduler(
         );
       }
 
-      const timeZone = resolveIanaTimeZone(settings?.schedulerTimezone);
-      const defaultTime = settings?.schedulerDefaultTime || '09:00';
-      const maxRetries = settings?.maxRetries ?? 3;
-      const { dateStr, hourStr } = formatNowInTimeZone(new Date(), timeZone);
-      const currentHourKey = `${dateStr}T${hourStr}`;
-
+      const now = new Date();
       for (const kw of keywords) {
         const sched = (kw.schedule || {}) as KeywordScheduleJson;
         const isActive =
@@ -68,6 +80,13 @@ export function startKeywordScheduler(
         if (!isActive) continue;
 
         if (kw.syncStatus === 'running') continue;
+
+        const userSetting = settingsByUserId.get(kw.version.project.ownerId);
+        const timeZone = resolveIanaTimeZone(userSetting?.schedulerTimezone);
+        const defaultTime = userSetting?.schedulerDefaultTime || '09:00';
+        const maxRetries = userSetting?.maxRetries ?? 3;
+        const { dateStr, hourStr } = formatNowInTimeZone(now, timeZone);
+        const currentHourKey = `${dateStr}T${hourStr}`;
 
         const targetTime = sched.time || defaultTime;
         const freq = sched.frequency || 'Harian';

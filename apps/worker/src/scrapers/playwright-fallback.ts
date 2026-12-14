@@ -50,6 +50,23 @@ const BLOCKED_RESOURCE_TYPES = new Set([
 const BLOCKED_TRACKER_URL_RE =
   /(?:google-analytics\.com|googletagmanager\.com|doubleclick\.net|googlesyndication\.com|sentry\.io|analytics\.tiktok\.com|mon(?:-va)?\.tiktokv\.com|logging_client_events|\/tr\/?\?|connect\.facebook\.net\/signals)/i;
 
+const TRANSIENT_ANTI_BOT_COOKIES = new Set(['__cf_bm']);
+
+export function buildMatchingDesktopUserAgent(
+  browserVersion: string,
+  platform: NodeJS.Platform = process.platform
+): string {
+  const majorMatch = (browserVersion || '').match(/(\d{2,3})/);
+  const major = majorMatch ? majorMatch[1] : '136';
+  const osToken =
+    platform === 'darwin'
+      ? 'Macintosh; Intel Mac OS X 10_15_7'
+      : platform === 'win32'
+        ? 'Windows NT 10.0; Win64; x64'
+        : 'X11; Linux x86_64';
+  return `Mozilla/5.0 (${osToken}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${major}.0.0.0 Safari/537.36`;
+}
+
 function parseCookieHeaderToPlaywright(
   cookieInput: string,
   domains: string[]
@@ -60,6 +77,7 @@ function parseCookieHeaderToPlaywright(
   const defaultExpires = Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 30;
 
   for (const ck of parsed.cookies) {
+    if (TRANSIENT_ANTI_BOT_COOKIES.has(ck.name.toLowerCase())) continue;
     const key = `${ck.domain.toLowerCase()}:${ck.path}:${ck.name}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -284,6 +302,14 @@ export function collectTweetsFromJson(
       obj.legacy && typeof obj.legacy === 'object'
         ? (obj.legacy as Record<string, unknown>)
         : obj;
+    const details =
+      obj.details && typeof obj.details === 'object'
+        ? (obj.details as Record<string, unknown>)
+        : null;
+    const counts =
+      obj.counts && typeof obj.counts === 'object'
+        ? (obj.counts as Record<string, unknown>)
+        : null;
 
     const noteTweetText = (
       obj.note_tweet as
@@ -294,6 +320,9 @@ export function collectTweetsFromJson(
     const fullText =
       (typeof noteTweetText === 'string' && noteTweetText.trim()
         ? noteTweetText
+        : '') ||
+      (typeof details?.full_text === 'string' && details.full_text.trim()
+        ? details.full_text
         : '') ||
       (typeof legacy.full_text === 'string'
         ? legacy.full_text
@@ -315,6 +344,7 @@ export function collectTweetsFromJson(
               user_results?: {
                 result?: {
                   is_blue_verified?: boolean;
+                  verification?: { is_blue_verified?: boolean; verified?: boolean };
                   core?: { screen_name?: string; verified?: boolean };
                   legacy?: { screen_name?: string; verified?: boolean };
                 };
@@ -326,17 +356,34 @@ export function collectTweetsFromJson(
         userResult?.legacy?.screen_name ||
         userResult?.core?.screen_name ||
         'x_member';
-      const likes = Number(legacy.favorite_count ?? 0) || 0;
+      const likes =
+        Number(counts?.favorite_count ?? legacy.favorite_count ?? 0) || 0;
       const shares =
-        (Number(legacy.retweet_count ?? 0) || 0) +
-        (Number(legacy.quote_count ?? 0) || 0);
-      const comments = Number(legacy.reply_count ?? 0) || 0;
+        (Number(counts?.retweet_count ?? legacy.retweet_count ?? 0) || 0) +
+        (Number(counts?.quote_count ?? legacy.quote_count ?? 0) || 0);
+      const comments =
+        Number(counts?.reply_count ?? legacy.reply_count ?? 0) || 0;
       const extMedia = (
         legacy.extended_entities as { media?: unknown[] } | undefined
       )?.media;
       const entMedia = (
         legacy.entities as { media?: unknown[] } | undefined
       )?.media;
+      const mediaEntities2 = Array.isArray(obj.media_entities2)
+        ? obj.media_entities2
+        : null;
+      const createdAtMs =
+        typeof details?.created_at_ms === 'number' &&
+        Number.isFinite(details.created_at_ms) &&
+        details.created_at_ms > 1_000_000_000_000
+          ? details.created_at_ms
+          : null;
+      const publishedAt =
+        createdAtMs != null
+          ? new Date(createdAtMs).toISOString()
+          : typeof legacy.created_at === 'string'
+            ? legacy.created_at
+            : undefined;
       collector.push({
         quote: fullText,
         author: `@${screenName.replace(/^@/, '')}`,
@@ -349,16 +396,18 @@ export function collectTweetsFromJson(
         comments,
         interactions: likes + shares + comments,
         hasMedia: Boolean(
-          (Array.isArray(extMedia) && extMedia.length > 0) ||
+          (mediaEntities2 && mediaEntities2.length > 0) ||
+            (Array.isArray(extMedia) && extMedia.length > 0) ||
             (Array.isArray(entMedia) && entMedia.length > 0)
         ),
         isVerified: Boolean(
-          userResult?.is_blue_verified ||
+          userResult?.verification?.is_blue_verified ||
+            userResult?.verification?.verified ||
+            userResult?.is_blue_verified ||
             userResult?.legacy?.verified ||
             userResult?.core?.verified
         ),
-        publishedAt:
-          typeof legacy.created_at === 'string' ? legacy.created_at : undefined,
+        publishedAt,
       });
     }
 
@@ -901,6 +950,7 @@ async function runSingleTermPlatform(
   extractionStrategy?: string;
 }> {
   let tiktokCaptchaTriggered = false;
+  let tiktokOrcasBlocked = false;
   let xhrIssue: {
     status: 'rate_limited' | 'session_expired';
     message: string;
@@ -908,13 +958,22 @@ async function runSingleTermPlatform(
   } | null = null;
   const strategiesUsed = new Set<string>();
 
+  const isXSearchApiUrl = (url: string): boolean => {
+    const lower = url.toLowerCase();
+    return (
+      lower.includes('searchbyrawquery') ||
+      lower.includes('searchtimeline') ||
+      (lower.includes('/graphql/') && lower.includes('search')) ||
+      lower.includes('adaptive.json')
+    );
+  };
+
+  const isTikTokSearchFullUrl = (url: string): boolean =>
+    /\/api\/search\/(?:general|item)\/full/i.test(url);
+
   const isTargetApiUrl = (url: string): boolean => {
     if (platformKey === 'twitter') {
-      return (
-        url.includes('searchtimeline') ||
-        (url.includes('/i/api/graphql/') && url.includes('search')) ||
-        url.includes('adaptive.json')
-      );
+      return isXSearchApiUrl(url);
     }
     if (platformKey === 'instagram') {
       return (
@@ -927,9 +986,7 @@ async function runSingleTermPlatform(
     }
     if (platformKey === 'tiktok') {
       return (
-        url.includes('/api/search/general/full') ||
-        url.includes('/api/search/item/full') ||
-        url.includes('/api/search/') ||
+        isTikTokSearchFullUrl(url) ||
         url.includes('/api/post/item_list')
       );
     }
@@ -1037,11 +1094,18 @@ async function runSingleTermPlatform(
       }
 
       if (!ct.includes('json')) return;
-      const json = (await res.json()) as Record<string, unknown>;
-      if (platformKey === 'twitter' && targetApi) {
-        collectTweetsFromJson(json, collector, limit);
-        if (collector.size > before) strategiesUsed.add('graphql_intercept');
-      } else if (platformKey === 'tiktok' && targetApi) {
+      if (platformKey === 'tiktok' && targetApi) {
+        const rawText = await res.text().catch(() => '');
+        const headers = res.headers();
+        if (
+          !rawText.trim() &&
+          (headers['tt_orcas_res'] === '1' || headers['content-length'] === '0')
+        ) {
+          tiktokOrcasBlocked = true;
+          return;
+        }
+        if (!rawText.trim()) return;
+        const json = JSON.parse(rawText) as Record<string, unknown>;
         const statusCode = Number(json?.status_code ?? json?.statusCode ?? 0);
         const statusMsg = String(json?.status_msg ?? json?.statusMsg ?? '');
         if (
@@ -1053,6 +1117,13 @@ async function runSingleTermPlatform(
         }
         collectTikTokItemsFromJson(json, collector, limit, term);
         if (collector.size > before) strategiesUsed.add('api_intercept');
+        return;
+      }
+
+      const json = (await res.json()) as Record<string, unknown>;
+      if (platformKey === 'twitter' && targetApi) {
+        collectTweetsFromJson(json, collector, limit);
+        if (collector.size > before) strategiesUsed.add('graphql_intercept');
       }
     } catch {
       // Ignore non-JSON or closed-page responses
@@ -1062,23 +1133,94 @@ async function runSingleTermPlatform(
   page.on('response', onResponse);
   try {
     if (platformKey === 'twitter') {
-      // Direct deterministic search navigation paired with waitForResponse on SearchTimeline
-      const searchUrl = `https://x.com/search?q=${encodeURIComponent(term)}&src=typed_query&f=live`;
+      // 1. Warm-hydrate x.com/home first (cold-hitting /search directly triggers X edge ERR_HTTP_RESPONSE_CODE_FAILURE)
+      if (!/^https:\/\/(?:x|twitter)\.com\//i.test(page.url()) || /\/login/i.test(page.url())) {
+        await page.goto('https://x.com/home', {
+          waitUntil: 'domcontentloaded',
+          timeout: 15000,
+        });
+        await waitWithAbort(1500, signal);
+      }
+
+      if (/\/(i\/flow\/)?login/i.test(page.url())) {
+        return {
+          status: 'session_expired',
+          message: 'Sesi X kedaluwarsa, silakan Re-login di extension',
+        };
+      }
+      if (await detectCaptchaGate(page)) {
+        return {
+          status: 'rate_limited',
+          message:
+            'X / Twitter meminta verifikasi keamanan di browser. Coba akun lain atau hubungkan ulang.',
+        };
+      }
+
+      // 2. Arm SearchByRawQuery / SearchTimeline waitForResponse BEFORE navigating inside the warm SPA
       const initialRespPromise = page
         .waitForResponse(
           (r) =>
-            r.url().toLowerCase().includes('searchtimeline') &&
+            isXSearchApiUrl(r.url()) &&
             (r.status() === 200 || r.status() === 429 || r.status() === 401),
           { timeout: 10000 }
         )
         .catch(() => null);
 
-      await page.goto(searchUrl, {
-        waitUntil: 'domcontentloaded',
-        timeout: 15000,
-      });
+      const targetSearchPath = `/search?q=${encodeURIComponent(term)}&src=typed_query&f=live`;
+      let searchInput = page
+        .locator('input[data-testid="SearchBox_Search_Input"], input[aria-label="Search query"]')
+        .first();
+      let hasSearchInput = await searchInput.isVisible().catch(() => false);
+      if (!hasSearchInput) {
+        const exploreLink = page
+          .locator('a[data-testid="AppTabBar_Explore_Link"], a[href="/explore"]')
+          .first();
+        if (await exploreLink.isVisible().catch(() => false)) {
+          await exploreLink.click().catch(() => undefined);
+          await waitWithAbort(1000, signal);
+          searchInput = page
+            .locator('input[data-testid="SearchBox_Search_Input"], input[aria-label="Search query"]')
+            .first();
+          hasSearchInput = await searchInput.isVisible().catch(() => false);
+        }
+      }
+
+      if (hasSearchInput) {
+        await searchInput.click().catch(() => undefined);
+        await searchInput.fill('').catch(() => undefined);
+        await searchInput.fill(term).catch(() => undefined);
+        await searchInput.press('Enter').catch(() => undefined);
+        await page.waitForURL(/x\.com\/search/i, { timeout: 8000 }).catch(() => null);
+      } else {
+        await page
+          .evaluate((nextPath) => {
+            window.history.pushState({}, '', nextPath);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }, targetSearchPath)
+          .catch(() => undefined);
+      }
+
       await initialRespPromise;
-      await waitWithAbort(600, signal);
+      await waitWithAbort(800, signal);
+
+      // Prefer Latest tab if SearchBox defaulted to Top
+      if (!/f=live/i.test(page.url())) {
+        const latestTab = page
+          .locator('[role="tab"]')
+          .filter({ hasText: /^(?:Latest|Terbaru)$/i })
+          .first();
+        if (await latestTab.isVisible().catch(() => false)) {
+          const latestResp = page
+            .waitForResponse(
+              (r) => isXSearchApiUrl(r.url()),
+              { timeout: 6500 }
+            )
+            .catch(() => null);
+          await latestTab.click().catch(() => undefined);
+          await latestResp;
+          await waitWithAbort(500, signal);
+        }
+      }
 
       if (/\/(i\/flow\/)?login/i.test(page.url())) {
         return {
@@ -1191,7 +1333,7 @@ async function runSingleTermPlatform(
           const nextCursorResp = page
             .waitForResponse(
               (r) =>
-                r.url().toLowerCase().includes('searchtimeline') &&
+                isXSearchApiUrl(r.url()) &&
                 (r.status() === 200 || r.status() === 429),
               { timeout: 6000 }
             )
@@ -1224,7 +1366,7 @@ async function runSingleTermPlatform(
         if (await topTab.isVisible().catch(() => false)) {
           const topResp = page
             .waitForResponse(
-              (r) => r.url().toLowerCase().includes('searchtimeline'),
+              (r) => isXSearchApiUrl(r.url()),
               { timeout: 6500 }
             )
             .catch(() => null);
@@ -1472,7 +1614,7 @@ async function runSingleTermPlatform(
       const ttSearchResp = page
         .waitForResponse(
           (r) =>
-            r.url().toLowerCase().includes('/api/search/') &&
+            isTikTokSearchFullUrl(r.url()) &&
             (r.status() === 200 || r.status() === 429 || r.status() === 401),
           { timeout: 10000 }
         )
@@ -1483,7 +1625,7 @@ async function runSingleTermPlatform(
         { waitUntil: 'domcontentloaded', timeout: 15000 }
       );
       await ttSearchResp;
-      await waitWithAbort(800, signal);
+      await waitWithAbort(900, signal);
 
       if (tiktokCaptchaTriggered || (await detectCaptchaGate(page))) {
         return {
@@ -1522,6 +1664,24 @@ async function runSingleTermPlatform(
           if (collector.size > before) strategiesUsed.add('ssr_hydration');
         } catch {
           // Ignore malformed inline script
+        }
+      }
+
+      if (collector.size === 0) {
+        const ttBodyText = await page
+          .locator('body')
+          .innerText({ timeout: 1500 })
+          .catch(() => '');
+        const hasServerErrorBanner =
+          /ada masalah\s+maaf,\s+ada yang salah dengan server kami|something went wrong.*try again/i.test(
+            ttBodyText
+          );
+        if (tiktokOrcasBlocked || hasServerErrorBanner) {
+          return {
+            status: 'rate_limited',
+            message:
+              'TikTok membatasi pencarian sementara (respons kosong / Orcas anti-bot). Akun masuk jeda pemulihan otomatis; coba lagi setelah jeda atau tambah akun cadangan.',
+          };
         }
       }
 
@@ -1587,11 +1747,19 @@ async function runSingleTermPlatform(
 
         stale = collector.size === before && round > 0 ? stale + 1 : 0;
         if (collector.size >= limit || round >= 3) break;
+        // Stop scrolling early if initial search returned zero results and no cards exist on screen
+        if (round === 0 && collector.size === 0) {
+          const cardCount = await page
+            .locator('[data-e2e="search_top-item"], [data-e2e="search_video-item"]')
+            .count()
+            .catch(() => 0);
+          if (cardCount === 0) break;
+        }
 
         const nextBatchResp = page
           .waitForResponse(
-            (r) => r.url().toLowerCase().includes('/api/search/'),
-            { timeout: 6000 }
+            (r) => isTikTokSearchFullUrl(r.url()),
+            { timeout: 5000 }
           )
           .catch(() => null);
         await page.mouse.wheel(0, 2800);
@@ -2071,8 +2239,10 @@ async function createConfiguredPlaywrightContext(
   const locale = ctx.language === 'en' ? 'en-US' : 'id-ID';
   const timezoneId = ctx.language === 'en' ? 'America/New_York' : 'Asia/Jakarta';
   const context = await browser.newContext({
-    // Preserve authentic Chrome UA & Sec-CH-UA Client Hints when native Chrome is running
-    ...(isNativeChrome ? {} : { userAgent: sanitizeDesktopUserAgent(ctx.userAgent) }),
+    // Match the real binary's Chrome major version & OS without leaking "HeadlessChrome"
+    userAgent: isNativeChrome
+      ? buildMatchingDesktopUserAgent(browser.version())
+      : sanitizeDesktopUserAgent(ctx.userAgent),
     locale,
     timezoneId,
     viewport: { width: 1366, height: 768 },
@@ -2267,6 +2437,7 @@ async function withPlaywrightSocialSession(
       const updatedCookies = await context.cookies().catch(() => []);
       for (const ck of updatedCookies) {
         if (!ck.name || !ck.value) continue;
+        if (TRANSIENT_ANTI_BOT_COOKIES.has(ck.name.toLowerCase())) continue;
         const host = ck.domain.replace(/^\./, '');
         if (domains.some((d) => host.endsWith(d.replace(/^\./, '')))) {
           ctx.capturedSetCookies?.push(`${ck.name}=${ck.value}`);

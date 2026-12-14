@@ -55,6 +55,82 @@ export function normalizeOllamaOpenAiBase(rawUrl?: string): string {
   return `${trimmed}/v1`;
 }
 
+export const DEFAULT_LLM_TIMEOUT_MS = 150_000;
+export const DEFAULT_LLM_RETRY_DELAYS_MS = [3000, 7000] as const;
+
+export interface LlmRetryEvent {
+  attempt: number;
+  maxAttempts: number;
+  delayMs: number;
+  reason: string;
+}
+
+export interface LlmCompletionOptions {
+  signal?: AbortSignal;
+  onRetry?: (event: LlmRetryEvent) => void | Promise<void>;
+}
+
+export class LlmCancelledError extends Error {
+  constructor(message = 'Proses AI dibatalkan oleh pengguna.') {
+    super(message);
+    this.name = 'LlmCancelledError';
+  }
+}
+
+export function isLlmCancelledError(err: unknown): boolean {
+  return err instanceof LlmCancelledError || (err instanceof Error && err.name === 'LlmCancelledError');
+}
+
+class LlmRequestError extends Error {
+  readonly status?: number;
+  readonly retryable: boolean;
+  readonly isTimeout: boolean;
+
+  constructor(
+    message: string,
+    opts?: { status?: number; retryable?: boolean; isTimeout?: boolean }
+  ) {
+    super(message);
+    this.name = 'LlmRequestError';
+    this.status = opts?.status;
+    this.retryable = Boolean(opts?.retryable);
+    this.isTimeout = Boolean(opts?.isTimeout);
+  }
+}
+
+function isRetryableHttpStatus(status: number, errorMessage?: string): boolean {
+  if (status === 429 || status === 502 || status === 503 || status === 504 || status === 529) {
+    return true;
+  }
+  const msg = (errorMessage || '').toLowerCase();
+  return (
+    status >= 500 ||
+    /\b429\b|rate[\s_-]*limit|model_concurrency|too many requests|concurrency|overloaded/.test(
+      msg
+    )
+  );
+}
+
+function isRetryableLlmFailure(err: unknown): boolean {
+  if (isLlmCancelledError(err)) {
+    return false;
+  }
+  if (err instanceof LlmRequestError) {
+    return err.retryable || err.isTimeout;
+  }
+  if (!(err instanceof Error)) return false;
+  if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
+  const msg = err.message.toLowerCase();
+  if (
+    /wajib diisi|belum diisi|tidak valid|metadata internal|protokol http/.test(msg)
+  ) {
+    return false;
+  }
+  return /timeout ai|batas waktu koneksi ai|fetch failed|econnreset|etimedout|eai_again|enotfound|socket hang up|network|rate[\s_-]*limit|model_concurrency|\b429\b|too many requests/.test(
+    msg
+  );
+}
+
 @Injectable()
 export class LlmClientService {
   private readonly logger = new Logger(LlmClientService.name);
@@ -225,11 +301,86 @@ export class LlmClientService {
     systemPrompt: string,
     userPrompt: string,
     config: LlmRuntimeConfig,
-    timeoutMs = 60000
+    timeoutMs = DEFAULT_LLM_TIMEOUT_MS,
+    retryDelaysMs: readonly number[] = DEFAULT_LLM_RETRY_DELAYS_MS,
+    options?: LlmCompletionOptions
   ): Promise<LlmCompletionResult> {
+    const provider = (config.llmProvider || 'claude').toLowerCase();
+    const maxRetries = Math.max(0, Math.min(2, retryDelaysMs.length));
+    const signal = options?.signal;
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      if (signal?.aborted) {
+        throw new LlmCancelledError();
+      }
+      try {
+        return await this.completeOnce(
+          systemPrompt,
+          userPrompt,
+          config,
+          timeoutMs,
+          signal
+        );
+      } catch (err) {
+        if (isLlmCancelledError(err) || signal?.aborted) {
+          throw err instanceof LlmCancelledError ? err : new LlmCancelledError();
+        }
+        lastError = err;
+        const canRetry = attempt < maxRetries && isRetryableLlmFailure(err);
+        if (!canRetry) {
+          throw err;
+        }
+        const delayMs = retryDelaysMs[attempt] ?? 3000;
+        const reason = err instanceof Error ? err.message : String(err);
+        this.logger.warn(
+          `LLM transient error (${provider}, percobaan ${attempt + 1}/${maxRetries + 1}): ${reason}. Retry dalam ${delayMs}ms...`
+        );
+        await options?.onRetry?.({
+          attempt: attempt + 1,
+          maxAttempts: maxRetries + 1,
+          delayMs,
+          reason,
+        });
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(new LlmCancelledError());
+            return;
+          }
+          const onAbort = () => {
+            clearTimeout(backoffTimer);
+            signal?.removeEventListener('abort', onAbort);
+            reject(new LlmCancelledError());
+          };
+          const backoffTimer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+          }, delayMs);
+          signal?.addEventListener('abort', onAbort, { once: true });
+        });
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error('Gagal menghubungi penyedia AI.');
+  }
+
+  private async completeOnce(
+    systemPrompt: string,
+    userPrompt: string,
+    config: LlmRuntimeConfig,
+    timeoutMs = DEFAULT_LLM_TIMEOUT_MS,
+    externalSignal?: AbortSignal
+  ): Promise<LlmCompletionResult> {
+    if (externalSignal?.aborted) {
+      throw new LlmCancelledError();
+    }
     const provider = (config.llmProvider || 'claude').toLowerCase();
     const model = this.resolveModelName(provider, config.llmModelName);
     const controller = new AbortController();
+    const onExternalAbort = () => controller.abort();
+    externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
@@ -280,9 +431,11 @@ export class LlmClientService {
         };
 
         if (!res.ok) {
-          throw new Error(
-            body.error?.message || `Gemini API HTTP ${res.status}`
-          );
+          const msg = body.error?.message || `Gemini API HTTP ${res.status}`;
+          throw new LlmRequestError(msg, {
+            status: res.status,
+            retryable: isRetryableHttpStatus(res.status, msg),
+          });
         }
 
         const text =
@@ -336,9 +489,11 @@ export class LlmClientService {
         };
 
         if (!res.ok) {
-          throw new Error(
-            body.error?.message || `Claude API HTTP ${res.status}`
-          );
+          const msg = body.error?.message || `Claude API HTTP ${res.status}`;
+          throw new LlmRequestError(msg, {
+            status: res.status,
+            retryable: isRetryableHttpStatus(res.status, msg),
+          });
         }
 
         const text =
@@ -478,9 +633,11 @@ export class LlmClientService {
       }
 
       if (!res.ok) {
-        throw new Error(
-          body.error?.message || `AI Endpoint HTTP ${res.status}`
-        );
+        const msg = body.error?.message || `AI Endpoint HTTP ${res.status}`;
+        throw new LlmRequestError(msg, {
+          status: res.status,
+          retryable: isRetryableHttpStatus(res.status, msg),
+        });
       }
 
       let text = this.extractOpenAiMessageText(body);
@@ -490,6 +647,8 @@ export class LlmClientService {
         );
         useJsonFormat = false;
         const retryController = new AbortController();
+        const onRetryExternalAbort = () => retryController.abort();
+        externalSignal?.addEventListener('abort', onRetryExternalAbort, { once: true });
         const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
         try {
           res = await fetch(endpoint, {
@@ -504,6 +663,7 @@ export class LlmClientService {
           }
         } finally {
           clearTimeout(retryTimer);
+          externalSignal?.removeEventListener('abort', onRetryExternalAbort);
         }
       }
       const tokensUsed =
@@ -517,17 +677,23 @@ export class LlmClientService {
 
       return { text, tokensUsed, provider, model };
     } catch (err) {
+      if (externalSignal?.aborted) {
+        throw new LlmCancelledError();
+      }
       if (
         controller.signal.aborted ||
-        (err instanceof Error && err.name === 'AbortError')
+        (err instanceof Error &&
+          (err.name === 'AbortError' || err.name === 'TimeoutError'))
       ) {
-        throw new Error(
-          `Batas waktu koneksi AI (${Math.round(timeoutMs / 1000)} detik) tercapai sebelum respons selesai. Pastikan layanan AI aktif lalu coba ulangi.`
+        throw new LlmRequestError(
+          `Timeout AI (${Math.round(timeoutMs / 1000)} detik): Penyedia AI tidak menyelesaikan respons tepat waktu. Pastikan layanan AI aktif atau tunggu beberapa saat.`,
+          { retryable: true, isTimeout: true }
         );
       }
       throw err;
     } finally {
       clearTimeout(timer);
+      externalSignal?.removeEventListener('abort', onExternalAbort);
     }
   }
 
@@ -535,7 +701,9 @@ export class LlmClientService {
     systemPrompt: string,
     userPrompt: string,
     config: LlmRuntimeConfig,
-    timeoutMs = 60000
+    timeoutMs = DEFAULT_LLM_TIMEOUT_MS,
+    retryDelaysMs: readonly number[] = DEFAULT_LLM_RETRY_DELAYS_MS,
+    options?: LlmCompletionOptions
   ): Promise<{
     data: T | null;
     rawText: string;
@@ -543,7 +711,14 @@ export class LlmClientService {
     provider: string;
     model: string;
   }> {
-    const res = await this.complete(systemPrompt, userPrompt, config, timeoutMs);
+    const res = await this.complete(
+      systemPrompt,
+      userPrompt,
+      config,
+      timeoutMs,
+      retryDelaysMs,
+      options
+    );
     const data = this.parseJsonSafely<T>(res.text);
     return {
       data,
@@ -586,7 +761,8 @@ export class LlmClientService {
           temperature: 0.2,
           strictStructuredJson: true,
         },
-        30000
+        30000,
+        []
       );
 
       const latencyMs = Date.now() - started;

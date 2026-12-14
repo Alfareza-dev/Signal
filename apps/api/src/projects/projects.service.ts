@@ -973,6 +973,7 @@ export class ProjectsService {
       }
       if (Object.keys(sanitizedSettings).length > 0) {
         updatedSettings = await this.configService.updateSettings(
+          userId,
           sanitizedSettings as UpdateSettingsDto
         );
       }

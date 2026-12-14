@@ -93,6 +93,7 @@ export interface ChannelAccountMeta {
 }
 
 export interface ScrapePipelineOptions {
+  userId?: string;
   versionId?: string;
   query: string;
   keywordId?: string;
@@ -137,6 +138,7 @@ export interface ScrapePipelineResult {
   channelReports: KeywordChannelSyncReport[];
   channelLogIds: Map<string, string>;
   channelAccountMeta: Map<string, ChannelAccountMeta>;
+  channelFinishedAt: Map<string, Date>;
   cancelled?: boolean;
 }
 
@@ -197,6 +199,7 @@ export async function runScrapePipeline(
   const channelReports: KeywordChannelSyncReport[] = [];
   const channelLogIds = new Map<string, string>();
   const channelAccountMeta = new Map<string, ChannelAccountMeta>();
+  const channelFinishedAt = new Map<string, Date>();
 
   const activeAdapters = ADAPTERS.filter((a) => {
     if (kwSources.length > 0 && !kwSources.includes(a.platform)) {
@@ -309,6 +312,7 @@ export async function runScrapePipeline(
 
       if (socialKey) {
         const picked = await pickSocialAccountForScrape(
+          options.userId || '',
           socialKey,
           options.sessionCookies || {},
           triedAccountIds
@@ -448,8 +452,9 @@ export async function runScrapePipeline(
       }
       if (cancelled) break;
 
-      if (socialKey) {
+      if (socialKey && options.userId) {
         await reportSocialAccountOutcome({
+          userId: options.userId,
           accountId: pickedAccountId,
           platformKey: socialKey,
           status: res.status,
@@ -529,6 +534,7 @@ export async function runScrapePipeline(
       accountId: lastPickedAccountId,
       accountLabel: lastPickedAccountLabel,
     });
+    channelFinishedAt.set(adapter.platform, new Date());
     collected.push(...relevantItems);
     channelReports.push({
       source: adapter.platform,
@@ -768,6 +774,7 @@ export async function runScrapePipeline(
     channelReports: finalReports,
     channelLogIds,
     channelAccountMeta,
+    channelFinishedAt,
     cancelled,
   };
 }
@@ -885,9 +892,9 @@ export async function executeKeywordScrape(
 
     const [settings, thresholdRow, accounts, existingFindings] =
       await Promise.all([
-        prisma.workspaceSetting.findUnique({ where: { id: 'default' } }),
-        prisma.thresholdConfig.findUnique({ where: { id: 'default' } }),
-        prisma.monitoredAccount.findMany({ where: { active: true } }),
+        prisma.workspaceSetting.findUnique({ where: { userId: ownerId } }),
+        prisma.thresholdConfig.findUnique({ where: { userId: ownerId } }),
+        prisma.monitoredAccount.findMany({ where: { userId: ownerId, active: true } }),
         prisma.finding.findMany({
           where: { versionId: kw.versionId },
           select: {
@@ -921,6 +928,7 @@ export async function executeKeywordScrape(
     const scopeConfig = normalizeKeywordScopeConfig(kw.scopeConfig);
 
     const pipelineRes = await runScrapePipeline({
+      userId: ownerId,
       versionId: kw.versionId,
       query: kw.query,
       keywordId: kw.id,
@@ -1028,9 +1036,15 @@ export async function executeKeywordScrape(
       .filter(Boolean)
       .join('. ');
 
+    const triageBrandAnchors = extractSmartBrandAnchors({
+      targetAccounts: scopeConfig.targetAccounts,
+      monitoredHandles: accounts.map((a) => a.handle),
+      projectTitle: kw.version.project.name,
+    });
     const targetTermsForTriage = Array.from(
       new Set(
         [
+          ...triageBrandAnchors,
           ...accounts.map((a) => a.handle),
           ...(scopeConfig.targetAccounts || []).flatMap((t) => [
             t.identifier || '',
@@ -1143,6 +1157,7 @@ export async function executeKeywordScrape(
       }
       const logId = pipelineRes.channelLogIds.get(rep.source);
       const acctMeta = pipelineRes.channelAccountMeta.get(rep.source);
+      const channelDoneAt = pipelineRes.channelFinishedAt.get(rep.source) || finishedAt;
       const isFailure =
         rep.status === 'error' ||
         rep.status === 'session_expired' ||
@@ -1161,7 +1176,7 @@ export async function executeKeywordScrape(
               addedCount: rep.addedCount ?? 0,
               message: rep.message,
               errorMessage: errDetail,
-              finishedAt,
+              finishedAt: channelDoneAt,
             },
           })
           .catch(() => undefined);
@@ -1179,8 +1194,8 @@ export async function executeKeywordScrape(
               addedCount: rep.addedCount ?? 0,
               message: rep.message,
               errorMessage: errDetail,
-              startedAt: finishedAt,
-              finishedAt,
+              startedAt: channelDoneAt,
+              finishedAt: channelDoneAt,
             },
           })
           .catch(() => undefined);

@@ -77,7 +77,7 @@ function formatSessionLoginDate(iso: string): string {
 export function ProfilePage({ user, onProfileUpdated }: ProfilePageProps) {
   const updateProfileMutation = useUpdateProfileMutation();
   const changePasswordMutation = useChangePasswordMutation();
-  const sessionsQuery = useUserSessionsQuery(true);
+  const sessionsQuery = useUserSessionsQuery(true, user.id);
   const revokeSessionMutation = useRevokeSessionMutation();
   const revokeOtherSessionsMutation = useRevokeOtherSessionsMutation();
 

@@ -121,7 +121,13 @@ export class OpenAlexAdapter implements SourceAdapter {
     const scopeType = ctx.scopeType || 'global';
     const rawKeywordQuery =
       scopeType === 'global' ? ctx.query : (ctx.keywordFilter ?? '').trim();
-    const brandTerms = extractOpenAlexBrandTerms(ctx.targetAccounts);
+    const explicitBrandTerms = extractOpenAlexBrandTerms(ctx.targetAccounts);
+    const fallbackBrandTerms =
+      explicitBrandTerms.length === 0 && scopeType === 'global'
+        ? (ctx.brandAnchors || []).filter((b) => b.trim().length >= 3).slice(0, 2)
+        : [];
+    const brandTerms =
+      explicitBrandTerms.length > 0 ? explicitBrandTerms : fallbackBrandTerms;
 
     if (scopeType !== 'global' && !rawKeywordQuery && brandTerms.length === 0) {
       return {
@@ -143,7 +149,11 @@ export class OpenAlexAdapter implements SourceAdapter {
     const primaryBrand = brandTerms[0];
     const terms =
       primaryBrand && baseTerms.length > 0
-        ? baseTerms.map((t) => `"${primaryBrand}" ${t}`)
+        ? baseTerms.map((t) =>
+            t.toLowerCase().includes(primaryBrand.toLowerCase())
+              ? t
+              : `"${primaryBrand}" ${t}`
+          )
         : primaryBrand
           ? [`"${primaryBrand}"`]
           : baseTerms;

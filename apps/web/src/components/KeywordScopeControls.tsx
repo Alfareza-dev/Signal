@@ -4,7 +4,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
   BadgeCheck,
-  Check,
   ChevronDown,
   Globe,
   Link2,
@@ -17,7 +16,6 @@ import {
 import {
   KeywordScopeTargetAccount,
   KeywordScopeType,
-  MonitoredAccount,
   MonitoredAccountSearchCandidate,
   SourcePlatform,
 } from '@signal/shared';
@@ -263,7 +261,6 @@ interface KeywordScopeSelectorProps {
   value: KeywordScopeDraft;
   onChange: (next: KeywordScopeDraft) => void;
   onEnsureChannelSelected?: (platform: SourcePlatform) => void;
-  monitoredAccounts?: MonitoredAccount[];
   selectedSources?: SourcePlatform[];
   disabled?: boolean;
 }
@@ -354,7 +351,6 @@ export function KeywordScopeSelector({
   value,
   onChange,
   onEnsureChannelSelected,
-  monitoredAccounts = [],
   selectedSources = [],
   disabled = false,
 }: KeywordScopeSelectorProps) {
@@ -362,6 +358,7 @@ export function KeywordScopeSelector({
     useState<QuickSearchPlatform>('Semua Medsos');
   const [quickInput, setQuickInput] = useState('');
   const [quickError, setQuickError] = useState<string | null>(null);
+  const [urlInput, setUrlInput] = useState('');
 
   const [candidates, setCandidates] = useState<MonitoredAccountSearchCandidate[]>(
     []
@@ -567,16 +564,6 @@ export function KeywordScopeSelector({
     };
   }, []);
 
-  const availableMonitored = useMemo(() => {
-    return monitoredAccounts.filter((acc) => {
-      if (!acc.active) return false;
-      if (value.scopeType === 'account_mentions') {
-        return SOCIAL_ONLY_PLATFORMS.includes(acc.platform);
-      }
-      return ACCOUNT_CONTENT_PLATFORMS.includes(acc.platform);
-    });
-  }, [monitoredAccounts, value.scopeType]);
-
   const isTargetSelected = (platform: SourcePlatform, identifier: string) =>
     value.targetAccounts.some(
       (t) =>
@@ -601,43 +588,6 @@ export function KeywordScopeSelector({
       targetAccounts: filteredTargets,
       maxRating: nextScope === 'account_mentions' ? null : value.maxRating,
     });
-  };
-
-  const toggleMonitoredAccount = (acc: MonitoredAccount) => {
-    if (disabled) return;
-    setQuickError(null);
-    const normalizedId = normalizeIdentifierForPlatform(acc.handle, acc.platform);
-    if (!normalizedId) return;
-    if (isTargetSelected(acc.platform, normalizedId)) {
-      onChange({
-        ...value,
-        targetAccounts: value.targetAccounts.filter(
-          (t) =>
-            !(
-              t.platform === acc.platform &&
-              t.identifier.toLowerCase() === normalizedId.toLowerCase()
-            )
-        ),
-      });
-    } else {
-      const trimmedDisplay = acc.displayName?.trim();
-      const hasDistinctDisplay =
-        Boolean(trimmedDisplay) &&
-        trimmedDisplay!.toLowerCase() !== normalizedId.toLowerCase();
-      onChange({
-        ...value,
-        targetAccounts: [
-          ...value.targetAccounts,
-          {
-            platform: acc.platform,
-            identifier: normalizedId,
-            ...(hasDistinctDisplay ? { displayName: trimmedDisplay } : {}),
-            ...(acc.avatarUrl ? { avatarUrl: acc.avatarUrl } : {}),
-          },
-        ],
-      });
-      onEnsureChannelSelected?.(acc.platform);
-    }
   };
 
   const handleAddTargetItemsBatch = (
@@ -888,6 +838,26 @@ export function KeywordScopeSelector({
     });
   };
 
+  const handleAddUrls = () => {
+    if (disabled) return;
+    const urls = parseUrlLines(urlInput);
+    if (urls.length === 0) return;
+    const seen = new Set(value.postUrls.map((u) => u.toLowerCase()));
+    const next = [...value.postUrls];
+    for (const u of urls) {
+      if (!seen.has(u.toLowerCase())) {
+        seen.add(u.toLowerCase());
+        next.push(u);
+        const inferred = inferPlatformFromInput(u, 'Jurnal (OpenAlex)');
+        if (inferred !== 'Jurnal (OpenAlex)') {
+          onEnsureChannelSelected?.(inferred);
+        }
+      }
+    }
+    onChange({ ...value, postUrls: next });
+    setUrlInput('');
+  };
+
   return (
     <div className="space-y-3">
       {/* 3-option scope segmented pill */}
@@ -960,63 +930,6 @@ export function KeywordScopeSelector({
               {value.targetAccounts.length} dipilih
             </span>
           </div>
-
-          {availableMonitored.length > 0 && (
-            <div className="space-y-1.5">
-              <span className="block text-[11px] text-[#6B645C]">
-                Pilih cepat dari Deteksi Mention:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {availableMonitored.map((acc) => {
-                  const normalizedId = normalizeIdentifierForPlatform(
-                    acc.handle,
-                    acc.platform
-                  );
-                  const selected = isTargetSelected(acc.platform, normalizedId);
-                  const trimmedDisplay = acc.displayName?.trim() || '';
-                  const hasDistinctDisplay =
-                    Boolean(trimmedDisplay) &&
-                    trimmedDisplay.toLowerCase() !== normalizedId.toLowerCase();
-                  return (
-                    <button
-                      key={acc.id}
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => toggleMonitoredAccount(acc)}
-                      title={`${hasDistinctDisplay ? `${trimmedDisplay} (${normalizedId})` : normalizedId} · ${acc.platform}`}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11.5px] font-medium transition-colors cursor-pointer disabled:opacity-50 ${
-                        selected
-                          ? 'border-[#1D28F2] bg-[#EEF0FF] text-[#1D28F2]'
-                          : 'border-[#DFD7C5] bg-[#F4EFE2]/70 text-[#121224] hover:border-[#BDB29E]'
-                      }`}
-                    >
-                      <span
-                        title={acc.platform}
-                        className="inline-flex items-center shrink-0"
-                      >
-                        <SourceIcon
-                          source={acc.platform}
-                          className="w-3.5 h-3.5 shrink-0"
-                        />
-                      </span>
-                      {acc.avatarUrl && (
-                        <TargetChipAvatar
-                          avatarUrl={acc.avatarUrl}
-                          label={hasDistinctDisplay ? trimmedDisplay : normalizedId}
-                        />
-                      )}
-                      <span className="truncate max-w-[200px]">
-                        {hasDistinctDisplay ? trimmedDisplay : normalizedId} · {acc.platform}
-                      </span>
-                      {selected && (
-                        <Check className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
 
           {/* Inline add @username or packageId with live autocomplete */}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
@@ -1390,6 +1303,74 @@ export function KeywordScopeSelector({
               })}
             </div>
           )}
+
+          {value.scopeType === 'account_content' && (
+            <div className="pt-2.5 border-t border-[#EFE9DA] space-y-1.5">
+              <label
+                htmlFor="scope-specific-post-url"
+                className="flex items-center gap-1.5 text-[11px] font-semibold text-[#121224]"
+              >
+                <Link2
+                  className="w-3.5 h-3.5 text-[#5B5A6E]"
+                  aria-hidden="true"
+                />
+                <span>Link Postingan atau Aplikasi Spesifik</span>
+                <span className="font-normal text-[#6B645C]">(Opsional)</span>
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  id="scope-specific-post-url"
+                  type="url"
+                  value={urlInput}
+                  disabled={disabled}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && urlInput.trim()) {
+                      e.preventDefault();
+                      handleAddUrls();
+                    }
+                  }}
+                  placeholder="https://www.tiktok.com/@akun/video/... atau link Play Store"
+                  className="flex-1 min-w-0 h-9 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] px-3 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={disabled || !/^https?:\/\//i.test(urlInput.trim())}
+                  onClick={handleAddUrls}
+                  className="h-9 px-3 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] hover:border-[#1D28F2] hover:text-[#1D28F2] text-xs font-semibold text-[#121224] transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                >
+                  Tambah
+                </button>
+              </div>
+              {value.postUrls.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  {value.postUrls.map((u) => (
+                    <span
+                      key={u}
+                      title={u}
+                      className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] text-[#121224] max-w-full"
+                    >
+                      <span className="truncate max-w-[260px]">{u}</span>
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        aria-label={`Hapus link ${u}`}
+                        onClick={() =>
+                          onChange({
+                            ...value,
+                            postUrls: value.postUrls.filter((x) => x !== u),
+                          })
+                        }
+                        className="text-[#6B645C] hover:text-rose-600 cursor-pointer shrink-0"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -1406,21 +1387,22 @@ interface KeywordAdvancedFiltersProps {
 export function KeywordAdvancedFilters({
   value,
   onChange,
-  selectedSources = [],
+  selectedSources,
   disabled = false,
 }: KeywordAdvancedFiltersProps) {
   const [excludeInput, setExcludeInput] = useState('');
-  const [urlInput, setUrlInput] = useState('');
 
+  const isPlayStoreActive =
+    selectedSources !== undefined
+      ? selectedSources.includes('Play Store')
+      : true;
   const showPlayStoreRating =
-    value.scopeType !== 'account_mentions' &&
-    (selectedSources.length === 0 || selectedSources.includes('Play Store'));
+    value.scopeType !== 'account_mentions' && isPlayStoreActive;
 
   const activeFilterCount =
-    (value.maxRating != null ? 1 : 0) +
+    (showPlayStoreRating && value.maxRating != null ? 1 : 0) +
     (value.dateRangeDays != null ? 1 : 0) +
-    (value.excludeKeywords.length > 0 ? 1 : 0) +
-    (value.postUrls.length > 0 ? 1 : 0);
+    (value.excludeKeywords.length > 0 ? 1 : 0);
 
   const handleAddExclude = () => {
     const words = parseCommaWords(excludeInput);
@@ -1435,21 +1417,6 @@ export function KeywordAdvancedFilters({
     }
     onChange({ ...value, excludeKeywords: next });
     setExcludeInput('');
-  };
-
-  const handleAddUrls = () => {
-    const urls = parseUrlLines(urlInput);
-    if (urls.length === 0) return;
-    const seen = new Set(value.postUrls.map((u) => u.toLowerCase()));
-    const next = [...value.postUrls];
-    for (const u of urls) {
-      if (!seen.has(u.toLowerCase())) {
-        seen.add(u.toLowerCase());
-        next.push(u);
-      }
-    }
-    onChange({ ...value, postUrls: next });
-    setUrlInput('');
   };
 
   return (
@@ -1508,7 +1475,9 @@ export function KeywordAdvancedFilters({
           )}
 
           {/* Date range */}
-          <div className="space-y-1.5">
+          <div
+            className={`space-y-1.5 ${showPlayStoreRating ? '' : 'col-span-full'}`}
+          >
             <span className="block text-[11px] font-semibold text-[#121224]">
               Rentang Waktu
             </span>
@@ -1599,64 +1568,6 @@ export function KeywordAdvancedFilters({
             </div>
           )}
         </div>
-
-        {/* Specific Post / Video / App URLs */}
-        <div className="space-y-1.5">
-          <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[#121224]">
-            <Link2 className="w-3.5 h-3.5 text-[#5B5A6E]" aria-hidden="true" />
-            <span>Link Postingan atau Aplikasi Spesifik</span>
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="url"
-              value={urlInput}
-              disabled={disabled}
-              onChange={(e) => setUrlInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && urlInput.trim()) {
-                  e.preventDefault();
-                  handleAddUrls();
-                }
-              }}
-              placeholder="https://www.tiktok.com/@akun/video/... atau URL postingan"
-              className="flex-1 min-w-0 h-8.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] px-3 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:outline-none"
-            />
-            <button
-              type="button"
-              disabled={disabled || !/^https?:\/\//i.test(urlInput.trim())}
-              onClick={handleAddUrls}
-              className="h-8.5 px-2.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] hover:border-[#1D28F2] text-[11px] font-semibold text-[#121224] cursor-pointer disabled:opacity-50"
-            >
-              Tambah
-            </button>
-          </div>
-          {value.postUrls.length > 0 && (
-            <div className="flex flex-wrap gap-1.5 pt-1">
-              {value.postUrls.map((u) => (
-                <span
-                  key={u}
-                  title={u}
-                  className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] text-[#121224] max-w-full"
-                >
-                  <span className="truncate max-w-[260px]">{u}</span>
-                  <button
-                    type="button"
-                    disabled={disabled}
-                    onClick={() =>
-                      onChange({
-                        ...value,
-                        postUrls: value.postUrls.filter((x) => x !== u),
-                      })
-                    }
-                    className="text-[#6B645C] hover:text-rose-600 cursor-pointer shrink-0"
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </span>
-              ))}
-            </div>
-          )}
-        </div>
       </div>
     </details>
   );
@@ -1676,18 +1587,15 @@ export function resolveScopeSubmission(
   dateRangeDays: 7 | 30 | 90 | null;
   excludeKeywords: string[];
 } {
+  const activePostUrls =
+    scope.scopeType === 'account_content' || scope.scopeType === 'post_urls'
+      ? scope.postUrls
+      : [];
   let effectiveScope: KeywordScopeType = scope.scopeType;
   if (
-    effectiveScope === 'global' &&
-    scope.postUrls.length > 0 &&
-    !hasKeywords &&
-    scope.targetAccounts.length === 0
-  ) {
-    effectiveScope = 'post_urls';
-  } else if (
     effectiveScope === 'account_content' &&
     scope.targetAccounts.length === 0 &&
-    scope.postUrls.length > 0
+    activePostUrls.length > 0
   ) {
     effectiveScope = 'post_urls';
   }
@@ -1699,8 +1607,8 @@ export function resolveScopeSubmission(
       effectiveScope === 'account_mentions'
         ? scope.targetAccounts
         : [],
-    postUrls: scope.postUrls,
-    maxRating: scope.maxRating,
+    postUrls: activePostUrls,
+    maxRating: effectiveScope === 'account_mentions' ? null : scope.maxRating,
     dateRangeDays: scope.dateRangeDays,
     excludeKeywords: scope.excludeKeywords,
   };

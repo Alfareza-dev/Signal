@@ -9,11 +9,16 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import {
+  AuthenticatedRequest,
+  requireActorId,
+} from '../prisma/ownership.service';
 import {
   CreateAccountDto,
   CreateSocialAccountSlotDto,
@@ -33,128 +38,189 @@ export class ConfigController {
   constructor(private readonly configService: ConfigService) {}
 
   @Get('settings')
-  getSettings() {
-    return this.configService.getSettings();
+  getSettings(@Req() req: AuthenticatedRequest) {
+    return this.configService.getSettings(requireActorId(req));
   }
 
   @Patch('settings')
-  updateSettings(@Body() dto: UpdateSettingsDto) {
-    return this.configService.updateSettings(dto);
+  updateSettings(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateSettingsDto
+  ) {
+    return this.configService.updateSettings(requireActorId(req), dto);
   }
 
   @Get('config')
-  getConfig() {
-    return this.configService.getSettings();
+  getConfig(@Req() req: AuthenticatedRequest) {
+    return this.configService.getSettings(requireActorId(req));
   }
 
   @Patch('config')
-  updateConfig(@Body() dto: UpdateSettingsDto) {
-    return this.configService.updateSettings(dto);
+  updateConfig(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateSettingsDto
+  ) {
+    return this.configService.updateSettings(requireActorId(req), dto);
   }
 
   @Delete('settings/ai-cache')
-  clearAiCache() {
-    return this.configService.clearAiCache();
+  clearAiCache(@Req() req: AuthenticatedRequest) {
+    return this.configService.clearAiCache(requireActorId(req));
   }
 
   @Post('settings/test-llm')
-  testLlmConnection(@Body() dto: TestLlmDto) {
-    return this.configService.testLlmConnection(dto);
+  testLlmConnection(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: TestLlmDto
+  ) {
+    return this.configService.testLlmConnection(requireActorId(req), dto);
   }
 
   @Post('config/ai/test')
-  testAiConnection(@Body() dto: TestLlmDto) {
-    return this.configService.testLlmConnection(dto);
+  testAiConnection(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: TestLlmDto
+  ) {
+    return this.configService.testLlmConnection(requireActorId(req), dto);
   }
 
   @Post('settings/llm-models')
-  listLlmModels(@Body() dto: ListLlmModelsDto) {
-    return this.configService.listLlmModels(dto);
+  listLlmModels(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ListLlmModelsDto
+  ) {
+    return this.configService.listLlmModels(requireActorId(req), dto);
   }
 
   @Get('settings/social-accounts')
-  listSocialAccounts(@Query('platform') platform?: string) {
-    return this.configService.listSocialAccounts(platform);
+  listSocialAccounts(
+    @Req() req: AuthenticatedRequest,
+    @Query('platform') platform?: string
+  ) {
+    return this.configService.listSocialAccounts(requireActorId(req), platform);
   }
 
   @Post('settings/social-accounts')
-  createSocialAccountSlot(@Body() dto: CreateSocialAccountSlotDto) {
-    return this.configService.createSocialAccountSlot(dto);
+  createSocialAccountSlot(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CreateSocialAccountSlotDto
+  ) {
+    return this.configService.createSocialAccountSlot(requireActorId(req), dto);
   }
 
   @Patch('settings/social-accounts/:id')
   updateSocialAccountSlot(
+    @Req() req: AuthenticatedRequest,
     @Param('id') id: string,
     @Body() dto: UpdateSocialAccountSlotDto
   ) {
-    return this.configService.updateSocialAccountSlot(id, dto);
+    return this.configService.updateSocialAccountSlot(
+      requireActorId(req),
+      id,
+      dto
+    );
   }
 
   @Delete('settings/social-accounts/:id')
-  deleteSocialAccountSlot(@Param('id') id: string) {
-    return this.configService.deleteSocialAccountSlot(id);
+  deleteSocialAccountSlot(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string
+  ) {
+    return this.configService.deleteSocialAccountSlot(requireActorId(req), id);
   }
 
   @Post('settings/social-connect')
-  connectSocialAccount(@Body() dto: SocialConnectDto) {
-    return this.configService.connectSocialAccount(dto);
+  connectSocialAccount(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: SocialConnectDto
+  ) {
+    return this.configService.connectSocialAccount(requireActorId(req), dto);
   }
 
   @Post('settings/social-disconnect/:platform')
   disconnectSocialAccount(
+    @Req() req: AuthenticatedRequest,
     @Param('platform') platform: string,
     @Query('accountId') accountId?: string
   ) {
-    return this.configService.disconnectSocialAccount(platform, accountId);
+    return this.configService.disconnectSocialAccount(
+      requireActorId(req),
+      platform,
+      accountId
+    );
   }
 
   @Post('settings/social-test/:platform')
   testSocialSession(
+    @Req() req: AuthenticatedRequest,
     @Param('platform') platform: string,
     @Query('accountId') accountId?: string
   ) {
-    return this.configService.testSocialSession(platform, accountId);
+    return this.configService.testSocialSession(
+      requireActorId(req),
+      platform,
+      accountId
+    );
   }
 
   @Get('thresholds')
-  getThresholds() {
-    return this.configService.getThresholds();
+  getThresholds(@Req() req: AuthenticatedRequest) {
+    return this.configService.getThresholds(requireActorId(req));
   }
 
   @Patch('thresholds')
-  updateThresholds(@Body() dto: UpdateThresholdDto) {
-    return this.configService.updateThresholds(dto);
+  updateThresholds(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: UpdateThresholdDto
+  ) {
+    return this.configService.updateThresholds(requireActorId(req), dto);
   }
 
   @Get(['config/monitored-accounts/search', 'monitored-accounts/search'])
   searchMonitoredAccounts(
+    @Req() req: AuthenticatedRequest,
     @Query('platform') platform?: string,
     @Query('q') q?: string
   ) {
-    return this.configService.searchMonitoredAccountCandidates(platform, q);
+    return this.configService.searchMonitoredAccountCandidates(
+      requireActorId(req),
+      platform,
+      q
+    );
   }
 
   @Get('monitored-accounts')
-  listMonitoredAccounts() {
-    return this.configService.listMonitoredAccounts();
+  listMonitoredAccounts(@Req() req: AuthenticatedRequest) {
+    return this.configService.listMonitoredAccounts(requireActorId(req));
   }
 
   @Post('monitored-accounts')
-  createMonitoredAccount(@Body() dto: CreateAccountDto) {
-    return this.configService.createMonitoredAccount(dto);
+  createMonitoredAccount(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: CreateAccountDto
+  ) {
+    return this.configService.createMonitoredAccount(requireActorId(req), dto);
   }
 
   @Patch('monitored-accounts/:id')
   updateMonitoredAccount(
+    @Req() req: AuthenticatedRequest,
     @Param('id') id: string,
     @Body() dto: UpdateAccountDto
   ) {
-    return this.configService.updateMonitoredAccount(id, dto);
+    return this.configService.updateMonitoredAccount(
+      requireActorId(req),
+      id,
+      dto
+    );
   }
 
   @Delete('monitored-accounts/:id')
-  deleteMonitoredAccount(@Param('id') id: string) {
-    return this.configService.deleteMonitoredAccount(id);
+  deleteMonitoredAccount(
+    @Req() req: AuthenticatedRequest,
+    @Param('id') id: string
+  ) {
+    return this.configService.deleteMonitoredAccount(requireActorId(req), id);
   }
 }
 

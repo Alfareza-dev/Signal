@@ -7,6 +7,7 @@ import {
 import { prisma } from '../prisma';
 
 export interface SocialLoginCaptureInput {
+  userId?: string;
   platform: SocialPlatformKey;
   username: string;
   password: string;
@@ -893,9 +894,11 @@ async function runTikTokLogin(
 export async function captureSocialSessionCookie(
   input: SocialLoginCaptureInput
 ): Promise<SocialLoginCaptureResult> {
-  const settings = await prisma.workspaceSetting
-    .findUnique({ where: { id: 'default' } })
-    .catch(() => null);
+  const settings = input.userId
+    ? await prisma.workspaceSetting
+        .findUnique({ where: { userId: input.userId } })
+        .catch(() => null)
+    : null;
 
   const userAgent = settings?.rotateUserAgent
     ? DESKTOP_USER_AGENTS[

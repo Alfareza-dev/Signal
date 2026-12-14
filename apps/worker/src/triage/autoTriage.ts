@@ -119,12 +119,21 @@ export async function classifyFindingsForPreTriage(
 
   const anchorCheckIndices = shouldCheckProjectAnchor
     ? initial
-        .map((res, idx) =>
-          res.suggestedStatus !== 'Noise / Archived' &&
-          !doesFindingMentionTarget(items[idx], targetTerms)
-            ? idx
-            : -1
-        )
+        .map((res, idx) => {
+          // Never override high-confidence heuristic Pain Point / Workaround (e.g. 1-3 star Play Store reviews or explicit complaints)
+          if (
+            res.suggestedStatus === 'Noise / Archived' ||
+            ((res.suggestedStatus === 'Pain Point' ||
+              res.suggestedStatus === 'Workaround') &&
+              res.confidence >= 0.72)
+          ) {
+            return -1;
+          }
+          if (doesFindingMentionTarget(items[idx], targetTerms)) {
+            return -1;
+          }
+          return idx;
+        })
         .filter((idx) => idx >= 0)
     : [];
 
@@ -141,10 +150,10 @@ export async function classifyFindingsForPreTriage(
           const itemVec = relVectors[k + 1];
           if (!itemVec) continue;
           const similarity = dotProduct(anchorVec, itemVec);
-          if (similarity < 0.23) {
+          if (similarity < 0.16) {
             initial[idx] = {
               suggestedStatus: 'Noise / Archived',
-              confidence: 0.87,
+              confidence: 0.82,
               reason: 'Konten di luar konteks topik project riset (MiniLM)',
               lane: 'noise',
             };

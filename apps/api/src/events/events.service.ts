@@ -5,6 +5,7 @@ import {
   OnModuleInit,
 } from '@nestjs/common';
 import {
+  AiBulkJobStateDto,
   WorkspaceRealtimeEvent,
   WorkspaceRealtimeEventType,
 } from '@signal/shared';
@@ -100,7 +101,7 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
     listener: (event: WorkspaceRealtimeEvent) => void
   ): () => void {
     const subscription = this.eventsSubject.subscribe((event) => {
-      if (event.ownerId === ownerId || event.ownerId === '*') {
+      if (event.ownerId === ownerId) {
         listener(event);
       }
     });
@@ -113,6 +114,7 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
     projectId?: string;
     versionId?: string;
     keywordId?: string;
+    job?: AiBulkJobStateDto;
   }) {
     if (!params.ownerId) return;
     const payload: WorkspaceRealtimeEvent = {
@@ -121,6 +123,7 @@ export class EventsService implements OnModuleInit, OnModuleDestroy {
       projectId: params.projectId,
       versionId: params.versionId,
       keywordId: params.keywordId,
+      ...(params.job ? { job: params.job } : {}),
       ts: new Date().toISOString(),
     };
 

@@ -206,6 +206,10 @@ const GENERIC_PROJECT_TOKENS = new Set([
   'testing',
   'test',
   'qa',
+  'live',
+  'audit',
+  'demo',
+  'sample',
   'analisis',
   'analisa',
   'evaluasi',
@@ -226,6 +230,28 @@ const GENERIC_PROJECT_TOKENS = new Set([
   'layanan',
 ]);
 
+export function normalizeBrandHandleToAnchor(raw: string): string {
+  const clean = raw
+    .replace(/^@+/, '')
+    .replace(/\s*\(.*?\)\s*$/, '')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  if (clean.length < 2 || clean.length > 36) return '';
+  if (/^[a-z0-9_]+(\.[a-z0-9_]+)+$/i.test(clean)) return '';
+  let firstWord = clean.split(/\s+/)[0] || clean;
+  // Strip common Indonesian/brand social handle suffixes: gojekindonesia -> gojek, bankbcaofficial -> bankbca
+  const stripped = firstWord
+    .replace(/(?:indonesia|official|support|helpdesk|care|app|id)$/i, '')
+    .trim();
+  if (stripped.length >= 3 && firstWord.length >= 6) {
+    firstWord = stripped;
+  }
+  if (firstWord.length < 2 || GENERIC_PROJECT_TOKENS.has(firstWord.toLowerCase())) {
+    return '';
+  }
+  return firstWord;
+}
+
 export function extractSmartBrandAnchors(input: {
   targetAccounts?: KeywordScopeTargetAccount[];
   monitoredHandles?: string[];
@@ -234,17 +260,8 @@ export function extractSmartBrandAnchors(input: {
   const anchors: string[] = [];
   const seen = new Set<string>();
   const pushAnchor = (raw: string) => {
-    const clean = raw
-      .replace(/^@+/, '')
-      .replace(/\s*\(.*?\)\s*$/, '')
-      .replace(/[_-]+/g, ' ')
-      .trim();
-    if (clean.length < 2 || clean.length > 32) return;
-    if (/^[a-z0-9_]+(\.[a-z0-9_]+)+$/i.test(clean)) return;
-    const firstWord = clean.split(/\s+/)[0] || clean;
-    if (firstWord.length < 2 || GENERIC_PROJECT_TOKENS.has(firstWord.toLowerCase())) {
-      return;
-    }
+    const firstWord = normalizeBrandHandleToAnchor(raw);
+    if (!firstWord) return;
     const key = firstWord.toLowerCase();
     if (!seen.has(key)) {
       seen.add(key);
@@ -256,12 +273,8 @@ export function extractSmartBrandAnchors(input: {
     if (acc.displayName) pushAnchor(acc.displayName);
     if (acc.identifier) pushAnchor(acc.identifier);
   }
-  for (const h of input.monitoredHandles || []) {
-    pushAnchor(h);
-  }
-
-  // Fallback to project title words only if no explicit account targets/mentions exist
-  if (anchors.length === 0 && input.projectTitle) {
+  // Prefer clean human brand names from projectTitle before noisy social handles
+  if (input.projectTitle) {
     const tokens = input.projectTitle
       .replace(/[^a-zA-Z0-9À-ÖØ-öø-ÿ\s-]/g, ' ')
       .split(/\s+/)
@@ -269,6 +282,9 @@ export function extractSmartBrandAnchors(input: {
     for (const tok of tokens.slice(0, 2)) {
       pushAnchor(tok);
     }
+  }
+  for (const h of input.monitoredHandles || []) {
+    pushAnchor(h);
   }
 
   return anchors.slice(0, 3);
@@ -299,9 +315,10 @@ export function expandTermsWithBrand(
   const primaryBrand = brandAnchors[0];
   for (const term of cleanTerms) {
     const lower = term.toLowerCase();
-    const alreadyHasBrand = brandAnchors.some((b) =>
-      lower.includes(b.toLowerCase())
-    );
+    const alreadyHasBrand = brandAnchors.some((b) => {
+      const bn = b.toLowerCase();
+      return lower.includes(bn) || (bn.length >= 4 && lower.includes(bn.slice(0, 4)));
+    });
     if (!alreadyHasBrand && primaryBrand) {
       pushTerm(`${primaryBrand} ${term}`);
     }

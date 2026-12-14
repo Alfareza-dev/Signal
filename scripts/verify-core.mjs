@@ -6,7 +6,9 @@ const {
   buildAuthorFrequencyMap,
   buildKeywordDisplayQuery,
   calculateFindingScore,
+  classifyFindingHeuristic,
   deduplicateFindings,
+  detectStructuralSpam,
   extractCoreQueryTerms,
   isWithinDateRange,
   matchesCoreQueryTerms,
@@ -15,7 +17,16 @@ const {
   parseOpenAlexSearchQueries,
   validateKeywordQuery,
 } = require('../packages/shared/dist/index.js');
-const { LlmClientService } = require('../apps/api/dist/ai/llm-client.service.js');
+const {
+  LlmCancelledError,
+  LlmClientService,
+  DEFAULT_LLM_TIMEOUT_MS,
+  DEFAULT_LLM_RETRY_DELAYS_MS,
+} = require('../apps/api/dist/ai/llm-client.service.js');
+const {
+  AiOrchestratorService,
+  AI_BATCH_SIZE,
+} = require('../apps/api/dist/ai/ai-orchestrator.service.js');
 
 // 1. Scoring & mention radar check
 const threshold = {
@@ -160,5 +171,435 @@ const sixtyDaysAgoIso = new Date(Date.now() - 60 * 86_400_000).toISOString();
 assert.equal(isWithinDateRange(nowIso, 30), true);
 assert.equal(isWithinDateRange(sixtyDaysAgoIso, 30), false);
 assert.equal(isWithinDateRange(undefined, 30), true);
+
+// 6. LLM 150s timeout, 2x auto-retry (429/timeout), cancellation, and @5 batching verification
+assert.equal(DEFAULT_LLM_TIMEOUT_MS, 150_000);
+assert.deepEqual([...DEFAULT_LLM_RETRY_DELAYS_MS], [3000, 7000]);
+assert.equal(AI_BATCH_SIZE, 5);
+
+const originalFetch = globalThis.fetch;
+try {
+  // 6a. Retry on 429 model_concurrency -> AbortError -> 200 OK with onRetry callbacks
+  let attempts = 0;
+  const retryEvents = [];
+  globalThis.fetch = async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      return new Response(
+        JSON.stringify({ error: { message: 'model_concurrency limit reached (429)' } }),
+        { status: 429, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (attempts === 2) {
+      const abortErr = new Error('The operation was aborted');
+      abortErr.name = 'AbortError';
+      throw abortErr;
+    }
+    return new Response(
+      JSON.stringify({
+        choices: [{ message: { content: '{"ok":true}' } }],
+        usage: { total_tokens: 42 },
+      }),
+      { status: 200, headers: { 'content-type': 'application/json' } }
+    );
+  };
+
+  const retryRes = await llm.complete(
+    'sys',
+    'usr',
+    {
+      llmProvider: 'openai',
+      apiKey: 'sk-test-1234',
+      ollamaBaseUrl: 'http://localhost:11434',
+      temperature: 0.2,
+      maxOutputTokens: 128,
+      strictStructuredJson: true,
+    },
+    150_000,
+    [10, 20],
+    {
+      onRetry: (evt) => {
+        retryEvents.push(evt);
+      },
+    }
+  );
+  assert.equal(attempts, 3);
+  assert.equal(retryRes.text, '{"ok":true}');
+  assert.equal(retryEvents.length, 2);
+  assert.deepEqual(
+    retryEvents.map((e) => e.attempt),
+    [1, 2]
+  );
+
+  // 6b. Timeout exhaustion produces distinct timeout error
+  let timeoutAttempts = 0;
+  globalThis.fetch = async () => {
+    timeoutAttempts += 1;
+    const abortErr = new Error('Timeout');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  };
+  await assert.rejects(
+    () =>
+      llm.complete(
+        'sys',
+        'usr',
+        {
+          llmProvider: 'openai',
+          apiKey: 'sk-test-1234',
+          ollamaBaseUrl: 'http://localhost:11434',
+          temperature: 0.2,
+          maxOutputTokens: 128,
+          strictStructuredJson: true,
+        },
+        150_000,
+        [5, 5]
+      ),
+    /Timeout AI \(150 detik\)/
+  );
+  assert.equal(timeoutAttempts, 3);
+
+  // 6c. Auth HTTP 401 fails fast without retrying
+  let authAttempts = 0;
+  globalThis.fetch = async () => {
+    authAttempts += 1;
+    return new Response(
+      JSON.stringify({ error: { message: 'Invalid API key' } }),
+      { status: 401, headers: { 'content-type': 'application/json' } }
+    );
+  };
+  await assert.rejects(
+    () =>
+      llm.complete(
+        'sys',
+        'usr',
+        {
+          llmProvider: 'openai',
+          apiKey: 'sk-bad',
+          ollamaBaseUrl: 'http://localhost:11434',
+          temperature: 0.2,
+          maxOutputTokens: 128,
+          strictStructuredJson: true,
+        },
+        150_000,
+        [5, 5]
+      ),
+    /Invalid API key/
+  );
+  assert.equal(authAttempts, 1);
+
+  // 6d-cancel. AbortSignal immediately stops fetch and skips retries with LlmCancelledError
+  let cancelAttempts = 0;
+  const cancelController = new AbortController();
+  globalThis.fetch = async (_url, init) => {
+    cancelAttempts += 1;
+    setTimeout(() => cancelController.abort(), 15);
+    return new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener(
+        'abort',
+        () => {
+          const abortErr = new Error('Aborted by user');
+          abortErr.name = 'AbortError';
+          reject(abortErr);
+        },
+        { once: true }
+      );
+    });
+  };
+  await assert.rejects(
+    () =>
+      llm.complete(
+        'sys',
+        'usr',
+        {
+          llmProvider: 'openai',
+          apiKey: 'sk-test-1234',
+          ollamaBaseUrl: 'http://localhost:11434',
+          temperature: 0.2,
+          maxOutputTokens: 128,
+          strictStructuredJson: true,
+        },
+        150_000,
+        [20, 40],
+        { signal: cancelController.signal }
+      ),
+    (err) => err instanceof LlmCancelledError
+  );
+  assert.equal(cancelAttempts, 1);
+} finally {
+  globalThis.fetch = originalFetch;
+}
+
+// 6d. Verify 71 findings batch in chunks of 5 with concise fields, stage events, & cancellation
+const batchCalls = [];
+const mockLlmClient = {
+  canCallProvider: () => true,
+  completeJson: async (_sys, userPrompt) => {
+    const parsed = JSON.parse(userPrompt);
+    const quotes = parsed.quotes || parsed.findings || [];
+    batchCalls.push(quotes);
+    return {
+      data: {
+        items: quotes.map((q) => ({
+          code: q.code,
+          quadrant: 'says',
+          insightSummary: 'Keluhan singkat',
+          cleanedQuote: q.text,
+          status: 'Pain Point',
+        })),
+      },
+      rawText: '{}',
+      tokensUsed: 100,
+      provider: 'openai',
+      model: 'gpt-4o-mini',
+    };
+  },
+};
+const orchestrator = new AiOrchestratorService(mockLlmClient);
+const sample71 = Array.from({ length: 71 }, (_, idx) => ({
+  id: `id-${idx + 1}`,
+  code: `FND-${101 + idx}`,
+  quote: `Aplikasi error OTP pada percobaan ke-${idx + 1}`,
+  author: `@user${idx}`,
+  source: 'Play Store',
+  status: 'raw',
+  sentimentLabel: 'pain',
+  score: 12,
+}));
+const batchEvents = [];
+const stageEvents = [];
+const empathyResult = await orchestrator.classifyEmpathyQuadrants(
+  sample71,
+  {
+    mode: 'cloud_token',
+    cloudVendor: 'openai',
+    model: 'gpt-4o-mini',
+    baseUrl: 'https://api.openai.com/v1',
+    apiKey: 'sk-test',
+    localApiKey: '',
+    maxQuotesPerRun: 0,
+    includeRawFindings: true,
+    runtimeConfig: {
+      llmProvider: 'openai',
+      apiKey: 'sk-test',
+      ollamaBaseUrl: 'http://localhost:11434',
+      temperature: 0.2,
+      maxOutputTokens: 1500,
+      strictStructuredJson: true,
+    },
+  },
+  'id',
+  {
+    onStageChange: (evt) => {
+      stageEvents.push(evt);
+    },
+    onBatchComplete: (info) => {
+      batchEvents.push(info);
+    },
+  }
+);
+assert.equal(empathyResult.size, 71);
+assert.equal(batchCalls.length, 15);
+assert.deepEqual(
+  batchCalls.map((b) => b.length),
+  [5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5, 1]
+);
+assert.deepEqual(Object.keys(batchCalls[0][0]).sort(), [
+  'code',
+  'score',
+  'sentimentLabel',
+  'text',
+]);
+assert.equal(batchEvents.length, 15);
+assert.deepEqual(
+  batchEvents.map((e) => e.processedItems),
+  [5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 71]
+);
+assert.equal(
+  stageEvents.some((e) => e.stage === 'waiting_llm' && e.modelName === 'gpt-4o-mini'),
+  true
+);
+assert.equal(
+  stageEvents.some((e) => e.stage === 'saving' && e.currentBatch === 15),
+  true
+);
+
+// Verify AbortSignal cancels between batches cleanly
+const partialCancelCalls = [];
+const midCancelController = new AbortController();
+const midCancelOrchestrator = new AiOrchestratorService({
+  ...mockLlmClient,
+  completeJson: async (sys, userPrompt) => {
+    const out = await mockLlmClient.completeJson(sys, userPrompt);
+    partialCancelCalls.push(1);
+    midCancelController.abort();
+    return out;
+  },
+});
+await assert.rejects(
+  () =>
+    midCancelOrchestrator.classifyEmpathyQuadrants(
+      sample71.slice(0, 12),
+      {
+        mode: 'cloud_token',
+        cloudVendor: 'openai',
+        model: 'gpt-4o-mini',
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: 'sk-test',
+        localApiKey: '',
+        maxQuotesPerRun: 0,
+        includeRawFindings: true,
+        runtimeConfig: {
+          llmProvider: 'openai',
+          apiKey: 'sk-test',
+          ollamaBaseUrl: 'http://localhost:11434',
+          temperature: 0.2,
+          maxOutputTokens: 1500,
+          strictStructuredJson: true,
+        },
+      },
+      'id',
+      { signal: midCancelController.signal }
+    ),
+  (err) => err instanceof LlmCancelledError
+);
+assert.equal(partialCancelCalls.length, 1);
+
+// 7. Smart Pre-Filter: Official CS, Fake WA Scam, Creator Template, Neutral Fallback & Slang Complaint
+const officialCsSpam = detectStructuralSpam(
+  '@rwdo_ Kami turut prihatin atas kendala yang Bapak/Ibu Pelanggan alami. Saat ini tidak ada kendala pada sistem.',
+  [],
+  '@HaloBCA'
+);
+assert.equal(officialCsSpam?.kind, 'official_cs');
+const officialCsTriage = classifyFindingHeuristic({
+  quote: 'Kami turut prihatin atas kendala yang Bapak/Ibu Pelanggan alami.',
+  author: '@HaloBCA',
+  source: 'X / Twitter',
+});
+assert.equal(officialCsTriage.suggestedStatus, 'Noise / Archived');
+assert.ok(officialCsTriage.confidence >= 0.9);
+
+const csScamSpam = detectStructuralSpam(
+  'Layanan Customer Service BCA untuk Kendala myBCA dapat dihubungi melalui WhatsApp 085770000217 atau Halo BCA 1500888.',
+  [],
+  '@Badrul Jamal'
+);
+assert.equal(csScamSpam?.kind, 'cs_scam');
+const csScamTriage = classifyFindingHeuristic({
+  quote:
+    'Layanan Customer Service BCA untuk Kendala myBCA dapat dihubungi melalui WhatsApp 085770000217 atau Halo BCA 1500888.',
+  author: '@Badrul Jamal',
+  source: 'Facebook',
+});
+assert.equal(csScamTriage.suggestedStatus, 'Noise / Archived');
+assert.ok(csScamTriage.confidence >= 0.94);
+
+const officialEduTriage = classifyFindingHeuristic({
+  quote:
+    'Mau akses myBCA atau haloBCA tapi bingung karena lupa BCA ID? Kalem, simak cara atasinya di video ini! Selengkapnya cek bca.id/lupabcaid #Edukatips',
+  author: '@bankbca',
+  source: 'TikTok',
+});
+assert.equal(officialEduTriage.suggestedStatus, 'Noise / Archived');
+assert.ok(officialEduTriage.confidence >= 0.89);
+
+const neutralQuestionTriage = classifyFindingHeuristic({
+  quote: 'bedanya myBCA sama haloBCA apa sih gais, selain dr segi tampilan yaaa',
+  author: '@greatfina',
+  source: 'Threads',
+});
+assert.equal(neutralQuestionTriage.suggestedStatus, 'Raw / Perlu Triage');
+
+const slangComplaintTriage = classifyFindingHeuristic({
+  quote: 'woi my bca error kah gue login error mulu jir @HaloBCA',
+  author: '@rwdo_',
+  source: 'X / Twitter',
+});
+assert.equal(slangComplaintTriage.suggestedStatus, 'Pain Point');
+assert.ok(slangComplaintTriage.confidence >= 0.8);
+
+// 8. Backend Local-Mode Guards for Reasoning & Generative AI (while keeping Cek Bukti working)
+const localOnlyConfig = orchestrator.resolveConfig(null, {
+  providerMode: 'local',
+});
+await assert.rejects(
+  () =>
+    orchestrator.classifyEmpathyQuadrants(
+      sample71.slice(0, 2),
+      localOnlyConfig,
+      'id'
+    ),
+  /LLM Eksternal/
+);
+await assert.rejects(
+  () =>
+    orchestrator.generateSynthesis({
+      config: localOnlyConfig,
+      lang: 'id',
+      clustersContext: [
+        {
+          id: 'c1',
+          theme: 'Kendala Login',
+          description: 'Gagal login',
+          findingIds: ['FND-101'],
+          frequency: 1,
+          evidenceQuotes: [
+            {
+              id: 'FND-101',
+              quote: 'Aplikasi gagal login terus',
+              source: 'Play Store',
+              author: '@u1',
+              status: 'pain',
+            },
+          ],
+        },
+      ],
+      allValidCodes: ['FND-101'],
+    }),
+  /LLM Eksternal/
+);
+await assert.rejects(
+  () =>
+    orchestrator.generateHumanTalkReply({
+      config: localOnlyConfig,
+      lang: 'id',
+      point: {
+        title: 'Kendala Login',
+        description: 'Gagal login',
+        currentMoscow: 'Must-Have',
+        validationStatus: 'pending',
+      },
+      evidenceFindings: [],
+      candidateVersionFindings: [],
+      chatHistory: [],
+      researcherMessage: 'Pertajam solusi untuk masalah ini',
+    }),
+  /LLM Eksternal/
+);
+const evidenceLookupReply = await orchestrator.generateHumanTalkReply({
+  config: localOnlyConfig,
+  lang: 'id',
+  point: {
+    title: 'Kendala Login',
+    description: 'Gagal login',
+    currentMoscow: 'Must-Have',
+    validationStatus: 'pending',
+  },
+  evidenceFindings: [
+    {
+      code: 'FND-101',
+      quote: 'Aplikasi gagal login terus',
+      source: 'Play Store',
+      author: '@u1',
+      score: 12,
+      status: 'pain',
+    },
+  ],
+  candidateVersionFindings: [],
+  chatHistory: [],
+  researcherMessage: 'Cek bukti terkait',
+});
+assert.match(evidenceLookupReply.replyText, /FND-101/);
 
 console.log('[verify-core] All core production assertions passed.');

@@ -1,10 +1,10 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { AvatarProxyController, ConfigController } from './config.controller';
 import { ConfigService } from './config.service';
 
 @Module({
-  imports: [AuthModule],
+  imports: [forwardRef(() => AuthModule)],
   controllers: [ConfigController, AvatarProxyController],
   providers: [ConfigService],
   exports: [ConfigService],

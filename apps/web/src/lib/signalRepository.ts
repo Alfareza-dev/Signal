@@ -227,9 +227,12 @@ export function useCurrentUserQuery(enabled: boolean) {
   });
 }
 
-export function useWorkspaceBootstrapQuery(enabled: boolean = true) {
+export function useWorkspaceBootstrapQuery(
+  enabled: boolean = true,
+  userId?: string
+) {
   return useQuery({
-    queryKey: ['workspace', DATA_MODE],
+    queryKey: ['workspace', DATA_MODE, userId || 'anon'],
     enabled:
       enabled && (DATA_MODE === 'local' || Boolean(getAuthToken())),
     queryFn: () => fetchWorkspaceBootstrapData(DATA_MODE),
@@ -243,8 +246,8 @@ export function useLoginMutation() {
     mutationFn: (payload: LoginRequestDto) =>
       loginWorkspaceSession(payload, DATA_MODE),
     onSuccess: () => {
-      queryClient.removeQueries({ queryKey: ['workspace'] });
-      queryClient.invalidateQueries({ queryKey: ['auth-me'] });
+      queryClient.clear();
+      void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
     },
   });
 }
@@ -275,7 +278,7 @@ export function useUpdateProfileMutation() {
       return updated;
     },
     onSuccess: (updated) => {
-      queryClient.setQueryData(['auth-me'], updated);
+      queryClient.setQueryData(['auth-me', DATA_MODE], updated);
       queryClient.invalidateQueries({ queryKey: ['auth-me'] });
       queryClient.invalidateQueries({ queryKey: ['admin-users'] });
     },
@@ -319,9 +322,9 @@ export function useChangePasswordMutation() {
   });
 }
 
-export function useUserSessionsQuery(enabled = true) {
+export function useUserSessionsQuery(enabled = true, userId?: string) {
   return useQuery({
-    queryKey: ['auth-sessions', DATA_MODE],
+    queryKey: ['auth-sessions', DATA_MODE, userId || 'anon'],
     enabled,
     queryFn: async (): Promise<UserSessionDto[]> => {
       if (DATA_MODE === 'api') {
@@ -386,9 +389,9 @@ export function useRevokeOtherSessionsMutation() {
   });
 }
 
-export function useAdminUsersQuery(enabled: boolean) {
+export function useAdminUsersQuery(enabled: boolean, userId?: string) {
   return useQuery({
-    queryKey: ['admin-users', DATA_MODE],
+    queryKey: ['admin-users', DATA_MODE, userId || 'anon'],
     enabled,
     queryFn: async (): Promise<AdminUserItemDto[]> => {
       if (DATA_MODE === 'api') {

@@ -43,10 +43,15 @@ model User {
   passwordResetRequestedAt   DateTime?
   passwordResetCodeHash      String?
   passwordResetCodeExpiresAt DateTime?
-  createdAt                  DateTime      @default(now())
-  updatedAt                  DateTime      @updatedAt
+  createdAt                  DateTime               @default(now())
+  updatedAt                  DateTime               @updatedAt
   projects                   Project[]
   sessions                   UserSession[]
+  workspaceSetting           WorkspaceSetting?
+  thresholdConfig            ThresholdConfig?
+  monitoredAccounts          MonitoredAccount[]
+  socialScraperAccounts      SocialScraperAccount[]
+  aiInsightCaches            AiInsightCache[]
 }
 
 model UserSession {
@@ -65,7 +70,9 @@ model UserSession {
 }
 
 model WorkspaceSetting {
-  id                            String   @id @default("default")
+  id                            String   @id @default(cuid())
+  userId                        String   @unique
+  user                          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   strictZeroAI                  Boolean  @default(false)
   localClusteringModel          String   @default("minilm-l12-v2")
   clusteringSimilarityThreshold Float    @default(0.52)
@@ -109,7 +116,9 @@ model WorkspaceSetting {
 }
 
 model ThresholdConfig {
-  id                        String   @id @default("default")
+  id                        String   @id @default(cuid())
+  userId                    String   @unique
+  user                      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   enabled                   Boolean  @default(true)
   autoArchiveBelowThreshold Boolean  @default(false)
   scoreThreshold            Int      @default(10)
@@ -120,6 +129,8 @@ model ThresholdConfig {
 
 model MonitoredAccount {
   id          String   @id @default(cuid())
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   handle      String
   platform    String
   category    String
@@ -131,11 +142,14 @@ model MonitoredAccount {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  @@unique([platform, handle])
+  @@unique([userId, platform, handle])
+  @@index([userId, active])
 }
 
 model SocialScraperAccount {
   id                  String      @id @default(cuid())
+  userId              String
+  user                User        @relation(fields: [userId], references: [id], onDelete: Cascade)
   platform            String
   label               String
   sessionEnc          String      @default("")
@@ -147,16 +161,16 @@ model SocialScraperAccount {
   consecutiveFailures Int         @default(0)
   createdAt           DateTime    @default(now())
   updatedAt           DateTime    @updatedAt
-  scrapeLogs ScrapeLog[]
+  scrapeLogs          ScrapeLog[]
 
-  @@unique([platform, label])
-  @@index([platform, active, status])
+  @@unique([userId, platform, label])
+  @@index([userId, platform, active, status])
 }
 
 model Project {
   id              String            @id @default(cuid())
-  ownerId         String?
-  owner           User?             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  ownerId         String
+  owner           User              @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   name            String
   description     String            @default("")
   activeVersionId String?
@@ -355,9 +369,14 @@ model MoscowItem {
 
 model AiInsightCache {
   id          String   @id @default(cuid())
-  cacheKey    String   @unique
+  userId      String
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  cacheKey    String
   payload     Json
   tokensSaved Int      @default(0)
   expiresAt   DateTime
   createdAt   DateTime @default(now())
+
+  @@unique([userId, cacheKey])
+  @@index([userId])
 }

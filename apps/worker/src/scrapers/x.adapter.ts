@@ -17,12 +17,14 @@ import {
 
 function buildShortXFallbackQueries(
   rawQuery: string,
-  targetAccounts: ScrapeAdapterContext['targetAccounts']
+  targetAccounts: ScrapeAdapterContext['targetAccounts'],
+  contextBrandAnchors?: string[]
 ): string[] {
   const coreTerms = extractCoreQueryTerms(rawQuery);
   const brandAnchors = Array.from(
-    new Set(
-      (targetAccounts || [])
+    new Set([
+      ...(contextBrandAnchors || []).map((b) => b.trim()).filter((b) => b.length >= 2),
+      ...(targetAccounts || [])
         .map((acc) => {
           const disp = (acc.displayName || '').trim();
           const cleanId = (acc.identifier || '').trim().replace(/^@+/, '');
@@ -34,26 +36,35 @@ function buildShortXFallbackQueries(
           }
           return '';
         })
-        .filter((b) => b.length >= 2)
-    )
+        .filter((b) => b.length >= 2),
+    ])
   ).slice(0, 2);
+
+  const nonBrandTerms = coreTerms.filter(
+    (t) => !brandAnchors.some((b) => b.toLowerCase() === t.toLowerCase())
+  );
+  const effectiveTerms = nonBrandTerms.length > 0 ? nonBrandTerms : coreTerms;
 
   const candidates: string[] = [];
   for (const brand of brandAnchors) {
-    if (coreTerms.length > 0) {
-      candidates.push(`${brand} ${coreTerms.slice(0, 2).join(' ')}`);
-      if (coreTerms.length > 1) {
-        candidates.push(`${brand} ${coreTerms[0]}`);
+    if (effectiveTerms.length > 0) {
+      candidates.push(`${brand} ${effectiveTerms.slice(0, 2).join(' ')}`);
+      if (effectiveTerms.length > 1) {
+        candidates.push(`${brand} ${effectiveTerms[effectiveTerms.length - 1]}`);
+        candidates.push(`${brand} ${effectiveTerms[0]}`);
       }
     } else {
       candidates.push(brand);
     }
   }
-  if (coreTerms.length >= 2) {
-    candidates.push(coreTerms.slice(0, 2).join(' '));
-  }
-  if (coreTerms.length >= 1) {
-    candidates.push(coreTerms[0]);
+  // Only emit unbranded generic fallbacks when the project has NO brand anchors
+  if (brandAnchors.length === 0) {
+    if (coreTerms.length >= 2) {
+      candidates.push(coreTerms.slice(0, 2).join(' '));
+    }
+    if (coreTerms.length >= 1) {
+      candidates.push(coreTerms[0]);
+    }
   }
   return Array.from(
     new Set(candidates.map((q) => q.trim()).filter((q) => q.length >= 3))
@@ -160,7 +171,8 @@ export class XAdapter implements SourceAdapter {
       const remaining = Math.max(1, limit - collected.length);
       const shortFallbacks = buildShortXFallbackQueries(
         kwFilter || ctx.query,
-        ctx.targetAccounts
+        ctx.targetAccounts,
+        ctx.brandAnchors
       );
       const mergedTerms = Array.from(
         new Set([...searchTerms, ...shortFallbacks])

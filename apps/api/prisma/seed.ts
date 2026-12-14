@@ -70,16 +70,16 @@ async function main() {
 
   if (adminId) {
     await prisma.project.updateMany({
-      where: { ownerId: null },
+      where: { ownerId: null as unknown as string },
       data: { ownerId: adminId },
     });
   }
 
   await prisma.workspaceSetting.upsert({
-    where: { id: 'default' },
+    where: { userId: adminId },
     update: {},
     create: {
-      id: 'default',
+      userId: adminId,
       strictZeroAI: false,
       localClusteringModel: 'minilm-l12-v2',
       clusteringSimilarityThreshold: 0.52,
@@ -129,10 +129,10 @@ async function main() {
   });
 
   await prisma.thresholdConfig.upsert({
-    where: { id: 'default' },
+    where: { userId: adminId },
     update: {},
     create: {
-      id: 'default',
+      userId: adminId,
       scoreThreshold: 10,
       parameters: [
         {

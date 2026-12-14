@@ -7,17 +7,23 @@ import {
 } from '@nestjs/common';
 import { FindingStatusEnum, Prisma } from '@prisma/client';
 import {
+  AiBulkJobStateDto,
   AutoPopulateEmpathyMapResponseDto,
   classifyFindingHeuristic,
   ClusteringScope,
 } from '@signal/shared';
 import { createHash } from 'crypto';
+import { AiBackgroundJobService } from '../ai/ai-background-job.service';
 import {
+  AI_BATCH_SIZE,
   AiOrchestratorService,
   EmpathyClassificationResult,
   isTutorialOrPromoContent,
 } from '../ai/ai-orchestrator.service';
-import { LlmClientService } from '../ai/llm-client.service';
+import {
+  isLlmCancelledError,
+  LlmClientService,
+} from '../ai/llm-client.service';
 import {
   toFindingStatusEnum,
   toMoscowCategoryEnum,
@@ -81,6 +87,7 @@ export class SynthesisService {
     private readonly workerBridge: WorkerBridgeService,
     private readonly llmClient: LlmClientService,
     private readonly aiOrchestrator: AiOrchestratorService,
+    private readonly aiJobs: AiBackgroundJobService,
     private readonly ownership: OwnershipService,
     private readonly events: EventsService
   ) {}
@@ -108,7 +115,7 @@ export class SynthesisService {
     if (threshold !== undefined) {
       await this.prisma.workspaceSetting
         .updateMany({
-          where: { id: 'default' },
+          where: { userId },
           data: { clusteringSimilarityThreshold: threshold },
         })
         .catch(() => undefined);
@@ -486,7 +493,7 @@ export class SynthesisService {
     }
 
     const settings = await this.prisma.workspaceSetting.findUnique({
-      where: { id: 'default' },
+      where: { userId },
     });
 
     if (settings?.strictZeroAI && !dto.providerMode) {
@@ -498,11 +505,17 @@ export class SynthesisService {
     const monthStart = getCurrentMonthStart();
     const [aggTokens, monthVersions] = await Promise.all([
       this.prisma.discussionMessage.aggregate({
-        where: { createdAt: { gte: monthStart } },
+        where: {
+          createdAt: { gte: monthStart },
+          point: { version: { project: { ownerId: userId } } },
+        },
         _sum: { tokensUsed: true },
       }),
       this.prisma.researchVersion.findMany({
-        where: { updatedAt: { gte: monthStart } },
+        where: {
+          updatedAt: { gte: monthStart },
+          project: { ownerId: userId },
+        },
         select: { brief: true },
       }),
     ]);
@@ -615,24 +628,24 @@ export class SynthesisService {
       selectedClusters = autoCreated;
     }
 
+    if (dto.providerMode === 'local') {
+      throw new BadRequestException(
+        'Generate Sintesis AI & prioritas MoSCoW membutuhkan LLM Eksternal. Silakan atur API Key atau Endpoint di Pengaturan > Mesin AI.'
+      );
+    }
+
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
     const resolvedConfig = this.aiOrchestrator.resolveConfig(settings, {
-      providerMode: dto.providerMode,
+      providerMode: 'external',
     });
-    const provider =
-      resolvedConfig.mode === 'local_heuristic'
-        ? 'local_heuristic'
-        : resolvedConfig.cloudVendor;
+    const provider = resolvedConfig.cloudVendor;
     const modelName = resolvedConfig.model;
 
-    if (
-      resolvedConfig.mode !== 'local_heuristic' &&
-      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
-    ) {
+    if (!this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)) {
       throw new BadRequestException(
         resolvedConfig.cloudVendor === 'custom'
-          ? 'Endpoint Base URL AI Eksternal belum diisi. Buka Pengaturan > AI Engine untuk melengkapi konfigurasi.'
-          : 'API Key AI Eksternal belum diisi. Buka Pengaturan > AI Engine untuk mengisi API Key atau pilih mode AI Lokal.'
+          ? 'Endpoint Base URL LLM Eksternal belum diisi. Buka Pengaturan > Mesin AI untuk melengkapi konfigurasi.'
+          : 'LLM Eksternal belum dikonfigurasi. Buka Pengaturan > Mesin AI untuk mengisi API Key atau Endpoint.'
       );
     }
 
@@ -661,7 +674,9 @@ export class SynthesisService {
 
     if (settings?.enableCache) {
       const cached = await this.prisma.aiInsightCache.findUnique({
-        where: { cacheKey },
+        where: {
+          userId_cacheKey: { userId, cacheKey },
+        },
       });
       if (cached && cached.expiresAt > new Date()) {
         const cachedPayload = cached.payload as {
@@ -709,7 +724,7 @@ export class SynthesisService {
           await this.persistExtractedPoints(versionId, validPoints);
         }
         await this.prisma.workspaceSetting.update({
-          where: { id: 'default' },
+          where: { userId },
           data: { cacheHits: { increment: 1 } },
         });
         await this.events.emitWorkspaceEvent({
@@ -747,6 +762,8 @@ export class SynthesisService {
         source: string;
         author?: string;
         status?: FindingStatusEnum;
+        sentimentLabel?: string | null;
+        score?: number | null;
         interactions?: number;
         isDirectTag?: boolean;
       }[] = [];
@@ -760,6 +777,8 @@ export class SynthesisService {
             source: found.source,
             author: found.author,
             status: found.status,
+            sentimentLabel: found.sentimentLabel,
+            score: found.score,
             interactions: found.interactions,
             isDirectTag: found.isDirectTag,
           });
@@ -785,133 +804,323 @@ export class SynthesisService {
     );
     const allValidCodes = new Set(allValidCodesList);
 
-    let synthOut: Awaited<
-      ReturnType<AiOrchestratorService['generateSynthesis']>
-    >;
-    try {
-      synthOut = await this.aiOrchestrator.generateSynthesis({
-        config: resolvedConfig,
-        lang,
-        objective: dto.objective,
-        extraContext: dto.extraContext,
-        clustersContext,
-        allValidCodes: allValidCodesList,
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Koneksi ke AI gagal';
-      this.logger.warn(`AI synthesis call failed (${provider}): ${msg}`);
-      throw new BadRequestException(
-        `Gagal menjalankan sintesis AI (${provider}): ${msg}`
-      );
-    }
-
-    const generatedPoints = synthOut.points.map((pt, idx) => {
-      const fallbackCluster = selectedClusters[idx % selectedClusters.length];
-      const clusterCodes = Array.isArray(fallbackCluster.findingIds)
-        ? (fallbackCluster.findingIds as string[])
-        : [];
-      const verifiedEvidence = Array.isArray(pt.evidenceIds)
-        ? pt.evidenceIds
-            .filter((id): id is string => typeof id === 'string')
-            .map((id) => id.trim())
-            .filter((id) => allValidCodes.has(id))
-        : [];
-
-      return {
-        title: (pt.title || fallbackCluster.theme).trim(),
-        description: (pt.description || fallbackCluster.description).trim(),
-        suggestedMoscow: normalizeMoscowLabel(pt.suggestedMoscow),
-        evidenceIds:
-          verifiedEvidence.length > 0 ? verifiedEvidence : clusterCodes,
-      };
-    });
-
-    const reach = clampScore(synthOut.problemBrief.impactMatrix.reach, 6);
-    const severity = clampScore(synthOut.problemBrief.impactMatrix.severity, 7);
-    const virality = clampScore(synthOut.problemBrief.impactMatrix.virality, 5);
-    const impactScore = Number(((reach + severity + virality) / 3).toFixed(1));
-    const impactLevel =
-      impactScore >= 7.5 ? 'High' : impactScore >= 5 ? 'Medium' : 'Low';
-
-    const clusterThemes = Array.from(
-      new Set(
-        (generatedPoints.length > 0
-          ? generatedPoints.map((p) => p.title)
-          : selectedClusters.map((c) => c.theme)
-        )
-          .map((t) => (t || '').trim())
-          .filter(Boolean)
+    const totalItems = Math.max(
+      1,
+      clustersContext.reduce(
+        (acc, c) => acc + Math.max(1, c.evidenceQuotes.length),
+        0
       )
     );
-
-    const briefObject = {
-      id: `BRF-${versionId.slice(-6)}`,
-      generatedAt: new Date().toISOString().slice(0, 10),
-      clusterThemes,
-      problemStatement:
-        synthOut.problemBrief.problemStatement?.trim() ||
-        generatedPoints.map((p) => p.title).join('; '),
-      impactScore,
-      impactLevel,
-      impactMatrix: { reach, severity, virality },
-      evidenceIds: Array.from(allValidCodes).slice(0, 12),
-      tokensUsed: synthOut.tokensUsed,
-      cached: false,
-    };
-
-    const createdPoints = await this.persistExtractedPoints(
-      versionId,
-      generatedPoints
+    const estimatedTotalBatches = Math.max(
+      1,
+      Math.ceil(totalItems / AI_BATCH_SIZE)
     );
 
-    await this.prisma.researchVersion.update({
-      where: { id: versionId },
-      data: {
-        isAiStale: false,
-        aiObjective: dto.objective,
-        aiExtraContext: dto.extraContext,
-        brief: briefObject as unknown as Prisma.InputJsonValue,
-      },
-    });
+    const runSynthesisPipeline = async (
+      signal?: AbortSignal,
+      updateProgress?: (patch: Partial<AiBulkJobStateDto>) => Promise<void>
+    ) => {
+      await this.clearPendingSynthesisPointsOnce(versionId);
 
-    const responsePayload = {
-      provider: synthOut.providerLabel,
-      model: synthOut.model,
-      mode: synthOut.modeLabel,
-      cached: false,
-      tokensUsed: synthOut.tokensUsed,
-      brief: briefObject,
-      points: createdPoints,
-    };
+      let synthOut: Awaited<
+        ReturnType<AiOrchestratorService['generateSynthesis']>
+      >;
+      try {
+        synthOut = await this.aiOrchestrator.generateSynthesis({
+          config: resolvedConfig,
+          lang,
+          objective: dto.objective,
+          extraContext: dto.extraContext,
+          clustersContext,
+          allValidCodes: allValidCodesList,
+          signal,
+          onStageChange: async (evt) => {
+            await updateProgress?.({
+              stage: evt.stage,
+              currentBatch: evt.currentBatch,
+              totalBatches: evt.totalBatches,
+              processedItems: evt.processedItems,
+              totalItems: evt.totalItems,
+              retryAttempt: evt.retryAttempt,
+              maxRetryAttempts: evt.maxRetryAttempts,
+              modelName: evt.modelName || modelName,
+              message: evt.message,
+            });
+          },
+          onBatchComplete: async (batch) => {
+            if (signal?.aborted) {
+              return;
+            }
+            const batchPoints = batch.batchPoints.map((pt, idx) => {
+              const fallbackCluster =
+                selectedClusters[idx % selectedClusters.length];
+              const clusterCodes = Array.isArray(fallbackCluster.findingIds)
+                ? (fallbackCluster.findingIds as string[])
+                : [];
+              const verifiedEvidence = Array.isArray(pt.evidenceIds)
+                ? pt.evidenceIds
+                    .filter((id): id is string => typeof id === 'string')
+                    .map((id) => id.trim())
+                    .filter((id) => allValidCodes.has(id))
+                : [];
 
-    if (settings?.enableCache && synthOut.modeLabel !== 'local-heuristic') {
-      const ttlDays =
-        settings.cacheTtl === '7d' ? 7 : settings.cacheTtl === '30d' ? 30 : 365;
-      const expiresAt = new Date(Date.now() + ttlDays * 24 * 60 * 60 * 1000);
-      await this.prisma.aiInsightCache.upsert({
-        where: { cacheKey },
-        update: {
-          payload: responsePayload as unknown as Prisma.InputJsonValue,
-          tokensSaved: synthOut.tokensUsed,
-          expiresAt,
-        },
-        create: {
-          cacheKey,
-          payload: responsePayload as unknown as Prisma.InputJsonValue,
-          tokensSaved: synthOut.tokensUsed,
-          expiresAt,
+              return {
+                title: (pt.title || fallbackCluster.theme).trim(),
+                description: (
+                  pt.description || fallbackCluster.description
+                ).trim(),
+                suggestedMoscow: normalizeMoscowLabel(pt.suggestedMoscow),
+                evidenceIds:
+                  verifiedEvidence.length > 0 ? verifiedEvidence : clusterCodes,
+              };
+            });
+
+            await this.persistExtractedPoints(versionId, batchPoints, {
+              preserveExistingPending: true,
+            });
+
+            const partialReach = clampScore(
+              batch.partialImpactMatrix.reach,
+              6
+            );
+            const partialSeverity = clampScore(
+              batch.partialImpactMatrix.severity,
+              7
+            );
+            const partialVirality = clampScore(
+              batch.partialImpactMatrix.virality,
+              5
+            );
+            const partialImpactScore = Number(
+              ((partialReach + partialSeverity + partialVirality) / 3).toFixed(1)
+            );
+            const partialImpactLevel =
+              partialImpactScore >= 7.5
+                ? 'High'
+                : partialImpactScore >= 5
+                ? 'Medium'
+                : 'Low';
+
+            await this.prisma.researchVersion.update({
+              where: { id: versionId },
+              data: {
+                isAiStale: false,
+                aiObjective: dto.objective,
+                aiExtraContext: dto.extraContext,
+                brief: {
+                  id: `BRF-${versionId.slice(-6)}`,
+                  generatedAt: new Date().toISOString().slice(0, 10),
+                  clusterThemes: selectedClusters
+                    .map((c) => c.theme)
+                    .filter(Boolean),
+                  problemStatement:
+                    batch.partialProblemStatement ||
+                    batchPoints.map((p) => p.title).join('; '),
+                  impactScore: partialImpactScore,
+                  impactLevel: partialImpactLevel,
+                  impactMatrix: {
+                    reach: partialReach,
+                    severity: partialSeverity,
+                    virality: partialVirality,
+                  },
+                  evidenceIds: Array.from(allValidCodes).slice(0, 12),
+                  tokensUsed: batch.tokensUsed,
+                  cached: false,
+                } as unknown as Prisma.InputJsonValue,
+              },
+            });
+
+            await this.events.emitWorkspaceEvent({
+              type: 'cluster-updated',
+              ownerId: userId,
+              projectId: owned.projectId,
+              versionId,
+            });
+
+            await updateProgress?.({
+              stage:
+                batch.batchIndex + 1 >= batch.totalBatches ? 'saving' : 'preparing',
+              processedItems: batch.processedItems,
+              totalItems: batch.totalItems,
+              completedBatches: batch.batchIndex + 1,
+              currentBatch: Math.min(batch.totalBatches, batch.batchIndex + 2),
+              totalBatches: batch.totalBatches,
+              retryAttempt: 0,
+              modelName,
+              message: `Tersimpan Sintesis AI Batch ${batch.batchIndex + 1}/${batch.totalBatches} (${batch.processedItems}/${batch.totalItems} temuan)...`,
+            });
+          },
+        });
+      } catch (err) {
+        if (isLlmCancelledError(err)) {
+          throw err;
+        }
+        const msg = err instanceof Error ? err.message : 'Koneksi ke AI gagal';
+        this.logger.warn(`AI synthesis call failed (${provider}): ${msg}`);
+        throw new BadRequestException(
+          `Gagal menjalankan sintesis AI (${provider}): ${msg}`
+        );
+      }
+
+      const generatedPoints = synthOut.points.map((pt, idx) => {
+        const fallbackCluster =
+          selectedClusters[idx % selectedClusters.length];
+        const clusterCodes = Array.isArray(fallbackCluster.findingIds)
+          ? (fallbackCluster.findingIds as string[])
+          : [];
+        const verifiedEvidence = Array.isArray(pt.evidenceIds)
+          ? pt.evidenceIds
+              .filter((id): id is string => typeof id === 'string')
+              .map((id) => id.trim())
+              .filter((id) => allValidCodes.has(id))
+          : [];
+
+        return {
+          title: (pt.title || fallbackCluster.theme).trim(),
+          description: (pt.description || fallbackCluster.description).trim(),
+          suggestedMoscow: normalizeMoscowLabel(pt.suggestedMoscow),
+          evidenceIds:
+            verifiedEvidence.length > 0 ? verifiedEvidence : clusterCodes,
+        };
+      });
+
+      const reach = clampScore(synthOut.problemBrief.impactMatrix.reach, 6);
+      const severity = clampScore(
+        synthOut.problemBrief.impactMatrix.severity,
+        7
+      );
+      const virality = clampScore(
+        synthOut.problemBrief.impactMatrix.virality,
+        5
+      );
+      const impactScore = Number(
+        ((reach + severity + virality) / 3).toFixed(1)
+      );
+      const impactLevel =
+        impactScore >= 7.5 ? 'High' : impactScore >= 5 ? 'Medium' : 'Low';
+
+      const clusterThemes = Array.from(
+        new Set(
+          (generatedPoints.length > 0
+            ? generatedPoints.map((p) => p.title)
+            : selectedClusters.map((c) => c.theme)
+          )
+            .map((t) => (t || '').trim())
+            .filter(Boolean)
+        )
+      );
+
+      const briefObject = {
+        id: `BRF-${versionId.slice(-6)}`,
+        generatedAt: new Date().toISOString().slice(0, 10),
+        clusterThemes,
+        problemStatement:
+          synthOut.problemBrief.problemStatement?.trim() ||
+          generatedPoints.map((p) => p.title).join('; '),
+        impactScore,
+        impactLevel,
+        impactMatrix: { reach, severity, virality },
+        evidenceIds: Array.from(allValidCodes).slice(0, 12),
+        tokensUsed: synthOut.tokensUsed,
+        cached: false,
+      };
+
+      const savedPoints = await this.prisma.extractedPoint.findMany({
+        where: { versionId },
+        include: { discussions: true },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      await this.prisma.researchVersion.update({
+        where: { id: versionId },
+        data: {
+          isAiStale: false,
+          aiObjective: dto.objective,
+          aiExtraContext: dto.extraContext,
+          brief: briefObject as unknown as Prisma.InputJsonValue,
         },
       });
+
+      const responsePayload = {
+        provider: synthOut.providerLabel,
+        model: synthOut.model,
+        mode: synthOut.modeLabel,
+        cached: false,
+        tokensUsed: synthOut.tokensUsed,
+        brief: briefObject,
+        points: savedPoints,
+      };
+
+      if (settings?.enableCache && synthOut.modeLabel !== 'local-heuristic') {
+        const ttlDays =
+          settings.cacheTtl === '7d' ? 7 : settings.cacheTtl === '30d' ? 30 : 365;
+        const expiresAt = new Date(
+          Date.now() + ttlDays * 24 * 60 * 60 * 1000
+        );
+        await this.prisma.aiInsightCache.upsert({
+          where: {
+            userId_cacheKey: { userId, cacheKey },
+          },
+          update: {
+            payload: responsePayload as unknown as Prisma.InputJsonValue,
+            tokensSaved: synthOut.tokensUsed,
+            expiresAt,
+          },
+          create: {
+            userId,
+            cacheKey,
+            payload: responsePayload as unknown as Prisma.InputJsonValue,
+            tokensSaved: synthOut.tokensUsed,
+            expiresAt,
+          },
+        });
+      }
+
+      await this.events.emitWorkspaceEvent({
+        type: 'cluster-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId,
+      });
+
+      return responsePayload;
+    };
+
+    if (dto.sync) {
+      return runSynthesisPipeline();
     }
 
-    await this.events.emitWorkspaceEvent({
-      type: 'cluster-updated',
+    const isExternalSynthesis = resolvedConfig.mode === 'cloud_token';
+    const job = await this.aiJobs.launchJob({
       ownerId: userId,
       projectId: owned.projectId,
       versionId,
+      kind: 'synthesis_generate',
+      totalItems,
+      totalBatches: estimatedTotalBatches,
+      batchSize: AI_BATCH_SIZE,
+      provider,
+      model: modelName,
+      modelName,
+      isExternal: isExternalSynthesis,
+      stage: 'preparing',
+      initialMessage: isExternalSynthesis
+        ? `Menunggu respons model ${modelName} · Batch 1/${estimatedTotalBatches} (0/${totalItems} temuan)...`
+        : `Menyiapkan Sintesis Lokal (${modelName}) · Batch 1/${estimatedTotalBatches} (0/${totalItems} temuan)...`,
+      runner: async ({ signal, updateProgress }) => {
+        const result = await runSynthesisPipeline(signal, updateProgress);
+        return {
+          message: `Sintesis AI selesai: ${result.points.length} poin prioritas berhasil diperbarui (${result.tokensUsed} token).`,
+          result,
+        };
+      },
     });
 
-    return responsePayload;
+    return {
+      queued: true,
+      jobId: job.jobId,
+      job,
+    };
   }
 
   async autoPopulateEmpathyMap(
@@ -919,8 +1128,14 @@ export class SynthesisService {
     userId: string,
     dto?: AutoPopulateEmpathyMapDto
   ): Promise<AutoPopulateEmpathyMapResponseDto> {
+    if (dto?.providerMode === 'local') {
+      throw new BadRequestException(
+        'Auto-Isi Empathy Map membutuhkan LLM Eksternal. Silakan atur API Key atau Endpoint di Pengaturan > Mesin AI.'
+      );
+    }
+
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
-    const [version, settings] = await Promise.all([
+    const [version, settings, thresholdRow] = await Promise.all([
       this.prisma.researchVersion.findUnique({
         where: { id: versionId },
         include: {
@@ -930,7 +1145,10 @@ export class SynthesisService {
         },
       }),
       this.prisma.workspaceSetting.findUnique({
-        where: { id: 'default' },
+        where: { userId },
+      }),
+      this.prisma.thresholdConfig.findUnique({
+        where: { userId },
       }),
     ]);
 
@@ -941,20 +1159,22 @@ export class SynthesisService {
     const resolvedConfig = this.aiOrchestrator.resolveConfig(settings, {
       maxQuotesPerRun: dto?.maxQuotesPerRun,
       includeRawFindings: dto?.includeRawFindings,
-      providerMode: dto?.providerMode,
+      providerMode: 'external',
     });
     const separateJournal = settings?.separateJournalFromEmpathy ?? true;
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
 
-    if (
-      resolvedConfig.mode === 'cloud_token' &&
-      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
-    ) {
+    if (!this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)) {
       throw new BadRequestException(
-        'API Key AI Eksternal belum diisi. Buka Pengaturan > AI Engine untuk mengisi API Key atau pilih mode AI Lokal.'
+        resolvedConfig.cloudVendor === 'custom'
+          ? 'Endpoint Base URL LLM Eksternal belum diisi. Buka Pengaturan > Mesin AI untuk melengkapi konfigurasi.'
+          : 'LLM Eksternal belum dikonfigurasi. Buka Pengaturan > Mesin AI untuk mengisi API Key atau Endpoint.'
       );
     }
 
+    const noiseKeywords = Array.isArray(thresholdRow?.noiseKeywords)
+      ? (thresholdRow?.noiseKeywords as string[])
+      : [];
     const replaceDrafts = Boolean(
       dto?.replaceExistingAiDrafts || dto?.remapAiMapped
     );
@@ -969,15 +1189,25 @@ export class SynthesisService {
         (!separateJournal || f.source !== 'Jurnal (OpenAlex)')
     );
 
+    const isPreFilteredNoiseCandidate = (f: (typeof candidates)[number]) => {
+      if (isTutorialOrPromoContent(f.quote)) return true;
+      const h = classifyFindingHeuristic({
+        quote: f.quote,
+        author: f.author,
+        source: f.source,
+        noiseKeywords,
+      });
+      return h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85;
+    };
+
     const filteredCandidates = candidates.filter(
-      (f) => !isTutorialOrPromoContent(f.quote)
+      (f) => !isPreFilteredNoiseCandidate(f)
     );
     const tutorialCandidates = candidates.filter((f) =>
-      isTutorialOrPromoContent(f.quote)
+      isPreFilteredNoiseCandidate(f)
     );
     const skippedTutorialCount = tutorialCandidates.length;
     const toProcess =
-      resolvedConfig.mode === 'local_heuristic' ||
       resolvedConfig.maxQuotesPerRun === 0
         ? filteredCandidates
         : filteredCandidates.slice(0, resolvedConfig.maxQuotesPerRun);
@@ -1030,31 +1260,18 @@ export class SynthesisService {
       };
     }
 
-    let quadrantMap: Map<string, EmpathyClassificationResult>;
-    try {
-      quadrantMap = await this.aiOrchestrator.classifyEmpathyQuadrants(
-        toProcess.map((f) => ({
-          id: f.id,
-          code: f.code,
-          quote: f.quote,
-          author: f.author,
-          source: f.source,
-          status: f.status,
-        })),
-        resolvedConfig,
-        lang
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Gagal menjalankan AI.';
-      throw new BadRequestException(`Auto-Isi Empathy Map gagal: ${msg}`);
-    }
+    const totalBatches = Math.max(1, Math.ceil(toProcess.length / AI_BATCH_SIZE));
+    const clearedTutorialCount = tutorialCandidates.filter((f) =>
+      Boolean(f.empathyQuadrant)
+    ).length;
 
-    const counts = { says: 0, thinks: 0, feels: 0, does: 0 };
-    const updates: Prisma.PrismaPromise<unknown>[] = [];
-
-    if (draftsToClear.length > 0) {
-      updates.push(
-        this.prisma.finding.updateMany({
+    const isExternalEmpathy = resolvedConfig.mode === 'cloud_token';
+    const runEmpathyPipeline = async (
+      signal?: AbortSignal,
+      updateProgress?: (patch: Partial<AiBulkJobStateDto>) => Promise<void>
+    ): Promise<AutoPopulateEmpathyMapResponseDto> => {
+      if (draftsToClear.length > 0) {
+        await this.prisma.finding.updateMany({
           where: { id: { in: draftsToClear.map((f) => f.id) } },
           data: {
             empathyQuadrant: null,
@@ -1062,55 +1279,173 @@ export class SynthesisService {
             empathyInsight: null,
             empathyCleanedQuote: null,
           },
-        })
-      );
-    }
+        });
+        await this.events.emitWorkspaceEvent({
+          type: 'finding-updated',
+          ownerId: userId,
+          projectId: owned.projectId,
+          versionId,
+        });
+      }
 
-    for (const f of toProcess) {
-      const mapped = quadrantMap.get(f.code);
-      const quad = mapped?.quadrant || 'Says';
-      if (quad === 'Says') counts.says += 1;
-      else if (quad === 'Thinks') counts.thinks += 1;
-      else if (quad === 'Feels') counts.feels += 1;
-      else counts.does += 1;
+      const findingByCode = new Map(toProcess.map((f) => [f.code, f]));
+      const counts = { says: 0, thinks: 0, feels: 0, does: 0 };
 
-      updates.push(
-        this.prisma.finding.update({
-          where: { id: f.id },
-          data: {
-            empathyQuadrant: quad,
-            empathySource: 'ai',
-            empathyInsight: mapped?.insightSummary || null,
-            empathyCleanedQuote: mapped?.cleanedQuote || null,
-          },
-        })
-      );
-    }
+      try {
+        await this.aiOrchestrator.classifyEmpathyQuadrants(
+          toProcess.map((f) => ({
+            id: f.id,
+            code: f.code,
+            quote: f.quote,
+            author: f.author,
+            source: f.source,
+            status: f.status,
+            sentimentLabel: f.sentimentLabel,
+            score: f.score,
+          })),
+          resolvedConfig,
+          lang,
+          {
+            signal,
+            onStageChange: async (evt) => {
+              await updateProgress?.({
+                stage: evt.stage,
+                currentBatch: evt.currentBatch,
+                totalBatches: evt.totalBatches,
+                processedItems: evt.processedItems,
+                totalItems: evt.totalItems,
+                retryAttempt: evt.retryAttempt,
+                maxRetryAttempts: evt.maxRetryAttempts,
+                modelName: evt.modelName || resolvedConfig.model,
+                message: evt.message,
+              });
+            },
+            onBatchComplete: async (batch) => {
+              if (signal?.aborted) {
+                return;
+              }
+              const batchUpdates: Prisma.PrismaPromise<unknown>[] = [];
+              const updatedCodesInBatch: string[] = [];
+              for (const [code, mapped] of batch.batchResults.entries()) {
+                const orig = findingByCode.get(code);
+                if (!orig) continue;
+                updatedCodesInBatch.push(orig.code);
+                const quad = mapped.quadrant || 'Says';
+                if (quad === 'Says') counts.says += 1;
+                else if (quad === 'Thinks') counts.thinks += 1;
+                else if (quad === 'Feels') counts.feels += 1;
+                else counts.does += 1;
 
-    if (updates.length > 0) {
-      await this.prisma.$transaction(updates);
-      await this.events.emitWorkspaceEvent({
-        type: 'finding-updated',
-        ownerId: userId,
-        projectId: owned.projectId,
+                batchUpdates.push(
+                  this.prisma.finding.update({
+                    where: { id: orig.id },
+                    data: {
+                      empathyQuadrant: quad,
+                      empathySource: 'ai',
+                      empathyInsight: mapped.insightSummary || null,
+                      empathyCleanedQuote: mapped.cleanedQuote || null,
+                    },
+                  })
+                );
+              }
+
+              if (batchUpdates.length > 0) {
+                await this.prisma.$transaction(batchUpdates);
+                await this.events.emitWorkspaceEvent({
+                  type: 'finding-updated',
+                  ownerId: userId,
+                  projectId: owned.projectId,
+                  versionId,
+                });
+              }
+
+              const remainingQueuedCodes = toProcess
+                .slice((batch.batchIndex + 1) * AI_BATCH_SIZE)
+                .map((f) => f.code);
+
+              await updateProgress?.({
+                stage:
+                  batch.batchIndex + 1 >= batch.totalBatches ? 'saving' : 'preparing',
+                processedItems: batch.processedItems,
+                totalItems: batch.totalItems,
+                completedBatches: batch.batchIndex + 1,
+                currentBatch: Math.min(batch.totalBatches, batch.batchIndex + 2),
+                totalBatches: batch.totalBatches,
+                retryAttempt: 0,
+                modelName: resolvedConfig.model,
+                queuedItemIds: remainingQueuedCodes,
+                recentlyUpdatedItemIds: updatedCodesInBatch,
+                message: `Tersimpan Batch ${batch.batchIndex + 1}/${batch.totalBatches} (${batch.processedItems}/${batch.totalItems} temuan)...`,
+              });
+            },
+          }
+        );
+      } catch (err) {
+        if (isLlmCancelledError(err)) {
+          throw err;
+        }
+        const msg = err instanceof Error ? err.message : 'Gagal menjalankan AI.';
+        throw new BadRequestException(`Auto-Isi Empathy Map gagal: ${msg}`);
+      }
+
+      const actionWord = replaceDrafts ? 'dipetakan ulang' : 'dipetakan otomatis';
+      return {
         versionId,
-      });
+        mode: resolvedConfig.mode,
+        model: resolvedConfig.model,
+        totalAnalyzed: toProcess.length,
+        totalAdded: toProcess.length,
+        skippedTutorialCount,
+        clearedTutorialCount,
+        clearedDraftsCount: draftsToClear.length,
+        counts,
+        message: `${toProcess.length} kutipan ${actionWord} (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does})${skippedTutorialCount > 0 ? ` · ${skippedTutorialCount} promo/tutorial disaring` : ''}.`,
+      };
+    };
+
+    if (dto?.sync) {
+      return runEmpathyPipeline();
     }
 
-    const actionWord = replaceDrafts ? 'dipetakan ulang' : 'dipetakan otomatis';
+    const job = await this.aiJobs.launchJob({
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+      kind: 'empathy_auto_populate',
+      totalItems: toProcess.length,
+      totalBatches,
+      batchSize: AI_BATCH_SIZE,
+      provider: resolvedConfig.runtimeConfig.llmProvider,
+      model: resolvedConfig.model,
+      modelName: resolvedConfig.model,
+      isExternal: isExternalEmpathy,
+      stage: 'preparing',
+      queuedItemIds: toProcess.map((f) => f.code),
+      initialMessage: isExternalEmpathy
+        ? `Menunggu respons model ${resolvedConfig.model} · Batch 1/${totalBatches} (0/${toProcess.length} temuan)...`
+        : `Menyiapkan AI Lokal (${resolvedConfig.model}) · Batch 1/${totalBatches} (0/${toProcess.length} temuan)...`,
+      runner: async ({ signal, updateProgress }) => {
+        const result = await runEmpathyPipeline(signal, updateProgress);
+        return {
+          message: result.message,
+          result: result as unknown as Record<string, unknown>,
+        };
+      },
+    });
+
     return {
       versionId,
       mode: resolvedConfig.mode,
       model: resolvedConfig.model,
       totalAnalyzed: toProcess.length,
-      totalAdded: toProcess.length,
+      totalAdded: 0,
       skippedTutorialCount,
-      clearedTutorialCount: tutorialCandidates.filter((f) =>
-        Boolean(f.empathyQuadrant)
-      ).length,
+      clearedTutorialCount,
       clearedDraftsCount: draftsToClear.length,
-      counts,
-      message: `${toProcess.length} kutipan ${actionWord} (Says ${counts.says} · Thinks ${counts.thinks} · Feels ${counts.feels} · Does ${counts.does})${skippedTutorialCount > 0 ? ` · ${skippedTutorialCount} promo/tutorial disaring` : ''}.`,
+      counts: { says: 0, thinks: 0, feels: 0, does: 0 },
+      message: job.message,
+      jobId: job.jobId,
+      job,
     };
   }
 
@@ -1143,15 +1478,7 @@ export class SynthesisService {
     return { clearedCount: result.count };
   }
 
-  private async persistExtractedPoints(
-    versionId: string,
-    generatedPoints: {
-      title: string;
-      description: string;
-      suggestedMoscow: string;
-      evidenceIds: string[];
-    }[]
-  ) {
+  private async clearPendingSynthesisPointsOnce(versionId: string) {
     // Keep pending AI points that already hold user notes/discussions so Generate / Perbarui never erases saved Catatan
     const existingPending = await this.prisma.extractedPoint.findMany({
       where: {
@@ -1171,6 +1498,21 @@ export class SynthesisService {
       await this.prisma.extractedPoint.deleteMany({
         where: { id: { in: existingPending.map((p) => p.id) } },
       });
+    }
+  }
+
+  private async persistExtractedPoints(
+    versionId: string,
+    generatedPoints: {
+      title: string;
+      description: string;
+      suggestedMoscow: string;
+      evidenceIds: string[];
+    }[],
+    options?: { preserveExistingPending?: boolean }
+  ) {
+    if (!options?.preserveExistingPending) {
+      await this.clearPendingSynthesisPointsOnce(versionId);
     }
 
     const [activePoints, activeMoscowItems] = await Promise.all([

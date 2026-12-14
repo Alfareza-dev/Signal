@@ -322,8 +322,16 @@ const UXR_CONTEXT_SYNONYM_GROUPS: string[][] = [
     'log in',
     'signin',
     'sign in',
-    'masuk',
-    'akses',
+    'masuk akun',
+    'gagal masuk',
+    'tidak bisa masuk',
+    'gak bisa masuk',
+    'ga bisa masuk',
+    'gabisa masuk',
+    'dikeluarkan',
+    'logout',
+    'log out',
+    'akses akun',
     'autentikasi',
     'otp',
     'verifikasi',
@@ -349,9 +357,9 @@ const UXR_CONTEXT_SYNONYM_GROUPS: string[][] = [
     'stuck',
     'trouble',
   ],
-  ['lemot', 'lambat', 'lama', 'lelet', 'ngelag', 'lag', 'loading', 'pending'],
-  ['bug', 'crash', 'force close', 'hang', 'macet', 'blank', 'mental'],
-  ['otp', 'kode', 'verifikasi', 'sms', 'email'],
+  ['lemot', 'lambat', 'lelet', 'ngelag', 'lag', 'loading', 'pending', 'freeze', 'berat'],
+  ['bug', 'crash', 'force close', 'hang', 'macet', 'blank', 'mental', 'keluar sendiri'],
+  ['otp', 'kode otp', 'kode verifikasi', 'verifikasi', 'sms otp', 'pin otp'],
   [
     'saldo',
     'uang',
@@ -417,9 +425,108 @@ export function matchesCoreQueryTerms(
   return coreTerms.some((term) => normalized.includes(term));
 }
 
+const QUERY_RELEVANCE_STOPWORDS = new Set([
+  'tidak',
+  'tak',
+  'bukan',
+  'bisa',
+  'dapat',
+  'yang',
+  'dari',
+  'untuk',
+  'dengan',
+  'pada',
+  'saat',
+  'ketika',
+  'akan',
+  'juga',
+  'sudah',
+  'belum',
+  'masih',
+  'saya',
+  'aku',
+  'kami',
+  'kita',
+  'anda',
+  'ini',
+  'itu',
+  'dan',
+  'atau',
+  'tapi',
+  'tetapi',
+  'karena',
+  'kalau',
+  'jika',
+  'ada',
+  'jadi',
+  'terus',
+  'selalu',
+  'sering',
+  'sangat',
+  'banget',
+  'aplikasi',
+  'apk',
+  'app',
+  'apps',
+  'the',
+  'and',
+  'for',
+  'with',
+  'not',
+  'cant',
+  'cannot',
+]);
+
+const GENERIC_PROBLEM_MODIFIERS = new Set([
+  'gagal',
+  'susah',
+  'sulit',
+  'error',
+  'eror',
+  'kendala',
+  'masalah',
+  'bermasalah',
+  'gangguan',
+  'trouble',
+  'ribet',
+  'rusak',
+  'parah',
+  'jelek',
+  'buruk',
+  'aneh',
+  'kacau',
+]);
+
+function escapeQueryRegExp(str: string): string {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function matchesTermSmart(
+  normalized: string,
+  compact: string,
+  term: string
+): boolean {
+  const clean = (term || '').trim().toLowerCase();
+  if (!clean) return false;
+  // Require word boundaries for short terms (<= 4 chars) to avoid false hits like "lag" inside "lagi" or "cs" inside "docs"
+  if (clean.length <= 4 && !clean.includes(' ')) {
+    const re = new RegExp(
+      `(?<![a-z0-9])${escapeQueryRegExp(clean)}(?![a-z0-9])`,
+      'i'
+    );
+    return re.test(normalized);
+  }
+  if (normalized.includes(clean)) return true;
+  if (clean.includes(' ') || clean.length >= 6) {
+    return compact.includes(clean.replace(/\s+/g, ''));
+  }
+  return false;
+}
+
 /**
  * Context relevance check combining exact tokens, Indonesian-English UXR synonyms,
- * affixed stems, and target brand/account presence so valid user complaints are retained.
+ * affixed stems, and target brand/account presence so valid user complaints are retained
+ * while preventing brand-only, substring ("lag" in "lagi"), or modifier-only false positives.
  */
 export function matchesExpandedContext(
   content: string,
@@ -429,47 +536,86 @@ export function matchesExpandedContext(
   if (coreTerms.length === 0) return true;
   const normalized = (content || '').toLowerCase().replace(/\s+/g, ' ').trim();
   if (!normalized) return false;
-  if (matchesCoreQueryTerms(normalized, coreTerms)) return true;
+
+  const brandSet = new Set<string>();
+  for (const b of targetBrands) {
+    const clean = (b || '').trim().toLowerCase().replace(/^@+/, '');
+    if (clean.length >= 2) {
+      brandSet.add(clean);
+      const stripped = clean.replace(/(?:indonesia|official|_id|\.id|care|support|app)$/i, '').trim();
+      if (stripped.length >= 3) brandSet.add(stripped);
+    }
+  }
+
+  // Separate problem/topic terms from pure brand tokens & generic stopwords
+  let topicTerms = coreTerms.filter((t) => {
+    const clean = (t || '').trim().toLowerCase();
+    return (
+      clean.length >= 3 &&
+      !QUERY_RELEVANCE_STOPWORDS.has(clean) &&
+      !brandSet.has(clean)
+    );
+  });
+
+  // For OTP / verification queries like "otp tidak masuk", drop generic verb "masuk" so "orderan masuk" does not false-match
+  if (
+    topicTerms.length > 1 &&
+    topicTerms.some((t) => t === 'otp' || t === 'verifikasi' || t === 'kode')
+  ) {
+    const filtered = topicTerms.filter((t) => t !== 'masuk');
+    if (filtered.length > 0) topicTerms = filtered;
+  }
+
+  // When a query combines a generic failure modifier ("gagal", "susah", "error") with a specific topic ("login", "otp", "saldo"),
+  // anchor relevance on the specific topic so unrelated failures (e.g. "susah dapat driver") don't flood "gagal login".
+  const specificTopicTerms = topicTerms.filter(
+    (t) => !GENERIC_PROBLEM_MODIFIERS.has(t)
+  );
+  const effectiveTerms =
+    specificTopicTerms.length > 0
+      ? specificTopicTerms
+      : topicTerms.length > 0
+        ? topicTerms
+        : coreTerms;
 
   const compact = normalized.replace(/\s+/g, '');
-  const expandedTerms = expandContextTermsWithSynonyms(coreTerms);
-  if (
-    expandedTerms.some(
-      (term) =>
-        normalized.includes(term) ||
-        (term.length >= 4 && compact.includes(term.replace(/\s+/g, '')))
-    )
-  ) {
+  if (effectiveTerms.some((term) => matchesTermSmart(normalized, compact, term))) {
     return true;
   }
 
-  // If text already mentions the target account/brand, allow relaxed UX complaint signals
-  const mentionsBrand = targetBrands.some((b) => {
-    const cleanBrand = (b || '').trim().toLowerCase().replace(/^@+/, '');
-    return cleanBrand.length >= 2 && normalized.includes(cleanBrand);
-  });
-  if (mentionsBrand) {
-    const uxIssueSignals = [
-      'keluhan',
-      'komplain',
-      'tolong',
-      'kenapa',
-      'mengapa',
-      'min',
-      'admin',
-      'bantu',
-      'perbaiki',
-      'aplikasi',
-      'app',
-      'akun',
-      'fitur',
-      'ribet',
-      'rusak',
-      'parah',
-      'kecewa',
-    ];
-    if (uxIssueSignals.some((sig) => normalized.includes(sig))) {
-      return true;
+  const expandedTerms = expandContextTermsWithSynonyms(effectiveTerms);
+  if (expandedTerms.some((term) => matchesTermSmart(normalized, compact, term))) {
+    return true;
+  }
+
+  // Relax to brand + general UX issue signals ONLY when query has no specific problem/topic terms
+  if (topicTerms.length === 0) {
+    const mentionsBrand = Array.from(brandSet).some(
+      (cleanBrand) => cleanBrand.length >= 2 && normalized.includes(cleanBrand)
+    );
+    if (mentionsBrand) {
+      const uxIssueSignals = [
+        'keluhan',
+        'komplain',
+        'tolong',
+        'kenapa',
+        'mengapa',
+        'min',
+        'admin',
+        'bantu',
+        'perbaiki',
+        'aplikasi',
+        'app',
+        'akun',
+        'fitur',
+        'ribet',
+        'rusak',
+        'parah',
+        'kecewa',
+      ];
+      if (uxIssueSignals.some((sig) => normalized.includes(sig))) {
+        return true;
+      }
     }
   }
 

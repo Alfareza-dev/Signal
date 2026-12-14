@@ -32,6 +32,7 @@ import {
   getMoscowDisplayLabel,
   isFindingIncludedInAnalysis,
 } from '@signal/shared';
+import { getSelectedAiModelBadge } from '@/lib/workspaceDefaults';
 import { AiActionControl } from './AiActionControl';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import {
@@ -167,6 +168,8 @@ export function HumanTalkTab({
   const chatTextareaRef = useRef<HTMLTextAreaElement>(null);
 
   const isAIDisabled = settings.strictZeroAI;
+  const externalModelBadge = getSelectedAiModelBadge(settings, 'external');
+  const isExternalUnconfigured = externalModelBadge.isUnconfigured;
 
   const quickPrompts =
     settings.synthesisLanguage === 'en' ? QUICK_PROMPTS_EN : QUICK_PROMPTS_ID;
@@ -487,6 +490,22 @@ export function HumanTalkTab({
     const promptText = (overridePrompt ?? draftMessage).trim();
     if (!promptText || !selectedPoint || isAIDisabled || isAIThinking) return;
 
+    const lowerPrompt = promptText.toLowerCase();
+    const isEvidenceLookup =
+      /(\d+)\s*(?:bukti|kutipan|contoh|temuan|quotes?|examples?|items?)/.test(
+        lowerPrompt
+      ) ||
+      /\b(cek\s*bukti|daftar\s*bukti|bukti|kutipan|contoh|check\s+linked\s+evidence|evidence|quotes?)\b/i.test(
+        lowerPrompt
+      );
+
+    if (isExternalUnconfigured && !isEvidenceLookup) {
+      setAiError(
+        'Diskusi AI Human Talk membutuhkan LLM Eksternal. Gunakan "+ Catatan" atau "Cek bukti", atau atur LLM Eksternal di Pengaturan > Mesin AI.'
+      );
+      return;
+    }
+
     const targetPoint = selectedPoint;
     if (!overridePrompt) setDraftMessage('');
     setAiError(null);
@@ -497,7 +516,7 @@ export function HumanTalkTab({
         await onSendMessageApi(targetPoint.id, {
           messageType: 'ai_chat',
           text: promptText,
-          providerMode: aiMode,
+          providerMode: isEvidenceLookup && isExternalUnconfigured ? 'local' : 'external',
         });
       } catch (err) {
         setAiError(
@@ -707,12 +726,13 @@ export function HumanTalkTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onGenerateAi && onAiModeChange && (
+          {onGenerateAi && (
             <AiActionControl
               settings={settings}
               mode={aiMode}
               onModeChange={onAiModeChange}
               onExecute={onGenerateAi}
+              onOpenSettings={onOpenSettings}
               buttonLabel="Generate / Perbarui"
               loadingLabel="Memperbarui…"
               isLoading={isGeneratingAi}
@@ -1197,7 +1217,7 @@ export function HumanTalkTab({
                     Belum ada catatan untuk poin ini.
                   </p>
                   <p className="text-xs text-[#5B5A6E] max-w-sm leading-relaxed">
-                    Simpan catatan tim, keputusan diskusi, atau tindak lanjut di sini (tersimpan permanen, 0 token AI).
+                    Simpan catatan tim, keputusan diskusi, atau tindak lanjut di sini (tersimpan permanen, tanpa kuota API).
                   </p>
                 </div>
               ) : (
@@ -1516,17 +1536,19 @@ export function HumanTalkTab({
                 </div>
               )}
 
-              {panelFilter !== 'note' && isAIDisabled && (
+              {panelFilter !== 'note' && (isAIDisabled || isExternalUnconfigured) && (
                 <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-[11px] text-amber-800">
                   <span>
-                    Mode Lokal Penuh aktif: hanya + Catatan yang tersedia.
+                    {isAIDisabled
+                      ? 'Mode Lokal Penuh aktif: hanya + Catatan yang tersedia.'
+                      : 'Diskusi AI membutuhkan LLM Eksternal. Gunakan + Catatan / "Cek bukti", atau atur LLM Eksternal.'}
                   </span>
                   <button
                     type="button"
                     onClick={onOpenSettings}
                     className="underline font-semibold cursor-pointer shrink-0"
                   >
-                    Pengaturan
+                    Atur AI →
                   </button>
                 </div>
               )}

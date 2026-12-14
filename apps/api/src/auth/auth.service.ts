@@ -1,10 +1,13 @@
 import {
   BadRequestException,
+  forwardRef,
   HttpException,
   HttpStatus,
+  Inject,
   Injectable,
   Logger,
   NotFoundException,
+  Optional,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -18,6 +21,7 @@ import {
   UserRole,
   UserSessionDto,
 } from '@signal/shared';
+import { ConfigService } from '../config/config.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
@@ -95,7 +99,10 @@ export class AuthService {
 
   constructor(
     private readonly prisma: PrismaService,
-    private readonly jwtService: JwtService
+    private readonly jwtService: JwtService,
+    @Optional()
+    @Inject(forwardRef(() => ConfigService))
+    private readonly configService?: ConfigService
   ) {}
 
   private hashResetCode(email: string, code: string): string {
@@ -263,6 +270,7 @@ export class AuthService {
     }
 
     const role = this.normalizeRole(user.role);
+    await this.configService?.ensureUserDefaults(user.id).catch(() => undefined);
     const parsedUa = parseUserAgent(userAgent);
     const session = await this.prisma.userSession.create({
       data: {

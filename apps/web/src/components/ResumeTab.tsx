@@ -44,6 +44,7 @@ interface ResumeTabProps {
   onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
   isGeneratingAi?: boolean;
   onGenerateAi?: (mode: AiExecutionOverrideMode) => Promise<void>;
+  onOpenSettings?: () => void;
   isReaderMode: boolean;
   onToggleReaderMode: () => void;
   onGoToMoscow?: () => void;
@@ -92,6 +93,7 @@ export function ResumeTab({
   onAiModeChange,
   isGeneratingAi = false,
   onGenerateAi,
+  onOpenSettings,
   isReaderMode,
   onToggleReaderMode,
   onGoToMoscow,
@@ -325,12 +327,13 @@ export function ResumeTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {onGenerateAi && onAiModeChange && (
+            {onGenerateAi && (
               <AiActionControl
                 settings={settings}
                 mode={aiMode}
                 onModeChange={onAiModeChange}
                 onExecute={onGenerateAi}
+                onOpenSettings={onOpenSettings}
                 buttonLabel="Generate / Perbarui"
                 loadingLabel="Memperbarui…"
                 isLoading={isGeneratingAi}

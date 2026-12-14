@@ -9,6 +9,7 @@ import { Queue, QueueEvents } from 'bullmq';
 import IORedis from 'ioredis';
 
 export interface SocialLoginJobPayload {
+  userId: string;
   platform: SocialPlatformKey;
   username: string;
   password: string;

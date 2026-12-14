@@ -112,7 +112,7 @@ export function UsersManagementPage({
     email: string;
   } | null>(null);
 
-  const usersQuery = useAdminUsersQuery(true);
+  const usersQuery = useAdminUsersQuery(true, currentUserId);
   const createUserMutation = useCreateAdminUserMutation();
   const deleteUserMutation = useDeleteAdminUserMutation();
   const resetPasswordMutation = useAdminResetPasswordMutation();

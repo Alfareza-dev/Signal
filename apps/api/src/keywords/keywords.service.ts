@@ -443,11 +443,11 @@ export class KeywordsService {
     return { deleted: true, id };
   }
 
-  private async getScoringContext() {
+  private async getScoringContext(userId: string) {
     const [settingsRow, thresholdRow, accounts] = await Promise.all([
-      this.prisma.workspaceSetting.findUnique({ where: { id: 'default' } }),
-      this.prisma.thresholdConfig.findUnique({ where: { id: 'default' } }),
-      this.prisma.monitoredAccount.findMany({ where: { active: true } }),
+      this.prisma.workspaceSetting.findUnique({ where: { userId } }),
+      this.prisma.thresholdConfig.findUnique({ where: { userId } }),
+      this.prisma.monitoredAccount.findMany({ where: { userId, active: true } }),
     ]);
 
     const maxItems = settingsRow?.maxItemsPerScrape ?? 50;
@@ -473,7 +473,7 @@ export class KeywordsService {
     }
     const activeAccounts = await this.prisma.socialScraperAccount
       .findMany({
-        where: { active: true, status: 'active', NOT: { sessionEnc: '' } },
+        where: { userId, active: true, status: 'active', NOT: { sessionEnc: '' } },
         orderBy: [{ lastUsedAt: 'asc' }, { createdAt: 'asc' }],
       })
       .catch(() => []);
@@ -571,7 +571,7 @@ export class KeywordsService {
       sessionCookies,
       thresholdConfig,
       handles,
-    } = await this.getScoringContext();
+    } = await this.getScoringContext(userId);
     const perChannelTarget = clampTargetPerChannel(kw.targetPerChannel);
     const timeoutMs = clampTimeoutSeconds(kw.timeoutSeconds) * 1000;
 

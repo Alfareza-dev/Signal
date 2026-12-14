@@ -21,7 +21,9 @@ export interface SpamDetectionResult {
     | 'commercial'
     | 'giveaway'
     | 'hashtag_stuffing'
-    | 'creator_template';
+    | 'creator_template'
+    | 'official_cs'
+    | 'cs_scam';
 }
 
 const NAMED_HTML_ENTITIES: Record<string, string> = {
@@ -118,7 +120,7 @@ export function findMatchedNoiseKeyword(
 }
 
 const COMMERCIAL_DIRECT_RE =
-  /(?:\b(?:jual|dijual|ready\s*stok|open\s*order|open\s*jasa|jasa\s+top\s*up|jasa\s+pembuatan|buka\s+lapak|cek\s+keranjang|keranjang\s+kuning|link\s+(?:ada\s+)?di\s+bio|slot\s*gacor|situs\s*gacor|gacor\s*maxwin|jp\s*maxwin|rtp\s*gacor|judi\s*online|judol)\b|wa\.me\/|t\.me\/|bit\.ly\/)/i;
+  /(?:\b(?:jual|dijual|ready\s*stok|open\s*order|open\s*jasa|jasa\s+top\s*up|jasa\s+pembuatan|buka\s+lapak|cek\s+keranjang|keranjang\s+kuning|link\s+(?:ada\s+)?di\s+bio|slot\s*gacor|situs\s*gacor|gacor\s*maxwin|jp\s*maxwin|rtp\s*gacor|judi\s*online|judol|nokos|zonauang|zonajajan)\b|wa\.me\/|t\.me\/|bit\.ly\/)/i;
 
 const PRICE_PATTERN_RE =
   /(?:\brp\.?\s?\d[\d.,]*|\bidr\s?\d[\d.,]*|\b\d{1,4}\s?(?:rb|ribu|jt)\b)/i;
@@ -130,14 +132,26 @@ const GIVEAWAY_CONTEST_RE =
   /\b(?:giveaway|bagi-?bagi\s+hadiah|bagi\s+thr|syarat\s+(?:&|dan)\s+ketentuan|s&k\s+berlaku|pemenang\s+akan\s+diumumkan|repost\s+(?:&|dan)\s+tag|follow\s+(?:&|dan)\s+like|tag\s+\d*\s*teman|mention\s+\d*\s*teman|wajib\s+follow|periode\s+(?:promo|undian|kontes|giveaway)|menangkan\s+hadiah|undian\s+berhadiah)\b/i;
 
 const CREATOR_TEMPLATE_RE =
-  /\b(?:simak\s+caranya|save\s+(?:dulu|video\s+ini|postingan\s+ini)|cek\s+setting|jangan\s+panik|tonton\s+sampai\s+habis|begini\s+caranya|begini\s+cara|semoga\s+bermanfaat|tips\s+(?:&|dan)\s+trik|follow\s+untuk\s+tips)\b/i;
+  /\b(?:simak\s+(?:caranya|cara\s+atasinya)|cara\s+atasinya|selengkapnya\s+cek|edukatips|yuk\s+simak|save\s+(?:dulu|video\s+ini|postingan\s+ini)|cek\s+setting|jangan\s+panik|tonton\s+sampai\s+habis|begini\s+caranya|begini\s+cara|semoga\s+bermanfaat|tips\s+(?:&|dan)\s+trik|follow\s+untuk\s+tips)\b|#edukatips\b/i;
+
+const OFFICIAL_CS_AUTHOR_RE =
+  /^@?(?:halobca|bankbca|goodlifebca|cs[_-]?[a-z0-9]+|[a-z0-9_]+(?:care|help|official|support|cs))$/i;
+
+const OFFICIAL_CS_TEMPLATE_RE =
+  /(?:turut\s+prihatin\s+atas\s+kendala|mohon\s+maaf\s+atas\s+ketidaknyamanan(?:nya)?|bapak\/?ibu\s+pelanggan|sahabat\s+(?:bca|bri|mandiri|bni|dana|ovo|gopay|grab|gojek|shopee|[a-z0-9]+)|terima\s+kasih\s+telah\s+menghubungi|dapat\s+kami\s+bantu|silakan\s+(?:dm|hubungi\s+kami|informasikan)|tidak\s+ada\s+(?:informasi\s+)?kendala\s+pada)/i;
+
+const CS_SCAM_PHONE_RE = /(?:\+62|62|0)\s*8\d{7,12}|wa\.me\/628/i;
+
+const CS_SCAM_CUE_RE =
+  /(?:customer\s+service|call\s+center|halo\s*bca|1500\d{3,4}|whatsapp\s+resmi|layanan\s+(?:cs|customer|halo)|hubungi\s+wa|kendala\s+mybca)/i;
 
 /**
- * Detects cross-domain structural spam, promo/giveaway, excessive hashtags, or creator tutorial templates.
+ * Detects cross-domain structural spam, promo/giveaway, excessive hashtags, official CS templates, or fake CS scams.
  */
 export function detectStructuralSpam(
   quote: string,
-  noiseKeywords?: string[]
+  noiseKeywords?: string[],
+  author?: string
 ): SpamDetectionResult | null {
   const decoded = decodeHtmlEntities(quote || '').trim();
   if (!decoded) return null;
@@ -148,6 +162,30 @@ export function detectStructuralSpam(
       isSpam: true,
       kind: 'custom_keyword',
       reason: `Mengandung kata kunci blokir "${matchedNoise}"`,
+    };
+  }
+
+  if (CS_SCAM_PHONE_RE.test(decoded) && CS_SCAM_CUE_RE.test(decoded)) {
+    return {
+      isSpam: true,
+      kind: 'cs_scam',
+      reason: 'Indikasi spam atau penipuan kontak CS palsu',
+    };
+  }
+
+  const cleanAuthorHandle = decodeHtmlEntities(author || '')
+    .trim()
+    .replace(/\s*\(Rating.*$/i, '')
+    .trim();
+  if (
+    OFFICIAL_CS_TEMPLATE_RE.test(decoded) ||
+    (cleanAuthorHandle && OFFICIAL_CS_AUTHOR_RE.test(cleanAuthorHandle))
+  ) {
+    return {
+      isSpam: true,
+      kind: 'official_cs',
+      reason:
+        'Balasan / konten akun resmi atau Customer Service (bukan suara pengguna)',
     };
   }
 
@@ -243,7 +281,7 @@ const ACADEMIC_METHOD_RE =
   /(na[iï]ve\s+bayes|particle\s+swarm|pso|k-means|k\s+means|random\s+forest|decision\s+tree|support\s+vector|svm|waterfall|agile\s+scrum|r&d\s+model|research\s+and\s+development|black\s*box\s+testing|system\s+usability\s+scale|sus\s+score|skala\s+likert|uji\s+validitas|regresi\s+linear|algoritma|framework\s+flutter|laravel|codeigniter|prototype\s+method|design\s+thinking\s+pada\s+perancangan|implementasi\s+sistem|rancang\s+bangun)/i;
 
 const PAIN_RE =
-  /(error|gagal|bug|crash|hang|lemot|lambat|lelet|lag|mahal|potongan|biaya\s+admin|adminnya|tidak\s+bisa|tak\s+bisa|gabisa|gak\s+bisa|nggak\s+bisa|ga\s+bisa|tdk\s+bisa|susah|sulit|ribet|kecewa|parah|hilang|saldo\s+terpotong|terpotong|pending|nyangkut|tertahan|ditolak|blokir|terblokir|kendala|masalah|gangguan|trouble|otp\s+tidak|gagal\s+login|tidak\s+masuk|force\s+close|keluar\s+sendiri|aneh|keberatan|memberatkan|bikin\s+kesel|kesal|kapok|rugi|mengecewakan|jelek|buruk|parah\s+banget|maintenance\s+terus)/i;
+  /\b(?:error|eror|gagal|bug|crash|hang|lemot|lambat|lelet|ngelag|lag|mahal|potongan|biaya\s+admin|adminnya|tidak\s+bisa|tak\s+bisa|gabisa|gak\s+bisa|nggak\s+bisa|ga\s+bisa|tdk\s+bisa|susah|sulit|ribet|kecewa|parah|hilang|saldo\s+terpotong|terpotong|pending|nyangkut|tertahan|ditolak|blokir|terblokir|kendala|masalah|gangguan|trouble|otp\s+tidak|gagal\s+login|tidak\s+masuk|force\s+close|keluar\s+sendiri|aneh|keberatan|memberatkan|bikin\s+kesel|kesal|kapok|rugi|mengecewakan|jelek|buruk|parah\s+banget|maintenance\s+terus)\b/i;
 
 const WORKAROUND_RE =
   /(terpaksa|akhirnya\s+pakai|akhirnya\s+pindah|akalin|akal-akalan|cara\s+lain|alternatif|solusinya|seharusnya\s+ada|tolong\s+tambahkan|minta\s+fitur|perlu\s+fitur|fitur\s+.*\s+kurang|mending\s+pakai|pindah\s+ke|manual\s+dulu|pakai\s+browser|pakai\s+web|lewat\s+atm|pakai\s+bank\s+lain|akal\s+manual|workaround|saran\s+saya|masukan\s+untuk)/i;
@@ -281,11 +319,19 @@ export function classifyFindingHeuristic(input: {
   );
 
   // 0. Custom Noise Keywords & cross-domain structural spam filter
-  const structuralSpam = detectStructuralSpam(quote, input.noiseKeywords);
+  const structuralSpam = detectStructuralSpam(quote, input.noiseKeywords, author);
   if (structuralSpam) {
+    const spamConf =
+      structuralSpam.kind === 'cs_scam'
+        ? 0.95
+        : structuralSpam.kind === 'official_cs'
+        ? 0.94
+        : structuralSpam.kind === 'creator_template'
+        ? 0.89
+        : 0.93;
     return {
       suggestedStatus: 'Noise / Archived',
-      confidence: structuralSpam.kind === 'creator_template' ? 0.89 : 0.93,
+      confidence: spamConf,
       reason: structuralSpam.reason,
       lane: 'noise',
     };
@@ -364,9 +410,9 @@ export function classifyFindingHeuristic(input: {
     };
   }
 
-  // 6. Default low-confidence neutral mention -> leave unconfirmed for researcher / neutral lane
+  // 6. Default low-confidence neutral mention -> leave unconfirmed for researcher / LLM triage
   return {
-    suggestedStatus: 'Pain Point',
+    suggestedStatus: 'Raw / Perlu Triage',
     confidence: 0.45,
     reason: 'Perlu tinjauan peneliti',
     lane: 'pain',

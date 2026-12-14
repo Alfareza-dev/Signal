@@ -10,7 +10,6 @@ import {
   Settings,
   Sliders,
   Trash2,
-  UserCheck,
   Users,
   X,
 } from 'lucide-react';
@@ -19,7 +18,7 @@ import { Project } from '@/types/problemhub';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
 import { Dialog } from '@/components/ui';
 
-export type AdminView = 'threshold' | 'accounts' | 'settings' | 'users' | 'profile' | null;
+export type AdminView = 'threshold' | 'settings' | 'users' | 'profile' | null;
 
 interface SidebarProps {
   projects: Project[];
@@ -107,7 +106,6 @@ export function Sidebar({
     Icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
   }> = [
     { id: 'threshold', label: 'Aturan & Bobot Penilaian', Icon: Sliders },
-    { id: 'accounts', label: 'Deteksi Mention', Icon: UserCheck },
     { id: 'settings', label: 'Pengaturan', Icon: Settings },
     ...(userRole === 'super_admin'
       ? [{ id: 'users' as const, label: 'Kelola User', Icon: Users }]
@@ -335,33 +333,6 @@ export function Sidebar({
                 />
               )}
               <span className="truncate">Aturan &amp; Bobot Penilaian</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                onSelectAdminView('accounts');
-                onCloseMobile?.();
-              }}
-              className={`w-full flex items-center gap-2 px-3 py-2 rounded-xl text-[13px] transition-colors text-left cursor-pointer border ${
-                activeAdminView === 'accounts'
-                  ? 'bg-[#1D28F2] text-white font-semibold border-[#1D28F2] shadow-[0_4px_12px_rgba(29,40,242,0.22)]'
-                  : 'text-[#121224] hover:bg-[#EAE5D6] border-transparent font-medium'
-              }`}
-            >
-              {activeAdminView === 'accounts' ? (
-                <motion.span
-                  layoutId="active-sidebar-item"
-                  transition={{ type: 'spring', stiffness: 380, damping: 32 }}
-                  className="w-2 h-2 rounded-full bg-[#FBF8F0] shrink-0"
-                />
-              ) : (
-                <UserCheck
-                  aria-hidden="true"
-                  className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
-                />
-              )}
-              <span className="truncate">Deteksi Mention</span>
             </button>
 
             <button

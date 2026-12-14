@@ -543,20 +543,21 @@ export async function runLocalSemanticClustering(
   engine: string;
   clusterCount: number;
 }> {
-  const [version, settings] = await Promise.all([
-    prisma.researchVersion.findUnique({
-      where: { id: versionId },
-      include: {
-        findings: true,
-        project: { select: { ownerId: true } },
-      },
-    }),
-    prisma.workspaceSetting.findUnique({ where: { id: 'default' } }),
-  ]);
+  const version = await prisma.researchVersion.findUnique({
+    where: { id: versionId },
+    include: {
+      findings: true,
+      project: { select: { ownerId: true } },
+    },
+  });
 
   if (!version) {
     return { engine: 'none', clusterCount: 0 };
   }
+
+  const settings = await prisma.workspaceSetting.findUnique({
+    where: { userId: version.project.ownerId },
+  });
 
   const scope: ClusteringScope = options?.scope || 'valid_only';
   const threshold = clampClusteringThreshold(

@@ -22,7 +22,6 @@ import {
   getChannelReadiness,
   KeywordScopeTargetAccount,
   KeywordScopeType,
-  MonitoredAccount,
   validateKeywordQuery,
 } from '@signal/shared';
 import { parseCsvFindings } from '@/lib/workspaceDefaults';
@@ -42,7 +41,6 @@ interface IntakeModalProps {
   nextCodeStart: number;
   enabledSources: WorkspaceSettings['enabledSources'];
   settings?: WorkspaceSettings;
-  monitoredAccounts?: MonitoredAccount[];
   maxItemsPerScrape?: number;
   farmingPresets: FarmingPreset[];
   onClose: () => void;
@@ -107,7 +105,6 @@ export function IntakeModal({
   nextCodeStart,
   enabledSources,
   settings,
-  monitoredAccounts = [],
   maxItemsPerScrape = 50,
   farmingPresets,
   onClose,
@@ -384,8 +381,8 @@ export function IntakeModal({
       } else {
         if (!hasScopedTargets) {
           setSubmitError(
-            scopeSubmission.scopeType === 'post_urls'
-              ? 'Masukkan minimal 1 URL postingan spesifik di Filter Lanjutan.'
+            scopeDraft.scopeType === 'account_content'
+              ? 'Pilih minimal 1 akun/aplikasi target atau masukkan link postingan spesifik.'
               : 'Pilih atau masukkan minimal 1 akun/aplikasi target.'
           );
           return;
@@ -615,7 +612,6 @@ export function IntakeModal({
                   prev.includes(platform) ? prev : [...prev, platform]
                 );
               }}
-              monitoredAccounts={monitoredAccounts}
               selectedSources={effectiveSelectedChannels}
               disabled={isLoading}
             />

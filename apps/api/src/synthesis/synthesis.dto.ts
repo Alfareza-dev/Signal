@@ -35,6 +35,10 @@ export class AutoPopulateEmpathyMapDto {
   @IsOptional()
   @IsBoolean()
   replaceExistingAiDrafts?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  sync?: boolean;
 }
 
 export class RunLocalClusteringDto {
@@ -78,6 +82,10 @@ export class ExtractSynthesisDto {
   @IsOptional()
   @IsIn(['local', 'external'])
   providerMode?: AiExecutionOverrideMode;
+
+  @IsOptional()
+  @IsBoolean()
+  sync?: boolean;
 }
 
 export class CreateManualClusterDto {

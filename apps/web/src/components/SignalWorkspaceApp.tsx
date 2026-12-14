@@ -23,6 +23,8 @@ import {
 import { useQueryClient } from '@tanstack/react-query';
 import { Badge, DropdownMenu, InfoTooltip } from '@/components/ui';
 import {
+  AiBulkJobKind,
+  AiBulkJobStateDto,
   AiExecutionOverrideMode,
   AutoPopulateEmpathyMapResponseDto,
   buildAuthorFrequencyMap,
@@ -94,7 +96,6 @@ import { ResumeTab } from '@/components/ResumeTab';
 import { PenguinAnalystBar } from '@/components/PenguinAnalystBar';
 import { PenguinActionType } from '@/utils/penguinInsights';
 import { ThresholdPage } from '@/components/ThresholdPage';
-import { MonitoredAccountsView } from '@/components/MonitoredAccountsView';
 import { SettingsPage, SettingsSectionId } from '@/components/SettingsPage';
 import { FindingDrawer } from '@/components/FindingDrawer';
 import {
@@ -163,7 +164,6 @@ const SLUG_TO_TAB: Record<string, ActiveTab> = {
 
 const ADMIN_TO_SLUG: Record<Exclude<AdminView, null>, string> = {
   threshold: 'threshold',
-  accounts: 'deteksi-mention',
   settings: 'pengaturan',
   users: 'kelola-user',
   profile: 'profil',
@@ -171,10 +171,6 @@ const ADMIN_TO_SLUG: Record<Exclude<AdminView, null>, string> = {
 
 const SLUG_TO_ADMIN: Record<string, Exclude<AdminView, null>> = {
   threshold: 'threshold',
-  'deteksi-mention': 'accounts',
-  'target-pantauan': 'accounts',
-  'akun-pantauan': 'accounts',
-  accounts: 'accounts',
   pengaturan: 'settings',
   settings: 'settings',
   'kelola-user': 'users',
@@ -363,7 +359,11 @@ export function SignalWorkspaceApp({
 
   const currentUserQuery = useCurrentUserQuery(isHydrated && isAuthenticated);
   const bootstrapQuery = useWorkspaceBootstrapQuery(
-    isHydrated && isAuthenticated && !mustChangePassword
+    isHydrated &&
+      isAuthenticated &&
+      !mustChangePassword &&
+      (DATA_MODE === 'local' || Boolean(userId)),
+    userId
   );
   const saveSettingsMutation = useSaveSettingsMutation();
   const saveThresholdMutation = useSaveThresholdMutation();
@@ -474,8 +474,8 @@ export function SignalWorkspaceApp({
   );
 
   useEffect(() => {
-    setWorkspaceScope(userEmail || 'default');
-  }, [userEmail, setWorkspaceScope]);
+    setWorkspaceScope(userId ? `user_${userId}` : 'guest');
+  }, [userId, setWorkspaceScope]);
 
   useEffect(() => {
     registerActionHandlers({
@@ -602,11 +602,18 @@ export function SignalWorkspaceApp({
       if (prevUserIdRef.current && prevUserIdRef.current !== me.id) {
         setProjects([]);
         setActiveProjectId('');
+        setSettings(DEFAULT_SETTINGS);
+        setThresholdConfig(DEFAULT_THRESHOLD_CONFIG);
+        setMonitoredAccounts([]);
+        setActiveAiJobs({});
+        notifiedAiJobsRef.current.clear();
         setSelectedFindingId(null);
         setSelectedKeywordDetailId(null);
+        setActiveAdminView(null);
+        setIsCreatingProject(false);
         setHasAppliedInitialSlug(false);
-        queryClient.removeQueries({ queryKey: ['workspace'] });
-        void queryClient.invalidateQueries({ queryKey: ['workspace'] });
+        queryClient.clear();
+        void queryClient.invalidateQueries({ queryKey: ['auth-me'] });
       }
       prevUserIdRef.current = me.id;
       setUserId(me.id);
@@ -621,9 +628,20 @@ export function SignalWorkspaceApp({
         setAuthToken(null);
         setProjects([]);
         setActiveProjectId('');
+        setSettings(DEFAULT_SETTINGS);
+        setThresholdConfig(DEFAULT_THRESHOLD_CONFIG);
+        setMonitoredAccounts([]);
+        setActiveAiJobs({});
+        notifiedAiJobsRef.current.clear();
         setSelectedFindingId(null);
         setSelectedKeywordDetailId(null);
+        setActiveAdminView(null);
+        setIsCreatingProject(false);
         setHasAppliedInitialSlug(false);
+        setUserId('');
+        setUserName('');
+        setUserEmail('');
+        setUserRole('member');
         queryClient.clear();
         setIsAuthenticated(false);
         setMustChangePassword(false);
@@ -700,7 +718,10 @@ export function SignalWorkspaceApp({
   // Hydrate auth (and local-mode storage only when DATA_MODE === 'local')
   useEffect(() => {
     try {
-      const savedCollapsed = localStorage.getItem(STORAGE_KEY_SIDEBAR_COLLAPSED);
+      const scopedSidebarKey = userId
+        ? `${STORAGE_KEY_SIDEBAR_COLLAPSED}_${userId}`
+        : STORAGE_KEY_SIDEBAR_COLLAPSED;
+      const savedCollapsed = localStorage.getItem(scopedSidebarKey);
       if (savedCollapsed !== null) {
         setIsSidebarCollapsed(savedCollapsed === 'true');
       }
@@ -823,14 +844,14 @@ export function SignalWorkspaceApp({
   useEffect(() => {
     if (!isHydrated) return;
     try {
-      localStorage.setItem(
-        STORAGE_KEY_SIDEBAR_COLLAPSED,
-        String(isSidebarCollapsed)
-      );
+      const scopedSidebarKey = userId
+        ? `${STORAGE_KEY_SIDEBAR_COLLAPSED}_${userId}`
+        : STORAGE_KEY_SIDEBAR_COLLAPSED;
+      localStorage.setItem(scopedSidebarKey, String(isSidebarCollapsed));
     } catch {
       // Ignore malformed browser storage
     }
-  }, [isHydrated, isSidebarCollapsed]);
+  }, [isHydrated, isSidebarCollapsed, userId]);
 
   // Persist auth metadata (and local-only workspace state in local mode)
   useEffect(() => {
@@ -916,6 +937,7 @@ export function SignalWorkspaceApp({
     ) {
       if (
         window.location.pathname === '/project-baru' ||
+        window.location.pathname === '/konfigurasi/deteksi-mention' ||
         window.location.pathname === '/konfigurasi/target-pantauan' ||
         window.location.pathname === '/konfigurasi/akun-pantauan' ||
         window.location.pathname === '/konfigurasi/accounts' ||
@@ -1042,21 +1064,183 @@ export function SignalWorkspaceApp({
       return fresh[0]?.id || '';
     });
     queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
-      ['workspace', DATA_MODE],
+      ['workspace', DATA_MODE, userId || 'anon'],
       (prev) => (prev ? { ...prev, projects: fresh } : prev)
     );
     return fresh;
-  }, [queryClient]);
+  }, [queryClient, userId]);
 
   const refreshSettingsFromApi = useCallback(async (): Promise<void> => {
     const freshSettings = await apiFetch<WorkspaceSettings>('/settings');
     const merged = { ...DEFAULT_SETTINGS, ...freshSettings };
     setSettings(merged);
     queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
-      ['workspace', DATA_MODE],
+      ['workspace', DATA_MODE, userId || 'anon'],
       (prev) => (prev ? { ...prev, settings: merged } : prev)
     );
-  }, [queryClient]);
+  }, [queryClient, userId]);
+
+  const [activeAiJobs, setActiveAiJobs] = useState<
+    Record<string, AiBulkJobStateDto>
+  >({});
+  const [cancellingAiJobId, setCancellingAiJobId] = useState<string | null>(
+    null
+  );
+  const [recentlyAiUpdatedMap, setRecentlyAiUpdatedMap] = useState<
+    Record<string, string[]>
+  >({});
+  const notifiedAiJobsRef = useRef<Set<string>>(new Set());
+  const recentlyUpdatedTimersRef = useRef<
+    Record<string, ReturnType<typeof setTimeout>>
+  >({});
+
+  const applyIncomingAiJob = useCallback(
+    (incoming: AiBulkJobStateDto, triggerRefresh = false) => {
+      const key = `${incoming.versionId}:${incoming.kind}`;
+      let batchesAdvanced = false;
+      setActiveAiJobs((prev) => {
+        const existing = prev[key];
+        if (
+          existing &&
+          incoming.completedBatches > existing.completedBatches
+        ) {
+          batchesAdvanced = true;
+        }
+        return { ...prev, [key]: incoming };
+      });
+
+      if (
+        Array.isArray(incoming.recentlyUpdatedItemIds) &&
+        incoming.recentlyUpdatedItemIds.length > 0
+      ) {
+        const updatedIds = incoming.recentlyUpdatedItemIds;
+        setRecentlyAiUpdatedMap((prev) => ({
+          ...prev,
+          [key]: updatedIds,
+        }));
+        if (recentlyUpdatedTimersRef.current[key]) {
+          clearTimeout(recentlyUpdatedTimersRef.current[key]);
+        }
+        recentlyUpdatedTimersRef.current[key] = setTimeout(() => {
+          setRecentlyAiUpdatedMap((prev) => {
+            if (!prev[key]) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+        }, 4500);
+      } else if (incoming.status === 'cancelled' || incoming.status === 'failed') {
+        if (recentlyUpdatedTimersRef.current[key]) {
+          clearTimeout(recentlyUpdatedTimersRef.current[key]);
+        }
+        setRecentlyAiUpdatedMap((prev) => {
+          if (!prev[key]) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      }
+
+      if (
+        (triggerRefresh || batchesAdvanced || incoming.status !== 'running') &&
+        DATA_MODE === 'api'
+      ) {
+        void refreshProjectsFromApi().catch(() => undefined);
+      }
+
+      if (
+        (incoming.status === 'completed' ||
+          incoming.status === 'failed' ||
+          incoming.status === 'cancelled') &&
+        !notifiedAiJobsRef.current.has(incoming.jobId)
+      ) {
+        notifiedAiJobsRef.current.add(incoming.jobId);
+        if (incoming.status === 'completed') {
+          if (incoming.kind === 'empathy_auto_populate') {
+            notify({
+              type: 'success',
+              title: 'Auto-Isi Empathy Map Selesai',
+              source: 'Empathy Map',
+              message: incoming.message,
+            });
+          } else if (incoming.kind === 'synthesis_generate') {
+            notify({
+              type: 'success',
+              title: 'AI Synthesis Selesai',
+              source: 'AI Synthesis',
+              message:
+                incoming.message ||
+                'AI Synthesis, Human Talk, MoSCoW, & Resume berhasil diperbarui.',
+            });
+          } else {
+            showToast(incoming.message || 'Auto-Triage AI selesai');
+          }
+        } else if (incoming.status === 'cancelled') {
+          showToast(incoming.message || 'Proses AI dibatalkan');
+        } else {
+          notify({
+            type: 'error',
+            title:
+              incoming.kind === 'empathy_auto_populate'
+                ? 'Auto-Isi Empathy Map Gagal'
+                : incoming.kind === 'synthesis_generate'
+                ? 'AI Synthesis Gagal'
+                : 'Auto-Triage AI Gagal',
+            source:
+              incoming.kind === 'empathy_auto_populate'
+                ? 'Empathy Map'
+                : incoming.kind === 'synthesis_generate'
+                ? 'AI Synthesis'
+                : 'Hasil Temuan',
+            message: incoming.error || incoming.message,
+            ...(incoming.kind !== 'findings_auto_triage'
+              ? {
+                  actionLabel: 'Cek AI Engine →',
+                  actionTarget: 'settings_ai' as const,
+                }
+              : {}),
+          });
+        }
+      }
+    },
+    [notify, refreshProjectsFromApi, showToast]
+  );
+
+  const handleCancelAiJob = useCallback(
+    async (job: AiBulkJobStateDto) => {
+      if (DATA_MODE !== 'api') return;
+      setCancellingAiJobId(job.jobId);
+      try {
+        const cancelled = await apiFetch<AiBulkJobStateDto>(
+          `/versions/${job.versionId}/ai-jobs/${job.jobId}/cancel`,
+          { method: 'POST' }
+        );
+        applyIncomingAiJob(cancelled, true);
+      } catch (err) {
+        notify({
+          type: 'error',
+          title: 'Gagal Membatalkan AI',
+          message: extractApiErrorMessage(
+            err,
+            'Tidak dapat membatalkan proses AI saat ini.'
+          ),
+        });
+      } finally {
+        setCancellingAiJobId((prev) => (prev === job.jobId ? null : prev));
+      }
+    },
+    [applyIncomingAiJob, notify]
+  );
+
+  const handleDismissAiJob = useCallback((job: AiBulkJobStateDto) => {
+    const key = `${job.versionId}:${job.kind}`;
+    setActiveAiJobs((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+  }, []);
 
   // Realtime workspace synchronization via SSE + focus/visibility refresh
   useEffect(() => {
@@ -1087,6 +1271,8 @@ export function SignalWorkspaceApp({
     const unsubscribe = subscribeWorkspaceEvents((event) => {
       if (event.type === 'settings-updated') {
         scheduleSettingsRefresh();
+      } else if (event.type === 'ai-job-progress' && event.job) {
+        applyIncomingAiJob(event.job, true);
       } else {
         if (event.type === 'cluster-reclustering') {
           setIsReclustering(true);
@@ -1129,7 +1315,92 @@ export function SignalWorkspaceApp({
     userId,
     refreshProjectsFromApi,
     refreshSettingsFromApi,
+    applyIncomingAiJob,
   ]);
+
+  const activeVersionIdForJobs = activeVersion?.id || '';
+
+  // Restore any active background AI jobs on version load/reload
+  useEffect(() => {
+    if (
+      DATA_MODE !== 'api' ||
+      !isHydrated ||
+      !isAuthenticated ||
+      mustChangePassword ||
+      !activeVersionIdForJobs
+    ) {
+      return;
+    }
+    let cancelled = false;
+    void apiFetch<AiBulkJobStateDto[]>(
+      `/versions/${activeVersionIdForJobs}/ai-jobs/active`
+    )
+      .then((jobs) => {
+        if (cancelled || !Array.isArray(jobs)) return;
+        for (const job of jobs) {
+          applyIncomingAiJob(job, false);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeVersionIdForJobs,
+    isHydrated,
+    isAuthenticated,
+    mustChangePassword,
+    applyIncomingAiJob,
+  ]);
+
+  const runningVersionAiJobs = useMemo(
+    () =>
+      Object.values(activeAiJobs).filter(
+        (j) =>
+          j.versionId === activeVersionIdForJobs &&
+          (j.status === 'running' || j.status === 'queued')
+      ),
+    [activeAiJobs, activeVersionIdForJobs]
+  );
+
+  // Fallback status polling while any AI job is active (anti-SSE-drop safety net)
+  useEffect(() => {
+    if (
+      DATA_MODE !== 'api' ||
+      !isHydrated ||
+      !isAuthenticated ||
+      mustChangePassword ||
+      runningVersionAiJobs.length === 0
+    ) {
+      return;
+    }
+    const timer = setInterval(() => {
+      for (const job of runningVersionAiJobs) {
+        void apiFetch<AiBulkJobStateDto>(
+          `/versions/${job.versionId}/ai-jobs/${job.jobId}`
+        )
+          .then((fresh) => {
+            applyIncomingAiJob(fresh, false);
+          })
+          .catch(() => undefined);
+      }
+    }, 2500);
+    return () => clearInterval(timer);
+  }, [
+    runningVersionAiJobs,
+    isHydrated,
+    isAuthenticated,
+    mustChangePassword,
+    applyIncomingAiJob,
+  ]);
+
+  const getVersionAiJob = (kind: AiBulkJobKind): AiBulkJobStateDto | null => {
+    if (!activeVersionIdForJobs) return null;
+    return activeAiJobs[`${activeVersionIdForJobs}:${kind}`] ?? null;
+  };
+  const findingsTriageAiJob = getVersionAiJob('findings_auto_triage');
+  const empathyAiJob = getVersionAiJob('empathy_auto_populate');
+  const synthesisAiJob = getVersionAiJob('synthesis_generate');
 
   // Lightweight fallback polling ONLY while any keyword has active background scrape
   const hasAnyRunningKeyword = useMemo(
@@ -2506,24 +2777,33 @@ export function SignalWorkspaceApp({
   };
 
   const handleAutoTriageFindings = async (
-    mode: 'apply_suggestions' | 'archive_generic_noise'
+    mode: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify'
   ) => {
     if (!activeVersion) return;
 
     if (DATA_MODE === 'api') {
       try {
-        const res = await apiFetch<{ updatedCount: number }>(
-          `/versions/${activeVersion.id}/findings/auto-triage`,
-          {
-            method: 'POST',
-            body: JSON.stringify({ mode }),
-          }
-        );
+        const res = await apiFetch<{
+          updatedCount?: number;
+          jobId?: string;
+          job?: AiBulkJobStateDto;
+        }>(`/versions/${activeVersion.id}/findings/auto-triage`, {
+          method: 'POST',
+          body: JSON.stringify({
+            mode,
+            ...(mode === 'ai_classify' ? { providerMode: 'external' } : {}),
+          }),
+        });
+        if (res.job) {
+          applyIncomingAiJob(res.job, false);
+          return;
+        }
         await refreshProjectsFromApi();
+        const count = res.updatedCount ?? 0;
         showToast(
           mode === 'archive_generic_noise'
-            ? `${res.updatedCount} temuan noise generik dipindahkan ke Noise`
-            : `${res.updatedCount} saran kategori AI lokal dikonfirmasi`
+            ? `${count} temuan noise generik dipindahkan ke Noise`
+            : `${count} saran kategori AI lokal dikonfirmasi`
         );
       } catch (err) {
         notify({
@@ -2531,7 +2811,7 @@ export function SignalWorkspaceApp({
           title: 'Auto-Triage Gagal',
           message: extractApiErrorMessage(
             err,
-            'Gagal menerapkan saran AI lokal'
+            'Gagal menerapkan saran AI'
           ),
         });
       }
@@ -2727,6 +3007,10 @@ export function SignalWorkspaceApp({
           }),
         }
       );
+      if (res.job) {
+        applyIncomingAiJob(res.job, false);
+        return res;
+      }
       await refreshProjectsFromApi();
       notify({
         type: res.totalAdded > 0 ? 'success' : 'info',
@@ -2802,13 +3086,11 @@ export function SignalWorkspaceApp({
   };
 
   const [aiExecutionMode, setAiExecutionMode] =
-    useState<AiExecutionOverrideMode>('local');
+    useState<AiExecutionOverrideMode>('external');
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
 
   useEffect(() => {
-    setAiExecutionMode(
-      settings.aiProviderMode === 'cloud_token' ? 'external' : 'local'
-    );
+    setAiExecutionMode('external');
   }, [settings.aiProviderMode]);
 
   const handleExecuteSynthesis = async (
@@ -2819,13 +3101,22 @@ export function SignalWorkspaceApp({
     const modeToUse = overrideMode ?? aiExecutionMode;
     setIsGeneratingAi(true);
     try {
-      await apiFetch(`/versions/${activeVersion.id}/synthesis/generate`, {
+      const res = await apiFetch<{
+        queued?: boolean;
+        jobId?: string;
+        job?: AiBulkJobStateDto;
+        cached?: boolean;
+      }>(`/versions/${activeVersion.id}/synthesis/generate`, {
         method: 'POST',
         body: JSON.stringify({
           clusterIds: selectedClusterIds,
           providerMode: modeToUse,
         }),
       });
+      if (res?.job) {
+        applyIncomingAiJob(res.job, false);
+        return;
+      }
       await refreshProjectsFromApi();
       notify({
         type: 'success',
@@ -2859,14 +3150,14 @@ export function SignalWorkspaceApp({
       onSuccess: (saved) => {
         setSettings(saved);
         queryClient.setQueryData<WorkspaceBootstrapData | undefined>(
-          ['workspace', DATA_MODE],
+          ['workspace', DATA_MODE, userId || 'anon'],
           (prev) => (prev ? { ...prev, settings: saved } : prev)
         );
         notify({
           type: 'success',
           title: 'Pengaturan Disimpan',
           source: 'Pengaturan',
-          message: 'Pengaturan workspace berhasil disimpan ke server.',
+          message: 'Pengaturan riset berhasil disimpan ke server.',
         });
       },
       onError: (err) => {
@@ -3111,10 +3402,15 @@ export function SignalWorkspaceApp({
     prevUserIdRef.current = user.id;
     setProjects([]);
     setActiveProjectId('');
+    setSettings(DEFAULT_SETTINGS);
+    setThresholdConfig(DEFAULT_THRESHOLD_CONFIG);
+    setMonitoredAccounts([]);
+    setActiveAiJobs({});
+    notifiedAiJobsRef.current.clear();
     setSelectedFindingId(null);
     setSelectedKeywordDetailId(null);
     setHasAppliedInitialSlug(false);
-    queryClient.removeQueries({ queryKey: ['workspace'] });
+    queryClient.clear();
 
     const targetRoute =
       typeof window !== 'undefined'
@@ -3192,10 +3488,16 @@ export function SignalWorkspaceApp({
     sessionStorage.removeItem(STORAGE_KEY_AUTH);
     setProjects([]);
     setActiveProjectId('');
+    setSettings(DEFAULT_SETTINGS);
+    setThresholdConfig(DEFAULT_THRESHOLD_CONFIG);
+    setMonitoredAccounts([]);
+    setActiveAiJobs({});
+    notifiedAiJobsRef.current.clear();
     setSelectedFindingId(null);
     setSelectedKeywordDetailId(null);
     setHasAppliedInitialSlug(false);
     setActiveAdminView(null);
+    setIsCreatingProject(false);
     setIsReaderMode(false);
     setIsTourOpen(false);
     setMustChangePassword(false);
@@ -3203,6 +3505,7 @@ export function SignalWorkspaceApp({
     setUserName('');
     setUserEmail('');
     setUserRole('member');
+    setWorkspaceScope('guest');
     queryClient.clear();
     if (typeof window !== 'undefined' && window.location.pathname !== '/') {
       window.history.replaceState(null, '', '/');
@@ -3351,7 +3654,7 @@ export function SignalWorkspaceApp({
 
         <main className="flex-1 flex flex-col min-w-0 bg-[#F4EFE2] overflow-hidden print-reset-main">
           {!showFullReader && (
-            <header className="border-b border-[#DFD7C5] bg-[#EFE9DA] shrink-0 print:hidden">
+            <header className="relative z-30 border-b border-[#DFD7C5] bg-[#EFE9DA] shrink-0 print:hidden">
               <div className="h-15 px-4 sm:px-6 flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2 text-sm min-w-0">
                   <button
@@ -3392,10 +3695,8 @@ export function SignalWorkspaceApp({
                     <span className="truncate">
                       {activeAdminView === 'threshold'
                         ? 'Aturan & Bobot Penilaian'
-                        : activeAdminView === 'accounts'
-                        ? 'Deteksi Mention'
                         : activeAdminView === 'settings'
-                        ? 'Pengaturan Workspace'
+                        ? 'Pengaturan Riset'
                         : activeAdminView === 'users'
                         ? 'Kelola User'
                         : activeAdminView === 'profile'
@@ -3673,6 +3974,7 @@ export function SignalWorkspaceApp({
 
           {activeAdminView === null && !isCreatingProject && activeVersion && (
             <PenguinAnalystBar
+              userId={userId}
               activeTab={activeTab}
               version={activeVersion}
               settings={settings}
@@ -3750,7 +4052,7 @@ export function SignalWorkspaceApp({
                           setThresholdConfig(synced);
                           queryClient.setQueryData<
                             WorkspaceBootstrapData | undefined
-                          >(['workspace', DATA_MODE], (prev) =>
+                          >(['workspace', DATA_MODE, userId || 'anon'], (prev) =>
                             prev ? { ...prev, thresholdConfig: synced } : prev
                           );
                           if (DATA_MODE === 'api') {
@@ -3772,127 +4074,6 @@ export function SignalWorkspaceApp({
                       });
                     }}
                   />
-                ) : activeAdminView === 'accounts' ? (
-                  <MonitoredAccountsView
-                    accounts={monitoredAccounts}
-                    activeProjectName={activeProject?.name}
-                    activeFindings={activeVersion?.findings || []}
-                    onInspectAccountFindings={(filterText, mentionOnly) => {
-                      setActiveAdminView(null);
-                      setSelectedKeywordId('All');
-                      setFindingsStatusFilter('All');
-                      setFindingsSearchQuery(filterText);
-                      setFindingsMentionOnly(Boolean(mentionOnly));
-                      setActiveTab('Hasil Temuan');
-                    }}
-                    onUpdateAccounts={setMonitoredAccounts}
-                    onAddAccountApi={
-                      DATA_MODE === 'api'
-                        ? async (payload) => {
-                            try {
-                              const created = await apiFetch<MonitoredAccount>(
-                                '/monitored-accounts',
-                                {
-                                  method: 'POST',
-                                  body: JSON.stringify(payload),
-                                }
-                              );
-                              setMonitoredAccounts((prev) => {
-                                const next = [created, ...prev];
-                                queryClient.setQueryData<
-                                  WorkspaceBootstrapData | undefined
-                                >(['workspace', DATA_MODE], (curr) =>
-                                  curr ? { ...curr, monitoredAccounts: next } : curr
-                                );
-                                return next;
-                              });
-                              void refreshProjectsFromApi();
-                              showToast(`Mention "${created.handle}" ditambahkan`);
-                            } catch (err) {
-                              const friendlyMsg = extractApiErrorMessage(
-                                err,
-                                'Gagal menambahkan akun atau aplikasi deteksi mention.'
-                              );
-                              notify({
-                                type: 'error',
-                                title: 'Gagal Menambah Deteksi Mention',
-                                source: 'Deteksi Mention',
-                                message: friendlyMsg,
-                              });
-                              throw new Error(friendlyMsg);
-                            }
-                          }
-                        : undefined
-                    }
-                    onToggleAccountApi={
-                      DATA_MODE === 'api'
-                        ? async (id, active) => {
-                            try {
-                              await apiFetch(`/monitored-accounts/${id}`, {
-                                method: 'PATCH',
-                                body: JSON.stringify({ active }),
-                              });
-                              setMonitoredAccounts((prev) => {
-                                const next = prev.map((a) =>
-                                  a.id === id ? { ...a, active } : a
-                                );
-                                queryClient.setQueryData<
-                                  WorkspaceBootstrapData | undefined
-                                >(['workspace', DATA_MODE], (curr) =>
-                                  curr ? { ...curr, monitoredAccounts: next } : curr
-                                );
-                                return next;
-                              });
-                              void refreshProjectsFromApi();
-                            } catch (err) {
-                              notify({
-                                type: 'error',
-                                title: 'Gagal Mengubah Status Mention',
-                                source: 'Deteksi Mention',
-                                message: extractApiErrorMessage(
-                                  err,
-                                  'Gagal memperbarui status deteksi mention.'
-                                ),
-                              });
-                              throw err;
-                            }
-                          }
-                        : undefined
-                    }
-                    onDeleteAccountApi={
-                      DATA_MODE === 'api'
-                        ? async (id) => {
-                            try {
-                              await apiFetch(`/monitored-accounts/${id}`, {
-                                method: 'DELETE',
-                              });
-                              setMonitoredAccounts((prev) => {
-                                const next = prev.filter((a) => a.id !== id);
-                                queryClient.setQueryData<
-                                  WorkspaceBootstrapData | undefined
-                                >(['workspace', DATA_MODE], (curr) =>
-                                  curr ? { ...curr, monitoredAccounts: next } : curr
-                                );
-                                return next;
-                              });
-                              void refreshProjectsFromApi();
-                              showToast('Akun deteksi mention dihapus');
-                            } catch (err) {
-                              notify({
-                                type: 'error',
-                                title: 'Gagal Menghapus Deteksi Mention',
-                                source: 'Deteksi Mention',
-                                message: extractApiErrorMessage(
-                                  err,
-                                  'Gagal menghapus akun deteksi mention.'
-                                ),
-                              });
-                              throw err;
-                            }
-                          }
-                        : undefined
-                    }
-                  />
                 ) : activeAdminView === 'settings' ? (
                   <SettingsPage
                     settings={settings}
@@ -3905,7 +4086,7 @@ export function SignalWorkspaceApp({
                       setSettings(nextSettings);
                       queryClient.setQueryData<
                         WorkspaceBootstrapData | undefined
-                      >(['workspace', DATA_MODE], (curr) =>
+                      >(['workspace', DATA_MODE, userId || 'anon'], (curr) =>
                         curr ? { ...curr, settings: nextSettings } : curr
                       );
                     }}
@@ -3959,8 +4140,8 @@ export function SignalWorkspaceApp({
                   />
                 ) : isCreatingProject ? (
                   <NewProjectPage
+                    userId={userId}
                     settings={settings}
-                    monitoredAccounts={monitoredAccounts}
                     onBack={() => setIsCreatingProject(false)}
                     onCreateProject={handleCreateProject}
                     onRefreshConfig={async (
@@ -4086,6 +4267,23 @@ export function SignalWorkspaceApp({
                           handleBulkUpdateFindingsAnalysis
                         }
                         isReclustering={isReclustering}
+                        activeAiJob={findingsTriageAiJob}
+                        recentlyAiUpdatedIds={
+                          recentlyAiUpdatedMap[
+                            `${activeVersion.id}:findings_auto_triage`
+                          ] || []
+                        }
+                        cancellingAiJobId={cancellingAiJobId}
+                        onCancelAiJob={handleCancelAiJob}
+                        onDismissAiJob={handleDismissAiJob}
+                        onOpenSettings={() => setActiveAdminView('settings')}
+                        hasExternalAi={Boolean(
+                          settings.hasApiKey ||
+                            settings.aiConfig?.hasApiKey ||
+                            settings.apiKey?.trim() ||
+                            (settings.cloudAiVendor === 'custom' &&
+                              settings.llmBaseUrl?.trim())
+                        )}
                         onAutoTriageFindings={handleAutoTriageFindings}
                         onAddManualFinding={(newFnd) => {
                           const versionId = activeVersion.id;
@@ -4148,6 +4346,11 @@ export function SignalWorkspaceApp({
                         }
                         settings={settings}
                         aiMode={aiExecutionMode}
+                        activeAiJob={empathyAiJob}
+                        cancellingAiJobId={cancellingAiJobId}
+                        onCancelAiJob={handleCancelAiJob}
+                        onDismissAiJob={handleDismissAiJob}
+                        onOpenSettings={() => setActiveAdminView('settings')}
                         onAiModeChange={setAiExecutionMode}
                         onAutoPopulate={handleAutoPopulateEmpathyMap}
                         onClearAiDrafts={handleClearEmpathyAiDrafts}
@@ -4210,6 +4413,10 @@ export function SignalWorkspaceApp({
                             : undefined
                         }
                         aiMode={aiExecutionMode}
+                        activeAiJob={synthesisAiJob}
+                        cancellingAiJobId={cancellingAiJobId}
+                        onCancelAiJob={handleCancelAiJob}
+                        onDismissAiJob={handleDismissAiJob}
                         onAiModeChange={setAiExecutionMode}
                         onExecuteSynthesis={
                           DATA_MODE === 'api'
@@ -4717,6 +4924,7 @@ export function SignalWorkspaceApp({
                             ? (mode) => handleExecuteSynthesis([], mode).catch(() => undefined)
                             : undefined
                         }
+                        onOpenSettings={() => setActiveAdminView('settings')}
                         onUpdateMoscowItems={(items: MoscowItem[]) =>
                           updateActiveVersion((ver) => ({
                             ...ver,
@@ -4840,6 +5048,7 @@ export function SignalWorkspaceApp({
                             ? (mode) => handleExecuteSynthesis([], mode).catch(() => undefined)
                             : undefined
                         }
+                        onOpenSettings={() => setActiveAdminView('settings')}
                         isReaderMode={isReaderMode}
                         onToggleReaderMode={() => setIsReaderMode((v) => !v)}
                         onGoToMoscow={() => setActiveTab('MoSCoW')}
@@ -4900,7 +5109,6 @@ export function SignalWorkspaceApp({
               nextCodeStart={nextCodeStart}
               enabledSources={settings.enabledSources}
               settings={settings}
-              monitoredAccounts={monitoredAccounts}
               maxItemsPerScrape={settings.maxItemsPerScrape}
               farmingPresets={activeProject.farmingPresets || []}
               onClose={() => setIsIntakeOpen(false)}

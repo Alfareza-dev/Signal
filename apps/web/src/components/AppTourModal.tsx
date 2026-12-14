@@ -39,7 +39,7 @@ const TOUR_STEPS: TourStep[] = [
     tag: 'Langkah 2 · Setup Riset',
     title: 'Buat Project & Tentukan Target',
     description:
-      'Buat project riset baru lalu tambahkan keyword pencarian, aplikasi Play Store, atau @akun pantauan (Deteksi Mention) yang ingin dipantau.',
+      'Buat project riset baru lalu tambahkan keyword pencarian, aplikasi Play Store, atau @akun target yang ingin dipantau.',
     tip: 'Gunakan tab Keyword untuk menjadwalkan penarikan otomatis maupun menarik ulang data per platform.',
     Icon: FolderPlus,
   },

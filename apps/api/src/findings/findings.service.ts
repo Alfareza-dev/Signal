@@ -1,11 +1,14 @@
 import { createHmac } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { FindingStatusEnum, Prisma } from '@prisma/client';
 import {
+  AiBulkJobStateDto,
+  AiExecutionOverrideMode,
   buildAuthorFrequencyMap,
   buildFindingsCsv,
   calculateFindingScore,
@@ -17,6 +20,15 @@ import {
   ThresholdConfig,
   toSentimentLabel,
 } from '@signal/shared';
+import { AiBackgroundJobService } from '../ai/ai-background-job.service';
+import {
+  AI_BATCH_SIZE,
+  AiOrchestratorService,
+} from '../ai/ai-orchestrator.service';
+import {
+  isLlmCancelledError,
+  LlmClientService,
+} from '../ai/llm-client.service';
 import {
   fromFindingStatusEnum,
   toFindingStatusEnum,
@@ -25,7 +37,11 @@ import { EventsService } from '../events/events.service';
 import { OwnershipService } from '../prisma/ownership.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { WorkerBridgeService } from '../queues/worker-bridge.service';
-import { CreateFindingDto, UpdateFindingDto } from './findings.dto';
+import {
+  AutoTriageFindingsDto,
+  CreateFindingDto,
+  UpdateFindingDto,
+} from './findings.dto';
 
 @Injectable()
 export class FindingsService {
@@ -33,7 +49,10 @@ export class FindingsService {
     private readonly prisma: PrismaService,
     private readonly ownership: OwnershipService,
     private readonly events: EventsService,
-    private readonly workerBridge: WorkerBridgeService
+    private readonly workerBridge: WorkerBridgeService,
+    private readonly aiOrchestrator: AiOrchestratorService,
+    private readonly aiJobs: AiBackgroundJobService,
+    private readonly llmClient: LlmClientService
   ) {}
 
   private async pruneExcludedFromClustersAndTriggerRecluster(params: {
@@ -207,8 +226,8 @@ export class FindingsService {
     }
 
     const [thresholdRow, accounts] = await Promise.all([
-      this.prisma.thresholdConfig.findUnique({ where: { id: 'default' } }),
-      this.prisma.monitoredAccount.findMany({ where: { active: true } }),
+      this.prisma.thresholdConfig.findUnique({ where: { userId } }),
+      this.prisma.monitoredAccount.findMany({ where: { userId, active: true } }),
     ]);
 
     const noiseKeywords = normalizeNoiseKeywords(
@@ -712,11 +731,18 @@ export class FindingsService {
   async autoTriage(
     versionId: string,
     userId: string,
-    mode: 'apply_suggestions' | 'archive_generic_noise'
+    input:
+      | AutoTriageFindingsDto
+      | 'apply_suggestions'
+      | 'archive_generic_noise'
+      | 'ai_classify'
   ) {
+    const dto: AutoTriageFindingsDto =
+      typeof input === 'string' ? { mode: input } : input;
+    const mode = dto.mode;
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
-    const [rawFindings, thresholdRow] = await Promise.all([
+    const [rawFindings, thresholdRow, settings] = await Promise.all([
       this.prisma.finding.findMany({
         where: { versionId, status: FindingStatusEnum.raw },
         select: {
@@ -725,33 +751,58 @@ export class FindingsService {
           quote: true,
           author: true,
           source: true,
+          sentimentLabel: true,
+          score: true,
           suggestedStatus: true,
           suggestionConfidence: true,
           suggestionReason: true,
           isIncludedInAnalysis: true,
         },
+        orderBy: [{ score: 'desc' }, { createdAt: 'desc' }],
       }),
-      this.prisma.thresholdConfig.findUnique({ where: { id: 'default' } }),
+      this.prisma.thresholdConfig.findUnique({ where: { userId } }),
+      this.prisma.workspaceSetting.findUnique({ where: { userId } }),
     ]);
 
     const noiseKeywords = Array.isArray(thresholdRow?.noiseKeywords)
       ? (thresholdRow?.noiseKeywords as string[])
       : [];
 
-    let updatedCount = 0;
-    const archivedExcludedCodes: string[] = [];
+    if (mode === 'ai_classify' && dto.providerMode === 'local') {
+      throw new BadRequestException(
+        'Labeli Otomatis AI (LLM) membutuhkan LLM Eksternal. Untuk penyaringan cepat tanpa token, gunakan "Saring Noise, CS & Spam (Instan)".'
+      );
+    }
 
-    if (mode === 'archive_generic_noise') {
-      const targetIds: string[] = [];
+    const effectiveOverride: AiExecutionOverrideMode | undefined =
+      mode === 'ai_classify' ? 'external' : dto.providerMode;
+    const resolvedConfig = this.aiOrchestrator.resolveConfig(
+      settings,
+      effectiveOverride ? { providerMode: effectiveOverride } : undefined
+    );
+    if (
+      (mode === 'ai_classify' || dto.providerMode === 'external') &&
+      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
+    ) {
+      throw new BadRequestException(
+        'LLM Eksternal belum dikonfigurasi. Buka Pengaturan > Mesin AI untuk mengisi API Key atau Endpoint sebelum menjalankan Labeli Otomatis AI.'
+      );
+    }
+
+    if (rawFindings.length === 0) {
+      return {
+        versionId,
+        mode,
+        updatedCount: 0,
+      };
+    }
+
+    let workingFindings = rawFindings;
+    let preFilteredNoiseCount = 0;
+    if (mode === 'ai_classify' || dto.providerMode === 'external') {
+      const preFilteredIds: string[] = [];
+      const keptFindings: typeof rawFindings = [];
       for (const row of rawFindings) {
-        if (
-          row.suggestedStatus === FindingStatusEnum.noise &&
-          (row.suggestionConfidence ?? 0.9) >= 0.72
-        ) {
-          targetIds.push(row.id);
-          if (row.isIncludedInAnalysis) archivedExcludedCodes.push(row.code);
-          continue;
-        }
         const h = classifyFindingHeuristic({
           quote: row.quote,
           author: row.author,
@@ -759,90 +810,236 @@ export class FindingsService {
           noiseKeywords,
         });
         if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
-          targetIds.push(row.id);
-          if (row.isIncludedInAnalysis) archivedExcludedCodes.push(row.code);
+          preFilteredIds.push(row.id);
+        } else {
+          keptFindings.push(row);
         }
       }
-      if (targetIds.length > 0) {
-        const res = await this.prisma.finding.updateMany({
-          where: { id: { in: targetIds } },
-          data: { status: FindingStatusEnum.noise, isIncludedInAnalysis: false },
-        });
-        updatedCount = res.count;
-      }
-    } else {
-      const buckets = new Map<FindingStatusEnum, string[]>();
-      for (const row of rawFindings) {
-        let targetStatus = row.suggestedStatus;
-        let confidence = row.suggestionConfidence ?? 0;
-        if (!targetStatus) {
-          const h = classifyFindingHeuristic({
-            quote: row.quote,
-            author: row.author,
-            source: row.source,
-            noiseKeywords,
-          });
-          targetStatus = toFindingStatusEnum(h.suggestedStatus);
-          confidence = h.confidence;
-        }
-        if (targetStatus === FindingStatusEnum.raw || confidence < 0.72) {
-          continue;
-        }
-        const arr = buckets.get(targetStatus) || [];
-        arr.push(row.id);
-        buckets.set(targetStatus, arr);
-        if (targetStatus === FindingStatusEnum.noise && row.isIncludedInAnalysis) {
-          archivedExcludedCodes.push(row.code);
-        }
-      }
-
-      for (const [targetStatus, ids] of buckets.entries()) {
-        if (ids.length === 0) continue;
-        const nextSentiment = toSentimentLabel(fromFindingStatusEnum(targetStatus));
-        const res = await this.prisma.finding.updateMany({
-          where: { id: { in: ids } },
+      if (preFilteredIds.length > 0) {
+        const archivedRes = await this.prisma.finding.updateMany({
+          where: { id: { in: preFilteredIds } },
           data: {
-            status: targetStatus,
-            ...(nextSentiment ? { sentimentLabel: nextSentiment } : {}),
-            ...(targetStatus === FindingStatusEnum.noise
-              ? { isIncludedInAnalysis: false }
-              : {}),
+            status: FindingStatusEnum.noise,
+            suggestedStatus: FindingStatusEnum.noise,
+            isIncludedInAnalysis: false,
           },
         });
-        updatedCount += res.count;
+        preFilteredNoiseCount = archivedRes.count;
+        if (preFilteredNoiseCount > 0) {
+          await this.events.emitWorkspaceEvent({
+            type: 'finding-updated',
+            ownerId: userId,
+            projectId: owned.projectId,
+            versionId,
+          });
+        }
+      }
+      workingFindings = keptFindings;
+      if (workingFindings.length === 0) {
+        return {
+          versionId,
+          mode,
+          updatedCount: preFilteredNoiseCount,
+        };
       }
     }
 
-    if (archivedExcludedCodes.length > 0) {
-      await this.pruneExcludedFromClustersAndTriggerRecluster({
-        versionId,
-        userId,
-        projectId: owned.projectId,
-        excludedCodes: archivedExcludedCodes,
-        triggerRecluster: true,
+    const totalBatches = Math.max(
+      1,
+      Math.ceil(workingFindings.length / AI_BATCH_SIZE)
+    );
+    const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
+    const useExternalAi =
+      (mode === 'ai_classify' || dto.providerMode === 'external') &&
+      resolvedConfig.mode === 'cloud_token';
+    const activeProviderName = useExternalAi
+      ? resolvedConfig.runtimeConfig.llmProvider
+      : 'local_heuristic';
+    const activeModelName = useExternalAi
+      ? resolvedConfig.model
+      : 'signal-local-heuristic-v1';
+
+    const runAutoTriagePipeline = async (
+      signal?: AbortSignal,
+      updateProgress?: (patch: Partial<AiBulkJobStateDto>) => Promise<void>
+    ) => {
+      let updatedCount = 0;
+      const archivedExcludedCodes: string[] = [];
+      const rowById = new Map(workingFindings.map((r) => [r.id, r]));
+
+      await this.aiOrchestrator.classifyFindingsBatch({
+        items: workingFindings,
+        mode,
+        noiseKeywords,
+        config:
+          mode === 'ai_classify' || dto.providerMode === 'external'
+            ? resolvedConfig
+            : undefined,
+        lang,
+        signal,
+        onStageChange: async (evt) => {
+          await updateProgress?.({
+            stage: evt.stage,
+            currentBatch: evt.currentBatch,
+            totalBatches: evt.totalBatches,
+            processedItems: evt.processedItems,
+            totalItems: evt.totalItems,
+            retryAttempt: evt.retryAttempt,
+            maxRetryAttempts: evt.maxRetryAttempts,
+            modelName: evt.modelName || activeModelName,
+            message: evt.message,
+          });
+        },
+        onBatchComplete: async (batch) => {
+          if (signal?.aborted) {
+            return;
+          }
+          const buckets = new Map<FindingStatusEnum, string[]>();
+          const updatedCodesInBatch: string[] = [];
+          for (const d of batch.decisions) {
+            const arr = buckets.get(d.targetStatus) || [];
+            arr.push(d.id);
+            buckets.set(d.targetStatus, arr);
+            updatedCodesInBatch.push(d.code);
+            const orig = rowById.get(d.id);
+            if (
+              d.targetStatus === FindingStatusEnum.noise &&
+              orig?.isIncludedInAnalysis
+            ) {
+              archivedExcludedCodes.push(d.code);
+            }
+          }
+
+          let batchUpdated = 0;
+          for (const [targetStatus, ids] of buckets.entries()) {
+            if (ids.length === 0) continue;
+            const nextSentiment = toSentimentLabel(
+              fromFindingStatusEnum(targetStatus)
+            );
+            const res = await this.prisma.finding.updateMany({
+              where: { id: { in: ids } },
+              data: {
+                status: targetStatus,
+                ...(nextSentiment ? { sentimentLabel: nextSentiment } : {}),
+                ...(targetStatus === FindingStatusEnum.noise
+                  ? { isIncludedInAnalysis: false }
+                  : {}),
+              },
+            });
+            batchUpdated += res.count;
+          }
+          updatedCount += batchUpdated;
+
+          if (batchUpdated > 0) {
+            await this.events.emitWorkspaceEvent({
+              type: 'finding-updated',
+              ownerId: userId,
+              projectId: owned.projectId,
+              versionId,
+            });
+          }
+
+          const remainingQueuedCodes = workingFindings
+            .slice((batch.batchIndex + 1) * AI_BATCH_SIZE)
+            .map((r) => r.code);
+
+          await updateProgress?.({
+            stage:
+              batch.batchIndex + 1 >= batch.totalBatches ? 'saving' : 'preparing',
+            processedItems: batch.processedItems,
+            totalItems: batch.totalItems,
+            completedBatches: batch.batchIndex + 1,
+            currentBatch: Math.min(batch.totalBatches, batch.batchIndex + 2),
+            totalBatches: batch.totalBatches,
+            retryAttempt: 0,
+            modelName: activeModelName,
+            queuedItemIds: remainingQueuedCodes,
+            recentlyUpdatedItemIds: updatedCodesInBatch,
+            message: `Tersimpan Batch ${batch.batchIndex + 1}/${batch.totalBatches} (${batch.processedItems}/${batch.totalItems} temuan)...`,
+          });
+        },
       });
+
+      if (archivedExcludedCodes.length > 0) {
+        await this.pruneExcludedFromClustersAndTriggerRecluster({
+          versionId,
+          userId,
+          projectId: owned.projectId,
+          excludedCodes: archivedExcludedCodes,
+          triggerRecluster: true,
+        });
+      }
+
+      if (updatedCount > 0) {
+        await this.prisma.researchVersion
+          .update({
+            where: { id: versionId },
+            data: { isAiStale: true },
+          })
+          .catch(() => undefined);
+      }
+
+      await this.events.emitWorkspaceEvent({
+        type: 'finding-updated',
+        ownerId: userId,
+        projectId: owned.projectId,
+        versionId,
+      });
+
+      return {
+        versionId,
+        mode,
+        updatedCount: updatedCount + preFilteredNoiseCount,
+      };
+    };
+
+    if (dto.sync) {
+      return runAutoTriagePipeline();
     }
 
-    if (updatedCount > 0) {
-      await this.prisma.researchVersion
-        .update({
-          where: { id: versionId },
-          data: { isAiStale: true },
-        })
-        .catch(() => undefined);
-    }
+    const preFilterNote =
+      preFilteredNoiseCount > 0
+        ? ` (${preFilteredNoiseCount} noise/CS/spam disaring instan)`
+        : '';
 
-    await this.events.emitWorkspaceEvent({
-      type: 'finding-updated',
+    const job = await this.aiJobs.launchJob({
       ownerId: userId,
       projectId: owned.projectId,
       versionId,
+      kind: 'findings_auto_triage',
+      totalItems: workingFindings.length,
+      totalBatches,
+      batchSize: AI_BATCH_SIZE,
+      provider: activeProviderName,
+      model: activeModelName,
+      modelName: activeModelName,
+      isExternal: useExternalAi,
+      stage: 'preparing',
+      queuedItemIds: workingFindings.map((r) => r.code),
+      initialMessage: useExternalAi
+        ? `Menunggu respons model ${activeModelName} · Batch 1/${totalBatches} (0/${workingFindings.length} temuan)${preFilterNote}...`
+        : `Menjalankan Smart Pre-Filter (${activeModelName}) · Batch 1/${totalBatches} (0/${workingFindings.length} temuan)...`,
+      runner: async ({ signal, updateProgress }) => {
+        const result = await runAutoTriagePipeline(signal, updateProgress);
+        const msg =
+          mode === 'archive_generic_noise'
+            ? `${result.updatedCount} temuan noise/CS/spam dipindahkan ke Noise`
+            : mode === 'ai_classify' || dto.providerMode === 'external'
+            ? `${result.updatedCount} temuan berhasil diproses oleh Smart Pre-Filter & LLM Eksternal${preFilterNote}`
+            : `${result.updatedCount} temuan disaring oleh Smart Pre-Filter`;
+        return {
+          message: msg,
+          result,
+        };
+      },
     });
 
     return {
       versionId,
       mode,
-      updatedCount,
+      updatedCount: 0,
+      jobId: job.jobId,
+      job,
     };
   }
 

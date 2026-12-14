@@ -242,7 +242,9 @@ export interface BulkUpdateFindingsAnalysisDto {
 }
 
 export interface AutoTriageFindingsDto {
-  mode: 'apply_suggestions' | 'archive_generic_noise';
+  mode: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify';
+  providerMode?: AiExecutionOverrideMode;
+  sync?: boolean;
 }
 
 export interface ClusterBulkTriageDto {
@@ -715,6 +717,7 @@ export interface AutoPopulateEmpathyMapRequestDto {
   providerMode?: AiExecutionOverrideMode;
   remapAiMapped?: boolean;
   replaceExistingAiDrafts?: boolean;
+  sync?: boolean;
 }
 
 export interface AutoPopulateEmpathyMapResponseDto {
@@ -733,6 +736,57 @@ export interface AutoPopulateEmpathyMapResponseDto {
     does: number;
   };
   message: string;
+  jobId?: string;
+  job?: AiBulkJobStateDto;
+}
+
+export type AiBulkJobKind =
+  | 'empathy_auto_populate'
+  | 'synthesis_generate'
+  | 'findings_auto_triage';
+
+export type AiBulkJobStatus =
+  | 'queued'
+  | 'running'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export type AiBulkJobStage =
+  | 'preparing'
+  | 'waiting_llm'
+  | 'retrying'
+  | 'saving'
+  | 'completed'
+  | 'cancelled';
+
+export interface AiBulkJobStateDto {
+  jobId: string;
+  versionId: string;
+  projectId: string;
+  kind: AiBulkJobKind;
+  status: AiBulkJobStatus;
+  stage?: AiBulkJobStage;
+  totalItems: number;
+  processedItems: number;
+  totalBatches: number;
+  completedBatches: number;
+  currentBatch?: number;
+  batchSize: number;
+  provider?: string;
+  model?: string;
+  modelName?: string;
+  isExternal?: boolean;
+  retryAttempt?: number;
+  maxRetryAttempts?: number;
+  queuedItemIds?: string[];
+  recentlyUpdatedItemIds?: string[];
+  message: string;
+  error?: string;
+  result?: Record<string, unknown>;
+  startedAt: string;
+  updatedAt: string;
+  finishedAt?: string;
 }
 
 export interface LlmModelOptionDto {
@@ -835,7 +889,8 @@ export type WorkspaceRealtimeEventType =
   | 'cluster-updated'
   | 'point-updated'
   | 'moscow-updated'
-  | 'settings-updated';
+  | 'settings-updated'
+  | 'ai-job-progress';
 
 export interface WorkspaceRealtimeEvent {
   type: WorkspaceRealtimeEventType;
@@ -843,5 +898,6 @@ export interface WorkspaceRealtimeEvent {
   projectId?: string;
   versionId?: string;
   keywordId?: string;
+  job?: AiBulkJobStateDto;
   ts: string;
 }

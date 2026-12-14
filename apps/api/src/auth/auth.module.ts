@@ -1,5 +1,6 @@
-import { Module } from '@nestjs/common';
+import { forwardRef, Module } from '@nestjs/common';
 import { JwtModule, JwtSignOptions } from '@nestjs/jwt';
+import { ConfigModule } from '../config/config.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
 import { JwtAuthGuard } from './jwt-auth.guard';
@@ -9,6 +10,7 @@ import { SuperAdminGuard } from './super-admin.guard';
 
 @Module({
   imports: [
+    forwardRef(() => ConfigModule),
     JwtModule.registerAsync({
       global: true,
       useFactory: () => ({

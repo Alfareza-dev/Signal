@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   ConflictException,
+  ForbiddenException,
   Injectable,
   Logger,
   NotFoundException,
@@ -477,13 +478,20 @@ export class ConfigService implements OnModuleInit {
     @Optional() private readonly events?: EventsService
   ) {}
 
-  private emitSettingsUpdated() {
+  private emitSettingsUpdated(userId: string) {
     void this.events
       ?.emitWorkspaceEvent({
         type: 'settings-updated',
-        ownerId: '*',
+        ownerId: userId,
       })
       .catch(() => undefined);
+  }
+
+  async ensureUserDefaults(userId: string): Promise<void> {
+    await Promise.all([
+      this.getOrCreateRawSettings(userId),
+      this.getThresholds(userId),
+    ]);
   }
 
   async onModuleInit() {
@@ -520,11 +528,12 @@ export class ConfigService implements OnModuleInit {
     };
   }
 
-  private async syncSessionCookiesCache(): Promise<WorkspaceSetting> {
-    await this.getOrCreateRawSettings();
+  private async syncSessionCookiesCache(userId: string): Promise<WorkspaceSetting> {
+    await this.getOrCreateRawSettings(userId);
     const now = new Date();
     const accounts = await this.prisma.socialScraperAccount.findMany({
       where: {
+        userId,
         active: true,
         NOT: { sessionEnc: '' },
         OR: [
@@ -542,98 +551,104 @@ export class ConfigService implements OnModuleInit {
     }
 
     const updated = await this.prisma.workspaceSetting.update({
-      where: { id: 'default' },
+      where: { userId },
       data: { sessionCookies: syncedCookies as Prisma.InputJsonValue },
     });
-    this.emitSettingsUpdated();
+    this.emitSettingsUpdated(userId);
     return updated;
   }
 
   private async migrateLegacySecretsAndAccounts() {
-    const row = await this.prisma.workspaceSetting.findUnique({
-      where: { id: 'default' },
-    });
-    if (!row) return;
-
-    const updates: Prisma.WorkspaceSettingUpdateInput = {};
-    if (row.apiKey && row.apiKey.trim() && !isEncryptedSecret(row.apiKey)) {
-      updates.apiKey = encryptSecret(row.apiKey);
-    }
-
-    const rawCookies =
-      row.sessionCookies && typeof row.sessionCookies === 'object'
-        ? (row.sessionCookies as Record<string, string | undefined>)
-        : {};
-    const encryptedCookies: Record<string, string> = {};
-    let cookiesNeedEncrypt = false;
-
-    for (const [platform, rawVal] of Object.entries(rawCookies)) {
-      const trimmed = typeof rawVal === 'string' ? rawVal.trim() : '';
-      if (!trimmed) {
-        encryptedCookies[platform] = '';
-        continue;
-      }
-      if (!isEncryptedSecret(trimmed)) {
-        cookiesNeedEncrypt = true;
-        encryptedCookies[platform] = encryptSecret(trimmed);
-      } else {
-        encryptedCookies[platform] = trimmed;
+    const rows = await this.prisma.workspaceSetting.findMany();
+    for (const row of rows) {
+      const updates: Prisma.WorkspaceSettingUpdateInput = {};
+      if (row.apiKey && row.apiKey.trim() && !isEncryptedSecret(row.apiKey)) {
+        updates.apiKey = encryptSecret(row.apiKey);
       }
 
-      if (VALID_SOCIAL_PLATFORMS.has(platform as SocialPlatformKey)) {
-        const socialPlatform = platform as SocialPlatformKey;
-        const existingCount = await this.prisma.socialScraperAccount.count({
-          where: { platform: socialPlatform },
-        });
-        if (existingCount === 0) {
-          let plainCookie = trimmed;
-          try {
-            plainCookie = decryptSecret(trimmed);
-          } catch {
-            plainCookie = '';
-          }
-          const detected = plainCookie
-            ? await probeUsernameFromCookie(socialPlatform, plainCookie).catch(
-                () => undefined
-              )
-            : undefined;
-          await this.prisma.socialScraperAccount.create({
-            data: {
-              platform: socialPlatform,
-              label: detected || 'Akun Terhubung',
-              sessionEnc: encryptedCookies[platform],
-              status: 'active',
-              active: true,
-            },
+      const rawCookies =
+        row.sessionCookies && typeof row.sessionCookies === 'object'
+          ? (row.sessionCookies as Record<string, string | undefined>)
+          : {};
+      const encryptedCookies: Record<string, string> = {};
+      let cookiesNeedEncrypt = false;
+
+      for (const [platform, rawVal] of Object.entries(rawCookies)) {
+        const trimmed = typeof rawVal === 'string' ? rawVal.trim() : '';
+        if (!trimmed) {
+          encryptedCookies[platform] = '';
+          continue;
+        }
+        if (!isEncryptedSecret(trimmed)) {
+          cookiesNeedEncrypt = true;
+          encryptedCookies[platform] = encryptSecret(trimmed);
+        } else {
+          encryptedCookies[platform] = trimmed;
+        }
+
+        if (VALID_SOCIAL_PLATFORMS.has(platform as SocialPlatformKey)) {
+          const socialPlatform = platform as SocialPlatformKey;
+          const existingCount = await this.prisma.socialScraperAccount.count({
+            where: { userId: row.userId, platform: socialPlatform },
           });
+          if (existingCount === 0) {
+            let plainCookie = trimmed;
+            try {
+              plainCookie = decryptSecret(trimmed);
+            } catch {
+              plainCookie = '';
+            }
+            const detected = plainCookie
+              ? await probeUsernameFromCookie(socialPlatform, plainCookie).catch(
+                  () => undefined
+                )
+              : undefined;
+            await this.prisma.socialScraperAccount.create({
+              data: {
+                userId: row.userId,
+                platform: socialPlatform,
+                label: detected || 'Akun Terhubung',
+                sessionEnc: encryptedCookies[platform],
+                status: 'active',
+                active: true,
+              },
+            });
+          }
         }
       }
-    }
 
-    if (cookiesNeedEncrypt) {
-      updates.sessionCookies = encryptedCookies as Prisma.InputJsonValue;
-    }
+      if (cookiesNeedEncrypt) {
+        updates.sessionCookies = encryptedCookies as Prisma.InputJsonValue;
+      }
 
-    if (Object.keys(updates).length > 0) {
-      await this.prisma.workspaceSetting.update({
-        where: { id: 'default' },
-        data: updates,
-      });
+      if (Object.keys(updates).length > 0) {
+        await this.prisma.workspaceSetting.update({
+          where: { id: row.id },
+          data: updates,
+        });
+      }
     }
   }
 
-  async listSocialAccounts(platform?: string): Promise<SocialScraperAccountDto[]> {
+  async listSocialAccounts(
+    userId: string,
+    platform?: string
+  ): Promise<SocialScraperAccountDto[]> {
     if (platform && !VALID_SOCIAL_PLATFORMS.has(platform as SocialPlatformKey)) {
       throw new BadRequestException(`Platform "${platform}" tidak valid.`);
     }
     const rows = await this.prisma.socialScraperAccount.findMany({
-      where: platform ? { platform } : undefined,
+      where: {
+        userId,
+        ...(platform ? { platform } : {}),
+      },
       orderBy: [{ platform: 'asc' }, { createdAt: 'asc' }],
     });
     return rows.map((r) => this.toSocialAccountDto(r));
   }
 
   async createSocialAccountSlot(
+    userId: string,
     dto: CreateSocialAccountSlotDto
   ): Promise<SocialScraperAccountDto> {
     const cleanLabel = dto.label.trim().replace(/\s+/g, ' ');
@@ -643,6 +658,7 @@ export class ConfigService implements OnModuleInit {
     try {
       const created = await this.prisma.socialScraperAccount.create({
         data: {
+          userId,
           platform: dto.platform,
           label: cleanLabel,
           sessionEnc: '',
@@ -650,7 +666,7 @@ export class ConfigService implements OnModuleInit {
           active: true,
         },
       });
-      this.emitSettingsUpdated();
+      this.emitSettingsUpdated(userId);
       return this.toSocialAccountDto(created);
     } catch (err) {
       if ((err as { code?: string })?.code === 'P2002') {
@@ -663,6 +679,7 @@ export class ConfigService implements OnModuleInit {
   }
 
   async updateSocialAccountSlot(
+    userId: string,
     id: string,
     dto: UpdateSocialAccountSlotDto
   ): Promise<SocialScraperAccountDto> {
@@ -671,6 +688,11 @@ export class ConfigService implements OnModuleInit {
     });
     if (!existing) {
       throw new NotFoundException(`Akun media sosial tidak ditemukan.`);
+    }
+    if (existing.userId !== userId) {
+      throw new ForbiddenException(
+        'Anda tidak memiliki akses ke akun media sosial ini.'
+      );
     }
 
     const nextActive =
@@ -695,7 +717,7 @@ export class ConfigService implements OnModuleInit {
           ...(nextActive && hasCookie ? { lastError: null } : {}),
         },
       });
-      await this.syncSessionCookiesCache();
+      await this.syncSessionCookiesCache(userId);
       return this.toSocialAccountDto(updated);
     } catch (err) {
       if ((err as { code?: string })?.code === 'P2002') {
@@ -707,18 +729,23 @@ export class ConfigService implements OnModuleInit {
     }
   }
 
-  async deleteSocialAccountSlot(id: string) {
+  async deleteSocialAccountSlot(userId: string, id: string) {
     const existing = await this.prisma.socialScraperAccount.findUnique({
       where: { id },
     });
     if (!existing) {
       throw new NotFoundException(`Akun media sosial tidak ditemukan.`);
     }
+    if (existing.userId !== userId) {
+      throw new ForbiddenException(
+        'Anda tidak memiliki akses ke akun media sosial ini.'
+      );
+    }
     await this.prisma.socialScraperAccount.delete({ where: { id } });
     const [settings, accounts, monthlyTokensUsed] = await Promise.all([
-      this.syncSessionCookiesCache(),
-      this.listSocialAccounts(),
-      this.getCurrentMonthTokensUsed(),
+      this.syncSessionCookiesCache(userId),
+      this.listSocialAccounts(userId),
+      this.getCurrentMonthTokensUsed(userId),
     ]);
     return {
       deleted: true,
@@ -728,16 +755,22 @@ export class ConfigService implements OnModuleInit {
     };
   }
 
-  private async getCurrentMonthTokensUsed(): Promise<number> {
+  private async getCurrentMonthTokensUsed(userId: string): Promise<number> {
     const now = new Date();
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
     const [aggTokens, monthVersions] = await Promise.all([
       this.prisma.discussionMessage.aggregate({
-        where: { createdAt: { gte: monthStart } },
+        where: {
+          createdAt: { gte: monthStart },
+          point: { version: { project: { ownerId: userId } } },
+        },
         _sum: { tokensUsed: true },
       }),
       this.prisma.researchVersion.findMany({
-        where: { updatedAt: { gte: monthStart } },
+        where: {
+          updatedAt: { gte: monthStart },
+          project: { ownerId: userId },
+        },
         select: { brief: true },
       }),
     ]);
@@ -825,15 +858,12 @@ export class ConfigService implements OnModuleInit {
     };
   }
 
-  private async getOrCreateRawSettings(): Promise<WorkspaceSetting> {
-    const existing = await this.prisma.workspaceSetting.findUnique({
-      where: { id: 'default' },
-    });
-    if (existing) return existing;
-
-    return this.prisma.workspaceSetting.create({
-      data: {
-        id: 'default',
+  private async getOrCreateRawSettings(userId: string): Promise<WorkspaceSetting> {
+    return this.prisma.workspaceSetting.upsert({
+      where: { userId },
+      update: {},
+      create: {
+        userId,
         llmProvider: 'claude',
         blockOnQuotaFull: false,
         maxQuotesPerCall: 35,
@@ -859,16 +889,16 @@ export class ConfigService implements OnModuleInit {
     });
   }
 
-  async getSettings() {
+  async getSettings(userId: string) {
     const [row, monthlyTokensUsed] = await Promise.all([
-      this.getOrCreateRawSettings(),
-      this.getCurrentMonthTokensUsed(),
+      this.getOrCreateRawSettings(userId),
+      this.getCurrentMonthTokensUsed(userId),
     ]);
     return this.maskSettings(row, monthlyTokensUsed);
   }
 
-  async updateSettings(dto: UpdateSettingsDto) {
-    const existing = await this.getOrCreateRawSettings();
+  async updateSettings(userId: string, dto: UpdateSettingsDto) {
+    const existing = await this.getOrCreateRawSettings(userId);
 
     const existingCookies =
       existing.sessionCookies && typeof existing.sessionCookies === 'object'
@@ -1008,17 +1038,18 @@ export class ConfigService implements OnModuleInit {
 
     const [updated, monthlyTokensUsed] = await Promise.all([
       this.prisma.workspaceSetting.update({
-        where: { id: 'default' },
+        where: { userId },
         data,
       }),
-      this.getCurrentMonthTokensUsed(),
+      this.getCurrentMonthTokensUsed(userId),
     ]);
 
-    this.emitSettingsUpdated();
+    this.emitSettingsUpdated(userId);
     return this.maskSettings(updated, monthlyTokensUsed);
   }
 
   private async persistConnectedSocialSession(
+    userId: string,
     platform: SocialPlatformKey,
     plainCookie: string,
     options?: {
@@ -1038,6 +1069,11 @@ export class ConfigService implements OnModuleInit {
       if (!target || target.platform !== platform) {
         throw new NotFoundException('Akun scraper target tidak ditemukan.');
       }
+      if (target.userId !== userId) {
+        throw new ForbiddenException(
+          'Anda tidak memiliki akses ke akun scraper target tersebut.'
+        );
+      }
       const shouldUpdateLabel =
         Boolean(requestedLabel) &&
         (options?.explicitLabel || isGenericAccountLabel(target.label));
@@ -1056,7 +1092,11 @@ export class ConfigService implements OnModuleInit {
     } else if (requestedLabel) {
       savedAccount = await this.prisma.socialScraperAccount.upsert({
         where: {
-          platform_label: { platform, label: requestedLabel },
+          userId_platform_label: {
+            userId,
+            platform,
+            label: requestedLabel,
+          },
         },
         update: {
           sessionEnc: encrypted,
@@ -1067,6 +1107,7 @@ export class ConfigService implements OnModuleInit {
           consecutiveFailures: 0,
         },
         create: {
+          userId,
           platform,
           label: requestedLabel,
           sessionEnc: encrypted,
@@ -1076,7 +1117,7 @@ export class ConfigService implements OnModuleInit {
       });
     } else {
       const firstExisting = await this.prisma.socialScraperAccount.findFirst({
-        where: { platform },
+        where: { userId, platform },
         orderBy: { createdAt: 'asc' },
       });
       if (firstExisting) {
@@ -1094,6 +1135,7 @@ export class ConfigService implements OnModuleInit {
       } else {
         savedAccount = await this.prisma.socialScraperAccount.create({
           data: {
+            userId,
             platform,
             label: 'Akun Terhubung',
             sessionEnc: encrypted,
@@ -1105,9 +1147,9 @@ export class ConfigService implements OnModuleInit {
     }
 
     const [updatedSettings, allAccounts, monthlyTokensUsed] = await Promise.all([
-      this.syncSessionCookiesCache(),
-      this.listSocialAccounts(),
-      this.getCurrentMonthTokensUsed(),
+      this.syncSessionCookiesCache(userId),
+      this.listSocialAccounts(userId),
+      this.getCurrentMonthTokensUsed(userId),
     ]);
 
     return {
@@ -1118,6 +1160,7 @@ export class ConfigService implements OnModuleInit {
   }
 
   async connectSocialAccount(
+    userId: string,
     dto: SocialConnectDto
   ): Promise<SocialConnectResponseDto> {
     const label = PLATFORM_NAMES[dto.platform];
@@ -1149,6 +1192,7 @@ export class ConfigService implements OnModuleInit {
       const resolvedLabel = explicitLabel || detectedLabel;
 
       const persisted = await this.persistConnectedSocialSession(
+        userId,
         dto.platform,
         normalized,
         {
@@ -1180,6 +1224,7 @@ export class ConfigService implements OnModuleInit {
 
     try {
       const workerRes = await this.workerBridge.captureSocialSession({
+        userId,
         platform: dto.platform,
         username,
         password,
@@ -1206,6 +1251,7 @@ export class ConfigService implements OnModuleInit {
             : undefined;
         const resolvedLabel = explicitLabel || detected || fallbackHandle;
         const persisted = await this.persistConnectedSocialSession(
+          userId,
           dto.platform,
           workerRes.cookieString,
           {
@@ -1239,30 +1285,42 @@ export class ConfigService implements OnModuleInit {
     }
   }
 
-  async disconnectSocialAccount(platformParam: string, accountId?: string) {
+  async disconnectSocialAccount(
+    userId: string,
+    platformParam: string,
+    accountId?: string
+  ) {
     const platform = platformParam as SocialPlatformKey;
     if (!VALID_SOCIAL_PLATFORMS.has(platform)) {
       throw new BadRequestException(`Platform "${platformParam}" tidak valid.`);
     }
 
     if (accountId) {
+      const target = await this.prisma.socialScraperAccount.findUnique({
+        where: { id: accountId },
+      });
+      if (target && target.userId !== userId) {
+        throw new ForbiddenException(
+          'Anda tidak memiliki akses untuk memutus akun media sosial ini.'
+        );
+      }
       await this.prisma.socialScraperAccount
         .updateMany({
-          where: { id: accountId, platform },
+          where: { id: accountId, userId, platform },
           data: { sessionEnc: '', status: 'needs_login', lastError: null },
         })
         .catch(() => undefined);
     } else {
       await this.prisma.socialScraperAccount.updateMany({
-        where: { platform },
+        where: { userId, platform },
         data: { sessionEnc: '', status: 'needs_login', lastError: null },
       });
     }
 
     const [updated, accounts, monthlyTokensUsed] = await Promise.all([
-      this.syncSessionCookiesCache(),
-      this.listSocialAccounts(),
-      this.getCurrentMonthTokensUsed(),
+      this.syncSessionCookiesCache(userId),
+      this.listSocialAccounts(userId),
+      this.getCurrentMonthTokensUsed(userId),
     ]);
 
     return {
@@ -1276,6 +1334,7 @@ export class ConfigService implements OnModuleInit {
   }
 
   async testSocialSession(
+    userId: string,
     platformParam: string,
     accountId?: string
   ): Promise<SocialTestSessionResponseDto> {
@@ -1290,16 +1349,22 @@ export class ConfigService implements OnModuleInit {
           where: { id: accountId },
         })
       : await this.prisma.socialScraperAccount.findFirst({
-          where: { platform, NOT: { sessionEnc: '' } },
+          where: { userId, platform, NOT: { sessionEnc: '' } },
           orderBy: [{ active: 'desc' }, { createdAt: 'asc' }],
         });
+
+    if (accountId && targetAccount && targetAccount.userId !== userId) {
+      throw new ForbiddenException(
+        'Anda tidak memiliki akses ke akun media sosial ini.'
+      );
+    }
 
     let rawCookie = targetAccount?.sessionEnc
       ? decryptSecret(targetAccount.sessionEnc)
       : '';
 
     if (!rawCookie) {
-      const existing = await this.getOrCreateRawSettings();
+      const existing = await this.getOrCreateRawSettings(userId);
       const existingCookies =
         existing.sessionCookies && typeof existing.sessionCookies === 'object'
           ? (existing.sessionCookies as Record<string, string>)
@@ -1344,7 +1409,7 @@ export class ConfigService implements OnModuleInit {
           },
         })
         .catch(() => undefined);
-      await this.syncSessionCookiesCache();
+      await this.syncSessionCookiesCache(userId);
     };
 
     const cookieHeader = extractCookieHeader(rawCookie);
@@ -1482,25 +1547,33 @@ export class ConfigService implements OnModuleInit {
     }
   }
 
-  async clearAiCache() {
+  async clearAiCache(userId: string) {
+    await this.getOrCreateRawSettings(userId);
     const [[, updated], monthlyTokensUsed] = await Promise.all([
       this.prisma.$transaction([
-        this.prisma.aiInsightCache.deleteMany(),
+        this.prisma.aiInsightCache.deleteMany({ where: { userId } }),
         this.prisma.workspaceSetting.update({
-          where: { id: 'default' },
+          where: { userId },
           data: { cacheHits: 0 },
         }),
       ]),
-      this.getCurrentMonthTokensUsed(),
+      this.getCurrentMonthTokensUsed(userId),
     ]);
     return this.maskSettings(updated, monthlyTokensUsed);
   }
 
-  private async rescoreAllFindings() {
+  private async rescoreAllFindings(userId: string) {
     const [thresholdRow, accounts, findings] = await Promise.all([
-      this.getThresholds(),
-      this.prisma.monitoredAccount.findMany({ where: { active: true } }),
+      this.getThresholds(userId),
+      this.prisma.monitoredAccount.findMany({ where: { userId, active: true } }),
       this.prisma.finding.findMany({
+        where: {
+          version: {
+            project: {
+              ownerId: userId,
+            },
+          },
+        },
         select: {
           id: true,
           versionId: true,
@@ -1585,9 +1658,9 @@ export class ConfigService implements OnModuleInit {
     }
   }
 
-  async getThresholds() {
+  async getThresholds(userId: string) {
     const existing = await this.prisma.thresholdConfig.findUnique({
-      where: { id: 'default' },
+      where: { userId },
     });
     if (existing) {
       return {
@@ -1600,20 +1673,79 @@ export class ConfigService implements OnModuleInit {
 
     return this.prisma.thresholdConfig.create({
       data: {
-        id: 'default',
+        userId,
         enabled: true,
         autoArchiveBelowThreshold: false,
         scoreThreshold: 10,
-        parameters: [],
+        parameters: [
+          {
+            id: 'p-kw',
+            type: 'keyword',
+            title: 'Kata kunci masalah kritis',
+            description:
+              'Tambahkan poin jika teks memuat kata kunci masalah berisiko tinggi.',
+            points: 5,
+            active: true,
+            keywords: [
+              'error',
+              'gagal',
+              'otp',
+              'lemot',
+              'penipuan',
+              'hilang',
+              'mahal',
+              'susah',
+              'stuck',
+              'kecewa',
+            ],
+          },
+          {
+            id: 'p-int',
+            type: 'interactions',
+            title: 'Interaksi & engagement tinggi',
+            description:
+              'Bobot tambahan jika total interaksi (likes, shares, komentar) melewati ambang batas.',
+            points: 4,
+            active: true,
+            minInteractions: 500,
+          },
+          {
+            id: 'p-ver',
+            type: 'verified',
+            title: 'Akun terverifikasi',
+            description:
+              'Poin ekstra jika penulis memiliki badge terverifikasi atau pengulas aktif.',
+            points: 3,
+            active: true,
+          },
+          {
+            id: 'p-med',
+            type: 'media',
+            title: 'Lampiran bukti visual',
+            description:
+              'Poin tambahan jika kiriman menyertakan tangkapan layar, video, atau lampiran bukti.',
+            points: 2,
+            active: true,
+          },
+          {
+            id: 'p-tag',
+            type: 'direct_tag',
+            title: 'Penyebutan Akun / Aplikasi Target',
+            description:
+              'Menyebut username atau aplikasi target yang dipantau pada project riset.',
+            points: 5,
+            active: true,
+          },
+        ] as Prisma.InputJsonValue,
         noiseKeywords: [],
       },
     });
   }
 
-  async updateThresholds(dto: UpdateThresholdDto) {
-    await this.getThresholds();
+  async updateThresholds(userId: string, dto: UpdateThresholdDto) {
+    await this.getThresholds(userId);
     const updated = await this.prisma.thresholdConfig.update({
-      where: { id: 'default' },
+      where: { userId },
       data: {
         enabled: dto.enabled,
         autoArchiveBelowThreshold: dto.autoArchiveBelowThreshold,
@@ -1628,7 +1760,8 @@ export class ConfigService implements OnModuleInit {
           : {}),
       },
     });
-    await this.rescoreAllFindings();
+    await this.rescoreAllFindings(userId);
+    this.emitSettingsUpdated(userId);
     return {
       ...updated,
       noiseKeywords: normalizeNoiseKeywords(
@@ -1661,14 +1794,16 @@ export class ConfigService implements OnModuleInit {
     };
   }
 
-  async listMonitoredAccounts(): Promise<MonitoredAccount[]> {
+  async listMonitoredAccounts(userId: string): Promise<MonitoredAccount[]> {
     const rows = await this.prisma.monitoredAccount.findMany({
+      where: { userId },
       orderBy: { createdAt: 'desc' },
     });
     return rows.map((row) => this.toMonitoredAccountDto(row));
   }
 
   async searchMonitoredAccountCandidates(
+    userId: string,
     platformInput: string | undefined,
     rawQuery: string | undefined
   ): Promise<MonitoredAccountSearchCandidate[]> {
@@ -1728,7 +1863,7 @@ export class ConfigService implements OnModuleInit {
       const settled = await Promise.race([
         Promise.allSettled(
           socialPlatforms.map((sp) =>
-            this.searchSingleSocialPlatform(sp, trimmed, 4300)
+            this.searchSingleSocialPlatform(userId, sp, trimmed, 4300)
           )
         ),
         new Promise<null>((resolve) => setTimeout(() => resolve(null), 4500)),
@@ -1761,6 +1896,7 @@ export class ConfigService implements OnModuleInit {
       ).slice(0, 8);
     } else {
       const single = await this.searchSingleSocialPlatform(
+        userId,
         platform,
         trimmed,
         4500
@@ -1780,6 +1916,7 @@ export class ConfigService implements OnModuleInit {
   }
 
   private async searchSingleSocialPlatform(
+    userId: string,
     platform: SocialPlatformKey,
     trimmed: string,
     overallBudgetMs = 4500
@@ -1793,6 +1930,7 @@ export class ConfigService implements OnModuleInit {
     const activeSocialAccount = await this.prisma.socialScraperAccount.findFirst(
       {
         where: {
+          userId,
           platform,
           active: true,
           status: 'active',
@@ -1808,7 +1946,7 @@ export class ConfigService implements OnModuleInit {
 
     if (!rawCookie) {
       const settings = await this.prisma.workspaceSetting.findUnique({
-        where: { id: 'default' },
+        where: { userId },
         select: { sessionCookies: true },
       });
       const cookiesObj =
@@ -1853,6 +1991,7 @@ export class ConfigService implements OnModuleInit {
       this.prisma.monitoredAccount
         .findMany({
           where: {
+            userId,
             platform: sourceDisplay,
             OR: [
               { handle: { contains: needle, mode: 'insensitive' } },
@@ -1870,7 +2009,7 @@ export class ConfigService implements OnModuleInit {
         .catch(() => []),
       this.prisma.socialScraperAccount
         .findMany({
-          where: { platform },
+          where: { userId, platform },
           select: { label: true, status: true },
           orderBy: { createdAt: 'asc' },
         })
@@ -1879,6 +2018,7 @@ export class ConfigService implements OnModuleInit {
         .findMany({
           where: {
             source: sourceDisplay,
+            version: { project: { ownerId: userId } },
             OR: [
               { author: { contains: searchTerm, mode: 'insensitive' } },
               {
@@ -2064,7 +2204,7 @@ export class ConfigService implements OnModuleInit {
     return fetchAvatarBuffer(rawUrl, 3000, 350 * 1024);
   }
 
-  async createMonitoredAccount(dto: CreateAccountDto) {
+  async createMonitoredAccount(userId: string, dto: CreateAccountDto) {
     const raw = dto.handle.trim();
     const isSocialHandle =
       dto.platform !== 'Play Store' && dto.platform !== 'Jurnal (OpenAlex)';
@@ -2088,6 +2228,7 @@ export class ConfigService implements OnModuleInit {
 
     const existing = await this.prisma.monitoredAccount.findFirst({
       where: {
+        userId,
         platform: dto.platform,
         handle: { equals: normalizedHandle, mode: 'insensitive' },
       },
@@ -2101,6 +2242,7 @@ export class ConfigService implements OnModuleInit {
     try {
       const created = await this.prisma.monitoredAccount.create({
         data: {
+          userId,
           handle: normalizedHandle,
           platform: dto.platform,
           category: (dto.category || '').trim() || 'own',
@@ -2111,7 +2253,7 @@ export class ConfigService implements OnModuleInit {
           lastChecked: new Date().toISOString().slice(0, 10),
         },
       });
-      await this.rescoreAllFindings();
+      await this.rescoreAllFindings(userId);
       return this.toMonitoredAccountDto(created);
     } catch (err) {
       if ((err as { code?: string })?.code === 'P2002') {
@@ -2123,12 +2265,21 @@ export class ConfigService implements OnModuleInit {
     }
   }
 
-  async updateMonitoredAccount(id: string, dto: UpdateAccountDto) {
+  async updateMonitoredAccount(
+    userId: string,
+    id: string,
+    dto: UpdateAccountDto
+  ) {
     const existing = await this.prisma.monitoredAccount.findUnique({
       where: { id },
     });
     if (!existing) {
       throw new NotFoundException(`Akun pantauan ${id} tidak ditemukan.`);
+    }
+    if (existing.userId !== userId) {
+      throw new ForbiddenException(
+        'Anda tidak memiliki akses ke akun pantauan ini.'
+      );
     }
 
     let normalizedHandle = dto.handle;
@@ -2168,7 +2319,7 @@ export class ConfigService implements OnModuleInit {
           lastChecked: dto.lastChecked,
         },
       });
-      await this.rescoreAllFindings();
+      await this.rescoreAllFindings(userId);
       return this.toMonitoredAccountDto(updated);
     } catch (err) {
       if ((err as { code?: string })?.code === 'P2002') {
@@ -2180,23 +2331,31 @@ export class ConfigService implements OnModuleInit {
     }
   }
 
-  async deleteMonitoredAccount(id: string) {
+  async deleteMonitoredAccount(userId: string, id: string) {
     const existing = await this.prisma.monitoredAccount.findUnique({
       where: { id },
     });
     if (!existing) {
       throw new NotFoundException(`Akun pantauan ${id} tidak ditemukan.`);
     }
+    if (existing.userId !== userId) {
+      throw new ForbiddenException(
+        'Anda tidak memiliki akses ke akun pantauan ini.'
+      );
+    }
     await this.prisma.monitoredAccount.delete({ where: { id } });
-    await this.rescoreAllFindings();
+    await this.rescoreAllFindings(userId);
     return { deleted: true, id };
   }
 
-  async testLlmConnection(dto: TestLlmDto): Promise<TestLlmResponseDto> {
+  async testLlmConnection(
+    userId: string,
+    dto: TestLlmDto
+  ): Promise<TestLlmResponseDto> {
     let saved: WorkspaceSetting | null = null;
     try {
       saved = await this.prisma.workspaceSetting.findUnique({
-        where: { id: 'default' },
+        where: { userId },
       });
     } catch {
       // Allow testing credentials even when DB is unreachable
@@ -2236,11 +2395,14 @@ export class ConfigService implements OnModuleInit {
     });
   }
 
-  async listLlmModels(dto: ListLlmModelsDto): Promise<ListLlmModelsResponseDto> {
+  async listLlmModels(
+    userId: string,
+    dto: ListLlmModelsDto
+  ): Promise<ListLlmModelsResponseDto> {
     let saved: WorkspaceSetting | null = null;
     try {
       saved = await this.prisma.workspaceSetting.findUnique({
-        where: { id: 'default' },
+        where: { userId },
       });
     } catch {
       // Allow querying models even when DB is unreachable

@@ -1,18 +1,25 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { FindingStatusEnum, WorkspaceSetting } from '@prisma/client';
 import {
+  AiBulkJobStage,
   AiExecutionOverrideMode,
   AiProviderMode,
+  classifyFindingHeuristic,
   CloudAiVendor,
   decodeHtmlEntities,
   EmpathyQuadrant,
+  FindingStatus,
   HumanTalkRevision,
   MoscowCategory,
   TestLlmRequestDto,
   TestLlmResponseDto,
 } from '@signal/shared';
+import { toFindingStatusEnum } from '../common/mappers';
 import { decryptSecret } from '../common/secret-crypto';
 import {
+  DEFAULT_LLM_RETRY_DELAYS_MS,
+  DEFAULT_LLM_TIMEOUT_MS,
+  LlmCancelledError,
   LlmClientService,
   LlmRuntimeConfig,
   normalizeOllamaOpenAiBase,
@@ -35,7 +42,20 @@ export interface ResolvedAiExecutionConfig {
   runtimeConfig: LlmRuntimeConfig;
 }
 
-const MAX_QUOTES_PER_LLM_BATCH = 60;
+export const AI_BATCH_SIZE = 5;
+const MAX_QUOTES_PER_LLM_BATCH = AI_BATCH_SIZE;
+
+export interface AiBatchStageEvent {
+  stage: AiBulkJobStage;
+  currentBatch: number;
+  totalBatches: number;
+  processedItems: number;
+  totalItems: number;
+  retryAttempt?: number;
+  maxRetryAttempts?: number;
+  modelName?: string;
+  message: string;
+}
 
 export interface EmpathyClassificationInput {
   id: string;
@@ -44,12 +64,34 @@ export interface EmpathyClassificationInput {
   author: string;
   source: string;
   status: FindingStatusEnum;
+  sentimentLabel?: string | null;
+  score?: number | null;
 }
 
 export interface EmpathyClassificationResult {
   quadrant: EmpathyQuadrant;
   insightSummary: string;
   cleanedQuote: string;
+}
+
+export interface FindingBatchTriageInput {
+  id: string;
+  code: string;
+  quote: string;
+  author: string;
+  source: string;
+  sentimentLabel?: string | null;
+  score?: number | null;
+  suggestedStatus?: FindingStatusEnum | null;
+  suggestionConfidence?: number | null;
+  isIncludedInAnalysis?: boolean;
+}
+
+export interface FindingBatchTriageDecision {
+  id: string;
+  code: string;
+  targetStatus: FindingStatusEnum;
+  reason?: string;
 }
 
 export interface SynthesisClusterContextInput {
@@ -64,6 +106,8 @@ export interface SynthesisClusterContextInput {
     source: string;
     author?: string;
     status?: FindingStatusEnum;
+    sentimentLabel?: string | null;
+    score?: number | null;
     interactions?: number;
     isDirectTag?: boolean;
   }[];
@@ -418,7 +462,18 @@ export class AiOrchestratorService {
   async classifyEmpathyQuadrants(
     items: EmpathyClassificationInput[],
     config: ResolvedAiExecutionConfig,
-    lang: 'id' | 'en'
+    lang: 'id' | 'en',
+    options?: {
+      signal?: AbortSignal;
+      onStageChange?: (event: AiBatchStageEvent) => Promise<void> | void;
+      onBatchComplete?: (info: {
+        batchIndex: number;
+        totalBatches: number;
+        processedItems: number;
+        totalItems: number;
+        batchResults: Map<string, EmpathyClassificationResult>;
+      }) => Promise<void> | void;
+    }
   ): Promise<Map<string, EmpathyClassificationResult>> {
     const result = new Map<string, EmpathyClassificationResult>();
     if (items.length === 0) return result;
@@ -435,54 +490,13 @@ export class AiOrchestratorService {
       };
     };
 
+    const batchSize = AI_BATCH_SIZE;
+    const totalBatches = Math.max(1, Math.ceil(items.length / batchSize));
+
     if (config.mode === 'local_heuristic') {
-      const cleanedTexts = items.map((item) => cleanQuoteHashtags(item.quote));
-      const miniLmScores = await scoreQuadrantsWithMiniLm(cleanedTexts);
-
-      items.forEach((item, idx) => {
-        const cleaned = cleanedTexts[idx];
-        const simRow = miniLmScores?.[idx];
-
-        if (!simRow) {
-          result.set(item.code, buildFallback(item));
-          return;
-        }
-
-        const scores: Record<EmpathyQuadrant, number> = {
-          Says: simRow.Says,
-          Thinks: simRow.Thinks,
-          Feels: simRow.Feels,
-          Does: simRow.Does,
-        };
-
-        if (
-          item.status === FindingStatusEnum.workaround ||
-          STRONG_WORKAROUND_RE.test(cleaned) ||
-          ACTION_RE.test(cleaned)
-        ) {
-          scores.Does += 0.16;
-        }
-        if (FEELS_RE.test(cleaned) || FEELS_EMOJI_RE.test(cleaned)) {
-          scores.Feels += 0.16;
-        }
-        if (
-          THINKS_RE.test(cleaned) ||
-          (/\?/.test(cleaned) && /\b(kenapa|kok|gimana|apakah|apa)\b/i.test(cleaned))
-        ) {
-          scores.Thinks += 0.15;
-        }
-
-        const ranked = (['Says', 'Thinks', 'Feels', 'Does'] as EmpathyQuadrant[]).sort(
-          (a, b) => scores[b] - scores[a]
-        );
-        const bestQuad = ranked[0] || classifyQuadrantHeuristic(item);
-        result.set(item.code, {
-          quadrant: bestQuad,
-          insightSummary: buildHeuristicEmpathyInsight(cleaned, bestQuad, lang),
-          cleanedQuote: cleaned,
-        });
-      });
-      return result;
+      throw new Error(
+        'Auto-Isi Empathy Map membutuhkan LLM Eksternal. Silakan atur API Key atau Endpoint di Pengaturan > Mesin AI.'
+      );
     }
 
     if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
@@ -493,8 +507,6 @@ export class AiOrchestratorService {
       );
     }
 
-    const batchSize =
-      config.maxQuotesPerRun === 0 ? MAX_QUOTES_PER_LLM_BATCH : 30;
     const systemPrompt =
       lang === 'en'
         ? [
@@ -505,7 +517,7 @@ export class AiOrchestratorService {
             '- "feels": Frustration, panic, anger, disappointment, or relief shown via words or emojis ("Please help why is this happening 😭", "Tired of failing login").',
             '- "does": Concrete steps, retries, community help-seeking, or workarounds ("Already uninstalled and reinstalled", "Asking community for tips", "Tried logging in via web").',
             'Also return concise "insightSummary" (max 12 words UX empathy takeaway) and "cleanedQuote" (remove trailing promo/spam hashtags while keeping the real sentence intact).',
-            'Respond strictly with valid JSON: {"items":[{"findingId":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.',
+            'Respond strictly with valid JSON: {"items":[{"code":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.',
           ].join(' ')
         : [
             'Anda adalah Signal UXR Empathy Map Classifier.',
@@ -515,16 +527,30 @@ export class AiOrchestratorService {
             '- "feels": Emosi frustrasi, panik, kesal, kecewa, atau kelegaan yang tampak dari pilihan kata maupun ekspresi/emoji ("Tolong lah kok jadi gini 😭", "Capek gagal login berkali-kali").',
             '- "does": Langkah nyata, percobaan ulang, bertanya ke komunitas, atau workaround pengguna ("Sudah uninstall dan install ulang", "Bertanya/minta tips ke komunitas", "Mencoba daftar/login ulang lewat cara lain").',
             'Sertakan pula "insightSummary" (1 kalimat singkat poin empati UXR, maksimal 12 kata) dan "cleanedQuote" (bersihkan deretan hashtag promo/viral berlebihan di akhir kalimat tanpa mengubah inti ucapan).',
-            'Balas ketat dengan JSON valid: {"items":[{"findingId":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.',
+            'Balas ketat dengan JSON valid: {"items":[{"code":"FND-101","quadrant":"says|thinks|feels|does","insightSummary":"...","cleanedQuote":"..."}]}.',
           ].join(' ');
 
     for (let i = 0; i < items.length; i += batchSize) {
+      if (options?.signal?.aborted) {
+        throw new LlmCancelledError();
+      }
+      const batchIndex = Math.floor(i / batchSize);
       const batch = items.slice(i, i + batchSize);
+      await options?.onStageChange?.({
+        stage: 'waiting_llm',
+        currentBatch: batchIndex + 1,
+        totalBatches,
+        processedItems: i,
+        totalItems: items.length,
+        modelName: config.model,
+        message: `Menunggu respons model ${config.model} · Batch ${batchIndex + 1}/${totalBatches} (${i}/${items.length} temuan)...`,
+      });
       const userPrompt = JSON.stringify({
         quotes: batch.map((b) => ({
-          findingId: b.code,
-          status: b.status,
-          quote: b.quote.slice(0, 480),
+          code: b.code,
+          text: b.quote.slice(0, 420),
+          sentimentLabel: b.sentimentLabel ?? null,
+          score: b.score ?? 0,
         })),
       });
 
@@ -536,12 +562,35 @@ export class AiOrchestratorService {
           insightSummary?: string;
           cleanedQuote?: string;
         }[];
-      }>(systemPrompt, userPrompt, config.runtimeConfig, 55000);
+      }>(
+        systemPrompt,
+        userPrompt,
+        config.runtimeConfig,
+        DEFAULT_LLM_TIMEOUT_MS,
+        DEFAULT_LLM_RETRY_DELAYS_MS,
+        {
+          signal: options?.signal,
+          onRetry: async (retry) => {
+            await options?.onStageChange?.({
+              stage: 'retrying',
+              currentBatch: batchIndex + 1,
+              totalBatches,
+              processedItems: i,
+              totalItems: items.length,
+              retryAttempt: retry.attempt,
+              maxRetryAttempts: retry.maxAttempts,
+              modelName: config.model,
+              message: `Antrean provider AI (${config.model}) penuh atau lambat, mencoba ulang otomatis (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
+            });
+          },
+        }
+      );
 
+      const batchResults = new Map<string, EmpathyClassificationResult>();
       const batchByCode = new Map(batch.map((b) => [b.code, b]));
       const mappedItems = Array.isArray(res.data?.items) ? res.data.items : [];
       for (const row of mappedItems) {
-        const code = (row.findingId || row.code || '').trim();
+        const code = (row.code || row.findingId || '').trim();
         const orig = batchByCode.get(code);
         if (!code || !orig) continue;
         const q = (row.quadrant || '').trim().toLowerCase();
@@ -558,22 +607,279 @@ export class AiOrchestratorService {
         const insightSummary =
           (row.insightSummary || '').trim() ||
           buildHeuristicEmpathyInsight(cleanedQuote, normalized, lang);
-        result.set(code, {
+        const mapped: EmpathyClassificationResult = {
           quadrant: normalized,
           insightSummary: insightSummary.slice(0, 180),
           cleanedQuote,
-        });
+        };
+        result.set(code, mapped);
+        batchResults.set(code, mapped);
       }
 
       // Fill any missing item in batch deterministically so no quote is silently dropped
       for (const item of batch) {
         if (!result.has(item.code)) {
-          result.set(item.code, buildFallback(item));
+          const fb = buildFallback(item);
+          result.set(item.code, fb);
+          batchResults.set(item.code, fb);
         }
       }
+
+      await options?.onStageChange?.({
+        stage: 'saving',
+        currentBatch: batchIndex + 1,
+        totalBatches,
+        processedItems: Math.min(items.length, i + batch.length),
+        totalItems: items.length,
+        modelName: config.model,
+        message: `Menyimpan hasil Batch ${batchIndex + 1}/${totalBatches} (${Math.min(items.length, i + batch.length)}/${items.length} temuan)...`,
+      });
+
+      await options?.onBatchComplete?.({
+        batchIndex,
+        totalBatches,
+        processedItems: Math.min(items.length, i + batch.length),
+        totalItems: items.length,
+        batchResults,
+      });
     }
 
     return result;
+  }
+
+  async classifyFindingsBatch(input: {
+    items: FindingBatchTriageInput[];
+    mode: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify';
+    noiseKeywords: string[];
+    config?: ResolvedAiExecutionConfig;
+    lang?: 'id' | 'en';
+    signal?: AbortSignal;
+    onStageChange?: (event: AiBatchStageEvent) => Promise<void> | void;
+    onBatchComplete?: (info: {
+      batchIndex: number;
+      totalBatches: number;
+      processedItems: number;
+      totalItems: number;
+      decisions: FindingBatchTriageDecision[];
+    }) => Promise<void> | void;
+  }): Promise<FindingBatchTriageDecision[]> {
+    const {
+      items,
+      mode,
+      noiseKeywords,
+      config,
+      lang = 'id',
+      signal,
+      onStageChange,
+      onBatchComplete,
+    } = input;
+    const allDecisions: FindingBatchTriageDecision[] = [];
+    if (items.length === 0) return allDecisions;
+
+    const batchSize = AI_BATCH_SIZE;
+    const totalBatches = Math.max(1, Math.ceil(items.length / batchSize));
+    const useExternalLlm =
+      (mode === 'ai_classify' || mode === 'apply_suggestions') &&
+      config?.mode === 'cloud_token' &&
+      this.llmClient.canCallProvider(config.runtimeConfig);
+
+    const normalizeTargetStatus = (raw?: string): FindingStatus | null => {
+      const val = (raw || '').trim().toLowerCase();
+      if (!val) return null;
+      if (val.includes('pain') || val.includes('kendala')) return 'Pain Point';
+      if (val.includes('work') || val.includes('solusi')) return 'Workaround';
+      if (val.includes('pos') || val.includes('delight') || val.includes('apresiasi')) {
+        return 'Positif / Delighter';
+      }
+      if (val.includes('noise') || val.includes('spam') || val.includes('archiv')) {
+        return 'Noise / Archived';
+      }
+      return null;
+    };
+
+    const systemPrompt =
+      lang === 'en'
+        ? 'You are Signal UXR Finding Triage Classifier. Classify each raw finding concisely into one label: "Pain Point", "Workaround", "Positif / Delighter", or "Noise / Archived". Respond strictly with valid JSON: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"short 6-word note"}]}.'
+        : 'Anda adalah Signal UXR Finding Triage Classifier. Klasifikasikan tiap temuan mentah ke salah satu label: "Pain Point", "Workaround", "Positif / Delighter", atau "Noise / Archived". Balas ketat dengan JSON valid: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"alasan singkat max 6 kata"}]}.';
+
+    const activeModelName =
+      useExternalLlm && config
+        ? config.model
+        : 'signal-local-heuristic-v1';
+
+    for (let i = 0; i < items.length; i += batchSize) {
+      if (signal?.aborted) {
+        throw new LlmCancelledError();
+      }
+      const batchIndex = Math.floor(i / batchSize);
+      const batch = items.slice(i, i + batchSize);
+      const batchDecisions: FindingBatchTriageDecision[] = [];
+
+      await onStageChange?.({
+        stage: 'waiting_llm',
+        currentBatch: batchIndex + 1,
+        totalBatches,
+        processedItems: i,
+        totalItems: items.length,
+        modelName: activeModelName,
+        message: useExternalLlm
+          ? `Menunggu respons model ${activeModelName} · Batch ${batchIndex + 1}/${totalBatches} (${i}/${items.length} temuan)...`
+          : `Menerapkan kategorisasi AI Lokal · Batch ${batchIndex + 1}/${totalBatches} (${i}/${items.length} temuan)...`,
+      });
+
+      if (useExternalLlm && config) {
+        const userPrompt = JSON.stringify({
+          findings: batch.map((b) => ({
+            code: b.code,
+            text: b.quote.slice(0, 420),
+            sentimentLabel: b.sentimentLabel ?? null,
+            score: b.score ?? 0,
+          })),
+        });
+        const res = await this.llmClient.completeJson<{
+          items?: {
+            code?: string;
+            findingId?: string;
+            status?: string;
+            label?: string;
+            reason?: string;
+          }[];
+        }>(
+          systemPrompt,
+          userPrompt,
+          config.runtimeConfig,
+          DEFAULT_LLM_TIMEOUT_MS,
+          DEFAULT_LLM_RETRY_DELAYS_MS,
+          {
+            signal,
+            onRetry: async (retry) => {
+              await onStageChange?.({
+                stage: 'retrying',
+                currentBatch: batchIndex + 1,
+                totalBatches,
+                processedItems: i,
+                totalItems: items.length,
+                retryAttempt: retry.attempt,
+                maxRetryAttempts: retry.maxAttempts,
+                modelName: activeModelName,
+                message: `Antrean provider AI (${activeModelName}) penuh atau lambat, mencoba ulang otomatis (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
+              });
+            },
+          }
+        );
+
+        const llmByCode = new Map<
+          string,
+          { targetStatus: FindingStatusEnum; reason?: string }
+        >();
+        for (const row of Array.isArray(res.data?.items) ? res.data.items : []) {
+          const code = (row.code || row.findingId || '').trim();
+          const mapped = normalizeTargetStatus(row.status || row.label);
+          if (code && mapped) {
+            llmByCode.set(code, {
+              targetStatus: toFindingStatusEnum(mapped),
+              reason: (row.reason || '').trim() || undefined,
+            });
+          }
+        }
+
+        for (const row of batch) {
+          const aiHit = llmByCode.get(row.code);
+          if (aiHit) {
+            batchDecisions.push({
+              id: row.id,
+              code: row.code,
+              targetStatus: aiHit.targetStatus,
+              reason: aiHit.reason,
+            });
+            continue;
+          }
+          const h = classifyFindingHeuristic({
+            quote: row.quote,
+            author: row.author,
+            source: row.source,
+            noiseKeywords,
+          });
+          if (h.suggestedStatus !== 'Raw / Perlu Triage' && h.confidence >= 0.72) {
+            batchDecisions.push({
+              id: row.id,
+              code: row.code,
+              targetStatus: toFindingStatusEnum(h.suggestedStatus),
+            });
+          }
+        }
+      } else if (mode === 'archive_generic_noise') {
+        for (const row of batch) {
+          if (
+            row.suggestedStatus === FindingStatusEnum.noise &&
+            (row.suggestionConfidence ?? 0.9) >= 0.72
+          ) {
+            batchDecisions.push({
+              id: row.id,
+              code: row.code,
+              targetStatus: FindingStatusEnum.noise,
+            });
+            continue;
+          }
+          const h = classifyFindingHeuristic({
+            quote: row.quote,
+            author: row.author,
+            source: row.source,
+            noiseKeywords,
+          });
+          if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
+            batchDecisions.push({
+              id: row.id,
+              code: row.code,
+              targetStatus: FindingStatusEnum.noise,
+            });
+          }
+        }
+      } else {
+        for (const row of batch) {
+          let targetStatus = row.suggestedStatus ?? null;
+          let confidence = row.suggestionConfidence ?? 0;
+          if (!targetStatus) {
+            const h = classifyFindingHeuristic({
+              quote: row.quote,
+              author: row.author,
+              source: row.source,
+              noiseKeywords,
+            });
+            targetStatus = toFindingStatusEnum(h.suggestedStatus);
+            confidence = h.confidence;
+          }
+          if (targetStatus === FindingStatusEnum.raw || confidence < 0.72) {
+            continue;
+          }
+          batchDecisions.push({
+            id: row.id,
+            code: row.code,
+            targetStatus,
+          });
+        }
+      }
+
+      allDecisions.push(...batchDecisions);
+      await onStageChange?.({
+        stage: 'saving',
+        currentBatch: batchIndex + 1,
+        totalBatches,
+        processedItems: Math.min(items.length, i + batch.length),
+        totalItems: items.length,
+        modelName: activeModelName,
+        message: `Menyimpan label Batch ${batchIndex + 1}/${totalBatches} (${Math.min(items.length, i + batch.length)}/${items.length} temuan)...`,
+      });
+      await onBatchComplete?.({
+        batchIndex,
+        totalBatches,
+        processedItems: Math.min(items.length, i + batch.length),
+        totalItems: items.length,
+        decisions: batchDecisions,
+      });
+    }
+
+    return allDecisions;
   }
 
   async generateSynthesis(input: {
@@ -583,105 +889,37 @@ export class AiOrchestratorService {
     extraContext?: string;
     clustersContext: SynthesisClusterContextInput[];
     allValidCodes: string[];
+    signal?: AbortSignal;
+    onStageChange?: (event: AiBatchStageEvent) => Promise<void> | void;
+    onBatchComplete?: (info: {
+      batchIndex: number;
+      totalBatches: number;
+      processedItems: number;
+      totalItems: number;
+      batchPoints: {
+        title: string;
+        description: string;
+        suggestedMoscow: string;
+        evidenceIds: string[];
+      }[];
+      partialProblemStatement: string;
+      partialImpactMatrix: { reach: number; severity: number; virality: number };
+      tokensUsed: number;
+      providerLabel: string;
+      model: string;
+    }) => Promise<void> | void;
   }): Promise<SynthesisGeneratedOutput> {
-    const { config, lang, objective, extraContext, clustersContext, allValidCodes } = input;
-
-    if (config.mode === 'local_heuristic') {
-      const validCodeSet = new Set(allValidCodes);
-      const allQuotes = clustersContext.flatMap((c) => c.evidenceQuotes);
-      const painCount = allQuotes.filter(
-        (q) => q.status === FindingStatusEnum.pain
-      ).length;
-      const workCount = allQuotes.filter(
-        (q) => q.status === FindingStatusEnum.workaround
-      ).length;
-      const directMentions = allQuotes.filter((q) => q.isDirectTag).length;
-      const totalQuotes = Math.max(1, allQuotes.length);
-
-      const reach = clamp10(Math.round(3 + Math.min(7, totalQuotes / 4)));
-      const severity = clamp10(
-        Math.round(4 + ((painCount + workCount * 0.7) / totalQuotes) * 6)
-      );
-      const virality = clamp10(
-        Math.round(
-          3 +
-            Math.min(5, directMentions) +
-            (clustersContext.length >= 3 ? 2 : 1)
-        )
-      );
-
-      const topThemes = clustersContext
-        .slice(0, 3)
-        .map((c) => c.theme)
-        .join(', ');
-      const problemStatement =
-        lang === 'en'
-          ? `Key user research themes centered on ${topThemes || 'product friction'} based on ${totalQuotes} validated findings across ${clustersContext.length} cluster(s).${objective?.trim() ? ` Focus objective: ${objective.trim()}.` : ''}`
-          : `Ringkasan pola utama menyoroti ${topThemes || 'kendala pengguna'} dari ${totalQuotes} kutipan bukti pada ${clustersContext.length} klaster riset.${objective?.trim() ? ` Fokus riset: ${objective.trim()}.` : ''}`;
-
-      const points = clustersContext.map((c) => {
-        const codes = c.findingIds.filter((id) => validCodeSet.has(id));
-        const themeLower = c.theme.toLowerCase();
-        const cPain = c.evidenceQuotes.filter(
-          (q) => q.status === FindingStatusEnum.pain
-        ).length;
-        const cWork = c.evidenceQuotes.filter(
-          (q) => q.status === FindingStatusEnum.workaround
-        ).length;
-        const cPos = c.evidenceQuotes.filter(
-          (q) => q.status === FindingStatusEnum.positive
-        ).length;
-
-        let suggestedMoscow = 'Should-Have';
-        if (themeLower.startsWith('apresiasi') || (cPos > cPain && cPain === 0)) {
-          suggestedMoscow = 'Could-Have';
-        } else if (cPain >= 2 || c.frequency >= 3) {
-          suggestedMoscow = 'Must-Have';
-        } else if (cWork > 0) {
-          suggestedMoscow = 'Should-Have';
-        }
-
-        const sampleSnippet = c.evidenceQuotes[0]?.quote
-          ? `"${c.evidenceQuotes[0].quote.slice(0, 140)}${c.evidenceQuotes[0].quote.length > 140 ? '…' : ''}"`
-          : '';
-        const description =
-          lang === 'en'
-            ? `${c.description || `Synthesized from ${codes.length || c.frequency} user finding(s).`}${sampleSnippet ? ` Sample evidence: ${sampleSnippet}` : ''}`
-            : `${c.description || `Disintesis dari ${codes.length || c.frequency} kutipan temuan pengguna.`}${sampleSnippet ? ` Contoh bukti: ${sampleSnippet}` : ''}`;
-
-        return {
-          title: c.theme,
-          description: description.trim(),
-          suggestedMoscow,
-          evidenceIds: codes,
-        };
-      });
-
-      return {
-        problemBrief: {
-          problemStatement,
-          impactMatrix: { reach, severity, virality },
-        },
-        points,
-        tokensUsed: 0,
-        providerLabel: 'local_heuristic',
-        model: LOCAL_MINILM_MODEL_ID,
-        modeLabel: 'local-heuristic',
-      };
-    }
-
-    if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
-      throw new Error(
-        config.cloudVendor === 'custom'
-          ? 'Endpoint Base URL AI Eksternal belum diisi di Pengaturan > AI Engine.'
-          : 'API Key AI Eksternal belum diatur di Pengaturan > AI Engine.'
-      );
-    }
-
-    const systemPrompt =
-      lang === 'en'
-        ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and write all output text (problemStatement, title, description) strictly in clear, natural English. Synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input quotes without fabricating any ID. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
-        : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu tulis seluruh hasil teks (problemStatement, title, description) dalam Bahasa Indonesia yang ringkas dan profesional. Hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menautkan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang ID atau fakta baru. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
+    const {
+      config,
+      lang,
+      objective,
+      extraContext,
+      clustersContext,
+      allValidCodes,
+      signal,
+      onStageChange,
+      onBatchComplete,
+    } = input;
 
     const clusterBatches: SynthesisClusterContextInput[][] = [];
     let currentBatch: SynthesisClusterContextInput[] = [];
@@ -724,9 +962,34 @@ export class AiOrchestratorService {
     if (currentBatch.length > 0) {
       clusterBatches.push(currentBatch);
     }
-    if (clusterBatches.length === 0) {
+    if (clusterBatches.length === 0 && clustersContext.length > 0) {
       clusterBatches.push(clustersContext);
     }
+
+    const totalItems = Math.max(
+      1,
+      clustersContext.reduce((acc, c) => acc + Math.max(1, c.evidenceQuotes.length), 0)
+    );
+    const totalBatches = Math.max(1, clusterBatches.length);
+
+    if (config.mode === 'local_heuristic') {
+      throw new Error(
+        'Generate Sintesis AI & prioritas MoSCoW membutuhkan LLM Eksternal. Silakan atur API Key atau Endpoint di Pengaturan > Mesin AI.'
+      );
+    }
+
+    if (!this.llmClient.canCallProvider(config.runtimeConfig)) {
+      throw new Error(
+        config.cloudVendor === 'custom'
+          ? 'Endpoint Base URL AI Eksternal belum diisi di Pengaturan > AI Engine.'
+          : 'API Key AI Eksternal belum diatur di Pengaturan > AI Engine.'
+      );
+    }
+
+    const systemPrompt =
+      lang === 'en'
+        ? 'You are Signal UXR Synthesis AI. Analyze the real user research clusters and quotes, and write all output text (problemStatement, title, description) strictly in clear, natural English. Synthesize: (1) a concise core problemBrief with 1-10 impactMatrix scores, and (2) actionable MoSCoW candidate points grounded strictly in real evidenceIds (FND-xxx) from the input quotes without fabricating any ID. Respond strictly with valid JSON: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}'
+        : 'Anda adalah Signal UXR Synthesis AI. Analisis klaster dan kutipan riset pengguna riil berikut, lalu tulis seluruh hasil teks (problemStatement, title, description) dalam Bahasa Indonesia yang ringkas dan profesional. Hasilkan: (1) ringkasan masalah inti (problemBrief) beserta skor impactMatrix 1-10, dan (2) kandidat poin aksi prioritas MoSCoW yang WAJIB menautkan evidenceIds (FND-xxx) asli dari kutipan input tanpa mengarang ID atau fakta baru. Balas ketat dalam format JSON valid: {"problemBrief":{"problemStatement":"...","impactMatrix":{"reach":7,"severity":8,"virality":5}},"points":[{"title":"...","description":"...","suggestedMoscow":"Must-Have|Should-Have|Could-Have|Won\'t-Have","evidenceIds":["FND-101"]}]}';
 
     let totalTokens = 0;
     let lastProvider = config.runtimeConfig.llmProvider;
@@ -742,7 +1005,21 @@ export class AiOrchestratorService {
       evidenceIds: string[];
     }[] = [];
 
-    for (const batchClusters of clusterBatches) {
+    let processedItems = 0;
+    for (let batchIndex = 0; batchIndex < clusterBatches.length; batchIndex += 1) {
+      if (signal?.aborted) {
+        throw new LlmCancelledError();
+      }
+      const batchClusters = clusterBatches[batchIndex];
+      await onStageChange?.({
+        stage: 'waiting_llm',
+        currentBatch: batchIndex + 1,
+        totalBatches,
+        processedItems,
+        totalItems,
+        modelName: config.model,
+        message: `Menunggu respons model ${config.model} · Batch ${batchIndex + 1}/${totalBatches} (${processedItems}/${totalItems} temuan)...`,
+      });
       const userPrompt = JSON.stringify({
         language: lang,
         objective: objective || '',
@@ -751,9 +1028,10 @@ export class AiOrchestratorService {
           theme: c.theme,
           frequency: c.frequency,
           evidenceQuotes: c.evidenceQuotes.map((q) => ({
-            id: q.id,
-            quote: q.quote,
-            source: q.source,
+            code: q.id,
+            text: q.quote.slice(0, 420),
+            sentimentLabel: q.sentimentLabel ?? null,
+            score: q.score ?? 0,
           })),
         })),
       });
@@ -763,11 +1041,33 @@ export class AiOrchestratorService {
         maxOutputTokens: Math.max(config.runtimeConfig.maxOutputTokens || 0, 4096),
       };
 
+      const synthLlmOptions = {
+        signal,
+        onRetry: async (retry: {
+          attempt: number;
+          maxAttempts: number;
+        }) => {
+          await onStageChange?.({
+            stage: 'retrying',
+            currentBatch: batchIndex + 1,
+            totalBatches,
+            processedItems,
+            totalItems,
+            retryAttempt: retry.attempt,
+            maxRetryAttempts: retry.maxAttempts,
+            modelName: config.model,
+            message: `Antrean provider AI (${config.model}) penuh atau lambat, mencoba ulang otomatis (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
+          });
+        },
+      };
+
       let llmRes = await this.llmClient.completeJson<unknown>(
         systemPrompt,
         userPrompt,
         synthesisRuntimeConfig,
-        75000
+        DEFAULT_LLM_TIMEOUT_MS,
+        DEFAULT_LLM_RETRY_DELAYS_MS,
+        synthLlmOptions
       );
 
       totalTokens += llmRes.tokensUsed;
@@ -832,7 +1132,9 @@ export class AiOrchestratorService {
             strictStructuredJson: false,
             maxOutputTokens: Math.max(synthesisRuntimeConfig.maxOutputTokens, 6144),
           },
-          75000
+          DEFAULT_LLM_TIMEOUT_MS,
+          DEFAULT_LLM_RETRY_DELAYS_MS,
+          synthLlmOptions
         );
         totalTokens += llmRes.tokensUsed;
         lastProvider = llmRes.provider;
@@ -879,6 +1181,12 @@ export class AiOrchestratorService {
       severityScores.push(Number(matrix?.severity ?? 7));
       viralityScores.push(Number(matrix?.virality ?? 5));
 
+      const batchPointsOut: {
+        title: string;
+        description: string;
+        suggestedMoscow: string;
+        evidenceIds: string[];
+      }[] = [];
       normalized.points.forEach((pt, idx) => {
         const fallback = batchClusters[idx % batchClusters.length];
         const title =
@@ -895,14 +1203,51 @@ export class AiOrchestratorService {
           (typeof pt.moscow === 'string' && pt.moscow) ||
           'Should-Have';
         const evRaw = pt.evidenceIds ?? pt.evidence_ids ?? pt.evidence;
-        mergedPoints.push({
+        const formatted = {
           title: title.trim(),
           description: description.trim(),
           suggestedMoscow: moscowRaw,
           evidenceIds: Array.isArray(evRaw)
             ? evRaw.filter((id): id is string => typeof id === 'string')
             : [],
-        });
+        };
+        mergedPoints.push(formatted);
+        batchPointsOut.push(formatted);
+      });
+
+      processedItems = Math.min(
+        totalItems,
+        processedItems +
+          batchClusters.reduce((acc, c) => acc + Math.max(1, c.evidenceQuotes.length), 0)
+      );
+      const avgSoFar = (vals: number[], def: number) =>
+        vals.length > 0
+          ? clamp10(Math.round(vals.reduce((a, b) => a + b, 0) / vals.length))
+          : def;
+      await onStageChange?.({
+        stage: 'saving',
+        currentBatch: batchIndex + 1,
+        totalBatches,
+        processedItems,
+        totalItems,
+        modelName: lastModel,
+        message: `Menyimpan hasil sintesis Batch ${batchIndex + 1}/${totalBatches} (${processedItems}/${totalItems} temuan)...`,
+      });
+      await onBatchComplete?.({
+        batchIndex,
+        totalBatches,
+        processedItems,
+        totalItems,
+        batchPoints: batchPointsOut,
+        partialProblemStatement: problemStatements.join(' ').trim(),
+        partialImpactMatrix: {
+          reach: avgSoFar(reachScores, 6),
+          severity: avgSoFar(severityScores, 7),
+          virality: avgSoFar(viralityScores, 5),
+        },
+        tokensUsed: totalTokens,
+        providerLabel: lastProvider,
+        model: lastModel,
       });
     }
 
@@ -973,6 +1318,19 @@ export class AiOrchestratorService {
     } = input;
 
     if (config.mode === 'local_heuristic') {
+      const lowerPrompt = researcherMessage.trim().toLowerCase();
+      const isEvidenceLookup =
+        /(\d+)\s*(?:bukti|kutipan|contoh|temuan|quotes?|examples?|items?)/.test(
+          lowerPrompt
+        ) ||
+        /\b(cek\s*bukti|daftar\s*bukti|bukti|kutipan|contoh|check\s+linked\s+evidence|evidence|quotes?)\b/i.test(
+          lowerPrompt
+        );
+      if (!isEvidenceLookup) {
+        throw new Error(
+          'Diskusi AI Human Talk membutuhkan LLM Eksternal. Gunakan tombol "Simpan Catatan" untuk catatan manual, "Cek Bukti" untuk menelusuri kutipan, atau atur LLM Eksternal di Pengaturan > Mesin AI.'
+        );
+      }
       return this.buildLocalHumanTalkReply({
         lang,
         point,

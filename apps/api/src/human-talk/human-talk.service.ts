@@ -213,7 +213,7 @@ export class HumanTalkService {
 
     // AI Chat mode: check guardrails BEFORE persisting user message
     const settings = await this.prisma.workspaceSetting.findUnique({
-      where: { id: 'default' },
+      where: { userId },
     });
     if (settings?.strictZeroAI && dto.providerMode !== 'local') {
       throw new BadRequestException(
@@ -225,11 +225,17 @@ export class HumanTalkService {
     const monthStart = new Date(now.getFullYear(), now.getMonth(), 1, 0, 0, 0, 0);
     const [aggTokens, monthVersions] = await Promise.all([
       this.prisma.discussionMessage.aggregate({
-        where: { createdAt: { gte: monthStart } },
+        where: {
+          createdAt: { gte: monthStart },
+          point: { version: { project: { ownerId: userId } } },
+        },
         _sum: { tokensUsed: true },
       }),
       this.prisma.researchVersion.findMany({
-        where: { updatedAt: { gte: monthStart } },
+        where: {
+          updatedAt: { gte: monthStart },
+          project: { ownerId: userId },
+        },
         select: { brief: true },
       }),
     ]);
@@ -252,25 +258,40 @@ export class HumanTalkService {
     }
 
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
-    const overrideMode =
-      dto.providerMode === 'local'
-        ? 'local_heuristic'
-        : dto.providerMode === 'external'
-        ? 'cloud_token'
-        : undefined;
-    const resolvedConfig = this.aiOrchestrator.resolveConfig(
-      settings,
-      overrideMode ? { mode: overrideMode } : undefined
-    );
+    const lowerPrompt = dto.text.trim().toLowerCase();
+    const isEvidenceLookup =
+      /(\d+)\s*(?:bukti|kutipan|contoh|temuan|quotes?|examples?|items?)/.test(
+        lowerPrompt
+      ) ||
+      /\b(cek\s*bukti|daftar\s*bukti|bukti|kutipan|contoh|check\s+linked\s+evidence|evidence|quotes?)\b/i.test(
+        lowerPrompt
+      );
 
-    if (
-      resolvedConfig.mode !== 'local_heuristic' &&
-      !this.llmClient.canCallProvider(resolvedConfig.runtimeConfig)
-    ) {
+    if (dto.providerMode === 'local' && !isEvidenceLookup) {
       throw new BadRequestException(
-        'API Key / AI Endpoint belum diatur di Pengaturan AI. Gunakan tombol Simpan Catatan atau pilih AI Lokal Bawaan.'
+        'Diskusi AI Human Talk membutuhkan LLM Eksternal. Gunakan tombol "Simpan Catatan" untuk catatan manual, "Cek Bukti" untuk mencari kutipan, atau atur LLM Eksternal di Pengaturan > Mesin AI.'
       );
     }
+
+    const externalCheck = this.aiOrchestrator.resolveConfig(settings, {
+      mode: 'cloud_token',
+    });
+    const hasExternalCreds = this.llmClient.canCallProvider(
+      externalCheck.runtimeConfig
+    );
+
+    if (!isEvidenceLookup && !hasExternalCreds) {
+      throw new BadRequestException(
+        'LLM Eksternal belum dikonfigurasi. Buka Pengaturan > Mesin AI untuk mengisi API Key/Endpoint, atau gunakan "Simpan Catatan".'
+      );
+    }
+
+    const resolvedConfig =
+      isEvidenceLookup && (!hasExternalCreds || dto.providerMode === 'local')
+        ? this.aiOrchestrator.resolveConfig(settings, {
+            mode: 'local_heuristic',
+          })
+        : externalCheck;
 
     const userMsg = await this.prisma.discussionMessage.create({
       data: {

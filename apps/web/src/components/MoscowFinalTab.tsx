@@ -33,6 +33,7 @@ interface MoscowFinalTabProps {
   onAiModeChange?: (mode: AiExecutionOverrideMode) => void;
   isGeneratingAi?: boolean;
   onGenerateAi?: (mode: AiExecutionOverrideMode) => Promise<void>;
+  onOpenSettings?: () => void;
   onUpdateMoscowItems: (items: MoscowItem[]) => void;
   onAddItemApi?: (payload: {
     title: string;
@@ -95,6 +96,7 @@ export function MoscowFinalTab({
   onAiModeChange,
   isGeneratingAi = false,
   onGenerateAi,
+  onOpenSettings,
   onUpdateMoscowItems,
   onAddItemApi,
   onUpdateItemApi,
@@ -268,12 +270,13 @@ export function MoscowFinalTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            {onGenerateAi && onAiModeChange && (
+            {onGenerateAi && (
               <AiActionControl
                 settings={settings}
                 mode={aiMode}
                 onModeChange={onAiModeChange}
                 onExecute={onGenerateAi}
+                onOpenSettings={onOpenSettings}
                 buttonLabel="Generate / Perbarui"
                 loadingLabel="Memperbarui…"
                 isLoading={isGeneratingAi}

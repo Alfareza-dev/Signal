@@ -146,25 +146,24 @@ export function getActiveAiEngineDisplay(settings?: WorkspaceSettings): {
       needsCredentials: false,
     };
   }
+  const ext = resolveActualExternalConfig(settings);
+  if (ext.isConfigured) {
+    return {
+      mode: 'cloud_token',
+      shortBadge: ext.model,
+      needsCredentials: false,
+    };
+  }
   const rawMode = (settings.aiConfig?.mode || settings.aiProviderMode || 'local_heuristic') as string;
   const mode: AiProviderMode =
     rawMode === 'cloud_token' || rawMode === 'local_ollama'
       ? 'cloud_token'
       : 'local_heuristic';
 
-  if (mode === 'local_heuristic') {
-    return {
-      mode: 'local_heuristic',
-      shortBadge: 'paraphrase-multilingual-MiniLM-L12-v2',
-      needsCredentials: false,
-    };
-  }
-
-  const ext = resolveActualExternalConfig(settings);
   return {
-    mode: 'cloud_token',
-    shortBadge: ext.isConfigured ? ext.model : 'Atur API di Pengaturan',
-    needsCredentials: !ext.isConfigured,
+    mode,
+    shortBadge: 'Atur LLM di Pengaturan',
+    needsCredentials: true,
   };
 }
 
@@ -174,10 +173,10 @@ export function getAiModeTooltips(settings?: WorkspaceSettings): {
 } {
   const ext = resolveActualExternalConfig(settings);
   return {
-    local: 'AI Lokal — sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2 (384-dim, Gratis)',
+    local: 'Engine Lokal — MiniLM-L12-v2 & Smart Pre-Filter (Anti-Spam, CS Filter & Clustering)',
     external: ext.isConfigured
-      ? `AI Eksternal · ${ext.model}`
-      : 'Atur API di Pengaturan > AI Engine',
+      ? `LLM Eksternal · ${ext.model}`
+      : 'LLM Eksternal belum diatur — buka Pengaturan > Mesin AI',
   };
 }
 

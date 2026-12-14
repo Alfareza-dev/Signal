@@ -10,6 +10,7 @@ import {
   AdminResetPasswordResponseDto,
   AdminUserItemDto,
 } from '@signal/shared';
+import { ConfigService } from '../config/config.service';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AdminResetPasswordDto,
@@ -40,7 +41,10 @@ function deriveNameFromEmail(email: string): string {
 
 @Injectable()
 export class AdminUsersService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly configService: ConfigService
+  ) {}
 
   private toDto(user: {
     id: string;
@@ -103,6 +107,8 @@ export class AdminUsersService {
         mustChangePassword: true,
       },
     });
+
+    await this.configService.ensureUserDefaults(created.id);
 
     return this.toDto(created);
   }

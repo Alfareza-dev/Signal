@@ -436,13 +436,19 @@ export class PlayStoreAdapter implements SourceAdapter {
           }
         }
 
-        // Search Play Store cleanly for each OR sub-query only in global mode
-        for (const term of terms) {
-          if (ctx.signal?.aborted) break;
+        // Prioritize project brand anchors (e.g. "Gojek") so generic queries like "gagal login"
+        // or "aplikasi lemot" fetch the target brand's app instead of unrelated apps (e.g. SimpleLogin).
+        const brandSearchTerms = (ctx.brandAnchors || [])
+          .map((b) => b.trim())
+          .filter((b) => b.length >= 2)
+          .slice(0, 2);
+
+        for (const brandTerm of brandSearchTerms) {
+          if (ctx.signal?.aborted || candidateApps.length >= 2) break;
           const searchedApps = await raceWithSignal(
             gplay
               .search({
-                term,
+                term: brandTerm,
                 num: 2,
                 lang,
                 country,
@@ -454,7 +460,6 @@ export class PlayStoreAdapter implements SourceAdapter {
               }),
             ctx.signal
           );
-
           for (const app of searchedApps || []) {
             if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
               candidateApps.push({
@@ -462,6 +467,38 @@ export class PlayStoreAdapter implements SourceAdapter {
                 title: app.title,
                 url: app.url,
               });
+            }
+          }
+        }
+
+        // Only fall back to searching Play Store by raw keyword terms if no brand app was found
+        if (candidateApps.length === 0) {
+          for (const term of terms) {
+            if (ctx.signal?.aborted) break;
+            const searchedApps = await raceWithSignal(
+              gplay
+                .search({
+                  term,
+                  num: 2,
+                  lang,
+                  country,
+                  throttle: 4,
+                })
+                .catch((err) => {
+                  if (isThrottleError(err)) sawRateLimit = true;
+                  return [];
+                }),
+              ctx.signal
+            );
+
+            for (const app of searchedApps || []) {
+              if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
+                candidateApps.push({
+                  appId: app.appId,
+                  title: app.title,
+                  url: app.url,
+                });
+              }
             }
           }
         }

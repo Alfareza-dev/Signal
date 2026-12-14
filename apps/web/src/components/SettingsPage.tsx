@@ -420,6 +420,11 @@ export function SettingsPage({
     model?: string;
     message?: string;
   }>({ status: 'idle' });
+  const [localPingResult, setLocalPingResult] = useState<{
+    status: 'idle' | 'testing' | 'ok' | 'error' | 'local-fallback';
+    latencyMs?: number;
+    message?: string;
+  }>({ status: 'idle' });
   const [availableModels, setAvailableModels] = useState<LlmModelOptionDto[]>(
     []
   );
@@ -445,11 +450,6 @@ export function SettingsPage({
     [draft, normalizedOriginal]
   );
 
-  const activeAiMode: AiProviderMode =
-    (draft.aiConfig?.mode || draft.aiProviderMode || 'local_heuristic') ===
-    'cloud_token'
-      ? 'cloud_token'
-      : 'local_heuristic';
   const activeCloudVendor: CloudAiVendor =
     draft.aiConfig?.cloudVendor || draft.cloudAiVendor || 'custom';
   const activeVendorMeta = getVendorMeta(activeCloudVendor);
@@ -470,11 +470,7 @@ export function SettingsPage({
   ) => {
     setPingResult({ status: 'idle' });
     setDraft((prev) => {
-      const nextMode: AiProviderMode =
-        patch.mode ??
-        (prev.aiProviderMode === 'cloud_token'
-          ? 'cloud_token'
-          : 'local_heuristic');
+      const nextMode: AiProviderMode = 'cloud_token';
       const nextVendor: CloudAiVendor =
         patch.cloudVendor ?? prev.cloudAiVendor ?? 'custom';
       const vendorMeta = getVendorMeta(nextVendor);
@@ -491,14 +487,13 @@ export function SettingsPage({
       if (patch.cloudVendor && patch.cloudVendor !== prev.cloudAiVendor) {
         nextModel = vendorMeta.defaultModel;
         nextBaseUrl = vendorMeta.defaultBaseUrl;
-      } else if (patch.mode && patch.mode !== prev.aiProviderMode) {
-        if (patch.mode === 'cloud_token') {
-          nextBaseUrl = prev.llmBaseUrl || vendorMeta.defaultBaseUrl;
-          const prevClean = (prev.llmModelName || '').trim();
-          const isStub =
-            prevClean.startsWith('signal-local') ||
-            prevClean.includes('paraphrase-multilingual-MiniLM');
-          nextModel = prevClean && !isStub ? prevClean : vendorMeta.defaultModel;
+      } else {
+        const prevClean = (nextModel || '').trim();
+        const isStub =
+          prevClean.startsWith('signal-local') ||
+          prevClean.includes('paraphrase-multilingual-MiniLM');
+        if (isStub) {
+          nextModel = vendorMeta.defaultModel;
         }
       }
 
@@ -570,6 +565,42 @@ export function SettingsPage({
     }
   }, [projects, draft]);
 
+  const handleTestLocalRuntime = async () => {
+    setLocalPingResult({ status: 'testing' });
+    try {
+      const res = await apiFetch<TestLlmResponseDto>('/config/ai/test', {
+        method: 'POST',
+        body: JSON.stringify({
+          mode: 'local_heuristic',
+          cloudVendor: activeCloudVendor,
+          model: 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2',
+          temperature: 0.2,
+          strictStructuredJson: true,
+        }),
+      });
+      setLocalPingResult({
+        status: res.ok ? 'ok' : 'error',
+        latencyMs: res.latencyMs,
+        message: res.message,
+      });
+    } catch (err) {
+      if (DATA_MODE === 'local') {
+        setLocalPingResult({
+          status: 'local-fallback',
+          message: 'Ready · Model lokal aktif (mode luring)',
+        });
+      } else {
+        setLocalPingResult({
+          status: 'error',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'Gagal memeriksa runtime MiniLM lokal.',
+        });
+      }
+    }
+  };
+
   const handleTestConnection = async () => {
     setPingResult({ status: 'testing' });
 
@@ -589,40 +620,34 @@ export function SettingsPage({
       rawModel.startsWith('signal-local') ||
       rawModel.includes('paraphrase-multilingual-MiniLM');
     const currentModel =
-      activeAiMode === 'cloud_token'
-        ? rawModel && !isStubModel
-          ? rawModel
-          : activeVendorMeta.defaultModel
-        : 'sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2';
+      rawModel && !isStubModel ? rawModel : activeVendorMeta.defaultModel;
 
-    if (activeAiMode === 'cloud_token') {
-      if (activeCloudVendor === 'custom' && !currentBaseUrl) {
-        setPingResult({
-          status: 'error',
-          latencyMs: 0,
-          message: 'Endpoint Base URL wajib diisi untuk Custom Endpoint.',
-        });
-        return;
-      }
-      if (
-        activeCloudVendor !== 'custom' &&
-        !draft.apiKey?.trim() &&
-        !activeHasStoredKey
-      ) {
-        setPingResult({
-          status: 'error',
-          latencyMs: 0,
-          message: `API Key ${activeVendorMeta.label} belum diisi.`,
-        });
-        return;
-      }
+    if (activeCloudVendor === 'custom' && !currentBaseUrl) {
+      setPingResult({
+        status: 'error',
+        latencyMs: 0,
+        message: 'Endpoint Base URL wajib diisi untuk Custom Endpoint.',
+      });
+      return;
+    }
+    if (
+      activeCloudVendor !== 'custom' &&
+      !draft.apiKey?.trim() &&
+      !activeHasStoredKey
+    ) {
+      setPingResult({
+        status: 'error',
+        latencyMs: 0,
+        message: `API Key ${activeVendorMeta.label} belum diisi.`,
+      });
+      return;
     }
 
     try {
       const res = await apiFetch<TestLlmResponseDto>('/config/ai/test', {
         method: 'POST',
         body: JSON.stringify({
-          mode: activeAiMode,
+          mode: 'cloud_token',
           cloudVendor: activeCloudVendor,
           apiKey: draft.apiKey,
           baseUrl: currentBaseUrl,
@@ -643,9 +668,7 @@ export function SettingsPage({
         setPingResult({
           status: 'local-fallback',
           message:
-            activeAiMode === 'local_heuristic'
-              ? 'Ready · Model lokal aktif (mode luring)'
-              : 'Mode luring aktif. Jalankan server API Signal untuk menguji koneksi AI Eksternal.',
+            'Mode luring aktif. Jalankan server API Signal untuk menguji koneksi LLM Eksternal.',
         });
       } else {
         setPingResult({
@@ -667,26 +690,24 @@ export function SettingsPage({
       ''
     ).trim();
 
-    if (activeAiMode === 'cloud_token') {
-      if (activeCloudVendor === 'custom' && !currentBaseUrl) {
-        setModelsStatus({
-          state: 'error',
-          message: 'Isi Endpoint Base URL terlebih dahulu untuk mengambil daftar model.',
-        });
-        return;
-      }
-      if (
-        activeCloudVendor !== 'custom' &&
-        activeCloudVendor !== 'openrouter' &&
-        !draft.apiKey?.trim() &&
-        !activeHasStoredKey
-      ) {
-        setModelsStatus({
-          state: 'error',
-          message: `Isi API Key ${activeVendorMeta.label} terlebih dahulu.`,
-        });
-        return;
-      }
+    if (activeCloudVendor === 'custom' && !currentBaseUrl) {
+      setModelsStatus({
+        state: 'error',
+        message: 'Isi Endpoint Base URL terlebih dahulu untuk mengambil daftar model.',
+      });
+      return;
+    }
+    if (
+      activeCloudVendor !== 'custom' &&
+      activeCloudVendor !== 'openrouter' &&
+      !draft.apiKey?.trim() &&
+      !activeHasStoredKey
+    ) {
+      setModelsStatus({
+        state: 'error',
+        message: `Isi API Key ${activeVendorMeta.label} terlebih dahulu.`,
+      });
+      return;
     }
 
     setModelsStatus({ state: 'loading' });
@@ -696,7 +717,7 @@ export function SettingsPage({
         {
           method: 'POST',
           body: JSON.stringify({
-            mode: activeAiMode,
+            mode: 'cloud_token',
             cloudVendor: activeCloudVendor,
             apiKey: draft.apiKey,
             baseUrl: currentBaseUrl,
@@ -887,10 +908,10 @@ export function SettingsPage({
           <div className="space-y-1">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[10.5px] font-semibold uppercase tracking-wider text-[#121224]">
               <Sliders className="w-3 h-3 text-[#1D28F2]" />
-              Konfigurasi Sistem
+              Konfigurasi Akun
             </span>
             <h1 className="disp text-xl font-bold tracking-tight text-[#121224]">
-              Pengaturan Workspace
+              Pengaturan Riset
             </h1>
             <p className="text-xs text-[#5B5A6E]">
               Kelola koneksi AI, sumber data, dan aturan metodologi riset.
@@ -958,151 +979,98 @@ export function SettingsPage({
                 <section className="bg-[#FCFBF7] rounded-2xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 sm:p-6 space-y-4">
                   <div className="border-b border-[#DFD7C5] pb-3">
                     <h2 className="text-sm font-bold text-[#121224]">
-                      Mesin AI &amp; Analisis Otomatis
+                      Mesin AI &amp; Pembagian Peran Analisis
                     </h2>
                     <p className="text-xs text-[#5B5A6E] mt-0.5">
-                      Pilih mesin AI untuk Auto-Isi Empathy Map, AI Synthesis, dan Human Talk.
+                      Signal membagi tugas antara filter lokal yang cepat untuk merapikan data dan AI eksternal untuk analisis mendalam agar hasilnya tetap akurat.
                     </p>
                   </div>
 
-                  {/* 1. Pemilih 2 Mode Mesin AI */}
-                  <div className="space-y-2">
-                    <label className="block text-xs font-semibold text-[#121224]">
-                      Mode Mesin AI
-                    </label>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {(
-                        [
-                          {
-                            id: 'local_heuristic' as AiProviderMode,
-                            title: 'AI Lokal (MiniLM-L12-v2)',
-                            badge: 'Gratis · Tanpa API Key',
-                            badgeCls:
-                              'bg-emerald-50 border-emerald-200 text-emerald-800',
-                            desc: 'Embedding 384-dimensi lokal di CPU server tanpa token eksternal.',
-                          },
-                          {
-                            id: 'cloud_token' as AiProviderMode,
-                            title: 'AI Eksternal (API / Endpoint)',
-                            badge: 'LLM & Custom Endpoint',
-                            badgeCls:
-                              'bg-[#EEF0FF] border-[#CFD6FF] text-[#1D28F2]',
-                            desc: 'Hubungkan endpoint OpenAI-compatible (9Router, Ollama, LiteLLM) atau cloud API.',
-                          },
-                        ] as const
-                      ).map((opt) => {
-                        const selected = activeAiMode === opt.id;
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            onClick={() => {
-                              setAvailableModels([]);
-                              setModelsStatus({ state: 'idle' });
-                              setManualModelMode(false);
-                              updateAiField({ mode: opt.id });
-                            }}
-                            className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer space-y-1.5 ${
-                              selected
-                                ? 'border-[#1D28F2] bg-[#EEF0FF]/70 ring-2 ring-[#1D28F2]/15'
-                                : 'border-[#DFD7C5] bg-[#F4EFE2]/60 hover:bg-[#F4EFE2]'
-                            }`}
-                          >
-                            <div className="flex items-start justify-between gap-2">
-                              <span className="text-xs font-bold text-[#121224]">
-                                {opt.title}
-                              </span>
-                              <span
-                                className={`w-4 h-4 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
-                                  selected
-                                    ? 'border-[#1D28F2] bg-[#1D28F2]'
-                                    : 'border-[#B9B2A2] bg-[#FCFBF7]'
-                                }`}
-                              >
-                                {selected && (
-                                  <span className="w-1.5 h-1.5 rounded-full bg-white" />
-                                )}
-                              </span>
-                            </div>
-                            <span
-                              className={`inline-block px-2 py-0.5 rounded-md border text-[10.5px] font-semibold ${opt.badgeCls}`}
-                            >
-                              {opt.badge}
+                  {/* Card A: Pemroses Lokal Bawaan (Aktif Otomatis) */}
+                  <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex items-start gap-3 min-w-0 flex-1">
+                        <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        <div className="space-y-1 text-xs min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-bold text-[#121224]">
+                              Pemroses Lokal Bawaan
+                            </p>
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-[10.5px] font-semibold text-emerald-800">
+                              Aktif Otomatis
                             </span>
-                            <p className="text-[11.5px] text-[#5B5A6E] leading-snug">
-                              {opt.desc}
-                            </p>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* 2. Form Konfigurasi Dinamis Sesuai Mode */}
-                  {activeAiMode === 'local_heuristic' && (
-                    <div className="p-4 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2.5">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                          <div className="space-y-0.5 text-xs min-w-0">
-                            <p className="font-semibold text-[#121224] break-words">
-                              Model lokal aktif:{' '}
-                              <code className="font-mono">
-                                sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2
-                              </code>
-                            </p>
-                            <p className="text-[#5B5A6E]">
-                              Memproses seluruh temuan di server secara lokal tanpa batas kuota token.
-                            </p>
                           </div>
+                          <p className="text-[#5B5A6E] leading-relaxed">
+                            Otomatis bekerja di balik layar untuk menyaring spam, balasan CS resmi &amp; penipuan, mencari bukti kutipan serupa, serta mengelompokkan topik yang mirip. Untuk membaca konteks dan menyusun ringkasan, Signal tetap memakai AI eksternal.
+                          </p>
+                          <p className="text-[11px] font-medium text-[#5B5A6E]">
+                            Ditenagai MiniLM-L12-v2 &amp; Smart Pre-Filter
+                          </p>
                         </div>
-
-                        <button
-                          type="button"
-                          onClick={handleTestConnection}
-                          disabled={pingResult.status === 'testing'}
-                          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60 shrink-0"
-                        >
-                          <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
-                          <span>
-                            {pingResult.status === 'testing'
-                              ? 'Memeriksa...'
-                              : 'Cek Runtime Lokal'}
-                          </span>
-                        </button>
                       </div>
 
-                      {pingResult.status === 'ok' && (
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
-                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                          <span>
-                            Ready · Model lokal aktif
-                            {pingResult.latencyMs !== undefined
-                              ? ` (${pingResult.latencyMs}ms)`
-                              : ''}
-                          </span>
-                        </div>
-                      )}
-
-                      {pingResult.status === 'error' && (
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800">
-                          <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
-                          <span className="break-words">
-                            Gagal · {pingResult.message}
-                          </span>
-                        </div>
-                      )}
-
-                      {pingResult.status === 'local-fallback' && (
-                        <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
-                          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                          <span>{pingResult.message}</span>
-                        </div>
-                      )}
+                      <button
+                        type="button"
+                        onClick={handleTestLocalRuntime}
+                        disabled={localPingResult.status === 'testing'}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#D5CCB8] text-xs font-semibold text-[#121224] cursor-pointer transition-colors disabled:opacity-60 shrink-0"
+                      >
+                        <Wifi className="w-3.5 h-3.5 text-[#1D28F2]" />
+                        <span>
+                          {localPingResult.status === 'testing'
+                            ? 'Memeriksa...'
+                            : 'Cek Runtime Lokal'}
+                        </span>
+                      </button>
                     </div>
-                  )}
 
-                  {activeAiMode === 'cloud_token' && (
+                    {localPingResult.status === 'ok' && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-xs font-medium text-emerald-800">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        <span>
+                          Ready · Runtime MiniLM lokal aktif
+                          {localPingResult.latencyMs !== undefined
+                            ? ` (${localPingResult.latencyMs}ms)`
+                            : ''}
+                        </span>
+                      </div>
+                    )}
+
+                    {localPingResult.status === 'error' && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-xs font-medium text-rose-800">
+                        <AlertTriangle className="w-3.5 h-3.5 text-rose-600 shrink-0" />
+                        <span className="break-words">
+                          Gagal · {localPingResult.message}
+                        </span>
+                      </div>
+                    )}
+
+                    {localPingResult.status === 'local-fallback' && (
+                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 border border-amber-200 text-xs font-medium text-amber-800">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span>{localPingResult.message}</span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Card B: Koneksi AI Eksternal */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-xs font-bold text-[#121224]">
+                            Koneksi AI Eksternal
+                          </h3>
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#EEF0FF] border border-[#CFD6FF] text-[10.5px] font-semibold text-[#1D28F2]">
+                            Untuk Analisis &amp; Ringkasan
+                          </span>
+                        </div>
+                        <p className="text-[11.5px] text-[#5B5A6E] mt-0.5">
+                          Dipakai untuk pelabelan sentimen otomatis, pengisian Empathy Map, AI Synthesis, prioritas MoSCoW, dan diskusi di Human Talk.
+                        </p>
+                      </div>
+                    </div>
+
                     <div className="p-4 sm:p-5 rounded-xl bg-[#F4EFE2]/70 border border-[#DFD7C5]">
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
                         {/* Baris 1 Kiri: Penyedia AI */}
@@ -1379,7 +1347,7 @@ export function SettingsPage({
                         </div>
                       </div>
                     </div>
-                  )}
+                  </div>
 
                   {/* 3. Baris Bawah: Bahasa Output & Simpan Konfigurasi */}
                   <div className="pt-4 border-t border-[#DFD7C5]">

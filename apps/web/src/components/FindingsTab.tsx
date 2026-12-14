@@ -13,7 +13,6 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
-  EyeOff,
   Heart,
   LayoutGrid,
   List,
@@ -40,6 +39,7 @@ import {
   ThresholdConfig,
 } from '@/types/problemhub';
 import {
+  AiBulkJobStateDto,
   buildAuthorFrequencyMap,
   buildFindingsCsv,
   calculateFindingScore,
@@ -55,6 +55,7 @@ import {
   toSentimentLabel,
 } from '@signal/shared';
 import { apiFetch, DATA_MODE } from '@/lib/apiClient';
+import { AiJobProgressBanner } from './AiJobProgressBanner';
 import { getActiveKeywords, HighlightQuote } from './HighlightQuote';
 import { QuickTriageModal } from './QuickTriageModal';
 import { DotMatrixPenguin } from './DotMatrixPenguin';
@@ -98,8 +99,15 @@ interface FindingsTabProps {
     isIncludedInAnalysis: boolean
   ) => Promise<void> | void;
   isReclustering?: boolean;
+  activeAiJob?: AiBulkJobStateDto | null;
+  recentlyAiUpdatedIds?: string[];
+  cancellingAiJobId?: string | null;
+  onCancelAiJob?: (job: AiBulkJobStateDto) => Promise<void> | void;
+  onDismissAiJob?: (job: AiBulkJobStateDto) => void;
+  onOpenSettings?: () => void;
+  hasExternalAi?: boolean;
   onAutoTriageFindings?: (
-    mode: 'apply_suggestions' | 'archive_generic_noise'
+    mode: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify'
   ) => Promise<void> | void;
   onOpenIntakeModal: () => void;
   onGoToEmpathyMap: () => void;
@@ -195,6 +203,13 @@ export function FindingsTab({
   onBulkUpdateFindingsStatus,
   onBulkUpdateFindingsAnalysis,
   isReclustering = false,
+  activeAiJob = null,
+  recentlyAiUpdatedIds = [],
+  cancellingAiJobId = null,
+  onCancelAiJob,
+  onDismissAiJob,
+  onOpenSettings,
+  hasExternalAi = false,
   onAutoTriageFindings,
   onOpenIntakeModal,
   onGoToEmpathyMap,
@@ -244,7 +259,6 @@ export function FindingsTab({
   const [newTagText, setNewTagText] = useState('');
   const [statusMenuForId, setStatusMenuForId] = useState<string | null>(null);
   const [flashedFindingId, setFlashedFindingId] = useState<string | null>(null);
-  const [anonymizeExport, setAnonymizeExport] = useState(false);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
   const [selectedFindingIds, setSelectedFindingIds] = useState<Set<string>>(
     new Set()
@@ -356,15 +370,6 @@ export function FindingsTab({
       noiseKeywords: thresholdConfig.noiseKeywords,
     });
   };
-
-  const highConfidenceSuggestionCount = useMemo(
-    () =>
-      rawFindings.filter((f) => {
-        const s = getSuggestionForFinding(f);
-        return s.suggestedStatus !== 'Raw / Perlu Triage' && s.confidence >= 0.72;
-      }).length,
-    [rawFindings, thresholdConfig.noiseKeywords]
-  );
 
   const genericNoiseCount = useMemo(
     () =>
@@ -628,10 +633,15 @@ export function FindingsTab({
     }
   };
 
+  const isAiTriageRunning = Boolean(
+    activeAiJob &&
+      (activeAiJob.status === 'running' || activeAiJob.status === 'queued')
+  );
+
   const handleAutoTriageAction = async (
-    mode: 'apply_suggestions' | 'archive_generic_noise'
+    mode: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify'
   ) => {
-    if (isBulkProcessing) return;
+    if (isBulkProcessing || isAiTriageRunning) return;
     setIsBulkProcessing(true);
     try {
       if (onAutoTriageFindings) {
@@ -683,7 +693,6 @@ export function FindingsTab({
 
       if (DATA_MODE === 'api' && versionId) {
         const params = new URLSearchParams();
-        if (anonymizeExport) params.set('anonymize', '1');
         if (selectedKeywordId !== 'All') params.set('keywordId', selectedKeywordId);
         const exportStatus =
           statusFilter !== 'All'
@@ -707,9 +716,7 @@ export function FindingsTab({
         csvText = res.csv;
         if (res.filename) filename = res.filename;
       } else {
-        csvText = buildFindingsCsv(filteredFindings, {
-          anonymizeAuthors: anonymizeExport,
-        });
+        csvText = buildFindingsCsv(filteredFindings);
       }
 
       const blob = new Blob([csvText], {
@@ -1082,31 +1089,15 @@ export function FindingsTab({
             {isActionsMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_14px_34px_rgba(18,18,36,0.16)] p-1.5 space-y-0.5"
+                className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_14px_34px_rgba(18,18,36,0.16)] p-1.5 space-y-0.5"
               >
                 <button
                   type="button"
                   role="menuitem"
-                  disabled={isBulkProcessing || highConfidenceSuggestionCount === 0}
-                  onClick={() => {
-                    setIsActionsMenuOpen(false);
-                    void handleAutoTriageAction('apply_suggestions');
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <Check className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
-                    <span className="truncate">Terapkan Saran AI Lokal</span>
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
-                    ({highConfidenceSuggestionCount})
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={isBulkProcessing || genericNoiseCount === 0}
+                  disabled={
+                    isBulkProcessing || isAiTriageRunning || genericNoiseCount === 0
+                  }
+                  title="Saring otomatis balasan CS resmi, spam/scam WA palsu, promo/tutorial kreator, & pujian generik langsung di server tanpa kuota API"
                   onClick={() => {
                     setIsActionsMenuOpen(false);
                     void handleAutoTriageAction('archive_generic_noise');
@@ -1115,32 +1106,58 @@ export function FindingsTab({
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
                     <Archive className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
-                    <span className="truncate">Arsipkan Noise Generik</span>
+                    <span className="truncate">Saring Noise, CS &amp; Spam (Instan)</span>
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
                     ({genericNoiseCount})
                   </span>
                 </button>
 
-                <div className="my-1 border-t border-[#EFE9DA]" />
-
-                <label
-                  role="menuitemcheckbox"
-                  aria-checked={anonymizeExport}
-                  className="w-full px-2.5 py-2 rounded-lg text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 cursor-pointer"
-                  title="Ganti username/penulis dengan alias HMAC konsisten di file CSV"
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={
+                    isBulkProcessing ||
+                    isAiTriageRunning ||
+                    rawCount === 0 ||
+                    !hasExternalAi
+                  }
+                  title={
+                    !hasExternalAi
+                      ? 'LLM Eksternal belum dikonfigurasi — klik "Atur LLM Eksternal" di bawah untuk mengisi API Key/Endpoint'
+                      : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@5/batch) dengan LLM Eksternal'
+                  }
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    void handleAutoTriageAction('ai_classify');
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
-                    <EyeOff className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
-                    <span>Samarkan Penulis</span>
+                    <Zap className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
+                    <span className="truncate">Labeli Otomatis AI (LLM)</span>
                   </span>
-                  <input
-                    type="checkbox"
-                    checked={anonymizeExport}
-                    onChange={(e) => setAnonymizeExport(e.target.checked)}
-                    className="accent-[#1D28F2] cursor-pointer"
-                  />
-                </label>
+                  <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
+                    ({rawCount})
+                  </span>
+                </button>
+
+                {!hasExternalAi && onOpenSettings && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setIsActionsMenuOpen(false);
+                      onOpenSettings();
+                    }}
+                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                  >
+                    <span>LLM Eksternal belum diatur</span>
+                    <span className="underline shrink-0">Atur AI →</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-[#EFE9DA]" />
 
                 <button
                   type="button"
@@ -1357,6 +1374,19 @@ export function FindingsTab({
 
       {/* Main Content: Cards (Default) OR List */}
       <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <AiJobProgressBanner
+          job={activeAiJob}
+          compact
+          onCancel={onCancelAiJob}
+          isCancelling={Boolean(
+            activeAiJob && cancellingAiJobId === activeAiJob.jobId
+          )}
+          onDismiss={
+            activeAiJob && onDismissAiJob
+              ? () => onDismissAiJob(activeAiJob)
+              : undefined
+          }
+        />
         {filteredFindings.length === 0 ? (
           <div className="py-12 text-center text-xs text-[#5B5A6E] italic bg-[#FCFBF7] rounded-xl border border-[#DFD7C5]">
             Tidak ada temuan yang cocok dengan filter saat ini.
@@ -1379,6 +1409,16 @@ export function FindingsTab({
               const suggestions = allProjectLabels.filter(
                 (lbl) => !finding.labels.includes(lbl)
               );
+              const isQueuedForAi = Boolean(
+                isAiTriageRunning &&
+                  (activeAiJob?.queuedItemIds?.includes(finding.id) ||
+                    (finding.dbId &&
+                      activeAiJob?.queuedItemIds?.includes(finding.dbId)))
+              );
+              const isRecentlyAiUpdated = Boolean(
+                recentlyAiUpdatedIds.includes(finding.id) ||
+                  (finding.dbId && recentlyAiUpdatedIds.includes(finding.dbId))
+              );
 
               return (
                 <motion.div
@@ -1388,9 +1428,13 @@ export function FindingsTab({
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                   onClick={() => onSelectFinding(finding)}
-                  className={`bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] ${getStatusStripColor(
+                  className={`bg-[#FCFBF7] rounded-xl border ${
+                    isRecentlyAiUpdated
+                      ? 'border-emerald-400 ring-2 ring-emerald-400/40 bg-emerald-50/20'
+                      : 'border-[#DFD7C5]'
+                  } shadow-[0_2px_10px_rgba(18,18,36,0.04)] ${getStatusStripColor(
                     finding.status
-                  )} p-3.5 hover:border-[#B9B6CC] transition-all duration-150 cursor-pointer flex flex-col justify-between gap-2.5 group ${
+                  )} p-3.5 hover:border-[#B9B6CC] transition-all duration-300 cursor-pointer flex flex-col justify-between gap-2.5 group ${
                     flashedFindingId === finding.id
                       ? 'ring-2 ring-[#18181B]/20'
                       : ''
@@ -1478,6 +1522,19 @@ export function FindingsTab({
                       {newFindingIds.has(finding.id) && (
                         <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-[#1A1AFF] text-white">
                           Baru
+                        </span>
+                      )}
+
+                      {isQueuedForAi && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[10px] font-medium text-[#1D28F2]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#1D28F2] animate-pulse" />
+                          <span>Menunggu AI...</span>
+                        </span>
+                      )}
+
+                      {isRecentlyAiUpdated && !isQueuedForAi && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[10px] font-semibold text-emerald-800">
+                          <span>Dilabeli AI</span>
                         </span>
                       )}
 

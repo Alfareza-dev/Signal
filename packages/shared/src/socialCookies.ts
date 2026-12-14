@@ -222,6 +222,34 @@ export function mergeStoredSocialSession(
     for (const ck of parsed.cookies) {
       byKey.set(`${ck.domain.toLowerCase()}:${ck.path}:${ck.name}`, ck);
     }
+    if (!parsed.isStructured && parsed.header && updatedCookies && updatedCookies.length > 0) {
+      const primaryDomain =
+        updatedCookies.find((c) => c.domain.startsWith('.'))?.domain ||
+        updatedCookies[0]?.domain;
+      if (primaryDomain) {
+        for (const part of parsed.header.split(';')) {
+          const trimmed = part.trim();
+          const eqIdx = trimmed.indexOf('=');
+          if (eqIdx <= 0) continue;
+          const name = trimmed.slice(0, eqIdx).trim();
+          const val = trimmed.slice(eqIdx + 1).trim();
+          if (!name || !val) continue;
+          const k = `${primaryDomain.toLowerCase()}:/:${name}`;
+          if (!byKey.has(k)) {
+            byKey.set(k, {
+              name,
+              value: val,
+              domain: primaryDomain,
+              path: '/',
+              expires: defaultExpires,
+              httpOnly: false,
+              secure: true,
+              sameSite: 'Lax',
+            });
+          }
+        }
+      }
+    }
     if (updatedCookies) {
       for (const rawCk of updatedCookies) {
         const clean = sanitizeCookieRecord(rawCk, defaultExpires);

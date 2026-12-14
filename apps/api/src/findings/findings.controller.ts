@@ -103,7 +103,7 @@ export class FindingsController {
     return this.findingsService.autoTriage(
       versionId,
       requireActorId(req),
-      dto.mode
+      dto
     );
   }
 

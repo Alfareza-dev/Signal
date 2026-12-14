@@ -20,6 +20,7 @@ import { Badge, Button } from '@/components/ui';
 const STORAGE_KEY_PENGUIN_MINIMIZED = 'signal_penguin_minimized_v1';
 
 interface PenguinAnalystBarProps {
+  userId?: string;
   activeTab: ActiveTab;
   version: ResearchVersion;
   settings: WorkspaceSettings;
@@ -31,6 +32,7 @@ interface PenguinAnalystBarProps {
 }
 
 export function PenguinAnalystBar({
+  userId,
   activeTab,
   version,
   settings,
@@ -40,22 +42,23 @@ export function PenguinAnalystBar({
   syncingCount = 0,
   onAction,
 }: PenguinAnalystBarProps) {
+  const minimizedStorageKey = `${STORAGE_KEY_PENGUIN_MINIMIZED}_${userId || 'guest'}`;
   const [minimized, setMinimized] = useState(false);
   const [insightIdx, setInsightIdx] = useState(0);
 
   useEffect(() => {
     try {
-      const saved = localStorage.getItem(STORAGE_KEY_PENGUIN_MINIMIZED);
-      if (saved === 'true') setMinimized(true);
+      const saved = localStorage.getItem(minimizedStorageKey);
+      setMinimized(saved === 'true');
     } catch {
       // ignore
     }
-  }, []);
+  }, [minimizedStorageKey]);
 
   const toggleMinimized = (val: boolean) => {
     setMinimized(val);
     try {
-      localStorage.setItem(STORAGE_KEY_PENGUIN_MINIMIZED, String(val));
+      localStorage.setItem(minimizedStorageKey, String(val));
     } catch {
       // ignore
     }

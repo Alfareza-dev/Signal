@@ -158,6 +158,14 @@ export class BulkUpdateFindingsAnalysisDto {
 
 export class AutoTriageFindingsDto {
   @IsString()
-  @IsIn(['apply_suggestions', 'archive_generic_noise'])
-  mode!: 'apply_suggestions' | 'archive_generic_noise';
+  @IsIn(['apply_suggestions', 'archive_generic_noise', 'ai_classify'])
+  mode!: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify';
+
+  @IsOptional()
+  @IsIn(['local', 'external'])
+  providerMode?: 'local' | 'external';
+
+  @IsOptional()
+  @IsBoolean()
+  sync?: boolean;
 }

@@ -3,17 +3,25 @@ import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
 const {
+  classifyFindingHeuristic,
   extractCookieHeader,
   extractCookieValue,
+  extractCoreQueryTerms,
   isStructuredSocialSession,
+  matchesExpandedContext,
   mergeStoredSocialSession,
   parseStoredSocialSession,
   serializeStructuredCookies,
 } = require('../packages/shared/dist/index.js');
 
-const { parseCompactCount } = require('../apps/worker/dist/scrapers/types.js');
+const {
+  expandTermsWithBrand,
+  extractSmartBrandAnchors,
+  parseCompactCount,
+} = require('../apps/worker/dist/scrapers/types.js');
 const { computeRateLimitCooldownMs } = require('../apps/worker/dist/scrapers/account-pool.js');
 const {
+  buildMatchingDesktopUserAgent,
   collectFacebookFromJson,
   collectInstagramMediaFromJson,
   collectSocialCommentsFromJson,
@@ -350,5 +358,145 @@ assert.equal(fbCommentCollector.size, 1);
 assert.equal(fbCommentCollector.items[0].externalId, 'fb-c-1234567890');
 assert.equal(fbCommentCollector.items[0].likes, 7);
 assert.equal(fbCommentCollector.items[0].publishedAt, 1765405000);
+
+// 9. Smart Brand Anchor normalization & anti-false-positive relevance precision
+const anchors = extractSmartBrandAnchors({
+  monitoredHandles: ['@alfareza.dev', '@gojekindonesia'],
+  projectTitle: 'Live Audit Gojek UXR',
+});
+assert.equal(anchors[0].toLowerCase(), 'gojek');
+const expandedWithBrand = expandTermsWithBrand(['gojek otp tidak masuk'], anchors, 4);
+assert.deepEqual(expandedWithBrand, ['gojek otp tidak masuk']);
+const expandedGeneric = expandTermsWithBrand(['gagal login'], anchors, 4);
+assert.equal(expandedGeneric[0].toLowerCase(), 'gojek gagal login');
+
+const otpCore = extractCoreQueryTerms('gojek otp tidak masuk');
+assert.equal(
+  matchesExpandedContext('Gojek OK', otpCore, ['gojek', '@gojekindonesia']),
+  false,
+  'Brand-only "Gojek OK" must NOT pass specific "gojek otp tidak masuk" query'
+);
+assert.equal(
+  matchesExpandedContext('Promo gojek makin berkurang dibanding dulu', otpCore, ['gojek']),
+  false,
+  'Unrelated promo complaint must NOT pass "gojek otp tidak masuk" query'
+);
+assert.equal(
+  matchesExpandedContext('Kode verifikasi SMS Gojek tidak kunjung terkirim saat masuk akun', otpCore, ['gojek']),
+  true,
+  'Genuine OTP/verification synonym complaint must PASS'
+);
+assert.equal(
+  matchesExpandedContext('kalau ada orderan masuk driver malah menjauh dan tidak diambil', otpCore, ['gojek']),
+  false,
+  'Generic "orderan masuk" must NOT pass OTP query'
+);
+
+const loginCore = extractCoreQueryTerms('gagal login');
+assert.equal(
+  matchesExpandedContext('susah dapat driver alasan nya lagi rame driver nya', loginCore, ['gojek']),
+  false,
+  'Unrelated "susah dapat driver" must NOT pass "gagal login"'
+);
+assert.equal(
+  matchesExpandedContext('akun saya langsung dikeluarkan dan tidak bisa login lagi', loginCore, ['gojek']),
+  true,
+  'Genuine login failure review must PASS "gagal login"'
+);
+
+const lemotCore = extractCoreQueryTerms('aplikasi lemot');
+assert.equal(
+  matchesExpandedContext('susah dapat driver alasan nya lagi rame driver nya', lemotCore, ['gojek']),
+  false,
+  'Substring "lag" inside Indonesian "lagi" must NOT pass "aplikasi lemot"'
+);
+assert.equal(
+  matchesExpandedContext('sumpah benci bgt, lelet bgt sistem nya saat dibuka', lemotCore, ['gojek']),
+  true,
+  'Genuine slow/lelet complaint must PASS "aplikasi lemot"'
+);
+
+const nokosTriage = classifyFindingHeuristic({
+  quote: 'need nokos gojek pin otp via wa fast #zonauang #zonajajan #nokos',
+  source: 'X / Twitter',
+});
+assert.equal(nokosTriage.suggestedStatus, 'Noise / Archived');
+const lagiPositiveTriage = classifyFindingHeuristic({
+  quote: 'Aplikasi mantap semoga makin bagus lagi ke depannya',
+  author: 'User (Gojek, Rating 5/5)',
+  source: 'Play Store',
+});
+assert.notEqual(
+  lagiPositiveTriage.suggestedStatus,
+  'Pain Point',
+  'Word "lagi" must NOT falsely trigger Pain Point via substring "lag"'
+);
+
+// 10. Chrome matched UA (never HeadlessChrome) & 2026 X SearchByRawQuery schema
+const matchedMacUa = buildMatchingDesktopUserAgent('158.0.8127.109', 'darwin');
+assert.equal(matchedMacUa.includes('Chrome/158.0.0.0'), true);
+assert.equal(matchedMacUa.includes('HeadlessChrome'), false);
+
+const x2026Collector = createItemCollector(10, dummyCtx);
+collectTweetsFromJson(
+  {
+    data: {
+      search_by_raw_query: {
+        search_timeline: {
+          timeline: {
+            instructions: [
+              {
+                entries: [
+                  {
+                    content: {
+                      content: {
+                        tweet_results: {
+                          result: {
+                            __typename: 'Tweet',
+                            rest_id: '2129750007947645350',
+                            core: {
+                              user_results: {
+                                result: {
+                                  core: { screen_name: 'papiyoon9i' },
+                                  verification: { is_blue_verified: true },
+                                },
+                              },
+                            },
+                            counts: {
+                              favorite_count: 4203,
+                              retweet_count: 358,
+                              quote_count: 175,
+                              reply_count: 81,
+                            },
+                            details: {
+                              created_at_ms: 1796606945000,
+                              full_text: 'Lo kacau sih @gojekindonesia setengah jam ga dpt driver',
+                            },
+                            media_entities2: [{ id: 'm1' }],
+                            legacy: { conversation_id_str: '2129750007947645350' },
+                          },
+                        },
+                      },
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
+    },
+  },
+  x2026Collector,
+  10
+);
+assert.equal(x2026Collector.size, 1);
+assert.equal(x2026Collector.items[0].author, '@papiyoon9i');
+assert.equal(x2026Collector.items[0].likes, 4203);
+assert.equal(x2026Collector.items[0].shares, 533);
+assert.equal(x2026Collector.items[0].comments, 81);
+assert.equal(x2026Collector.items[0].isVerified, true);
+assert.equal(x2026Collector.items[0].hasMedia, true);
+assert.equal(x2026Collector.items[0].publishedAt, new Date(1796606945000).toISOString());
 
 console.log('[verify-scrapers] All offline scraper parser, cookie V2, cooldown & metric assertions passed.');
