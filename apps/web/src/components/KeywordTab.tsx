@@ -626,6 +626,7 @@ export function KeywordTab({
             {keywords.length === 0 && (
               <button
                 type="button"
+                data-tour="keyword-primary-action"
                 onClick={onOpenIntakeModal}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors"
               >

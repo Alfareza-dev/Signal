@@ -1068,7 +1068,8 @@ export function FindingsTab({
             </button>
           </div>
 
-          {/* Dropdown Aksi & AI */}
+          {/* Dropdown Aksi & AI + Labeli Otomatis */}
+          <div data-tour="findings-primary-action" className="inline-flex items-center gap-2">
           <div className="relative" ref={actionsMenuRef}>
             <button
               type="button"
@@ -1207,6 +1208,7 @@ export function FindingsTab({
               Labeli Otomatis ({rawCount})
             </Button>
           )}
+          </div>
         </div>
       </div>
 

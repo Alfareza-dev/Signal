@@ -1129,16 +1129,18 @@ export function AISynthesisTab({
             </div>
           </div>
 
-          <AiActionControl
-            settings={settings}
-            onExecute={() => handleExtractAndSynthesize()}
-            onOpenSettings={onOpenSettings}
-            buttonLabel="Generate Sintesis AI"
-            loadingLabel="Menyintesis…"
-            isLoading={isProcessingSynthesis}
-            disabled={selectedClusters.length === 0 && nonNoiseFindings.length === 0}
-            variant="primary"
-          />
+          <div data-tour="synthesis-primary-action" className="inline-flex">
+            <AiActionControl
+              settings={settings}
+              onExecute={() => handleExtractAndSynthesize()}
+              onOpenSettings={onOpenSettings}
+              buttonLabel="Generate Sintesis AI"
+              loadingLabel="Menyintesis…"
+              isLoading={isProcessingSynthesis}
+              disabled={selectedClusters.length === 0 && nonNoiseFindings.length === 0}
+              variant="primary"
+            />
+          </div>
         </div>
 
         <div className="p-5 space-y-5">

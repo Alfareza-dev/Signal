@@ -467,15 +467,16 @@ export function EmpathyMapTab({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5 lg:justify-end">
-          <AiActionControl
-            settings={settings}
-            onExecute={() => handleAutoMapToQuadrants('external')}
-            onOpenSettings={onOpenSettings}
-            buttonLabel="Auto-Isi Kuadran"
-            loadingLabel="Memetakan…"
-            isLoading={isProcessingEmpathy}
-            disabled={targetEligibleCount === 0 || isClearingDrafts}
-            showModelBadge
+          <div data-tour="empathy-primary-action" className="inline-flex">
+            <AiActionControl
+              settings={settings}
+              onExecute={() => handleAutoMapToQuadrants('external')}
+              onOpenSettings={onOpenSettings}
+              buttonLabel="Auto-Isi Kuadran"
+              loadingLabel="Memetakan…"
+              isLoading={isProcessingEmpathy}
+              disabled={targetEligibleCount === 0 || isClearingDrafts}
+              showModelBadge
             title={
               targetEligibleCount === 0
                 ? 'Belum ada temuan aktif yang bisa dipetakan oleh AI.'
@@ -512,7 +513,8 @@ export function EmpathyMapTab({
                 </>
               ) : undefined
             }
-          />
+            />
+          </div>
           <Button
             variant="primary"
             onClick={onGoToAISynthesis}

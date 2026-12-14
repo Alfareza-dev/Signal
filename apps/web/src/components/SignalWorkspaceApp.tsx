@@ -101,6 +101,8 @@ import { FindingDrawer } from '@/components/FindingDrawer';
 import {
   APP_TOUR_STORAGE_KEY,
   AppTourModal,
+  AppTourMode,
+  AppTourNavigationTarget,
 } from '@/components/AppTourModal';
 import {
   KeywordConfigUpdatePayload,
@@ -160,6 +162,16 @@ const SLUG_TO_TAB: Record<string, ActiveTab> = {
   'human-talk': 'Human Talk',
   moscow: 'MoSCoW',
   resume: 'Resume',
+};
+
+const TAB_TOUR_ID: Record<ActiveTab, string> = {
+  Keyword: 'tab-keyword',
+  'Hasil Temuan': 'tab-findings',
+  'Empathy Map': 'tab-empathy',
+  'AI Synthesis': 'tab-synthesis',
+  'Human Talk': 'tab-humantalk',
+  MoSCoW: 'tab-moscow',
+  Resume: 'tab-resume',
 };
 
 const ADMIN_TO_SLUG: Record<Exclude<AdminView, null>, string> = {
@@ -318,6 +330,15 @@ export function SignalWorkspaceApp({
   const [isNewVersionOpen, setIsNewVersionOpen] = useState(false);
   const [isVersionHistoryOpen, setIsVersionHistoryOpen] = useState(false);
   const [isTourOpen, setIsTourOpen] = useState(false);
+  const [tourMode, setTourMode] = useState<AppTourMode>('onboarding');
+  const tourReturnSnapshotRef = useRef<{
+    activeAdminView: AdminView;
+    settingsSection: SettingsSectionId;
+    activeTab: ActiveTab;
+    isCreatingProject: boolean;
+    isMobileSidebarOpen: boolean;
+    isSidebarCollapsed: boolean;
+  } | null>(null);
   const [isReclustering, setIsReclustering] = useState(false);
   const reclusterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isReaderMode, setIsReaderMode] = useState(false);
@@ -1435,19 +1456,138 @@ export function SignalWorkspaceApp({
     refreshProjectsFromApi,
   ]);
 
+  const persistTourCompleted = useCallback(() => {
+    if (typeof window === 'undefined' || !userId) return;
+    try {
+      window.localStorage.setItem(`${APP_TOUR_STORAGE_KEY}_${userId}`, '1');
+    } catch {
+      // ignore storage failure
+    }
+  }, [userId]);
+
+  const openTour = useCallback(
+    (explicitMode?: AppTourMode) => {
+      tourReturnSnapshotRef.current = {
+        activeAdminView,
+        settingsSection,
+        activeTab,
+        isCreatingProject,
+        isMobileSidebarOpen,
+        isSidebarCollapsed,
+      };
+      const resolvedMode: AppTourMode =
+        explicitMode ??
+        (activeProject &&
+        activeVersion &&
+        activeAdminView === null &&
+        !isCreatingProject
+          ? 'workspace'
+          : 'onboarding');
+      setTourMode(resolvedMode);
+      setIsTourOpen(true);
+    },
+    [
+      activeAdminView,
+      settingsSection,
+      activeTab,
+      isCreatingProject,
+      isMobileSidebarOpen,
+      isSidebarCollapsed,
+      activeProject,
+      activeVersion,
+    ]
+  );
+
+  const handleTourNavigateStep = useCallback(
+    (target: AppTourNavigationTarget) => {
+      setIsReaderMode(false);
+      setIsCreatingProject(false);
+      setActiveAdminView(target.adminView);
+      if (target.settingsSection) {
+        setSettingsSection(target.settingsSection);
+      }
+      if (target.tab) {
+        setActiveTab(target.tab);
+      }
+      if (typeof window !== 'undefined') {
+        const isMobileViewport = window.innerWidth < 768;
+        if (target.openSidebar) {
+          if (isMobileViewport) {
+            setIsMobileSidebarOpen(true);
+          } else {
+            setIsSidebarCollapsed(false);
+          }
+        } else if (isMobileViewport) {
+          setIsMobileSidebarOpen(false);
+        }
+      }
+    },
+    []
+  );
+
+  const handleTourCloseRestore = useCallback(() => {
+    setIsTourOpen(false);
+    persistTourCompleted();
+    const snap = tourReturnSnapshotRef.current;
+    tourReturnSnapshotRef.current = null;
+    if (snap) {
+      setActiveAdminView(snap.activeAdminView);
+      setSettingsSection(snap.settingsSection);
+      setActiveTab(snap.activeTab);
+      setIsCreatingProject(snap.isCreatingProject);
+      setIsMobileSidebarOpen(snap.isMobileSidebarOpen);
+      setIsSidebarCollapsed(snap.isSidebarCollapsed);
+    }
+  }, [persistTourCompleted]);
+
+  const handleTourComplete = useCallback(() => {
+    setIsTourOpen(false);
+    persistTourCompleted();
+    const snap = tourReturnSnapshotRef.current;
+    tourReturnSnapshotRef.current = null;
+    if (snap) {
+      setIsMobileSidebarOpen(snap.isMobileSidebarOpen);
+      setIsSidebarCollapsed(snap.isSidebarCollapsed);
+    } else {
+      setIsMobileSidebarOpen(false);
+    }
+  }, [persistTourCompleted]);
+
+  const handleTourStartNewProject = useCallback(() => {
+    setIsTourOpen(false);
+    persistTourCompleted();
+    tourReturnSnapshotRef.current = null;
+    setIsMobileSidebarOpen(false);
+    setActiveAdminView(null);
+    setIsReaderMode(false);
+    setIsCreatingProject(true);
+  }, [persistTourCompleted]);
+
   useEffect(() => {
     if (!isHydrated || !isAuthenticated || mustChangePassword || !userId) return;
+    if (DATA_MODE === 'api' && !hasAppliedInitialSlug) return;
     if (typeof window === 'undefined') return;
     try {
       const tourKey = `${APP_TOUR_STORAGE_KEY}_${userId}`;
       const done = window.localStorage.getItem(tourKey);
       if (!done) {
-        setIsTourOpen(true);
+        openTour(
+          projects.length > 0 && activeProject ? 'workspace' : 'onboarding'
+        );
       }
     } catch {
       // Ignore storage access failure
     }
-  }, [isHydrated, isAuthenticated, mustChangePassword, userId]);
+  }, [
+    isHydrated,
+    isAuthenticated,
+    mustChangePassword,
+    userId,
+    hasAppliedInitialSlug,
+    projects.length,
+    activeProject,
+    openTour,
+  ]);
 
   const markReclusteringActive = useCallback(() => {
     setIsReclustering(true);
@@ -3856,6 +3996,7 @@ export function SignalWorkspaceApp({
                         )}
                         <button
                           type="button"
+                          data-tour="keyword-primary-action"
                           onClick={() => setIsIntakeOpen(true)}
                           className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1620C9] text-white text-xs font-semibold transition-colors cursor-pointer shrink-0"
                         >
@@ -3867,6 +4008,7 @@ export function SignalWorkspaceApp({
                   ) : !isCreatingProject && activeAdminView === null ? (
                     <button
                       type="button"
+                      data-tour="header-new-project-btn"
                       onClick={() => {
                         setActiveAdminView(null);
                         setIsReaderMode(false);
@@ -3880,7 +4022,7 @@ export function SignalWorkspaceApp({
                   ) : null}
                   <button
                     type="button"
-                    onClick={() => setIsTourOpen(true)}
+                    onClick={() => openTour()}
                     title="Buka panduan penggunaan Signal"
                     aria-label="Panduan"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] transition-colors cursor-pointer shrink-0"
@@ -3914,6 +4056,7 @@ export function SignalWorkspaceApp({
                     return (
                       <button
                         key={tab}
+                        data-tour={TAB_TOUR_ID[tab]}
                         onClick={() => setActiveTab(tab)}
                         className={`relative px-3.5 py-1.5 rounded-full text-[13px] transition-colors cursor-pointer inline-flex items-center gap-1.5 border whitespace-nowrap ${
                           isActive
@@ -4188,6 +4331,7 @@ export function SignalWorkspaceApp({
                       <div className="flex flex-wrap items-center gap-2.5 pt-1">
                         <button
                           type="button"
+                          data-tour="empty-new-project-btn"
                           onClick={() => {
                             setActiveAdminView(null);
                             setIsReaderMode(false);
@@ -5149,32 +5293,11 @@ export function SignalWorkspaceApp({
 
         <AppTourModal
           isOpen={isTourOpen}
-          onClose={() => {
-            setIsTourOpen(false);
-            if (typeof window !== 'undefined' && userId) {
-              try {
-                window.localStorage.setItem(
-                  `${APP_TOUR_STORAGE_KEY}_${userId}`,
-                  '1'
-                );
-              } catch {
-                // ignore
-              }
-            }
-          }}
-          onComplete={() => {
-            setIsTourOpen(false);
-            if (typeof window !== 'undefined' && userId) {
-              try {
-                window.localStorage.setItem(
-                  `${APP_TOUR_STORAGE_KEY}_${userId}`,
-                  '1'
-                );
-              } catch {
-                // ignore
-              }
-            }
-          }}
+          mode={tourMode}
+          onClose={handleTourCloseRestore}
+          onComplete={handleTourComplete}
+          onStartNewProject={handleTourStartNewProject}
+          onNavigateStep={handleTourNavigateStep}
         />
       </div>
     </MotionConfig>

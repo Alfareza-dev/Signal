@@ -285,6 +285,7 @@ export function Sidebar({
 
           <button
             type="button"
+            data-tour="sidebar-new-project"
             onClick={() => {
               onCloseMobile?.();
               onOpenNewProjectModal();
@@ -310,6 +311,7 @@ export function Sidebar({
           <div className="space-y-1">
             <button
               type="button"
+              data-tour="sidebar-threshold"
               onClick={() => {
                 onSelectAdminView('threshold');
                 onCloseMobile?.();
@@ -337,6 +339,7 @@ export function Sidebar({
 
             <button
               type="button"
+              data-tour="sidebar-settings"
               onClick={() => {
                 onSelectAdminView('settings');
                 onCloseMobile?.();
@@ -519,6 +522,7 @@ export function Sidebar({
 
               <button
                 type="button"
+                data-tour="sidebar-new-project"
                 onClick={onOpenNewProjectModal}
                 title="Project Baru"
                 aria-label="Project Baru"
@@ -542,6 +546,11 @@ export function Sidebar({
                   <button
                     key={id}
                     type="button"
+                    data-tour={
+                      id === 'threshold' || id === 'settings'
+                        ? `sidebar-${id}`
+                        : undefined
+                    }
                     onClick={() => onSelectAdminView(id)}
                     title={label}
                     aria-label={label}
