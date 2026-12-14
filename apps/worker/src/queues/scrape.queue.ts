@@ -6,6 +6,13 @@ import { executeKeywordScrape } from '../scrapers';
 import { createPlaywrightSessionPool } from '../scrapers/playwright-fallback';
 
 export const SCRAPE_QUEUE_NAME = 'scrape-queue';
+export const SCRAPE_WORKER_CONCURRENCY = Math.min(
+  3,
+  Math.max(
+    1,
+    Number.parseInt(process.env.SCRAPE_WORKER_CONCURRENCY || '1', 10) || 1
+  )
+);
 
 export type ScrapeJobData =
   | {
@@ -57,7 +64,11 @@ export function createScrapeWorker(
         let totalAdded = 0;
         const sessionPool = createPlaywrightSessionPool();
         try {
-          for (const kw of keywords) {
+          for (let i = 0; i < keywords.length; i += 1) {
+            const kw = keywords[i];
+            if (i > 0) {
+              await new Promise((resolve) => setTimeout(resolve, 1000));
+            }
             const cancelVal =
               connection.status === 'ready'
                 ? await connection
@@ -105,7 +116,7 @@ export function createScrapeWorker(
     },
     {
       connection,
-      concurrency: 2,
+      concurrency: SCRAPE_WORKER_CONCURRENCY,
       lockDuration: 180_000,
       stalledInterval: 120_000,
       maxStalledCount: 2,

@@ -25,8 +25,10 @@ import {
 } from './workspaceDefaults';
 import {
   apiFetch,
+  ApiHttpError,
   DATA_MODE,
   DataMode,
+  extractHttpErrorMessage,
   getAuthToken,
   setAuthToken,
 } from './apiClient';
@@ -74,21 +76,13 @@ export function extractApiErrorMessage(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
   const raw = err.message.trim();
   if (!raw) return fallback;
-  try {
-    const parsed = JSON.parse(raw) as {
-      message?: string | string[];
-      error?: string;
-    };
-    if (Array.isArray(parsed.message) && parsed.message.length > 0) {
-      return parsed.message[0];
-    }
-    if (typeof parsed.message === 'string' && parsed.message.trim()) {
-      return parsed.message;
-    }
-  } catch {
-    // Plain string message
+  if (err instanceof ApiHttpError) {
+    return extractHttpErrorMessage(raw, err.status);
   }
-  return raw;
+  if (/failed to fetch|networkerror|load failed/i.test(raw)) {
+    return 'Tidak dapat terhubung ke server API. Periksa koneksi internet atau status server lalu coba lagi.';
+  }
+  return extractHttpErrorMessage(raw);
 }
 
 export function loadLocalWorkspaceData(): WorkspaceBootstrapData {

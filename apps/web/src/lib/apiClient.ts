@@ -86,30 +86,112 @@ export function setAuthToken(
   }
 }
 
+const GATEWAY_HTTP_STATUSES = new Set([
+  502, 503, 504, 520, 521, 522, 523, 524, 525, 526,
+]);
+
+export function formatGatewayOrHtmlError(
+  rawText: string,
+  status?: number,
+  contentType?: string | null
+): string | null {
+  const trimmed = (rawText || '').trim();
+  const isHtmlContent =
+    Boolean(contentType && /text\/html|application\/xhtml/i.test(contentType)) ||
+    /^<!doctype\s+html/i.test(trimmed) ||
+    /<\s*(html|head|body|title|h1|center)\b/i.test(trimmed);
+
+  const isGatewayStatus = Boolean(status && GATEWAY_HTTP_STATUSES.has(status));
+  if (!isHtmlContent && !isGatewayStatus) {
+    return null;
+  }
+
+  if (
+    status === 502 ||
+    status === 521 ||
+    status === 522 ||
+    status === 523 ||
+    status === 525 ||
+    status === 526 ||
+    /502\s+bad\s+gateway|bad gateway/i.test(trimmed)
+  ) {
+    const codeLabel = status && GATEWAY_HTTP_STATUSES.has(status) ? status : 502;
+    return `Server API sedang sibuk atau memulai ulang (${codeLabel} Bad Gateway). Tunggu beberapa detik lalu coba lagi.`;
+  }
+
+  if (status === 503 || /503\s+service|service\s+unavailable/i.test(trimmed)) {
+    return 'Layanan server sedang padat atau pemeliharaan sementara (503 Service Unavailable). Silakan coba lagi sebentar.';
+  }
+
+  if (
+    status === 504 ||
+    status === 524 ||
+    /504\s+gateway\s+timeout|gateway\s+time-?out|error\s+524/i.test(trimmed)
+  ) {
+    const codeLabel = status && GATEWAY_HTTP_STATUSES.has(status) ? status : 504;
+    return `Waktu tunggu server habis (${codeLabel} Gateway Timeout). Proses sedang berat — tunggu beberapa saat lalu coba lagi.`;
+  }
+
+  if (status === 429 || /429\s+too\s+many\s+requests/i.test(trimmed)) {
+    return 'Permintaan terlalu cepat (429 Too Many Requests). Tunggu beberapa detik lalu coba lagi.';
+  }
+
+  if (isHtmlContent) {
+    return status
+      ? `Server mengembalikan respons tidak terduga (HTTP ${status}). Silakan coba lagi beberapa saat.`
+      : 'Koneksi ke server bermasalah sementara. Silakan coba lagi.';
+  }
+
+  return status
+    ? `Layanan server sedang mengalami gangguan sementara (HTTP ${status}). Silakan coba lagi.`
+    : null;
+}
+
 export function extractHttpErrorMessage(
   rawText: string,
-  status?: number
+  status?: number,
+  contentType?: string | null
 ): string {
   const trimmed = (rawText || '').trim();
-  if (!trimmed) return status ? `API Error ${status}` : 'Terjadi kesalahan pada server.';
+  if (!trimmed) {
+    return (
+      formatGatewayOrHtmlError('', status, contentType) ||
+      (status ? `API Error ${status}` : 'Terjadi kesalahan pada server.')
+    );
+  }
   try {
     const parsed = JSON.parse(trimmed) as {
       message?: string | string[];
       error?: string;
     };
-    if (Array.isArray(parsed.message) && parsed.message.length > 0) {
-      return String(parsed.message[0]);
-    }
-    if (typeof parsed.message === 'string' && parsed.message.trim()) {
-      return parsed.message.trim();
-    }
-    if (typeof parsed.error === 'string' && parsed.error.trim()) {
-      return parsed.error.trim();
+    const jsonMsg =
+      Array.isArray(parsed.message) && parsed.message.length > 0
+        ? String(parsed.message[0]).trim()
+        : typeof parsed.message === 'string' && parsed.message.trim()
+        ? parsed.message.trim()
+        : typeof parsed.error === 'string' && parsed.error.trim()
+        ? parsed.error.trim()
+        : '';
+    if (jsonMsg) {
+      return formatGatewayOrHtmlError(jsonMsg, status, contentType) || jsonMsg;
     }
   } catch {
-    // Plain text error body
+    // Plain text or HTML error body
   }
-  return trimmed;
+
+  const gatewayMsg = formatGatewayOrHtmlError(trimmed, status, contentType);
+  if (gatewayMsg) {
+    return gatewayMsg;
+  }
+
+  const plainText = trimmed
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!plainText) {
+    return status ? `API Error ${status}` : 'Terjadi kesalahan pada server.';
+  }
+  return plainText.length > 260 ? `${plainText.slice(0, 257)}...` : plainText;
 }
 
 export class ApiHttpError extends Error {
@@ -142,7 +224,10 @@ export async function apiFetch<T>(
 
   if (!res.ok) {
     const errText = await res.text().catch(() => '');
-    throw new ApiHttpError(res.status, extractHttpErrorMessage(errText, res.status));
+    throw new ApiHttpError(
+      res.status,
+      extractHttpErrorMessage(errText, res.status, res.headers.get('content-type'))
+    );
   }
 
   return res.json() as Promise<T>;

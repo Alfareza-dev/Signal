@@ -693,9 +693,9 @@ export function NewProjectPage({
         </div>
 
         {/* 2-Column Layout */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
           {/* Left Column: 2-Step Wizard Form */}
-          <div className="lg:col-span-8 rounded-2xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
+          <div className="xl:col-span-8 min-w-0 rounded-2xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] overflow-hidden">
             {/* 2-Step Indicator + Auto-save draft status */}
             <div className="px-5 py-3 border-b border-[#DFD7C5] bg-[#EFE9DA] flex flex-wrap items-center justify-between gap-2 text-xs">
               <div className="flex items-center gap-2">
@@ -889,21 +889,21 @@ export function NewProjectPage({
                     disabled={isSubmitting}
                   />
 
-                  {/* Input Keyword Publik vs Filter Kata Kunci Scoped */}
+                  {/* Input Keyword Pencarian Publik vs Filter Kata Kunci Target */}
                   <div className="space-y-2">
-                    <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <label
                         htmlFor="wizard-keyword-input"
                         className="block text-xs font-semibold text-[#121224]"
                       >
                         {scopeDraft.scopeType === 'global'
-                          ? 'Keyword Riset Awal'
-                          : 'Filter Kata Kunci (Opsional)'}
+                          ? 'Keyword Pencarian Publik'
+                          : 'Filter Kata Kunci Target (Opsional)'}
                       </label>
                       <span className="text-[11px] text-[#6B645C]">
                         {scopeDraft.scopeType === 'global'
-                          ? 'Pisahkan dengan koma untuk banyak keyword'
-                          : 'Kosongkan untuk menarik semua konten/ulasan target'}
+                          ? 'Mencari postingan & ulasan publik di seluruh kanal terpilih · pisahkan dengan koma'
+                          : 'Hanya ambil konten/ulasan dari target di atas yang memuat kata ini · kosongkan untuk menarik semua'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
@@ -1094,7 +1094,21 @@ export function NewProjectPage({
                 </div>
 
                 {/* Shared Bottom Section (Rendered Once Across All Scope Modes) */}
-                <div className="space-y-5">
+                <div className="pt-5 border-t border-dashed border-[#D5CCB8] space-y-4">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h3 className="text-xs font-bold text-[#121224]">
+                        Pengaturan Penarikan Global
+                      </h3>
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#D5CCB8] font-mono text-[10px] font-semibold text-[#5B5A6E]">
+                        Berlaku untuk semua mode
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#6B645C] leading-relaxed">
+                      Filter dan batas penarikan di bawah ini diterapkan lintas mode Keyword Publik, Akun &amp; Aplikasi Target, maupun Mention / Tag.
+                    </p>
+                  </div>
+
                   <KeywordAdvancedFilters
                     value={scopeDraft}
                     onChange={(next) => {
@@ -1103,6 +1117,7 @@ export function NewProjectPage({
                     }}
                     selectedSources={effectiveSelectedSources}
                     disabled={isSubmitting}
+                    showGlobalBadge
                   />
 
                   <div
@@ -1267,12 +1282,12 @@ export function NewProjectPage({
           </div>
 
           {/* Right Column: Live Project Summary */}
-          <aside className="lg:col-span-4 lg:sticky lg:top-6 rounded-2xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 space-y-4">
-            <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#EFE9DA]">
+          <aside className="xl:col-span-4 min-w-0 xl:sticky xl:top-6 xl:max-h-[calc(100vh-7.5rem)] xl:overflow-y-auto rounded-2xl bg-[#FCFBF7] border border-[#DFD7C5] shadow-[0_2px_10px_rgba(18,18,36,0.04)] p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#EFE9DA]">
               <h2 className="disp text-sm font-bold text-[#121224]">
                 Ringkasan Project
               </h2>
-              <span className="px-2 py-0.5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] font-mono text-[10.5px] font-semibold text-[#5B5A6E]">
+              <span className="px-2 py-0.5 rounded-full bg-[#EFE9DA] border border-[#DFD7C5] font-mono text-[10.5px] font-semibold text-[#5B5A6E] shrink-0 whitespace-nowrap">
                 Langkah {step}/2
               </span>
             </div>
@@ -1298,12 +1313,12 @@ export function NewProjectPage({
 
             {/* Cakupan & Target */}
             <div className="space-y-1.5 pt-3 border-t border-[#EFE9DA]">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <span className="font-mono text-[10px] font-semibold uppercase tracking-wider text-[#6B645C]">
                   Cakupan Penarikan
                 </span>
                 <span
-                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold ${
+                  className={`px-2 py-0.5 rounded-md border text-[10.5px] font-semibold max-w-full break-words ${
                     scopeDraft.scopeType === 'global'
                       ? 'bg-[#F4EFE2] text-[#5B5A6E] border-[#DFD7C5]'
                       : 'bg-[#EEF0FF] text-[#1D28F2] border-[#CFD6FF]'
@@ -1325,7 +1340,7 @@ export function NewProjectPage({
                       <span
                         key={`${t.platform}:${t.identifier}`}
                         title={`${displayLabel} · ${t.platform}`}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-medium text-[#121224]"
+                        className="inline-flex items-center gap-1 max-w-full px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-medium text-[#121224]"
                       >
                         <SourceIcon source={t.platform} className="w-3 h-3 shrink-0" />
                         <span className="truncate max-w-[180px]">
@@ -1337,13 +1352,35 @@ export function NewProjectPage({
                 </div>
               )}
 
-              {scopeDraft.scopeType === 'global' ? (
-                resolvedPublicKeywords.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {resolvedPublicKeywords.map((kw) => (
+              <div className="pt-1 space-y-1">
+                <span className="block text-[10.5px] font-semibold text-[#5B5A6E]">
+                  {scopeDraft.scopeType === 'global'
+                    ? 'Keyword Pencarian Publik'
+                    : 'Filter Kata Kunci Target'}
+                </span>
+                {scopeDraft.scopeType === 'global' ? (
+                  resolvedPublicKeywords.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {resolvedPublicKeywords.map((kw) => (
+                        <span
+                          key={kw}
+                          className="inline-flex items-center max-w-full break-words px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[11px] text-[#121224]"
+                        >
+                          {kw}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#6B645C]">
+                      Belum ada keyword ditambahkan.
+                    </p>
+                  )
+                ) : resolvedScopedFilterKeywords.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {resolvedScopedFilterKeywords.map((kw) => (
                       <span
                         key={kw}
-                        className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[11px] text-[#121224]"
+                        className="inline-flex items-center max-w-full break-words px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[11px] text-[#121224]"
                       >
                         {kw}
                       </span>
@@ -1351,25 +1388,10 @@ export function NewProjectPage({
                   </div>
                 ) : (
                   <p className="text-[11px] text-[#6B645C]">
-                    Belum ada keyword ditambahkan.
+                    Tanpa filter kata kunci (tarik semua konten target).
                   </p>
-                )
-              ) : resolvedScopedFilterKeywords.length > 0 ? (
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  {resolvedScopedFilterKeywords.map((kw) => (
-                    <span
-                      key={kw}
-                      className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#F4EFE2] border border-[#DFD7C5] font-mono text-[11px] text-[#121224]"
-                    >
-                      {kw}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[11px] text-[#6B645C]">
-                  Tanpa filter kata kunci (tarik semua konten target).
-                </p>
-              )}
+                )}
+              </div>
 
               {((!isMentionScope &&
                 effectiveSelectedSources.includes('Play Store') &&

@@ -1382,6 +1382,7 @@ interface KeywordAdvancedFiltersProps {
   onChange: (next: KeywordScopeDraft) => void;
   selectedSources?: SourcePlatform[];
   disabled?: boolean;
+  showGlobalBadge?: boolean;
 }
 
 export function KeywordAdvancedFilters({
@@ -1389,6 +1390,7 @@ export function KeywordAdvancedFilters({
   onChange,
   selectedSources,
   disabled = false,
+  showGlobalBadge = false,
 }: KeywordAdvancedFiltersProps) {
   const [excludeInput, setExcludeInput] = useState('');
 
@@ -1428,6 +1430,11 @@ export function KeywordAdvancedFilters({
             aria-hidden="true"
           />
           <span>Filter Lanjutan (Opsional)</span>
+          {showGlobalBadge && (
+            <span className="px-1.5 py-0.5 rounded-md bg-[#F4EFE2] text-[#5B5A6E] border border-[#D5CCB8] font-mono text-[10px] font-semibold uppercase tracking-wide">
+              Global
+            </span>
+          )}
           {activeFilterCount > 0 && (
             <span className="px-1.5 py-0.5 rounded-full bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF] font-mono text-[10px] font-semibold">
               {activeFilterCount} aktif
