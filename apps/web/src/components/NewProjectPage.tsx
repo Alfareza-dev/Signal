@@ -12,7 +12,9 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getAllowedSourcesForScope,
   getChannelReadiness,
+  getDefaultSelectedSources,
   KeywordScopeTargetAccount,
   KeywordScopeType,
   SocialPlatformKey,
@@ -152,17 +154,10 @@ export function NewProjectPage({
   onRefreshConfig,
 }: NewProjectPageProps) {
   const draftStorageKey = `${NEW_PROJECT_DRAFT_STORAGE_PREFIX}${userId || 'guest'}`;
-  const defaultReadySources = useMemo<SourcePlatform[]>(() => {
-    const ready = SOURCE_OPTIONS.filter((opt) => {
-      const readiness = getChannelReadiness(opt.value, settings);
-      return (
-        readiness.ready &&
-        (readiness.reason === 'free_ready' ||
-          readiness.reason === 'session_active')
-      );
-    }).map((opt) => opt.value);
-    return ready.length > 0 ? ready : ['Play Store', 'Jurnal (OpenAlex)'];
-  }, [settings]);
+  const defaultReadySources = useMemo<SourcePlatform[]>(
+    () => getDefaultSelectedSources(settings, 'global'),
+    [settings]
+  );
 
   const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState('');
@@ -451,25 +446,14 @@ export function NewProjectPage({
     [scopeDraft.postUrls, scopeDraft.scopeType]
   );
 
-  const visibleSourceOptions = useMemo(
-    () =>
-      isMentionScope
-        ? SOURCE_OPTIONS.filter(
-            (opt) =>
-              opt.value !== 'Play Store' && opt.value !== 'Jurnal (OpenAlex)'
-          )
-        : SOURCE_OPTIONS,
-    [isMentionScope]
-  );
-  const effectiveSelectedSources = useMemo(
-    () =>
-      isMentionScope
-        ? selectedSources.filter(
-            (s) => s !== 'Play Store' && s !== 'Jurnal (OpenAlex)'
-          )
-        : selectedSources,
-    [isMentionScope, selectedSources]
-  );
+  const visibleSourceOptions = useMemo(() => {
+    const allowed = new Set(getAllowedSourcesForScope(scopeDraft.scopeType));
+    return SOURCE_OPTIONS.filter((opt) => allowed.has(opt.value));
+  }, [scopeDraft.scopeType]);
+  const effectiveSelectedSources = useMemo(() => {
+    const allowed = new Set(getAllowedSourcesForScope(scopeDraft.scopeType));
+    return selectedSources.filter((s) => allowed.has(s));
+  }, [scopeDraft.scopeType, selectedSources]);
 
   const hasTargetForPlatform = useMemo(() => {
     return (src: SourcePlatform): boolean => {
@@ -854,14 +838,6 @@ export function NewProjectPage({
                       setSubmitError(null);
                       setSelectedSources((prev) => {
                         let nextSources = prev;
-                        if (
-                          next.scopeType === 'account_content' &&
-                          scopeDraft.scopeType !== 'account_content'
-                        ) {
-                          nextSources = nextSources.filter(
-                            (src) => src !== 'Jurnal (OpenAlex)'
-                          );
-                        }
                         if (next.scopeType !== 'global') {
                           for (const target of next.targetAccounts) {
                             if (
@@ -902,8 +878,8 @@ export function NewProjectPage({
                       </label>
                       <span className="text-[11px] text-[#6B645C]">
                         {scopeDraft.scopeType === 'global'
-                          ? 'Mencari postingan & ulasan publik di seluruh kanal terpilih · pisahkan dengan koma'
-                          : 'Hanya ambil konten/ulasan dari target di atas yang memuat kata ini · kosongkan untuk menarik semua'}
+                          ? 'Mencari postingan & ulasan publik · pisahkan koma (,) sebagai OR'
+                          : 'Pisahkan koma (,) untuk filter OR pada target · kosongkan untuk menarik semua'}
                       </span>
                     </div>
                     <div className="flex items-center gap-2">

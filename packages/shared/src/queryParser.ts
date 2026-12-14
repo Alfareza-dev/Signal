@@ -13,23 +13,34 @@ import {
  */
 export function parseSearchSubQueries(
   rawQuery: string,
-  operator?: 'AND' | 'OR',
+  operator: 'AND' | 'OR' = 'OR',
   maxTerms = 4
 ): string[] {
   const { cleanedQuery } = validateKeywordQuery(rawQuery);
   const trimmed = (cleanedQuery || rawQuery || '').trim();
   if (!trimmed) return [];
 
-  // Split by explicit OR outside or inside parentheses
+  const cleanTerm = (segment: string) =>
+    segment
+      .replace(/[()"]/g, ' ')
+      .replace(/\s+AND\s+/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const hasExplicitOr = /\s+OR\s+/i.test(trimmed);
+  if (operator === 'AND' && !hasExplicitOr) {
+    const andParts = trimmed
+      .split(/\s*,\s*|\s+AND\s+/i)
+      .map(cleanTerm)
+      .filter(Boolean);
+    const combined = Array.from(new Set(andParts)).slice(0, maxTerms).join(' ');
+    return combined ? [combined] : [];
+  }
+
+  // Split by explicit OR or comma separators into clean sub-queries
   const orSegments = trimmed
-    .split(/\s+OR\s+/i)
-    .map((segment) =>
-      segment
-        .replace(/[()"]/g, ' ')
-        .replace(/\s+AND\s+/gi, ' ')
-        .replace(/\s+/g, ' ')
-        .trim()
-    )
+    .split(/\s+OR\s+|\s*,\s*/i)
+    .map(cleanTerm)
     .filter(Boolean);
 
   const unique: string[] = [];
@@ -47,7 +58,7 @@ export function parseSearchSubQueries(
 
   const fallback = trimmed
     .replace(/[()"]/g, ' ')
-    .replace(/\s+(?:AND|OR)\s+/gi, operator === 'AND' ? ' ' : ' ')
+    .replace(/\s+(?:AND|OR)\s+/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return fallback ? [fallback] : [];
@@ -691,6 +702,54 @@ export function getChannelReadiness(
   }
 
   return { ready: true, reason: 'free_ready', badgeLabel: 'Tersedia' };
+}
+
+const SOCIAL_SCOPED_SOURCES: SourcePlatform[] = [
+  'X / Twitter',
+  'Instagram',
+  'TikTok',
+  'Threads',
+  'Facebook',
+];
+
+const CONTENT_SCOPED_SOURCES: SourcePlatform[] = [
+  'Play Store',
+  ...SOCIAL_SCOPED_SOURCES,
+];
+
+const GLOBAL_SCOPED_SOURCES: SourcePlatform[] = [
+  'Play Store',
+  'Jurnal (OpenAlex)',
+  ...SOCIAL_SCOPED_SOURCES,
+];
+
+export function getAllowedSourcesForScope(
+  scopeType?: KeywordScopeType | null
+): SourcePlatform[] {
+  if (scopeType === 'account_mentions') {
+    return [...SOCIAL_SCOPED_SOURCES];
+  }
+  if (scopeType === 'account_content' || scopeType === 'post_urls') {
+    return [...CONTENT_SCOPED_SOURCES];
+  }
+  return [...GLOBAL_SCOPED_SOURCES];
+}
+
+export function getDefaultSelectedSources(
+  settings?: (Partial<WorkspaceSettings> & { apifyApiToken?: string }) | null,
+  scopeType?: KeywordScopeType | null
+): SourcePlatform[] {
+  const allowed = getAllowedSourcesForScope(scopeType);
+  const ready = allowed.filter((src) => {
+    const readiness = getChannelReadiness(src, settings ?? undefined);
+    return (
+      readiness.ready &&
+      (readiness.reason === 'free_ready' ||
+        readiness.reason === 'session_active')
+    );
+  });
+  if (ready.length > 0) return ready;
+  return allowed.includes('Play Store') ? ['Play Store'] : [allowed[0]];
 }
 
 const VALID_SCOPE_TYPES = new Set<KeywordScopeType>([

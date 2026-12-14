@@ -14,6 +14,7 @@ import {
   extractCoreQueryTerms,
   Finding,
   formatScrapeBreakdown,
+  getAllowedSourcesForScope,
   isWithinDateRange,
   KeywordChannelSyncReport,
   KeywordSyncStatus,
@@ -229,20 +230,24 @@ export class KeywordsService {
       normalizedScope.keywordFilter = keywordFilter;
     }
 
+    const allowedSources = getAllowedSourcesForScope(normalizedScope.scopeType);
+    const allowedSet = new Set<string>(allowedSources);
+    const requestedSources =
+      Array.isArray(dto.sources) && dto.sources.length > 0
+        ? dto.sources
+        : allowedSources;
+    const filteredSources = requestedSources.filter((src) =>
+      allowedSet.has(src)
+    );
+    const resolvedSources =
+      filteredSources.length > 0 ? filteredSources : requestedSources;
+
     const created = await this.prisma.keyword.create({
       data: {
         versionId,
         query: resolvedQuery,
-        operator: dto.operator || 'AND',
-        sources: (dto.sources || [
-          'X / Twitter',
-          'Instagram',
-          'TikTok',
-          'Threads',
-          'Facebook',
-          'Play Store',
-          'Jurnal (OpenAlex)',
-        ]) as Prisma.InputJsonValue,
+        operator: dto.operator || 'OR',
+        sources: resolvedSources as Prisma.InputJsonValue,
         schedule: dto.schedule
           ? (dto.schedule as Prisma.InputJsonValue)
           : undefined,

@@ -10,11 +10,14 @@ const {
   deduplicateFindings,
   detectStructuralSpam,
   extractCoreQueryTerms,
+  getAllowedSourcesForScope,
+  getDefaultSelectedSources,
   isWithinDateRange,
   matchesCoreQueryTerms,
   matchesExcludeKeywords,
   normalizeKeywordScopeConfig,
   parseOpenAlexSearchQueries,
+  parseSearchSubQueries,
   validateKeywordQuery,
 } = require('../packages/shared/dist/index.js');
 const {
@@ -132,6 +135,37 @@ const coreTerms = extractCoreQueryTerms('"biaya admin" r');
 assert.deepEqual(coreTerms, ['biaya', 'admin']);
 assert.equal(matchesCoreQueryTerms('Keluhan biaya layanan tinggi', coreTerms), true);
 assert.equal(matchesCoreQueryTerms('Aplikasi sangat cepat sekali', coreTerms), false);
+
+assert.deepEqual(parseSearchSubQueries('gagal login, otp lama', 'OR'), [
+  'gagal login',
+  'otp lama',
+]);
+assert.deepEqual(parseSearchSubQueries('gagal login, otp lama', 'AND'), [
+  'gagal login otp lama',
+]);
+assert.equal(getAllowedSourcesForScope('global').includes('Jurnal (OpenAlex)'), true);
+assert.equal(
+  getAllowedSourcesForScope('account_content').includes('Jurnal (OpenAlex)'),
+  false
+);
+assert.equal(
+  getAllowedSourcesForScope('account_mentions').includes('Play Store'),
+  false
+);
+assert.deepEqual(getDefaultSelectedSources(null, 'global'), [
+  'Play Store',
+  'Jurnal (OpenAlex)',
+]);
+assert.deepEqual(
+  getDefaultSelectedSources(
+    {
+      enabledSources: { playStore: true, openAlex: false, tiktok: true },
+      sessionCookies: { tiktok: 'cookie-present' },
+    },
+    'global'
+  ),
+  ['Play Store', 'TikTok']
+);
 
 // 5. Scoped keyword config, exclude filter & date range checks
 const defaultScope = normalizeKeywordScopeConfig(null);

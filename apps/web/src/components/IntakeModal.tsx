@@ -19,13 +19,15 @@ import {
   WorkspaceSettings,
 } from '@/types/problemhub';
 import {
+  getAllowedSourcesForScope,
   getChannelReadiness,
+  getDefaultSelectedSources,
   KeywordScopeTargetAccount,
   KeywordScopeType,
   validateKeywordQuery,
 } from '@signal/shared';
 import { parseCsvFindings } from '@/lib/workspaceDefaults';
-import { ChannelSelectorGuard, SCRAPABLE_CHANNELS } from './ChannelSelectorGuard';
+import { ChannelSelectorGuard } from './ChannelSelectorGuard';
 import {
   INITIAL_KEYWORD_SCOPE_DRAFT,
   KeywordAdvancedFilters,
@@ -188,11 +190,7 @@ export function IntakeModal({
       setSecondaryTerms([]);
       setRawCsvText('');
       setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
-      setSelectedChannels(
-        SCRAPABLE_CHANNELS.filter(
-          (src) => getChannelReadiness(src, effectiveSettings).reason !== 'disabled'
-        )
-      );
+      setSelectedChannels(getDefaultSelectedSources(effectiveSettings, 'global'));
       setTargetPerChannel(25);
       setTimeoutSeconds(60);
     }
@@ -257,22 +255,14 @@ export function IntakeModal({
     setSecondaryInput((prev) => cleanField(prev));
   };
 
-  const isMentionScope = scopeDraft.scopeType === 'account_mentions';
-  const allowedScrapeSources = useMemo<SourcePlatform[] | undefined>(
-    () =>
-      isMentionScope
-        ? ['X / Twitter', 'Instagram', 'TikTok', 'Threads', 'Facebook']
-        : undefined,
-    [isMentionScope]
+  const allowedScrapeSources = useMemo<SourcePlatform[]>(
+    () => getAllowedSourcesForScope(scopeDraft.scopeType),
+    [scopeDraft.scopeType]
   );
   const effectiveSelectedChannels = useMemo(
     () =>
-      isMentionScope
-        ? selectedChannels.filter(
-            (s) => s !== 'Play Store' && s !== 'Jurnal (OpenAlex)'
-          )
-        : selectedChannels,
-    [isMentionScope, selectedChannels]
+      selectedChannels.filter((s) => allowedScrapeSources.includes(s)),
+    [allowedScrapeSources, selectedChannels]
   );
 
   const scopeSubmission = useMemo(
@@ -300,21 +290,43 @@ export function IntakeModal({
 
   if (!isOpen) return null;
 
+  const parseCommaTerms = (raw: string) =>
+    raw
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
   const addPrimaryTerm = () => {
-    const clean = keywordInput.trim();
-    if (!clean) return;
-    if (!keywordTerms.includes(clean)) {
-      setKeywordTerms((prev) => [...prev, clean]);
-    }
+    const parsed = parseCommaTerms(keywordInput);
+    if (parsed.length === 0) return;
+    setKeywordTerms((prev) => {
+      const seen = new Set(prev.map((t) => t.toLowerCase()));
+      const next = [...prev];
+      for (const term of parsed) {
+        if (!seen.has(term.toLowerCase())) {
+          seen.add(term.toLowerCase());
+          next.push(term);
+        }
+      }
+      return next;
+    });
     setKeywordInput('');
   };
 
   const addSecondaryTerm = () => {
-    const clean = secondaryInput.trim();
-    if (!clean) return;
-    if (!secondaryTerms.includes(clean)) {
-      setSecondaryTerms((prev) => [...prev, clean]);
-    }
+    const parsed = parseCommaTerms(secondaryInput);
+    if (parsed.length === 0) return;
+    setSecondaryTerms((prev) => {
+      const seen = new Set(prev.map((t) => t.toLowerCase()));
+      const next = [...prev];
+      for (const term of parsed) {
+        if (!seen.has(term.toLowerCase())) {
+          seen.add(term.toLowerCase());
+          next.push(term);
+        }
+      }
+      return next;
+    });
     setSecondaryInput('');
   };
 
@@ -546,21 +558,12 @@ export function IntakeModal({
               onClick={() => {
                 setSourceTab(t.id);
                 if (t.id === 'social') {
-                  setSelectedChannels([
-                    'Play Store',
-                    'X / Twitter',
-                    'Instagram',
-                    'TikTok',
-                    'Threads',
-                    'Facebook',
-                  ]);
+                  setSelectedChannels(
+                    getDefaultSelectedSources(effectiveSettings, 'account_content')
+                  );
                 } else if (t.id === 'all') {
                   setSelectedChannels(
-                    SCRAPABLE_CHANNELS.filter(
-                      (src) =>
-                        getChannelReadiness(src, effectiveSettings).reason !==
-                        'disabled'
-                    )
+                    getDefaultSelectedSources(effectiveSettings, 'global')
                   );
                 }
               }}

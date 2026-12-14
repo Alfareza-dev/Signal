@@ -154,7 +154,7 @@ export class ProjectsService {
           return {
             id: k.id,
             query: k.query,
-            operator: k.operator || 'AND',
+            operator: k.operator || 'OR',
             sources: Array.isArray(k.sources) ? k.sources : [],
             scopeType: scope.scopeType,
             targetAccounts: scope.targetAccounts,
@@ -623,7 +623,7 @@ export class ProjectsService {
                       ? kw.query.trim()
                       : 'riset',
                   operator:
-                    typeof kw.operator === 'string' ? kw.operator : 'AND',
+                    typeof kw.operator === 'string' ? kw.operator : 'OR',
                   sources: Array.isArray(kw.sources)
                     ? (kw.sources as Prisma.InputJsonValue)
                     : [],

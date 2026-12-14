@@ -15,6 +15,7 @@ import {
   ChannelSyncStatus,
   FarmingSchedule,
   formatScrapeBreakdown,
+  getAllowedSourcesForScope,
   getChannelReadiness,
   KeywordEntry,
   ScrapeLogEntryDto,
@@ -156,6 +157,7 @@ export function KeywordDetailDrawer({
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const sessionSeqRef = useRef(0);
+  const hydratedKeywordIdRef = useRef<string | null>(null);
   const [scrapeLogs, setScrapeLogs] = useState<ScrapeLogEntryDto[]>([]);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
   const [retryingSource, setRetryingSource] = useState<SourcePlatform | null>(
@@ -172,13 +174,28 @@ export function KeywordDetailDrawer({
     return readyCount > 0 ? readyCount : Math.max(1, sources.length);
   }, [sources, settings]);
 
+  const drawerAllowedSources = useMemo(() => {
+    const base = getAllowedSourcesForScope(keyword?.scopeType);
+    const merged = [...base];
+    for (const src of (keyword?.sources || []) as SourcePlatform[]) {
+      if (!merged.includes(src)) merged.push(src);
+    }
+    return merged;
+  }, [keyword?.scopeType, keyword?.sources]);
+
   useEffect(() => {
-    sessionSeqRef.current += 1;
     if (!keyword) {
+      sessionSeqRef.current += 1;
+      hydratedKeywordIdRef.current = null;
       setIsSaving(false);
       setErrorMsg(null);
       return;
     }
+    if (hydratedKeywordIdRef.current === keyword.id) {
+      return;
+    }
+    sessionSeqRef.current += 1;
+    hydratedKeywordIdRef.current = keyword.id;
     setQuery(keyword.query);
     setOperator(keyword.operator === 'AND' ? 'AND' : 'OR');
     setSources((keyword.sources || []) as SourcePlatform[]);
@@ -463,9 +480,14 @@ export function KeywordDetailDrawer({
                 value={query}
                 disabled={isSaving || running}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder='Contoh: ("biaya admin" OR "potongan saldo")'
+                placeholder='Contoh: "biaya admin", "potongan saldo"'
                 className="w-full rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-3 py-2 font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
               />
+              <p className="text-[11px] text-[#5B5A6E] leading-snug">
+                {operator === 'OR'
+                  ? 'Mode OR: pisahkan istilah dengan koma (,) atau OR — hasil cocok jika salah satu kata muncul.'
+                  : 'Mode AND: pisahkan istilah dengan koma (,) atau AND — hasil wajib memuat semua kata.'}
+              </p>
               {!queryValidation.isValid && (
                 <p className="text-[11.5px] text-rose-700 font-medium leading-snug pt-0.5">
                   {queryValidation.errorMessage}
@@ -627,6 +649,7 @@ export function KeywordDetailDrawer({
                 selectedSources={sources}
                 onChange={setSources}
                 settings={settings}
+                allowedSources={drawerAllowedSources}
                 disabled={isSaving || running}
                 isScanning={running}
                 onOpenSettings={() => {
