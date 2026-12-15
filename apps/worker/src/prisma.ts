@@ -1,7 +1,44 @@
 import './config/env';
 import { PrismaClient } from '@prisma/client';
 
-export const prisma = new PrismaClient();
+function resolvePooledDatabaseUrl(
+  rawUrl = process.env.DATABASE_URL,
+  defaultLimit = 8,
+  defaultTimeout = 20
+): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const url = new URL(rawUrl);
+    if (!url.searchParams.has('connection_limit')) {
+      const envLimit = Number.parseInt(
+        process.env.PRISMA_CONNECTION_LIMIT || '',
+        10
+      );
+      const limit =
+        Number.isFinite(envLimit) && envLimit > 0 ? envLimit : defaultLimit;
+      url.searchParams.set('connection_limit', String(limit));
+    }
+    if (!url.searchParams.has('pool_timeout')) {
+      const envTimeout = Number.parseInt(
+        process.env.PRISMA_POOL_TIMEOUT || '',
+        10
+      );
+      const timeout =
+        Number.isFinite(envTimeout) && envTimeout > 0
+          ? envTimeout
+          : defaultTimeout;
+      url.searchParams.set('pool_timeout', String(timeout));
+    }
+    return url.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+const pooledUrl = resolvePooledDatabaseUrl();
+export const prisma = new PrismaClient(
+  pooledUrl ? { datasources: { db: { url: pooledUrl } } } : undefined
+);
 
 export function isMissingSchemaTableError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;

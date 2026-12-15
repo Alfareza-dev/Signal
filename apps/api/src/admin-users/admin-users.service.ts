@@ -11,6 +11,7 @@ import {
   AdminUserItemDto,
 } from '@signal/shared';
 import { ConfigService } from '../config/config.service';
+import { invalidateAuthUserCache } from '../auth/jwt-auth.guard';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   AdminResetPasswordDto,
@@ -179,6 +180,7 @@ export class AdminUsersService {
       where: { id: targetId },
       data: { isBanned: nextBanned },
     });
+    invalidateAuthUserCache(targetId);
 
     return this.toDto(updated);
   }
@@ -198,6 +200,7 @@ export class AdminUsersService {
     }
 
     await this.prisma.user.delete({ where: { id: targetId } });
+    invalidateAuthUserCache(targetId);
     return { deleted: true, id: targetId };
   }
 }

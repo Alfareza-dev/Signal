@@ -27,8 +27,9 @@ export function createClusterWorker(connection: IORedis) {
     {
       connection,
       concurrency: 1,
-      lockDuration: 180_000,
-      stalledInterval: 120_000,
+      lockDuration: 300_000,
+      lockRenewTime: 60_000,
+      stalledInterval: 150_000,
       maxStalledCount: 2,
     }
   );

@@ -23,6 +23,10 @@ import {
 } from '@signal/shared';
 import { ConfigService } from '../config/config.service';
 import { PrismaService } from '../prisma/prisma.service';
+import {
+  invalidateAuthSessionCache,
+  invalidateAuthUserCache,
+} from './jwt-auth.guard';
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -589,6 +593,7 @@ export class AuthService {
         data: { revokedAt: new Date() },
       });
     }
+    invalidateAuthSessionCache(existing.id);
     return {
       ok: true,
       revokedCount: existing.revokedAt ? 0 : 1,
@@ -608,6 +613,7 @@ export class AuthService {
       },
       data: { revokedAt: new Date() },
     });
+    invalidateAuthUserCache(userId);
     return {
       ok: true,
       revokedCount: res.count,

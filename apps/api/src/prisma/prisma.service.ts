@@ -6,12 +6,51 @@ import {
 } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
 
+function resolvePooledDatabaseUrl(
+  rawUrl = process.env.DATABASE_URL,
+  defaultLimit = 15,
+  defaultTimeout = 20
+): string | undefined {
+  if (!rawUrl) return undefined;
+  try {
+    const url = new URL(rawUrl);
+    if (!url.searchParams.has('connection_limit')) {
+      const envLimit = Number.parseInt(
+        process.env.PRISMA_CONNECTION_LIMIT || '',
+        10
+      );
+      const limit =
+        Number.isFinite(envLimit) && envLimit > 0 ? envLimit : defaultLimit;
+      url.searchParams.set('connection_limit', String(limit));
+    }
+    if (!url.searchParams.has('pool_timeout')) {
+      const envTimeout = Number.parseInt(
+        process.env.PRISMA_POOL_TIMEOUT || '',
+        10
+      );
+      const timeout =
+        Number.isFinite(envTimeout) && envTimeout > 0
+          ? envTimeout
+          : defaultTimeout;
+      url.searchParams.set('pool_timeout', String(timeout));
+    }
+    return url.toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
 @Injectable()
 export class PrismaService
   extends PrismaClient
   implements OnModuleInit, OnModuleDestroy
 {
   private readonly logger = new Logger(PrismaService.name);
+
+  constructor() {
+    const url = resolvePooledDatabaseUrl();
+    super(url ? { datasources: { db: { url } } } : undefined);
+  }
 
   async onModuleInit() {
     try {
