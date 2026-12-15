@@ -507,6 +507,15 @@ const GENERIC_PROBLEM_MODIFIERS = new Set([
   'buruk',
   'aneh',
   'kacau',
+  'hilang',
+  'sepi',
+  'cepat',
+  'bosan',
+  'bosen',
+  'malas',
+  'males',
+  'sendirian',
+  'konsisten',
 ]);
 
 function escapeQueryRegExp(str: string): string {
@@ -928,4 +937,329 @@ export function isWithinDateRange(
   if (tsMs === null || Number.isNaN(tsMs)) return true;
   const cutoff = Date.now() - dateRangeDays * 86_400_000;
   return tsMs >= cutoff;
+}
+
+const DOMAIN_ANCHOR_STOPWORDS = new Set([
+  ...Array.from(QUERY_RELEVANCE_STOPWORDS),
+  ...Array.from(GENERIC_PROBLEM_MODIFIERS),
+  'mini',
+  'web',
+  'webapp',
+  'website',
+  'site',
+  'mobile',
+  'platform',
+  'sistem',
+  'system',
+  'tool',
+  'tools',
+  'digital',
+  'online',
+  'software',
+  'produk',
+  'product',
+  'dashboard',
+  'portal',
+  'riset',
+  'research',
+  'project',
+  'proyek',
+  'uxr',
+  'signal',
+  'studi',
+  'kasus',
+  'evaluasi',
+  'audit',
+  'analisis',
+  'analisa',
+  'fitur',
+  'layanan',
+  'pengguna',
+  'user',
+  'users',
+  'versi',
+  'data',
+  'baru',
+  'utama',
+  'bagi',
+  'buat',
+  'bikin',
+  'tentang',
+  'dari',
+  'pada',
+  'dalam',
+  'tanpa',
+  'agar',
+  'supaya',
+  'bisa',
+  'lebih',
+  'mudah',
+  'ringan',
+  'sederhana',
+  'simple',
+  'smart',
+  'gratis',
+  'free',
+  'indonesia',
+  'indo',
+  'test',
+  'testing',
+  'demo',
+  'sample',
+  'live',
+]);
+
+const DOMAIN_SYNONYM_CLUSTERS: Record<string, string[]> = {
+  education: [
+    'belajar',
+    'pelajar',
+    'gamifikasi',
+    'gamification',
+    'sekolah',
+    'kuliah',
+    'mahasiswa',
+    'siswa',
+    'murid',
+    'kampus',
+    'ujian',
+    'utbk',
+    'snbt',
+    'skripsi',
+    'tugas',
+    'pr',
+    'fokus',
+    'study',
+    'studytwt',
+    'student',
+    'students',
+    'learning',
+    'learner',
+    'learners',
+    'education',
+    'educational',
+    'edukasi',
+    'bimbel',
+    'kursus',
+    'les',
+    'materi',
+    'soal',
+    'latsol',
+    'tryout',
+    'try out',
+    'kuis',
+    'quiz',
+    'flashcard',
+    'pomodoro',
+    'duolingo',
+    'streak',
+    'ruangguru',
+    'pahamify',
+    'zenius',
+    'bangsoal',
+    'brainly',
+    'quizlet',
+    'anki',
+    'notion',
+    'self study',
+    'otodidak',
+    'hafal',
+    'ngafal',
+    'remed',
+    'remedial',
+    'ielts',
+    'toefl',
+    'jlpt',
+    'hsk',
+    'kosakata',
+    'vocab',
+    'kanji',
+    'matematika',
+    'bahasa',
+    'academic',
+    'school',
+    'university',
+    'college',
+    'exam',
+    'homework',
+    'spaced repetition',
+    'motivation',
+  ],
+  fintech: [
+    'bank',
+    'banking',
+    'mbanking',
+    'mobile banking',
+    'transfer',
+    'qris',
+    'saldo',
+    'rekening',
+    'pin',
+    'otp',
+    'verifikasi',
+    'transaksi',
+    'bayar',
+    'pembayaran',
+    'ewallet',
+    'dompet',
+    'tagihan',
+    'virtual account',
+    'topup',
+    'top up',
+    'tarik tunai',
+    'mutasi',
+    'biaya admin',
+    'kredit',
+    'debit',
+    'login',
+    'akun',
+  ],
+  ride_hailing: [
+    'ojek',
+    'ojol',
+    'driver',
+    'kurir',
+    'orderan',
+    'antar',
+    'jemput',
+    'rute',
+    'maps',
+    'ongkir',
+    'tarif',
+    'trip',
+    'perjalanan',
+    'pesanan',
+    'pickup',
+    'dropoff',
+  ],
+  ecommerce: [
+    'belanja',
+    'checkout',
+    'keranjang',
+    'ongkir',
+    'paket',
+    'pengiriman',
+    'kurir',
+    'resi',
+    'ekspedisi',
+    'seller',
+    'penjual',
+    'toko',
+    'pembeli',
+    'refund',
+    'retur',
+    'voucher',
+    'marketplace',
+    'pesanan',
+  ],
+  health: [
+    'kesehatan',
+    'pasien',
+    'dokter',
+    'klinik',
+    'rumah sakit',
+    'obat',
+    'resep',
+    'konsultasi',
+    'medis',
+    'gejala',
+    'diagnosis',
+    'telemedicine',
+    'antrean',
+    'bpjs',
+  ],
+};
+
+export interface ProjectDomainAnchorInput {
+  projectTitle?: string | null;
+  projectDescription?: string | null;
+  targetBrands?: string[];
+}
+
+export interface ProjectDomainAnchorsResult {
+  primaryAnchors: string[];
+  expandedAnchors: string[];
+  detectedDomains: string[];
+}
+
+export function extractProjectDomainAnchors(
+  input: ProjectDomainAnchorInput
+): ProjectDomainAnchorsResult {
+  const primarySet = new Set<string>();
+  const rawCombined = `${input.projectTitle || ''} ${input.projectDescription || ''}`
+    .toLowerCase()
+    .replace(/[^a-z0-9\u00C0-\u024F\u1E00-\u1EFF\s_-]/gi, ' ');
+
+  for (const tok of rawCombined.split(/[\s_-]+/)) {
+    const clean = tok.trim();
+    if (clean.length < 3 || DOMAIN_ANCHOR_STOPWORDS.has(clean)) continue;
+    primarySet.add(clean);
+  }
+
+  for (const rawBrand of input.targetBrands || []) {
+    const clean = (rawBrand || '').trim().toLowerCase().replace(/^@+/, '');
+    if (clean.length >= 2 && !DOMAIN_ANCHOR_STOPWORDS.has(clean)) {
+      primarySet.add(clean);
+      const stripped = clean
+        .replace(/(?:indonesia|official|_id|\.id|care|support|app)$/i, '')
+        .trim();
+      if (stripped.length >= 3 && !DOMAIN_ANCHOR_STOPWORDS.has(stripped)) {
+        primarySet.add(stripped);
+      }
+    }
+  }
+
+  const primaryAnchors = Array.from(primarySet);
+  const detectedDomains: string[] = [];
+  const expandedSet = new Set<string>(primaryAnchors);
+
+  for (const anchor of primaryAnchors) {
+    const stem = stripIndonesianAffix(anchor);
+    if (stem.length >= 3 && !DOMAIN_ANCHOR_STOPWORDS.has(stem)) {
+      expandedSet.add(stem);
+    }
+  }
+
+  for (const [domainName, vocab] of Object.entries(DOMAIN_SYNONYM_CLUSTERS)) {
+    const matchesCluster = primaryAnchors.some((anchor) => {
+      const stem = stripIndonesianAffix(anchor);
+      return vocab.some(
+        (term) =>
+          term === anchor ||
+          (stem.length >= 3 && term === stem) ||
+          (anchor.length >= 5 && term.includes(anchor)) ||
+          (term.length >= 5 && anchor.includes(term))
+      );
+    });
+    if (matchesCluster) {
+      detectedDomains.push(domainName);
+      for (const term of vocab) {
+        expandedSet.add(term);
+      }
+    }
+  }
+
+  return {
+    primaryAnchors,
+    expandedAnchors: Array.from(expandedSet),
+    detectedDomains,
+  };
+}
+
+export function passesDomainAnchorGate(
+  content: string,
+  domainContext: ProjectDomainAnchorInput,
+  options?: { source?: string; isDirectTag?: boolean }
+): boolean {
+  if (options?.isDirectTag) return true;
+  const { primaryAnchors, expandedAnchors } =
+    extractProjectDomainAnchors(domainContext);
+  if (primaryAnchors.length === 0) return true;
+
+  const normalized = (content || '').toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!normalized) return false;
+  const compact = normalized.replace(/\s+/g, '');
+
+  return expandedAnchors.some((anchor) =>
+    matchesTermSmart(normalized, compact, anchor)
+  );
 }

@@ -351,6 +351,84 @@ const PROJECT_CONTEXT_STOPWORDS = new Set([
 const OFF_TOPIC_SOCIAL_NOISE_RE =
   /\b(free\s*fire|mlbb|pubg|valorant|genshin|drakor|anime|sepak\s+bola|timnas|pilpres|pilkada|pemilu|resep\s+masak|skincare|ootd|giveaway|slot\s*gacor|judi\s+online|togel)\b/i;
 
+export interface CrossDomainNoiseResult {
+  category:
+    | 'parenting_toddler'
+    | 'trading_crypto'
+    | 'ecommerce_logistics'
+    | 'promo_spam'
+    | 'unrelated_utility_app';
+  reason: string;
+}
+
+const CROSS_DOMAIN_RULES: Array<{
+  category: CrossDomainNoiseResult['category'];
+  exemptContextRe: RegExp | null;
+  pattern: RegExp;
+  reason: string;
+}> = [
+  {
+    category: 'parenting_toddler',
+    exemptContextRe: /\b(?:parenting|balita|batita|bayi|paud|anak\s*tk|toddler|mpasi|usia\s*dini|ibu\s+dan\s+anak|bimbingan\s+anak)\b/i,
+    pattern: /\b(?:ilmu\s+parenting|parenting|balita|batita|paud|anak\s+tk|taman\s+kanak|lembar\s+kerja\s+(?:belajar\s+)?anak\s+tk|khan\s+academy\s+kids|anak\s+usia\s*(?:dini|[1-6]\s*[-–]\s*[2-8]\s*tahun)|usia\s*:?\s*[1-5]\s*[-–]\s*[4-8]\s*tahun|moms\s*(?:n|and|&)\s*dad|bu\s+ibu|bunda(?=\s*[,!])|anakku\s+(?:yg\s+)?kelas\s*[12]\s*sd|anak\s+belajar\s+bicara|membaca,\s*menulis|mainan\s+kardus|belajar\s+warna)\b/i,
+    reason: 'Tidak Relevan: Topik parenting balita/PAUD/anak usia dini di luar target riset.',
+  },
+  {
+    category: 'trading_crypto',
+    exemptContextRe: /\b(?:trading|saham|crypto|kripto|forex|investasi|bursa|emiten|reksadana|obligasi)\b/i,
+    pattern: /\b(?:profit\s+konsisten|trading\w*|technical\s+analysis|crypto|kripto|forex|xau(?:usd)?|ihsg|scalping|chart\s+saham|sinyal\s+saham|sekolah\s+lil\s+bro)\b/i,
+    reason: 'Tidak Relevan: Topik trading, saham, atau crypto di luar konteks riset.',
+  },
+  {
+    category: 'ecommerce_logistics',
+    exemptContextRe: /\b(?:ecommerce|e-commerce|marketplace|shopee|tokopedia|lazada|taobao|ekspedisi|kurir|pengiriman|logistik|paket|stnk|otomotif|recovery\s+data)\b/i,
+    pattern: /\b(?:orderan\s+(?:taobao|shopee|tokopedia|lazada|olshop)|barang\s+po\b|stnk(?:nya)?\s+hilang|bpkb\s+hilang|ktp\s+hilang|mulihin\s+semua\s+data\s+di\s*hp|data\s+di\s*hp\s+.*\bilang|iklan\s+toko\s+oren|paket\s+belum\s+sampai|resi\s+ekspedisi|lazada\s+secara\s+otomatis)\b/i,
+    reason: 'Tidak Relevan: Komplain e-commerce, ekspedisi, atau kehilangan dokumen/data pribadi.',
+  },
+  {
+    category: 'promo_spam',
+    exemptContextRe: null,
+    pattern: /\b(?:christmas\s+discount|limited\s+slots?\s+only|lifetime\s+access|dm\s+(?:gw|aku|saya)\s+(?:kalo|kalau)\s+(?:kalian\s+)?mau\s+join|jom\s+join\s+our\s+team|jadi\s+mini\s+agent|open\s+reseller|slot\s*gacor|judi\s+online|jud\*l|belajar\s+plts\s+mini|keranjang\s+kuning)\b/i,
+    reason: 'Noise / Spam: Konten promosi komersial, rekrutmen agen, atau iklan spam.',
+  },
+  {
+    category: 'unrelated_utility_app',
+    exemptContextRe: /\b(?:browser|opera\s*mini|operamini|chrome|adblock|video\s+chat|ometv|minichat|dating)\b/i,
+    pattern: /\b(?:opera\s*mini|operamini|minichat|ometv|ome\s+tv|uc\s+browser|ad\s*block(?:er)?|add\s+blocker|pemblokir\s+iklan|smartpay\s+di\s+ruang\s+kedua|minipay\s+gratis|video\s+chat\s+acak|peraturan\s+berita\s+depan)\b/i,
+    reason: 'Tidak Relevan: Ulasan aplikasi utilitas/browser/video chat acak di luar domain riset.',
+  },
+];
+
+export function detectCrossDomainNoise(
+  quote: string,
+  context?: {
+    projectTitle?: string | null;
+    projectDescription?: string | null;
+    author?: string | null;
+  }
+): CrossDomainNoiseResult | null {
+  const decodedQuote = decodeHtmlEntities(quote || '').trim();
+  const decodedAuthor = decodeHtmlEntities(context?.author || '').trim();
+  const combined = `${decodedQuote} ${decodedAuthor}`.trim();
+  if (!combined) return null;
+
+  const projectMeta = `${context?.projectTitle || ''} ${context?.projectDescription || ''}`.trim();
+
+  for (const rule of CROSS_DOMAIN_RULES) {
+    if (rule.exemptContextRe && projectMeta && rule.exemptContextRe.test(projectMeta)) {
+      continue;
+    }
+    if (rule.pattern.test(combined)) {
+      return {
+        category: rule.category,
+        reason: rule.reason,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function extractProjectContextTokens(
   context?: ProjectRelevanceContext
 ): string[] {
@@ -413,6 +491,24 @@ export function classifyFindingHeuristic(input: {
       reason: structuralSpam.reason,
       lane: 'noise',
     };
+  }
+
+  // 0b. Cross-domain noise filter (parenting balita, trading/crypto, e-commerce/STNK, promo spam, utility apps)
+  if (!input.isDirectTag) {
+    const crossDomainNoise = detectCrossDomainNoise(quote, {
+      projectTitle: input.projectContext?.name,
+      projectDescription: input.projectContext?.description,
+      author,
+    });
+    if (crossDomainNoise) {
+      return {
+        suggestedStatus: 'Noise / Archived',
+        confidence: 0.92,
+        reason: crossDomainNoise.reason,
+        lane: 'noise',
+        isIrrelevant: true,
+      };
+    }
   }
 
   // 1b. Project context relevance check for social/public sources (non-Play Store, non-direct-tag)

@@ -1,8 +1,11 @@
 import {
+  detectCrossDomainNoise,
   extractCookieValue,
   extractCoreQueryTerms,
+  extractProjectDomainAnchors,
   isWithinDateRange,
   matchesExpandedContext,
+  passesDomainAnchorGate,
 } from '@signal/shared';
 import gplay from 'google-play-scraper';
 import {
@@ -334,6 +337,110 @@ export class InstagramAdapter implements SourceAdapter {
   }
 }
 
+export interface PlayStoreCandidateApp {
+  appId: string;
+  title?: string;
+  summary?: string;
+  developer?: string;
+  genre?: string;
+  genreId?: string;
+  categories?: Array<{ name?: string; id?: string }>;
+  url?: string;
+}
+
+const UNRELATED_UTILITY_APP_RE =
+  /\b(?:browser|opera\s*mini|uc\s*browser|minichat|ometv|ome\s+tv|video\s+chat\s+acak|dating|kencan|wallpaper|cleaner|launcher|vpn\s+gratis)\b/i;
+
+const EDUCATION_APP_SIGNAL_RE =
+  /\b(?:belajar|pelajar|siswa|mahasiswa|murid|sekolah|kuliah|edukasi|education|educational|pendidikan|learning|study|ujian|utbk|snbt|soal|quiz|kuis|bahasa|language|matematika|english|jepang|mandarin|duolingo|ruangguru|pahamify|zenius|brainly|quizlet|anki|forest|pomodoro|flashcard|habit|fokus|akademik)\b/i;
+
+export function isRelevantPlayStoreApp(
+  app: PlayStoreCandidateApp,
+  context: {
+    projectTitle?: string | null;
+    projectDescription?: string | null;
+    brandAnchors?: string[];
+    explicitAppIds?: Set<string>;
+  }
+): boolean {
+  if (!app?.appId) return false;
+  if (context.explicitAppIds?.has(app.appId)) return true;
+
+  const combinedAppMeta = [
+    app.title || '',
+    app.summary || '',
+    app.developer || '',
+    app.genre || '',
+    app.genreId || '',
+    app.appId,
+  ]
+    .join(' ')
+    .trim();
+
+  if (
+    detectCrossDomainNoise(combinedAppMeta, {
+      projectTitle: context.projectTitle,
+      projectDescription: context.projectDescription,
+      author: app.developer || app.title,
+    })
+  ) {
+    return false;
+  }
+
+  const projectMeta = `${context.projectTitle || ''} ${context.projectDescription || ''}`.trim();
+  if (
+    UNRELATED_UTILITY_APP_RE.test(combinedAppMeta) &&
+    !/\b(?:browser|opera|chrome|chat|ometv|minichat|dating|vpn)\b/i.test(projectMeta)
+  ) {
+    return false;
+  }
+
+  const brandAnchors = (context.brandAnchors || [])
+    .map((b) => b.trim().toLowerCase())
+    .filter((b) => b.length >= 2);
+
+  if (brandAnchors.length > 0) {
+    const titleAndId = `${app.title || ''} ${app.appId} ${app.developer || ''}`.toLowerCase();
+    if (brandAnchors.some((b) => titleAndId.includes(b))) {
+      return true;
+    }
+  }
+
+  const domainInfo = extractProjectDomainAnchors({
+    projectTitle: context.projectTitle,
+    projectDescription: context.projectDescription,
+    targetBrands: context.brandAnchors,
+  });
+
+  if (domainInfo.detectedDomains.includes('education')) {
+    const genreText = [
+      app.genre || '',
+      app.genreId || '',
+      ...(app.categories || []).map((c) => `${c.name || ''} ${c.id || ''}`),
+    ]
+      .join(' ')
+      .toLowerCase();
+    if (/\b(?:education|pendidikan|educational)\b/.test(genreText)) {
+      return true;
+    }
+    return EDUCATION_APP_SIGNAL_RE.test(combinedAppMeta);
+  }
+
+  if (brandAnchors.length > 0) {
+    return false;
+  }
+
+  if (domainInfo.primaryAnchors.length > 0) {
+    return passesDomainAnchorGate(combinedAppMeta, {
+      projectTitle: context.projectTitle,
+      projectDescription: context.projectDescription,
+      targetBrands: context.brandAnchors,
+    });
+  }
+
+  return true;
+}
+
 export class PlayStoreAdapter implements SourceAdapter {
   readonly key = 'playstore' as const;
   readonly platform = 'Play Store' as const;
@@ -382,8 +489,34 @@ export class PlayStoreAdapter implements SourceAdapter {
         Parameters<typeof gplay.reviews>[0]['sort']
       >;
 
-      const candidateApps: { appId: string; title?: string; url?: string }[] = [];
+      const candidateApps: PlayStoreCandidateApp[] = [];
+      const explicitAppIds = new Set<string>();
       const pkgRegex = /^[a-zA-Z0-9_]+(\.[a-zA-Z0-9_]+)+$/;
+      const filterAndPushCandidate = (app: PlayStoreCandidateApp) => {
+        if (!app?.appId || candidateApps.some((c) => c.appId === app.appId)) {
+          return;
+        }
+        if (
+          !isRelevantPlayStoreApp(app, {
+            projectTitle: ctx.projectTitle,
+            projectDescription: ctx.projectDescription,
+            brandAnchors: ctx.brandAnchors,
+            explicitAppIds,
+          })
+        ) {
+          return;
+        }
+        candidateApps.push({
+          appId: app.appId,
+          title: app.title,
+          summary: app.summary,
+          developer: app.developer,
+          genre: app.genre,
+          genreId: app.genreId,
+          categories: app.categories,
+          url: app.url,
+        });
+      };
 
       // Extract explicit Play Store URLs (?id=...) if provided
       for (const rawUrl of ctx.postUrls || []) {
@@ -391,8 +524,9 @@ export class PlayStoreAdapter implements SourceAdapter {
           const parsed = new URL(rawUrl.trim());
           if (parsed.hostname.includes('play.google.com')) {
             const appId = parsed.searchParams.get('id')?.trim();
-            if (appId && pkgRegex.test(appId) && !candidateApps.some((a) => a.appId === appId)) {
-              candidateApps.push({ appId, title: appId, url: rawUrl.trim() });
+            if (appId && pkgRegex.test(appId)) {
+              explicitAppIds.add(appId);
+              filterAndPushCandidate({ appId, title: appId, url: rawUrl.trim() });
             }
           }
         } catch {
@@ -403,21 +537,17 @@ export class PlayStoreAdapter implements SourceAdapter {
       if (scopeType === 'account_content') {
         for (const acc of ctx.targetAccounts || []) {
           const id = acc.identifier.trim().replace(/^@+/, '');
-          if (
-            (acc.platform === 'Play Store' || pkgRegex.test(id)) &&
-            pkgRegex.test(id) &&
-            !candidateApps.some((a) => a.appId === id)
-          ) {
-            candidateApps.push({ appId: id, title: acc.displayName || id });
+          if ((acc.platform === 'Play Store' || pkgRegex.test(id)) && pkgRegex.test(id)) {
+            explicitAppIds.add(id);
+            filterAndPushCandidate({ appId: id, title: acc.displayName || id });
           }
         }
       }
 
       for (const term of terms) {
         if (pkgRegex.test(term)) {
-          if (!candidateApps.some((a) => a.appId === term)) {
-            candidateApps.push({ appId: term, title: term });
-          }
+          explicitAppIds.add(term);
+          filterAndPushCandidate({ appId: term, title: term });
         }
       }
 
@@ -430,9 +560,8 @@ export class PlayStoreAdapter implements SourceAdapter {
       if (scopeType === 'global') {
         if (ctx.monitoredAppIds && ctx.monitoredAppIds.length > 0) {
           for (const appId of ctx.monitoredAppIds.slice(0, 2)) {
-            if (!candidateApps.some((a) => a.appId === appId)) {
-              candidateApps.push({ appId, title: appId });
-            }
+            explicitAppIds.add(appId);
+            filterAndPushCandidate({ appId, title: appId });
           }
         }
 
@@ -449,7 +578,7 @@ export class PlayStoreAdapter implements SourceAdapter {
             gplay
               .search({
                 term: brandTerm,
-                num: 2,
+                num: 6,
                 lang,
                 country,
                 throttle: 4,
@@ -460,26 +589,34 @@ export class PlayStoreAdapter implements SourceAdapter {
               }),
             ctx.signal
           );
-          for (const app of searchedApps || []) {
-            if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
-              candidateApps.push({
-                appId: app.appId,
-                title: app.title,
-                url: app.url,
-              });
-            }
+          for (const app of (searchedApps || []) as PlayStoreCandidateApp[]) {
+            filterAndPushCandidate(app);
           }
         }
 
-        // Only fall back to searching Play Store by raw keyword terms if no brand app was found
+        const domainAnchors = extractProjectDomainAnchors({
+          projectTitle: ctx.projectTitle,
+          projectDescription: ctx.projectDescription,
+          targetBrands: ctx.brandAnchors,
+        });
+
+        // Only fall back to searching Play Store by keyword terms if no brand app was found,
+        // validating every candidate app against domain relevance so Opera Mini / Minichat never slip in.
         if (candidateApps.length === 0) {
           for (const term of terms) {
-            if (ctx.signal?.aborted) break;
+            if (ctx.signal?.aborted || candidateApps.length >= 3) break;
+            const searchQuery =
+              domainAnchors.detectedDomains.includes('education') &&
+              !/\b(?:belajar|study|edukasi|duolingo|ujian|quiz|soal|pelajar|sekolah|kuliah)\b/i.test(
+                term
+              )
+                ? `aplikasi belajar ${term}`
+                : term;
             const searchedApps = await raceWithSignal(
               gplay
                 .search({
-                  term,
-                  num: 2,
+                  term: searchQuery,
+                  num: 6,
                   lang,
                   country,
                   throttle: 4,
@@ -491,22 +628,54 @@ export class PlayStoreAdapter implements SourceAdapter {
               ctx.signal
             );
 
-            for (const app of searchedApps || []) {
-              if (app?.appId && !candidateApps.some((c) => c.appId === app.appId)) {
-                candidateApps.push({
-                  appId: app.appId,
-                  title: app.title,
-                  url: app.url,
-                });
-              }
+            for (const app of (searchedApps || []) as PlayStoreCandidateApp[]) {
+              filterAndPushCandidate(app);
             }
           }
         }
-      } else if (candidateApps.length === 0) {
+
+        // Domain fallback search when keyword terms returned only unrelated utility/chat apps
+        if (candidateApps.length === 0 && domainAnchors.primaryAnchors.length > 0) {
+          const domainFallbackQueries = domainAnchors.detectedDomains.includes(
+            'education'
+          )
+            ? ['aplikasi belajar pelajar', 'gamifikasi belajar']
+            : [domainAnchors.primaryAnchors.slice(0, 2).join(' ')];
+
+          for (const domTerm of domainFallbackQueries) {
+            if (ctx.signal?.aborted || candidateApps.length >= 3 || !domTerm.trim()) {
+              break;
+            }
+            const searchedApps = await raceWithSignal(
+              gplay
+                .search({
+                  term: domTerm,
+                  num: 6,
+                  lang,
+                  country,
+                  throttle: 4,
+                })
+                .catch((err) => {
+                  if (isThrottleError(err)) sawRateLimit = true;
+                  return [];
+                }),
+              ctx.signal
+            );
+            for (const app of (searchedApps || []) as PlayStoreCandidateApp[]) {
+              filterAndPushCandidate(app);
+            }
+          }
+        }
+      }
+
+      if (candidateApps.length === 0) {
         return {
           items: [],
           status: 'success',
-          message: 'Tidak ada aplikasi Play Store target pada cakupan ini.',
+          message:
+            scopeType === 'global'
+              ? 'Tidak ada aplikasi Play Store yang relevan dengan konteks riset ini.'
+              : 'Tidak ada aplikasi Play Store target pada cakupan ini.',
         };
       }
 

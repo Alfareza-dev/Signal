@@ -8,9 +8,11 @@ const {
   calculateFindingScore,
   classifyFindingHeuristic,
   deduplicateFindings,
+  detectCrossDomainNoise,
   detectStructuralSpam,
   extractContentMentions,
   extractCoreQueryTerms,
+  extractProjectDomainAnchors,
   findVerifiedMentionHandle,
   getAllowedSourcesForScope,
   getChannelReadiness,
@@ -24,6 +26,7 @@ const {
   parseOpenAlexSearchQueries,
   parseSearchSubQueries,
   parseSynthesisImportPayload,
+  passesDomainAnchorGate,
   stripCsvEscape,
   validateKeywordQuery,
 } = require('../packages/shared/dist/index.js');
@@ -1066,5 +1069,74 @@ assert.equal(
   2
 );
 assert.throws(() => parseSynthesisImportPayload({}), /Struktur JSON tidak dikenali/);
+
+// Domain Anchor Gate & Cross-Domain Noise Filter assertions
+const eduContext = {
+  projectTitle: 'Mini Web App Gamifikasi Belajar untuk Pelajar',
+  projectDescription: 'Fokus pelajar mandiri mengatasi distraksi, bosan, dan streak belajar.',
+};
+const eduAnchors = extractProjectDomainAnchors(eduContext);
+assert.ok(eduAnchors.detectedDomains.includes('education'));
+assert.equal(eduAnchors.primaryAnchors.includes('mini'), false);
+assert.equal(eduAnchors.primaryAnchors.includes('web'), false);
+assert.ok(eduAnchors.primaryAnchors.includes('belajar'));
+assert.ok(eduAnchors.primaryAnchors.includes('pelajar'));
+
+assert.equal(passesDomainAnchorGate('Mau tanya STNK hilang sampai 2 minggu kah?', eduContext), false);
+assert.equal(passesDomainAnchorGate('Semua data di HP beneran hilang gak si?', eduContext), false);
+assert.equal(passesDomainAnchorGate('Malam yang sepi ruang paling jujur tanpa chat', eduContext), false);
+assert.equal(passesDomainAnchorGate('Opera mini cepat dan tidak ada iklan', eduContext), false);
+assert.equal(passesDomainAnchorGate('Genuinely ask studytwt apk drill soal SNBT dong', eduContext), true);
+assert.equal(passesDomainAnchorGate('Sakitnya tertekan call hilang streak aku @duolingo', eduContext), true);
+assert.equal(passesDomainAnchorGate('Ayo belajar bahasa jepang bareng sepi banget sendirian', eduContext), true);
+
+assert.equal(
+  detectCrossDomainNoise('Halo bu ibu, ada lembar kerja belajar anak TK usia 2-3 tahun gak?', eduContext)?.category,
+  'parenting_toddler'
+);
+assert.equal(
+  detectCrossDomainNoise('Apakah Tradingmu udah bisa kasi profit konsisten technical analysis crypto?', eduContext)?.category,
+  'trading_crypto'
+);
+assert.equal(
+  detectCrossDomainNoise('Orderan taobao barang PO belum sampai dan STNK hilang di jalan', eduContext)?.category,
+  'ecommerce_logistics'
+);
+assert.equal(
+  detectCrossDomainNoise('Christmas discount limited slots only! Jom join jadi mini agent!', eduContext)?.category,
+  'promo_spam'
+);
+assert.equal(
+  detectCrossDomainNoise('Opera mini sering keluar sendiri iklan pop up mengganggu', {
+    ...eduContext,
+    author: 'User (Opera Mini: Browser Web Cepat)',
+  })?.category,
+  'unrelated_utility_app'
+);
+// Context exemption when project actually targets parenting or trading
+assert.equal(
+  detectCrossDomainNoise('Parenting balita usia 2-3 tahun butuh stimulasi di rumah', {
+    projectTitle: 'Aplikasi Parenting Balita PAUD',
+    projectDescription: 'Pendamping orangtua balita.',
+  }),
+  null
+);
+assert.equal(
+  detectCrossDomainNoise('Susah profit konsisten saat trading crypto harian', {
+    projectTitle: 'Riset Aplikasi Trading Crypto',
+    projectDescription: 'Analisis fitur chart saham dan crypto.',
+  }),
+  null
+);
+const noiseTriage = classifyFindingHeuristic({
+  quote: 'Moms n dad pls jangan bergantung pada les anak TK di rumah',
+  source: 'X / Twitter',
+  projectContext: {
+    name: eduContext.projectTitle,
+    description: eduContext.projectDescription,
+  },
+});
+assert.equal(noiseTriage.suggestedStatus, 'Noise / Archived');
+assert.equal(noiseTriage.isIrrelevant, true);
 
 console.log('[verify-core] All core production assertions passed.');

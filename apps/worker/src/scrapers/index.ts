@@ -6,6 +6,7 @@ import {
   calculateFindingScore,
   decodeHtmlEntities,
   deduplicateFindings,
+  detectCrossDomainNoise,
   extractCoreQueryTerms,
   Finding,
   findMatchedNoiseKeyword,
@@ -19,6 +20,7 @@ import {
   matchesExcludeKeywords,
   normalizeKeywordScopeConfig,
   normalizeNoiseKeywords,
+  passesDomainAnchorGate,
   SourcePlatform,
   StoredSocialCookie,
   ThresholdConfig,
@@ -119,6 +121,7 @@ export interface ScrapePipelineOptions {
   excludeKeywords?: string[];
   keywordFilter?: string;
   projectTitle?: string;
+  projectDescription?: string;
   sessionPool?: PlaywrightSessionPool;
   existingFindings?: {
     code: string;
@@ -358,6 +361,7 @@ export async function runScrapePipeline(
         monitoredInstagramHandles,
         brandAnchors,
         projectTitle: options.projectTitle,
+        projectDescription: options.projectDescription,
         scopeType,
         targetAccounts,
         postUrls,
@@ -501,8 +505,38 @@ export async function runScrapePipeline(
     const rawFetchedCount = cappedItems.length;
     const relevantItems = cappedItems.filter((item) => {
       if (
+        !item.isDirectTag &&
+        detectCrossDomainNoise(item.quote, {
+          projectTitle: options.projectTitle,
+          projectDescription: options.projectDescription,
+          author: item.author,
+        })
+      ) {
+        return false;
+      }
+      if (
         coreTerms.length > 0 &&
         !matchesExpandedContext(item.quote, coreTerms, targetBrandsForRelevance)
+      ) {
+        return false;
+      }
+      const anchorContent =
+        adapter.platform === 'Play Store'
+          ? `${item.quote} ${item.author || ''}`
+          : item.quote;
+      if (
+        !passesDomainAnchorGate(
+          anchorContent,
+          {
+            projectTitle: options.projectTitle,
+            projectDescription: options.projectDescription,
+            targetBrands: targetBrandsForRelevance,
+          },
+          {
+            source: adapter.platform,
+            isDirectTag: item.isDirectTag,
+          }
+        )
       ) {
         return false;
       }
@@ -974,6 +1008,7 @@ export async function executeKeywordScrape(
       excludeKeywords: scopeConfig.excludeKeywords,
       keywordFilter: scopeConfig.keywordFilter,
       projectTitle: kw.version.project.name,
+      projectDescription: kw.version.project.description,
       sessionPool: options?.sessionPool,
       existingFindings,
       isCancelled,

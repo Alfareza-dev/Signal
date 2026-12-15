@@ -20,6 +20,7 @@ const {
   parseCompactCount,
 } = require('../apps/worker/dist/scrapers/types.js');
 const { computeRateLimitCooldownMs } = require('../apps/worker/dist/scrapers/account-pool.js');
+const { isRelevantPlayStoreApp } = require('../apps/worker/dist/scrapers/social.adapters.js');
 const { SCRAPE_WORKER_CONCURRENCY } = require('../apps/worker/dist/queues/scrape.queue.js');
 const {
   buildMatchingDesktopUserAgent,
@@ -368,6 +369,14 @@ const anchors = extractSmartBrandAnchors({
   projectTitle: 'Live Audit Gojek UXR',
 });
 assert.equal(anchors[0].toLowerCase(), 'gojek');
+const eduBrandAnchors = extractSmartBrandAnchors({
+  projectTitle: 'Mini Web App Gamifikasi Belajar untuk Pelajar',
+});
+assert.deepEqual(
+  eduBrandAnchors,
+  [],
+  'Generic title words ("Mini", "Web", "Gamifikasi", "Belajar") must NOT become brandAnchors'
+);
 const expandedWithBrand = expandTermsWithBrand(['gojek otp tidak masuk'], anchors, 4);
 assert.deepEqual(expandedWithBrand, ['gojek otp tidak masuk']);
 const expandedGeneric = expandTermsWithBrand(['gagal login'], anchors, 4);
@@ -417,6 +426,83 @@ assert.equal(
   matchesExpandedContext('sumpah benci bgt, lelet bgt sistem nya saat dibuka', lemotCore, ['gojek']),
   true,
   'Genuine slow/lelet complaint must PASS "aplikasi lemot"'
+);
+const streakCore = extractCoreQueryTerms('duolingo streak hilang');
+assert.equal(
+  matchesExpandedContext('Mau tanya STNK nya hilang sampai 2 minggu kah?', streakCore, []),
+  false,
+  'Emotion modifier "hilang" alone must NOT pass "duolingo streak hilang"'
+);
+assert.equal(
+  matchesExpandedContext('Sakitnya hilang streak duolingo ku hari ini', streakCore, []),
+  true,
+  'Genuine Duolingo streak loss must PASS'
+);
+
+// Play Store app relevance filter assertions
+assert.equal(
+  isRelevantPlayStoreApp(
+    {
+      appId: 'com.opera.mini.native',
+      title: 'Opera Mini: Browser Web Cepat',
+      summary: 'Browser ringan dan hemat kuota dengan pemblokir iklan',
+    },
+    {
+      projectTitle: 'Mini Web App Gamifikasi Belajar untuk Pelajar',
+      projectDescription: 'Belajar fokus pelajar mandiri',
+      brandAnchors: [],
+    }
+  ),
+  false,
+  'Opera Mini browser must be rejected for student learning project'
+);
+assert.equal(
+  isRelevantPlayStoreApp(
+    {
+      appId: 'mini.video.chat',
+      title: 'Minichat – video chat acak',
+      summary: 'Video chat acak ketemu teman baru secara online',
+    },
+    {
+      projectTitle: 'Mini Web App Gamifikasi Belajar untuk Pelajar',
+      projectDescription: 'Belajar fokus pelajar mandiri',
+      brandAnchors: [],
+    }
+  ),
+  false,
+  'Minichat video chat must be rejected for student learning project'
+);
+assert.equal(
+  isRelevantPlayStoreApp(
+    {
+      appId: 'com.duolingo',
+      title: 'Duolingo: Belajar Bahasa',
+      summary: 'Aplikasi belajar bahasa Inggris, Jepang, Mandarin untuk pelajar',
+      genre: 'Education',
+      genreId: 'EDUCATION',
+    },
+    {
+      projectTitle: 'Mini Web App Gamifikasi Belajar untuk Pelajar',
+      projectDescription: 'Belajar fokus pelajar mandiri',
+      brandAnchors: [],
+    }
+  ),
+  true,
+  'Duolingo Education app must pass Play Store relevance filter'
+);
+assert.equal(
+  isRelevantPlayStoreApp(
+    {
+      appId: 'com.opera.mini.native',
+      title: 'Opera Mini: Browser Web Cepat',
+    },
+    {
+      projectTitle: 'Mini Web App Gamifikasi Belajar untuk Pelajar',
+      explicitAppIds: new Set(['com.opera.mini.native']),
+    }
+  ),
+  true,
+  'Explicitly targeted appId provided by researcher must still pass'
 );
 
 const nokosTriage = classifyFindingHeuristic({
