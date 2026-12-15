@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const {
@@ -23,6 +26,8 @@ const {
   normalizeKeywordScopeConfig,
   parseOpenAlexSearchQueries,
   parseSearchSubQueries,
+  parseSynthesisImportPayload,
+  stripCsvEscape,
   validateKeywordQuery,
 } = require('../packages/shared/dist/index.js');
 const {
@@ -866,5 +871,53 @@ assert.equal(
   ),
   '@halobca'
 );
+
+// Synthesis JSON import parser & normalizer verification
+const __verifyDir = path.dirname(fileURLToPath(import.meta.url));
+const injectJsonPath = path.join(
+  __verifyDir,
+  'data/signal-synthesis-inject-2026-12-15.json'
+);
+const injectPayload = JSON.parse(fs.readFileSync(injectJsonPath, 'utf8'));
+const parsedInject = parseSynthesisImportPayload(injectPayload);
+
+assert.equal(parsedInject.meta.projectSlug, 'mini-web-app-gamifikasi-belajar-untuk-pelajar');
+assert.equal(parsedInject.meta.version, 'v1');
+assert.equal(parsedInject.clusters.length, 5);
+assert.equal(parsedInject.empathyMappedCount, 55);
+assert.equal(parsedInject.moscowPoints.length, 8);
+assert.equal(parsedInject.humanTalkCount, 10);
+assert.equal(
+  parsedInject.findings.filter((f) => f.isIncludedInAnalysis && f.status !== 'noise').length,
+  55
+);
+assert.equal(
+  parsedInject.findings.filter((f) => f.status === 'noise').length,
+  injectPayload.findings.length - 55
+);
+const fnd199 = parsedInject.findings.find((f) => f.code === 'FND-199');
+assert.ok(fnd199);
+assert.equal(fnd199.author, '@tulisananala');
+assert.equal(fnd199.empathyQuadrant, 'Feels');
+assert.equal(fnd199.isIncludedInAnalysis, true);
+assert.equal(fnd199.status, 'pain');
+const fnd316 = parsedInject.findings.find((f) => f.code === 'FND-316');
+assert.ok(fnd316);
+assert.equal(fnd316.author, '@lovestudyforptn');
+assert.equal(fnd316.empathyQuadrant, null);
+assert.equal(fnd316.isIncludedInAnalysis, false);
+assert.equal(fnd316.status, 'noise');
+const fnd323 = parsedInject.findings.find((f) => f.code === 'FND-323');
+assert.ok(fnd323);
+assert.ok(fnd323.quote.startsWith('@bangsoalcoid'));
+assert.equal(stripCsvEscape("'til tomorrow"), "'til tomorrow");
+assert.equal(stripCsvEscape("'-"), '-');
+assert.ok(parsedInject.brief?.problemStatement.includes('Pelajar mandiri'));
+assert.ok(parsedInject.researchNotes?.includes('Arah Solusi MVP:'));
+assert.equal(
+  parsedInject.moscowPoints.reduce((sum, pt) => sum + pt.notes.length, 0),
+  10
+);
+assert.throws(() => parseSynthesisImportPayload({}), /Struktur JSON tidak dikenali/);
 
 console.log('[verify-core] All core production assertions passed.');

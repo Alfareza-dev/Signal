@@ -5,13 +5,20 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { FindingStatusEnum, Prisma } from '@prisma/client';
+import {
+  DiscussionMessageTypeEnum,
+  DiscussionSenderEnum,
+  FindingStatusEnum,
+  Prisma,
+} from '@prisma/client';
 import {
   AiBulkJobStateDto,
   AutoPopulateEmpathyMapResponseDto,
   classifyFindingHeuristic,
   ClusteringScope,
   isValidEmpathyQuadrant,
+  parseSynthesisImportPayload,
+  SynthesisImportSummaryDto,
 } from '@signal/shared';
 import { createHash } from 'crypto';
 import { AiBackgroundJobService } from '../ai/ai-background-job.service';
@@ -1587,5 +1594,205 @@ export class SynthesisService {
     }
 
     return createdPoints;
+  }
+
+  async importSynthesisJson(
+    versionId: string,
+    userId: string,
+    payload: Record<string, unknown>
+  ): Promise<SynthesisImportSummaryDto> {
+    const owned = await this.ownership.assertVersionOwner(versionId, userId);
+
+    let parsed;
+    try {
+      parsed = parseSynthesisImportPayload(payload);
+    } catch (err) {
+      throw new BadRequestException(
+        err instanceof Error
+          ? err.message
+          : 'Format JSON hasil analisa tidak valid.'
+      );
+    }
+
+    const summary = await this.prisma.$transaction(
+      async (tx) => {
+        const [existingFindings, existingKeywords] = await Promise.all([
+          tx.finding.findMany({
+            where: { versionId },
+            select: { id: true, code: true },
+          }),
+          tx.keyword.findMany({
+            where: { versionId },
+            select: { id: true, query: true },
+          }),
+        ]);
+
+        const findingIdByCode = new Map<string, string>(
+          existingFindings.map((f) => [f.code.trim().toUpperCase(), f.id])
+        );
+        const keywordIdByQuery = new Map<string, string>(
+          existingKeywords.map((k) => [k.query.trim().toLowerCase(), k.id])
+        );
+
+        let updatedFindings = 0;
+        let createdFindings = 0;
+
+        for (const item of parsed.findings) {
+          const statusEnum = toFindingStatusEnum(item.status);
+          const existingId = findingIdByCode.get(item.code);
+
+          if (existingId) {
+            await tx.finding.update({
+              where: { id: existingId },
+              data: {
+                status: statusEnum,
+                sentimentLabel: item.sentimentLabel,
+                isIncludedInAnalysis: item.isIncludedInAnalysis,
+                labels: item.labels as Prisma.InputJsonValue,
+                empathyQuadrant: item.empathyQuadrant,
+                empathySource: item.empathySource,
+                empathyInsight: item.empathyInsight,
+                suggestedStatus: item.status === 'raw' ? null : statusEnum,
+                suggestionConfidence: item.status === 'raw' ? null : 0.95,
+                suggestionReason: item.suggestionReason,
+              },
+            });
+            updatedFindings += 1;
+          } else {
+            const matchedKeywordId = item.keywordLabel
+              ? keywordIdByQuery.get(item.keywordLabel.toLowerCase()) || null
+              : null;
+            const createdRow = await tx.finding.create({
+              data: {
+                code: item.code,
+                versionId,
+                keywordId: matchedKeywordId,
+                keywordLabel: item.keywordLabel,
+                quote: item.quote || item.suggestionReason || item.code,
+                author: item.author || 'Responden',
+                source: item.source || 'CSV / Manual',
+                referenceUrl: item.referenceUrl,
+                score: item.score,
+                interactions: item.interactions,
+                status: statusEnum,
+                sentimentLabel: item.sentimentLabel,
+                isIncludedInAnalysis: item.isIncludedInAnalysis,
+                labels: item.labels as Prisma.InputJsonValue,
+                empathyQuadrant: item.empathyQuadrant,
+                empathySource: item.empathySource,
+                empathyInsight: item.empathyInsight,
+                suggestedStatus: item.status === 'raw' ? null : statusEnum,
+                suggestionConfidence: item.status === 'raw' ? null : 0.95,
+                suggestionReason: item.suggestionReason,
+                ...(item.createdAt ? { createdAt: new Date(item.createdAt) } : {}),
+              },
+              select: { id: true },
+            });
+            findingIdByCode.set(item.code, createdRow.id);
+            createdFindings += 1;
+          }
+        }
+
+        if (parsed.clusters.length > 0) {
+          await tx.cluster.deleteMany({ where: { versionId } });
+          for (const cluster of parsed.clusters) {
+            await tx.cluster.create({
+              data: {
+                versionId,
+                theme: cluster.theme,
+                description: cluster.description,
+                findingIds: cluster.findingIds as Prisma.InputJsonValue,
+                frequency: cluster.frequency,
+                selected: true,
+                isManual: false,
+              },
+            });
+          }
+        }
+
+        let humanTalkNotesCount = 0;
+        let moscowItemsCount = 0;
+
+        if (parsed.moscowPoints.length > 0) {
+          await tx.moscowItem.deleteMany({ where: { versionId } });
+          await tx.extractedPoint.deleteMany({ where: { versionId } });
+
+          for (const pt of parsed.moscowPoints) {
+            const createdPoint = await tx.extractedPoint.create({
+              data: {
+                versionId,
+                title: pt.title,
+                description: pt.description,
+                suggestedMoscow: pt.suggestedMoscow,
+                evidenceIds: pt.evidenceIds as Prisma.InputJsonValue,
+                validationStatus: 'pending',
+              },
+            });
+
+            for (const note of pt.notes) {
+              await tx.discussionMessage.create({
+                data: {
+                  pointId: createdPoint.id,
+                  sender: DiscussionSenderEnum.user,
+                  messageType: DiscussionMessageTypeEnum.note,
+                  text: note.text,
+                  resolved: false,
+                  tokensUsed: 0,
+                },
+              });
+              humanTalkNotesCount += 1;
+            }
+
+            await tx.moscowItem.create({
+              data: {
+                versionId,
+                title: pt.title,
+                category: toMoscowCategoryEnum(pt.suggestedMoscow),
+                sourceType: 'Sintesis AI',
+                sourcePointId: createdPoint.id,
+                notes: pt.description,
+                impactLevel: pt.impactLevel,
+              },
+            });
+            moscowItemsCount += 1;
+          }
+        }
+
+        await tx.researchVersion.update({
+          where: { id: versionId },
+          data: {
+            isAiStale: false,
+            ...(parsed.brief
+              ? { brief: parsed.brief as unknown as Prisma.InputJsonValue }
+              : {}),
+            ...(parsed.researchNotes
+              ? { researchNotes: parsed.researchNotes }
+              : {}),
+          },
+        });
+
+        return {
+          updatedFindings,
+          createdFindings,
+          totalProcessedFindings: updatedFindings + createdFindings,
+          empathyMappedCount: parsed.empathyMappedCount,
+          clustersCount: parsed.clusters.length,
+          extractedPointsCount: parsed.moscowPoints.length,
+          humanTalkNotesCount,
+          moscowItemsCount,
+          hasResumeBrief: Boolean(parsed.brief),
+        };
+      },
+      { timeout: 30_000 }
+    );
+
+    await this.events.emitWorkspaceEvent({
+      type: 'cluster-updated',
+      ownerId: userId,
+      projectId: owned.projectId,
+      versionId,
+    });
+
+    return summary;
   }
 }

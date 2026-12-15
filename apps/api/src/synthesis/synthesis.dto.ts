@@ -5,6 +5,7 @@ import {
   IsIn,
   IsInt,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   Max,
@@ -118,4 +119,34 @@ export class UpdateClusterDto {
   @IsArray()
   @IsString({ each: true })
   findingIds?: string[];
+}
+
+export class ImportSynthesisJsonDto {
+  @IsOptional()
+  @IsObject()
+  meta?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsObject()
+  resume?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsArray()
+  clusters?: unknown[];
+
+  @IsOptional()
+  @IsObject()
+  empathyMap?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsArray()
+  humanTalk?: unknown[];
+
+  @IsOptional()
+  @IsObject()
+  moscow?: Record<string, unknown>;
+
+  @IsOptional()
+  @IsArray()
+  findings?: unknown[];
 }

@@ -26,6 +26,7 @@ import {
   Search,
   Share2,
   Square,
+  Upload,
   Wrench,
   X,
 } from 'lucide-react';
@@ -114,6 +115,7 @@ interface FindingsTabProps {
   onAutoTriageFindings?: (
     mode: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify'
   ) => Promise<void> | void;
+  onImportSynthesisJson?: (file: File) => Promise<void>;
   onOpenIntakeModal: () => void;
   onGoToEmpathyMap: () => void;
 }
@@ -218,6 +220,7 @@ export function FindingsTab({
   onOpenSettings,
   hasExternalAi = false,
   onAutoTriageFindings,
+  onImportSynthesisJson,
   onOpenIntakeModal,
   onGoToEmpathyMap,
 }: FindingsTabProps) {
@@ -267,6 +270,8 @@ export function FindingsTab({
   const [statusMenuForId, setStatusMenuForId] = useState<string | null>(null);
   const [flashedFindingId, setFlashedFindingId] = useState<string | null>(null);
   const [isExportingCsv, setIsExportingCsv] = useState(false);
+  const [isImportingJson, setIsImportingJson] = useState(false);
+  const importJsonInputRef = useRef<HTMLInputElement>(null);
   const [selectedFindingIds, setSelectedFindingIds] = useState<Set<string>>(
     new Set()
   );
@@ -1159,6 +1164,32 @@ export function FindingsTab({
                     ({filteredFindings.length})
                   </span>
                 </button>
+
+                {onImportSynthesisJson && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={isImportingJson}
+                    onClick={() => {
+                      setIsActionsMenuOpen(false);
+                      importJsonInputRef.current?.click();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                  >
+                    <span className="inline-flex items-center gap-2 min-w-0">
+                      {isImportingJson ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D28F2] shrink-0" />
+                      ) : (
+                        <Upload className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
+                      )}
+                      <span className="truncate">
+                        {isImportingJson
+                          ? 'Mengimpor JSON...'
+                          : 'Import Hasil Analisa (JSON)'}
+                      </span>
+                    </span>
+                  </button>
+                )}
 
                 <div className="my-1 border-t border-[#EFE9DA]" />
 
@@ -2099,6 +2130,28 @@ export function FindingsTab({
 
       {/* D. Modal Tambah Temuan Manual */}
       {manualFindingDialog}
+
+      {onImportSynthesisJson && (
+        <input
+          ref={importJsonInputRef}
+          type="file"
+          accept=".json,application/json"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            setIsImportingJson(true);
+            try {
+              await onImportSynthesisJson(file);
+            } catch {
+              // Error notification handled by parent
+            } finally {
+              setIsImportingJson(false);
+            }
+          }}
+        />
+      )}
 
       {/* Floating Bulk Action Bar */}
       {selectedFindingIds.size > 0 && (

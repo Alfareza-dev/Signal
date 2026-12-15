@@ -18,6 +18,7 @@ import {
   ClusterBulkTriageDto,
   CreateManualClusterDto,
   ExtractSynthesisDto,
+  ImportSynthesisJsonDto,
   RunLocalClusteringDto,
   UpdateClusterDto,
 } from './synthesis.dto';
@@ -104,6 +105,19 @@ export class SynthesisController {
       versionId,
       requireActorId(req),
       dto
+    );
+  }
+
+  @Post('versions/:versionId/synthesis/import-json')
+  importSynthesisJson(
+    @Param('versionId') versionId: string,
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: ImportSynthesisJsonDto
+  ) {
+    return this.synthesisService.importSynthesisJson(
+      versionId,
+      requireActorId(req),
+      dto as Record<string, unknown>
     );
   }
 

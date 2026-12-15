@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -13,6 +13,7 @@ import {
   Search,
   Square,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
 import {
@@ -68,6 +69,7 @@ interface AISynthesisTabProps {
     selectedClusterIds: string[],
     providerMode?: AiExecutionOverrideMode
   ) => Promise<void>;
+  onImportSynthesisJson?: (file: File) => Promise<void>;
   onCreateManualClusterApi?: (payload: {
     theme: string;
     description: string;
@@ -134,6 +136,7 @@ export function AISynthesisTab({
   onCancelAiJob,
   onDismissAiJob,
   onExecuteSynthesis,
+  onImportSynthesisJson,
   onCreateManualClusterApi,
   onToggleClusterSelectedApi,
   onUpdateClusterFindingIdsApi,
@@ -157,6 +160,8 @@ export function AISynthesisTab({
   const needsLlmCredentials = !hasExternalCredentials;
   const [isClustering, setIsClustering] = useState(false);
   const [isSynthesizing, setIsSynthesizing] = useState(false);
+  const [isImportingJson, setIsImportingJson] = useState(false);
+  const importJsonInputRef = useRef<HTMLInputElement>(null);
   const [progressStep, setProgressStep] = useState<0 | 1 | 2 | 3>(0);
   const isSynthesisJobRunning = Boolean(
     activeAiJob &&
@@ -548,6 +553,47 @@ export function AISynthesisTab({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {onImportSynthesisJson && (
+              <>
+                <input
+                  ref={importJsonInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setIsImportingJson(true);
+                    try {
+                      await onImportSynthesisJson(file);
+                    } catch {
+                      // Error notification handled by parent
+                    } finally {
+                      setIsImportingJson(false);
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  disabled={isImportingJson}
+                  onClick={() => importJsonInputRef.current?.click()}
+                  title="Import hasil kurasi temuan, Empathy Map, klaster, Human Talk, MoSCoW, & Resume dari file JSON"
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-xs font-bold text-[#121224] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  {isImportingJson ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1D28F2]" />
+                  ) : (
+                    <Upload className="w-3.5 h-3.5 text-[#1D28F2]" />
+                  )}
+                  <span>
+                    {isImportingJson
+                      ? 'Mengimpor JSON...'
+                      : 'Import Hasil Analisa (JSON)'}
+                  </span>
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setIsAddingCluster((v) => !v)}

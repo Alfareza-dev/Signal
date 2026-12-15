@@ -37,6 +37,7 @@ import {
   KeywordScopeTargetAccount,
   KeywordScopeType,
   RunLocalClusteringRequestDto,
+  SynthesisImportSummaryDto,
   toSentimentLabel,
   UserProfileDto,
   UserRole,
@@ -3375,6 +3376,53 @@ export function SignalWorkspaceApp({
     }
   };
 
+  const handleImportSynthesisJson = async (file: File) => {
+    if (!activeProject || !activeVersion) return;
+    let parsedJson: unknown;
+    try {
+      const rawText = await file.text();
+      parsedJson = JSON.parse(rawText);
+    } catch {
+      notify({
+        type: 'error',
+        title: 'File JSON Tidak Valid',
+        source: 'Import Analisa',
+        message: `File "${file.name}" bukan format JSON yang valid.`,
+      });
+      throw new Error('File JSON tidak valid.');
+    }
+
+    try {
+      const summary = await apiFetch<SynthesisImportSummaryDto>(
+        `/versions/${activeVersion.id}/synthesis/import-json`,
+        {
+          method: 'POST',
+          body: JSON.stringify(parsedJson),
+        }
+      );
+      await refreshProjectsFromApi();
+      const summaryMsg = `${summary.totalProcessedFindings} temuan diperbarui (${summary.empathyMappedCount} Empathy Map, ${summary.clustersCount} klaster, ${summary.moscowItemsCount} MoSCoW, ${summary.humanTalkNotesCount} catatan Human Talk).`;
+      showToast('Import hasil analisa JSON berhasil');
+      notify({
+        type: 'success',
+        title: 'Import Hasil Analisa Berhasil',
+        source: 'Import Analisa',
+        message: summaryMsg,
+      });
+    } catch (err) {
+      notify({
+        type: 'error',
+        title: 'Import Hasil Analisa Gagal',
+        source: 'Import Analisa',
+        message: extractApiErrorMessage(
+          err,
+          'Gagal mengimpor JSON hasil analisa ke server.'
+        ),
+      });
+      throw err;
+    }
+  };
+
   const handleSaveSettings = (
     newSettings: WorkspaceSettings
   ): Promise<WorkspaceSettings | null> => {
@@ -4566,6 +4614,11 @@ export function SignalWorkspaceApp({
                               settings.llmBaseUrl?.trim())
                         )}
                         onAutoTriageFindings={handleAutoTriageFindings}
+                        onImportSynthesisJson={
+                          DATA_MODE === 'api'
+                            ? handleImportSynthesisJson
+                            : undefined
+                        }
                         onAddManualFinding={(newFnd) => {
                           const versionId = activeVersion.id;
                           updateActiveVersion((ver) => ({
@@ -4702,6 +4755,11 @@ export function SignalWorkspaceApp({
                         onExecuteSynthesis={
                           DATA_MODE === 'api'
                             ? handleExecuteSynthesis
+                            : undefined
+                        }
+                        onImportSynthesisJson={
+                          DATA_MODE === 'api'
+                            ? handleImportSynthesisJson
                             : undefined
                         }
                         onCreateManualClusterApi={
