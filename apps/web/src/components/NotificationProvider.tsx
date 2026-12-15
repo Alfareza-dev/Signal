@@ -630,7 +630,7 @@ export function NotificationCenterBell() {
         }
         aria-expanded={open}
         aria-haspopup="dialog"
-        className={`relative overflow-visible p-2 rounded-xl border transition-all shrink-0 ${
+        className={`relative overflow-visible p-2 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-xl border transition-all shrink-0 ${
           open
             ? 'bg-[#EEF0FF] border-[#1D28F2]/40 text-[#1D28F2] ring-2 ring-[#1D28F2]/15'
             : 'bg-[#FCFBF8] hover:bg-[#F3EFE4] border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224]'
@@ -651,7 +651,7 @@ export function NotificationCenterBell() {
         <div
           role="dialog"
           aria-label="Pusat Notifikasi"
-          className="absolute right-0 top-full mt-2 z-50 w-[380px] sm:w-[400px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#FCFBF8] border border-[#E2DCD0] shadow-[0_18px_42px_-12px_rgba(18,18,36,0.16),0_4px_12px_-2px_rgba(18,18,36,0.06)] flex flex-col overflow-hidden text-left"
+          className="fixed inset-x-3 top-16 sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 z-50 sm:w-[400px] sm:max-w-[calc(100vw-2rem)] rounded-2xl bg-[#FCFBF8] border border-[#E2DCD0] shadow-[0_18px_42px_-12px_rgba(18,18,36,0.16),0_4px_12px_-2px_rgba(18,18,36,0.06)] flex flex-col overflow-hidden text-left"
         >
           {/* Header & Segmented Filter */}
           <div className="px-4 pt-3.5 pb-3 border-b border-[#ECE6D8] space-y-2.5 bg-[#FCFBF8]">
@@ -790,7 +790,7 @@ export function NotificationCenterBell() {
                               }}
                               title="Hapus notifikasi"
                               aria-label={`Hapus notifikasi ${resolvedTitle}`}
-                              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 p-1 -m-1 rounded-md text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE4D5] transition-opacity"
+                              className="opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 p-1.5 sm:p-1 -m-1 rounded-md text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE4D5] transition-opacity"
                             >
                               <X className="w-3.5 h-3.5" aria-hidden="true" />
                             </button>

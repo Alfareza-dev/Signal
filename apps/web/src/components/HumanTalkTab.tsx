@@ -766,7 +766,7 @@ export function HumanTalkTab({
         </div>
       )}
       {/* 2-Column Layout: Left 5 cols Points | Right 7 cols Two-Way Chat Room */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 px-6 py-5 items-start">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-5 px-4 sm:px-6 py-4 sm:py-5 items-start">
         {/* Left Column: AI Extraction Points */}
         <div className="lg:col-span-5 space-y-3">
           {isAddingManual && (

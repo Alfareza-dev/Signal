@@ -757,7 +757,7 @@ export function KeywordTab({
                 <div
                   key={kw.id}
                   onClick={(e) => handleRowClick(e, kw.id)}
-                  className={`relative px-4 py-3.5 transition-colors duration-150 cursor-pointer grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_255px_auto] gap-3 items-center ${
+                  className={`relative px-4 py-3.5 transition-colors duration-150 cursor-pointer grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_auto] lg:grid-cols-[minmax(0,1fr)_255px_auto] gap-3 items-center ${
                     isRowSyncing
                       ? 'border-l-2 border-l-[#1D28F2] bg-[#FAF9FF]'
                       : isRowQueued
@@ -779,7 +779,7 @@ export function KeywordTab({
                   </div>
 
                   {/* Left: Query, Operator, Sources, Schedule */}
-                  <div className="relative z-[1] space-y-1.5 min-w-0">
+                  <div className="relative z-[1] space-y-1.5 min-w-0 md:col-span-2 lg:col-span-1">
                     <div className="flex items-center gap-2 min-w-0 flex-nowrap">
                       <span className="shrink-0 px-1.5 py-0.5 rounded-md bg-[#EAE5D6] text-zinc-700 font-mono text-[10px] font-semibold">
                         {kw.operator || 'QUERY'}

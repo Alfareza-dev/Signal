@@ -161,10 +161,10 @@ export function LoginScreen({ onLogin }: LoginScreenProps) {
   return (
     <div
       onMouseMove={handleMouseMove}
-      className="min-h-screen w-full flex flex-wrap bg-[#F4EFE2] text-[#121224] select-none"
+      className="min-h-dvh w-full flex flex-wrap bg-[#F4EFE2] text-[#121224] select-none"
     >
       {/* Left Panel: Cobalt Blue (#1A1AFF) + Reactive Dot-Matrix Character */}
-      <section className="flex-[1_1_640px] min-w-0 bg-[#1A1AFF] text-[#FBF8F0] relative overflow-hidden flex flex-col justify-between min-h-[540px] lg:h-screen">
+      <section className="flex-[1_1_640px] min-w-0 bg-[#1A1AFF] text-[#FBF8F0] relative overflow-hidden flex flex-col justify-between min-h-[540px] lg:h-dvh">
         <div className="relative z-10 shrink-0">
           <header className="flex items-center justify-between gap-4 flex-wrap px-7 pt-7 sm:px-14 sm:pt-9">
             <span className="disp text-[28px] font-bold tracking-[-0.02em] text-[#FBF8F0]">

@@ -67,7 +67,7 @@ export function ForceChangePasswordModal({
   };
 
   return (
-    <div className="min-h-screen w-screen bg-[#F4EFE2] text-[#121224] flex items-center justify-center p-6 select-none">
+    <div className="min-h-dvh w-full bg-[#F4EFE2] text-[#121224] flex items-center justify-center p-4 sm:p-6 select-none">
       <div className="w-full max-w-[460px] bg-[#FCFBF7] border border-[#DFD7C5] rounded-xl shadow-[0_16px_40px_rgba(18,18,36,0.14)] p-7 sm:p-8 space-y-6">
         <div className="flex items-start justify-between gap-3">
           <div className="space-y-1.5">

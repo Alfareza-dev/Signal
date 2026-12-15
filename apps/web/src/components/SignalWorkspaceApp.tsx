@@ -3774,7 +3774,7 @@ export function SignalWorkspaceApp({
   };
 
   if (!isHydrated) {
-    return <div className="min-h-screen w-screen bg-[#F4EFE2]" />;
+    return <div className="min-h-dvh w-full bg-[#F4EFE2]" />;
   }
 
   if (!isAuthenticated) {
@@ -3799,7 +3799,7 @@ export function SignalWorkspaceApp({
 
   if (DATA_MODE === 'api' && bootstrapQuery.isLoading && !bootstrapQuery.data) {
     return (
-      <div className="min-h-screen w-screen bg-[#F4EFE2] flex flex-col items-center justify-center gap-3 text-[#121224]">
+      <div className="min-h-dvh w-full bg-[#F4EFE2] flex flex-col items-center justify-center gap-3 text-[#121224]">
         <DotMatrixPenguin mode="morphing" size={36} />
         <div className="inline-flex items-center gap-2 text-xs font-semibold text-[#5B5A6E]">
           <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1A1AFF]" />
@@ -3811,7 +3811,7 @@ export function SignalWorkspaceApp({
 
   if (DATA_MODE === 'api' && bootstrapQuery.isError && !bootstrapQuery.data) {
     return (
-      <div className="min-h-screen w-screen bg-[#F4EFE2] flex items-center justify-center p-6 text-[#121224]">
+      <div className="min-h-dvh w-full bg-[#F4EFE2] flex items-center justify-center p-6 text-[#121224]">
         <div className="max-w-md w-full bg-[#FCFBF7] rounded-xl border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] p-6 space-y-4">
           <div className="flex items-center gap-2.5 text-rose-700">
             <AlertTriangle className="w-5 h-5 shrink-0" aria-hidden="true" />
@@ -3859,9 +3859,118 @@ export function SignalWorkspaceApp({
     hasActiveProject &&
     activeTab === 'Resume';
 
+  const renderVersionDropdown = (compact = false) => {
+    if (!activeProject || !activeVersion) return null;
+    return (
+      <DropdownMenu
+        trigger={(open, toggle) => (
+          <button
+            type="button"
+            onClick={toggle}
+            aria-label={`Pilih versi riset (${activeVersion.label})`}
+            className={`inline-flex items-center gap-1.5 sm:gap-2 rounded-full bg-[#FCFBF7] hover:bg-[#DCDBFF]/50 border border-[#DFD7C5] hover:border-[#C7BDA8] text-xs font-semibold text-[#121224] transition-colors cursor-pointer ${
+              compact ? 'px-2.5 py-1.5 min-h-[36px]' : 'px-3 py-1'
+            }`}
+          >
+            <GitBranch className="w-3.5 h-3.5 text-[#1A1AFF] shrink-0" />
+            <span
+              className={`truncate ${
+                compact ? 'max-w-[90px]' : 'max-w-[180px]'
+              }`}
+            >
+              {activeVersion.label}
+            </span>
+            <Badge
+              variant="neutral"
+              className="font-mono text-[10px] px-1.5 py-0 tabular-nums"
+            >
+              {findingsCount}
+            </Badge>
+            <ChevronDown
+              className={`w-3.5 h-3.5 text-[#52525B] transition-transform shrink-0 ${
+                open ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        )}
+      >
+        {(close) => (
+          <div className="w-72 divide-y divide-[#DFD7C5]">
+            <div className="p-1.5 max-h-64 overflow-y-auto space-y-0.5">
+              <p className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#5B5A6E]">
+                Pilih Versi ({activeProject.versions.length})
+              </p>
+              {activeProject.versions.map((ver) => {
+                const isCurr = ver.id === activeVersion.id;
+                const kwCount = ver.keywords?.length ?? 0;
+                const dataCount = ver.findings.length;
+                return (
+                  <button
+                    key={ver.id}
+                    type="button"
+                    onClick={() => {
+                      handleSelectVersion(ver.id);
+                      close();
+                    }}
+                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      isCurr
+                        ? 'bg-[#EAE5D6] text-[#121224]'
+                        : 'hover:bg-[#F4EFE2] text-[#5B5A6E]'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-semibold text-[#121224] truncate">
+                          {ver.label}
+                        </span>
+                        <span className="text-[10.5px] font-mono text-[#5B5A6E]">
+                          {ver.createdAt}
+                        </span>
+                      </div>
+                      <p className="text-[11px] font-mono text-[#5B5A6E]">
+                        {kwCount} kw · {dataCount} data
+                      </p>
+                    </div>
+                    {isCurr && (
+                      <Check className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="p-1.5 bg-[#EFE9DA] space-y-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  setIsNewVersionOpen(true);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold text-[#121224] hover:bg-[#F4EFE2] flex items-center gap-2 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#5B5A6E]" />
+                <span>Buat Versi Baru</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  close();
+                  setIsVersionHistoryOpen(true);
+                }}
+                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2] flex items-center gap-2 cursor-pointer"
+              >
+                <History className="w-3.5 h-3.5" />
+                <span>Kelola &amp; Riwayat Versi</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </DropdownMenu>
+    );
+  };
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-screen w-screen overflow-hidden bg-[#F4EFE2] text-[#121224] print-reset-shell">
+      <div className="flex h-dvh w-full overflow-hidden bg-[#F4EFE2] text-[#121224] print-reset-shell">
         {!showFullReader && (
           <Sidebar
             projects={projects}
@@ -3914,7 +4023,7 @@ export function SignalWorkspaceApp({
                     title={isSidebarCollapsed ? 'Buka Sidebar' : 'Sembunyikan Sidebar'}
                     aria-label="Buka atau tutup bilah navigasi"
                     aria-expanded={!isSidebarCollapsed || isMobileSidebarOpen}
-                    className="p-2 -ml-1.5 rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer shrink-0"
+                    className="p-2 -ml-1.5 min-h-[40px] min-w-[40px] sm:min-h-0 sm:min-w-0 inline-flex items-center justify-center rounded-xl text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer shrink-0"
                   >
                     <PanelLeft className="w-4 h-4" aria-hidden="true" />
                   </button>
@@ -3951,102 +4060,7 @@ export function SignalWorkspaceApp({
 
                   {!isCreatingProject && activeAdminView === null && activeProject && activeVersion && (
                     <div className="hidden md:flex items-center gap-2 ml-2 pl-2.5 border-l border-[#DFD7C5]">
-                      <DropdownMenu
-                        trigger={(open, toggle) => (
-                          <button
-                            type="button"
-                            onClick={toggle}
-                            className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FCFBF7] hover:bg-[#DCDBFF]/50 border border-[#DFD7C5] hover:border-[#C7BDA8] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
-                          >
-                            <GitBranch className="w-3.5 h-3.5 text-[#1A1AFF]" />
-                            <span className="truncate max-w-[180px]">
-                              {activeVersion.label}
-                            </span>
-                            <Badge
-                              variant="neutral"
-                              className="font-mono text-[10px] px-1.5 py-0 tabular-nums"
-                            >
-                              {findingsCount}
-                            </Badge>
-                            <ChevronDown
-                              className={`w-3.5 h-3.5 text-[#52525B] transition-transform ${
-                                open ? 'rotate-180' : ''
-                              }`}
-                            />
-                          </button>
-                        )}
-                      >
-                        {(close) => (
-                          <div className="w-72 divide-y divide-[#DFD7C5]">
-                            <div className="p-1.5 max-h-64 overflow-y-auto space-y-0.5">
-                              <p className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-wider text-[#5B5A6E]">
-                                Pilih Versi ({activeProject.versions.length})
-                              </p>
-                              {activeProject.versions.map((ver) => {
-                                const isCurr = ver.id === activeVersion.id;
-                                const kwCount = ver.keywords?.length ?? 0;
-                                const dataCount = ver.findings.length;
-                                return (
-                                  <button
-                                    key={ver.id}
-                                    type="button"
-                                    onClick={() => {
-                                      handleSelectVersion(ver.id);
-                                      close();
-                                    }}
-                                    className={`w-full px-2.5 py-2 rounded-lg text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
-                                      isCurr
-                                        ? 'bg-[#EAE5D6] text-[#121224]'
-                                        : 'hover:bg-[#F4EFE2] text-[#5B5A6E]'
-                                    }`}
-                                  >
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="text-xs font-semibold text-[#121224] truncate">
-                                          {ver.label}
-                                        </span>
-                                        <span className="text-[10.5px] font-mono text-[#5B5A6E]">
-                                          {ver.createdAt}
-                                        </span>
-                                      </div>
-                                      <p className="text-[11px] font-mono text-[#5B5A6E]">
-                                        {kwCount} kw · {dataCount} data
-                                      </p>
-                                    </div>
-                                    {isCurr && (
-                                      <Check className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                            <div className="p-1.5 bg-[#EFE9DA] space-y-0.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  close();
-                                  setIsNewVersionOpen(true);
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-semibold text-[#121224] hover:bg-[#F4EFE2] flex items-center gap-2 cursor-pointer"
-                              >
-                                <Plus className="w-3.5 h-3.5 text-[#5B5A6E]" />
-                                <span>Buat Versi Baru</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  close();
-                                  setIsVersionHistoryOpen(true);
-                                }}
-                                className="w-full px-2.5 py-1.5 rounded-lg text-left text-xs font-medium text-[#5B5A6E] hover:text-[#121224] hover:bg-[#F4EFE2] flex items-center gap-2 cursor-pointer"
-                              >
-                                <History className="w-3.5 h-3.5" />
-                                <span>Kelola &amp; Riwayat Versi</span>
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </DropdownMenu>
+                      {renderVersionDropdown(false)}
 
                       {activeVersion.schedule?.enabled && (
                         <Badge
@@ -4149,8 +4163,12 @@ export function SignalWorkspaceApp({
               </div>
 
               {!isCreatingProject && activeAdminView === null && activeProject && activeVersion && (
-                <div className="px-4 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto border-t border-[#DFD7C5]">
-                  {TABS.map((tab) => {
+                <div className="flex items-center border-t border-[#DFD7C5]">
+                  <div className="md:hidden shrink-0 pl-3 pr-2 py-1.5 border-r border-[#DFD7C5]/70">
+                    {renderVersionDropdown(true)}
+                  </div>
+                  <div className="flex-1 min-w-0 px-3 sm:px-6 py-2 flex items-center gap-2 overflow-x-auto">
+                    {TABS.map((tab) => {
                     const isActive = activeTab === tab;
                     const badgeCount =
                       tab === 'Keyword'
@@ -4224,6 +4242,7 @@ export function SignalWorkspaceApp({
                       </button>
                     );
                   })}
+                  </div>
                 </div>
               )}
             </header>
