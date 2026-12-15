@@ -44,8 +44,11 @@ export interface ResolvedAiExecutionConfig {
 
 export const AI_BATCH_SIZE = 8;
 export const AI_INTER_BATCH_DELAY_MS = 2000;
-export const AI_TRIAGE_BATCH_SIZE = 12;
-export const AI_TRIAGE_INTER_BATCH_DELAY_MS = 1200;
+export const AI_TRIAGE_BATCH_SIZE = 4;
+export const AI_TRIAGE_INTER_BATCH_DELAY_MS = 1000;
+export const AI_TRIAGE_TIMEOUT_MS = 45_000;
+export const AI_TRIAGE_RETRY_DELAYS_MS = [2000, 4000, 8000] as const;
+export const AI_TRIAGE_MAX_OUTPUT_TOKENS = 600;
 const MAX_QUOTES_PER_LLM_BATCH = AI_BATCH_SIZE;
 
 function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
@@ -784,18 +787,18 @@ export class AiOrchestratorService {
         const userPrompt = JSON.stringify({
           project: {
             title: (projectContext?.title || '').trim(),
-            description: (projectContext?.description || '').trim().slice(0, 400),
+            description: (projectContext?.description || '').trim().slice(0, 280),
           },
           findings: batch.map((b) => ({
             code: b.code,
-            text: b.quote.replace(/\s+/g, ' ').trim().slice(0, 240),
+            text: b.quote.replace(/\s+/g, ' ').trim().slice(0, 200),
             source: b.source,
             author: (b.author || '').slice(0, 60),
           })),
         });
         const findingsRuntimeConfig: LlmRuntimeConfig = {
           ...config.runtimeConfig,
-          maxOutputTokens: Math.max(config.runtimeConfig.maxOutputTokens || 0, 3000),
+          maxOutputTokens: AI_TRIAGE_MAX_OUTPUT_TOKENS,
         };
         const res = await this.llmClient.completeJson<{
           items?: {
@@ -809,8 +812,8 @@ export class AiOrchestratorService {
           systemPrompt,
           userPrompt,
           findingsRuntimeConfig,
-          DEFAULT_LLM_TIMEOUT_MS,
-          DEFAULT_LLM_RETRY_DELAYS_MS,
+          AI_TRIAGE_TIMEOUT_MS,
+          AI_TRIAGE_RETRY_DELAYS_MS,
           {
             signal,
             onRetry: async (retry) => {
@@ -823,7 +826,7 @@ export class AiOrchestratorService {
                 retryAttempt: retry.attempt,
                 maxRetryAttempts: retry.maxAttempts,
                 modelName: activeModelName,
-                message: `Antrean provider AI (${activeModelName}) penuh, menunggu ${Math.ceil(retry.delayMs / 1000)} dtk sebelum coba ulang (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
+                message: `Provider AI (${activeModelName}) lambat/sibuk (${retry.reason.replace(/\s+/g, ' ').trim().slice(0, 90)}). Mencoba ulang dalam ${Math.ceil(retry.delayMs / 1000)} dtk (percobaan ${retry.attempt + 1}/${retry.maxAttempts})...`,
               });
             },
           }

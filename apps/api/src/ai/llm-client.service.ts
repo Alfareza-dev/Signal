@@ -173,6 +173,57 @@ function isRetryableLlmFailure(err: unknown): boolean {
   );
 }
 
+function extractProviderErrorDetail(rawText: string, status: number): string {
+  const trimmed = rawText.trim();
+  if (trimmed) {
+    try {
+      const parsed = JSON.parse(trimmed) as {
+        error?: { message?: string; code?: string | number } | string;
+        message?: string;
+        detail?: string;
+      };
+      const rawErr = parsed?.error;
+      const candidate =
+        (typeof rawErr === 'object' && rawErr?.message) ||
+        (typeof rawErr === 'string' ? rawErr : '') ||
+        parsed?.message ||
+        parsed?.detail ||
+        '';
+      if (candidate.trim()) {
+        return candidate.replace(/\s+/g, ' ').trim().slice(0, 180);
+      }
+    } catch {
+      // Non-JSON gateway / HTML response
+    }
+    const titleMatch = trimmed.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+    const plain = (
+      titleMatch ? titleMatch[1] : trimmed.replace(/<[^>]+>/g, ' ')
+    )
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (plain) {
+      return plain.slice(0, 180);
+    }
+  }
+  if (status === 429) return 'Rate limit / kapasitas antrean provider penuh';
+  if (status === 502) return 'Bad Gateway (upstream provider AI tidak merespons)';
+  if (status === 503) return 'Service Unavailable (layanan AI sibuk/maintenance)';
+  if (status === 504) return 'Gateway Timeout dari server provider AI';
+  return `AI Endpoint HTTP ${status}`;
+}
+
+async function readJsonResponsePayload<T>(
+  res: Response
+): Promise<{ body: T; rawText: string }> {
+  const rawText = await res.text().catch(() => '');
+  if (!rawText) return { body: {} as T, rawText: '' };
+  try {
+    return { body: JSON.parse(rawText) as T, rawText };
+  } catch {
+    return { body: {} as T, rawText };
+  }
+}
+
 @Injectable()
 export class LlmClientService {
   private readonly logger = new Logger(LlmClientService.name);
@@ -468,18 +519,19 @@ export class LlmClientService {
           }),
         });
 
-        const body = (await res.json().catch(() => ({}))) as {
+        const { body, rawText } = await readJsonResponsePayload<{
           error?: { message?: string };
           candidates?: { content?: { parts?: { text?: string }[] } }[];
           usageMetadata?: { totalTokenCount?: number };
-        };
+        }>(res);
 
         if (!res.ok) {
-          const msg = body.error?.message || `Gemini API HTTP ${res.status}`;
+          const detail = extractProviderErrorDetail(rawText, res.status);
+          const msg = `[${provider}/${cleanModel}] HTTP ${res.status}: ${detail}`;
           throw new LlmRequestError(msg, {
             status: res.status,
-            retryable: isRetryableHttpStatus(res.status, msg),
-            retryAfterMs: parseRetryAfterMs(res.headers, msg),
+            retryable: isRetryableHttpStatus(res.status, detail),
+            retryAfterMs: parseRetryAfterMs(res.headers, detail),
           });
         }
 
@@ -527,18 +579,19 @@ export class LlmClientService {
           }),
         });
 
-        const body = (await res.json().catch(() => ({}))) as {
+        const { body, rawText } = await readJsonResponsePayload<{
           error?: { message?: string };
           content?: { type?: string; text?: string }[];
           usage?: { input_tokens?: number; output_tokens?: number };
-        };
+        }>(res);
 
         if (!res.ok) {
-          const msg = body.error?.message || `Claude API HTTP ${res.status}`;
+          const detail = extractProviderErrorDetail(rawText, res.status);
+          const msg = `[${provider}/${model}] HTTP ${res.status}: ${detail}`;
           throw new LlmRequestError(msg, {
             status: res.status,
-            retryable: isRetryableHttpStatus(res.status, msg),
-            retryAfterMs: parseRetryAfterMs(res.headers, msg),
+            retryable: isRetryableHttpStatus(res.status, detail),
+            retryAfterMs: parseRetryAfterMs(res.headers, detail),
           });
         }
 
@@ -631,7 +684,7 @@ export class LlmClientService {
         body: buildOpenAiBody(useTemp, useJsonFormat),
       });
 
-      let body = (await res.json().catch(() => ({}))) as {
+      type OpenAiChatBody = {
         error?: { message?: string };
         choices?: {
           message?: {
@@ -645,10 +698,12 @@ export class LlmClientService {
         usage?: { total_tokens?: number };
       };
 
+      let { body, rawText } = await readJsonResponsePayload<OpenAiChatBody>(res);
+
       if (
         !res.ok &&
         (res.status === 400 || res.status === 422) &&
-        /response_format|json_object/i.test(body.error?.message || '')
+        /response_format|json_object/i.test(body.error?.message || rawText)
       ) {
         useJsonFormat = false;
         res = await fetch(endpoint, {
@@ -657,13 +712,13 @@ export class LlmClientService {
           signal: controller.signal,
           body: buildOpenAiBody(useTemp, useJsonFormat),
         });
-        body = (await res.json().catch(() => ({}))) as typeof body;
+        ({ body, rawText } = await readJsonResponsePayload<OpenAiChatBody>(res));
       }
 
       if (
         !res.ok &&
         (res.status === 400 || res.status === 422) &&
-        /temperature/i.test(body.error?.message || '')
+        /temperature/i.test(body.error?.message || rawText)
       ) {
         this.logger.warn(
           `Endpoint (${provider}) menolak parameter temperature; mengulang tanpa temperature.`
@@ -675,15 +730,16 @@ export class LlmClientService {
           signal: controller.signal,
           body: buildOpenAiBody(useTemp, useJsonFormat),
         });
-        body = (await res.json().catch(() => ({}))) as typeof body;
+        ({ body, rawText } = await readJsonResponsePayload<OpenAiChatBody>(res));
       }
 
       if (!res.ok) {
-        const msg = body.error?.message || `AI Endpoint HTTP ${res.status}`;
+        const detail = extractProviderErrorDetail(rawText, res.status);
+        const msg = `[${provider}/${model}] HTTP ${res.status}: ${detail}`;
         throw new LlmRequestError(msg, {
           status: res.status,
-          retryable: isRetryableHttpStatus(res.status, msg),
-          retryAfterMs: parseRetryAfterMs(res.headers, msg),
+          retryable: isRetryableHttpStatus(res.status, detail),
+          retryAfterMs: parseRetryAfterMs(res.headers, detail),
         });
       }
 
@@ -749,7 +805,7 @@ export class LlmClientService {
           (err.name === 'AbortError' || err.name === 'TimeoutError'))
       ) {
         throw new LlmRequestError(
-          `Timeout AI (${Math.round(timeoutMs / 1000)} detik): Penyedia AI tidak menyelesaikan respons tepat waktu. Pastikan layanan AI aktif atau tunggu beberapa saat.`,
+          `Timeout AI (${Math.round(timeoutMs / 1000)} detik) [${provider}/${model}]: Penyedia AI tidak menyelesaikan respons tepat waktu. Pastikan layanan AI aktif atau tunggu beberapa saat.`,
           { retryable: true, isTimeout: true }
         );
       }

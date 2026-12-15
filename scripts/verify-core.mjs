@@ -35,6 +35,9 @@ const {
   AI_INTER_BATCH_DELAY_MS,
   AI_TRIAGE_BATCH_SIZE,
   AI_TRIAGE_INTER_BATCH_DELAY_MS,
+  AI_TRIAGE_TIMEOUT_MS,
+  AI_TRIAGE_RETRY_DELAYS_MS,
+  AI_TRIAGE_MAX_OUTPUT_TOKENS,
 } = require('../apps/api/dist/ai/ai-orchestrator.service.js');
 
 // 1. Scoring & mention radar check
@@ -269,8 +272,11 @@ assert.equal(DEFAULT_LLM_TIMEOUT_MS, 150_000);
 assert.deepEqual([...DEFAULT_LLM_RETRY_DELAYS_MS], [4000, 8000, 14000, 20000]);
 assert.equal(AI_BATCH_SIZE, 8);
 assert.equal(AI_INTER_BATCH_DELAY_MS, 2000);
-assert.equal(AI_TRIAGE_BATCH_SIZE, 12);
-assert.equal(AI_TRIAGE_INTER_BATCH_DELAY_MS, 1200);
+assert.equal(AI_TRIAGE_BATCH_SIZE, 4);
+assert.equal(AI_TRIAGE_INTER_BATCH_DELAY_MS, 1000);
+assert.equal(AI_TRIAGE_TIMEOUT_MS, 45_000);
+assert.deepEqual([...AI_TRIAGE_RETRY_DELAYS_MS], [2000, 4000, 8000]);
+assert.equal(AI_TRIAGE_MAX_OUTPUT_TOKENS, 600);
 
 // 6b. Context-aware local triage & "Tidak Relevan" check using project title/description
 const gojekCtx = {
@@ -474,6 +480,43 @@ try {
     /Invalid API key/
   );
   assert.equal(authAttempts, 1);
+
+  // 6d-gateway. Retry on 503/502 and surface specific provider detail on final failure
+  let gatewayAttempts = 0;
+  globalThis.fetch = async () => {
+    gatewayAttempts += 1;
+    if (gatewayAttempts === 1) {
+      return new Response(
+        JSON.stringify({ error: { message: '9Router upstream overloaded' } }),
+        { status: 503, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    return new Response(
+      '<html><head><title>502 Bad Gateway - 9Router</title></head><body>upstream dead</body></html>',
+      { status: 502, headers: { 'content-type': 'text/html' } }
+    );
+  };
+  await assert.rejects(
+    () =>
+      llm.complete(
+        'sys',
+        'usr',
+        {
+          llmProvider: 'custom-openai',
+          apiKey: 'sk-test',
+          llmBaseUrl: 'https://router.example.com/v1',
+          llmModelName: 'GLM-5.3-Flash',
+          ollamaBaseUrl: 'http://localhost:11434',
+          temperature: 0.2,
+          maxOutputTokens: 600,
+          strictStructuredJson: true,
+        },
+        45_000,
+        [5, 5]
+      ),
+    /\[custom-openai\/GLM-5\.3-Flash\] HTTP 502: 502 Bad Gateway - 9Router/
+  );
+  assert.equal(gatewayAttempts, 3);
 
   // 6d-cancel. AbortSignal immediately stops fetch and skips retries with LlmCancelledError
   let cancelAttempts = 0;

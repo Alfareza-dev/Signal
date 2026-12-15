@@ -13,6 +13,7 @@ import {
   buildFindingsCsv,
   calculateFindingScore,
   classifyFindingHeuristic,
+  extractProjectContextTokens,
   Finding,
   findVerifiedMentionHandle,
   fromSentimentLabelToStatus,
@@ -807,6 +808,14 @@ export class FindingsService {
     let workingFindings = rawFindings;
     let preFilteredNoiseCount = 0;
     if (mode === 'ai_classify' || dto.providerMode === 'external') {
+      const projectTokens = extractProjectContextTokens({
+        name: projectName,
+        description: projectDescription,
+      });
+      const minThreshold =
+        thresholdRow?.enabled !== false && (thresholdRow?.scoreThreshold ?? 0) > 0
+          ? thresholdRow?.scoreThreshold ?? 0
+          : 0;
       const preFilteredItems: {
         id: string;
         confidence: number;
@@ -825,11 +834,32 @@ export class FindingsService {
           },
           isDirectTag: row.isDirectTag,
         });
+        const combinedText = `${row.quote} ${row.author}`.toLowerCase();
+        const matchesProjectContext =
+          projectTokens.length === 0 ||
+          projectTokens.some((tok) => combinedText.includes(tok));
+        const rowScore = row.score ?? 0;
+        const isVeryLowScoreOffContext =
+          row.source !== 'Play Store' &&
+          !row.isDirectTag &&
+          projectTokens.length > 0 &&
+          !matchesProjectContext &&
+          (rowScore <= 0 ||
+            (minThreshold > 0 &&
+              rowScore < Math.min(2, minThreshold) &&
+              h.suggestedStatus === 'Raw / Perlu Triage'));
+
         if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
           preFilteredItems.push({
             id: row.id,
             confidence: h.confidence,
             reason: h.reason,
+          });
+        } else if (isVeryLowScoreOffContext) {
+          preFilteredItems.push({
+            id: row.id,
+            confidence: 0.88,
+            reason: `Tidak Relevan: Skor relevansi rendah (${rowScore}) dan tidak menyebut konteks "${projectName || 'project ini'}".`,
           });
         } else {
           keptFindings.push(row);

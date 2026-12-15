@@ -1143,7 +1143,7 @@ export function FindingsTab({
                   title={
                     !hasExternalAi
                       ? 'LLM Eksternal belum dikonfigurasi — klik "Atur LLM Eksternal" di bawah untuk mengisi API Key/Endpoint'
-                      : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@12/batch) dengan LLM Eksternal'
+                      : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@4/batch) dengan LLM Eksternal'
                   }
                   onClick={() => {
                     setIsActionsMenuOpen(false);
@@ -1265,7 +1265,7 @@ export function FindingsTab({
                 title={
                   !hasExternalAi
                     ? 'LLM Eksternal belum dikonfigurasi — buka Pengaturan > Mesin AI untuk mengisi API Key atau Endpoint'
-                    : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@12/batch) dengan LLM Eksternal'
+                    : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@4/batch) dengan LLM Eksternal'
                 }
                 onClick={() => void handleAutoTriageAction('ai_classify')}
               >
