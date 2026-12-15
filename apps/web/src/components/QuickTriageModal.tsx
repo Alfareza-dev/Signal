@@ -7,10 +7,10 @@ import {
   Archive,
   CheckCircle2,
   Heart,
+  Keyboard,
   MessageCircle,
   Wrench,
   X,
-  Zap,
 } from 'lucide-react';
 import {
   calculateFindingScore,
@@ -129,16 +129,16 @@ export function QuickTriageModal({
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-[#EAE5D6] text-[#121224] flex items-center justify-center shrink-0">
-              <Zap className="w-4 h-4" />
+              <Keyboard className="w-4 h-4" aria-hidden="true" />
             </div>
             <div>
               <h2 className="text-sm font-bold text-[#121224]">
-                Mode Labeli Otomatis
+                Mode Pilah Manual
               </h2>
               <p className="text-xs text-[#5B5A6E]">
                 {filteredQueue.length > 0
-                  ? `${filteredQueue.length} temuan belum berlabel sentimen (urut skor tertinggi) · Tekan 1-4`
-                  : 'Antrean filter saat ini kosong'}
+                  ? `Pelabelan manual cepat dengan shortcut keyboard 1-4 (bukan proses AI) · ${filteredQueue.length} temuan tersisa`
+                  : 'Pelabelan manual cepat dengan shortcut keyboard 1-4 · Antrean filter saat ini kosong'}
               </p>
             </div>
           </div>

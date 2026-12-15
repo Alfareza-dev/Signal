@@ -15,6 +15,7 @@ import {
   Download,
   Heart,
   Info,
+  Keyboard,
   LayoutGrid,
   List,
   Loader2,
@@ -23,10 +24,10 @@ import {
   RotateCcw,
   Search,
   Share2,
+  Sparkles,
   Square,
   Wrench,
   X,
-  Zap,
 } from 'lucide-react';
 import { Button, Dialog, InfoTooltip, Input, Select, Textarea } from '@/components/ui';
 import { useNotifications } from './NotificationProvider';
@@ -1142,7 +1143,7 @@ export function FindingsTab({
                   title={
                     !hasExternalAi
                       ? 'LLM Eksternal belum dikonfigurasi — klik "Atur LLM Eksternal" di bawah untuk mengisi API Key/Endpoint'
-                      : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@5/batch) dengan LLM Eksternal'
+                      : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@12/batch) dengan LLM Eksternal'
                   }
                   onClick={() => {
                     setIsActionsMenuOpen(false);
@@ -1151,10 +1152,36 @@ export function FindingsTab({
                   className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
-                    <Zap className="w-3.5 h-3.5 text-[#1D28F2] shrink-0" />
+                    <Sparkles
+                      className="w-3.5 h-3.5 text-[#1D28F2] shrink-0"
+                      aria-hidden="true"
+                    />
                     <span className="truncate">Labeli Otomatis AI (LLM)</span>
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
+                    ({rawCount})
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={rawCount === 0}
+                  title="Pilah manual satu per satu menggunakan shortcut keyboard 1-4 (tanpa AI)"
+                  onClick={() => {
+                    setIsActionsMenuOpen(false);
+                    setIsQuickTriageOpen(true);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  <span className="inline-flex items-center gap-2 min-w-0">
+                    <Keyboard
+                      className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span className="truncate">Mode Pilah Manual (Shortcut 1-4)</span>
+                  </span>
+                  <span className="font-mono text-[11px] text-[#5B5A6E] tabular-nums">
                     ({rawCount})
                   </span>
                 </button>
@@ -1214,15 +1241,39 @@ export function FindingsTab({
           </div>
 
           {rawCount > 0 && (
-            <Button
-              variant="primary"
-              size="sm"
-              className="h-9"
-              leadingIcon={<Zap className="w-3.5 h-3.5" />}
-              onClick={() => setIsQuickTriageOpen(true)}
-            >
-              Labeli Otomatis ({rawCount})
-            </Button>
+            <>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="h-9"
+                leadingIcon={
+                  <Keyboard
+                    className="w-3.5 h-3.5 text-[#5B5A6E]"
+                    aria-hidden="true"
+                  />
+                }
+                title="Buka Mode Pilah Manual cepat memakai shortcut keyboard 1-4 (tanpa AI)"
+                onClick={() => setIsQuickTriageOpen(true)}
+              >
+                Pilah Manual
+              </Button>
+              <Button
+                variant="primary"
+                size="sm"
+                className="h-9"
+                disabled={isBulkProcessing || isAiTriageRunning || !hasExternalAi}
+                title={
+                  !hasExternalAi
+                    ? 'LLM Eksternal belum dikonfigurasi — buka Pengaturan > Mesin AI untuk mengisi API Key atau Endpoint'
+                    : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@12/batch) dengan LLM Eksternal'
+                }
+                onClick={() => void handleAutoTriageAction('ai_classify')}
+              >
+                {isAiTriageRunning
+                  ? 'Melabeli AI...'
+                  : `Labeli Otomatis (${rawCount})`}
+              </Button>
+            </>
           )}
           </div>
         </div>
