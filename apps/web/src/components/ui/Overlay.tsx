@@ -182,8 +182,13 @@ export function DropdownMenu({
         setOpen(false);
       }
     };
+    const handleResize = () => setOpen(false);
     window.addEventListener('mousedown', handleClick);
-    return () => window.removeEventListener('mousedown', handleClick);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      window.removeEventListener('mousedown', handleClick);
+      window.removeEventListener('resize', handleResize);
+    };
   }, [open]);
 
   return (

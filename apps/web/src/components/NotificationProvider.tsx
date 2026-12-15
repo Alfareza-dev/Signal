@@ -651,7 +651,7 @@ export function NotificationCenterBell() {
         <div
           role="dialog"
           aria-label="Pusat Notifikasi"
-          className="fixed inset-x-3 top-16 sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 z-50 sm:w-[400px] sm:max-w-[calc(100vw-2rem)] rounded-2xl bg-[#FCFBF8] border border-[#E2DCD0] shadow-[0_18px_42px_-12px_rgba(18,18,36,0.16),0_4px_12px_-2px_rgba(18,18,36,0.06)] flex flex-col overflow-hidden text-left"
+          className="fixed inset-x-3 top-16 max-h-[calc(100dvh-5rem)] sm:inset-x-auto sm:absolute sm:right-0 sm:top-full sm:mt-2 sm:max-h-none z-50 sm:w-[400px] sm:max-w-[calc(100vw-2rem)] rounded-2xl bg-[#FCFBF8] border border-[#E2DCD0] shadow-[0_18px_42px_-12px_rgba(18,18,36,0.16),0_4px_12px_-2px_rgba(18,18,36,0.06)] flex flex-col overflow-hidden text-left"
         >
           {/* Header & Segmented Filter */}
           <div className="px-4 pt-3.5 pb-3 border-b border-[#ECE6D8] space-y-2.5 bg-[#FCFBF8]">
@@ -716,7 +716,7 @@ export function NotificationCenterBell() {
           </div>
 
           {/* Notification Items / Empty State */}
-          <div className="w-full min-w-0 max-h-[340px] overflow-y-auto overflow-x-hidden">
+          <div className="w-full min-w-0 flex-1 min-h-0 max-h-[340px] overflow-y-auto overflow-x-hidden">
             {filteredNotifications.length === 0 ? (
               <div className="py-10 px-6 flex flex-col items-center justify-center text-center">
                 <div className="w-11 h-11 rounded-full bg-[#F2EFE6] flex items-center justify-center mb-3 text-[#57524A]">
