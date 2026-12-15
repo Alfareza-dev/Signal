@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { createRequire } from 'node:module';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
 const {
@@ -872,28 +869,174 @@ assert.equal(
   '@halobca'
 );
 
-// Synthesis JSON import parser & normalizer verification
-const __verifyDir = path.dirname(fileURLToPath(import.meta.url));
-const injectJsonPath = path.join(
-  __verifyDir,
-  'data/signal-synthesis-inject-2026-12-15.json'
-);
-const injectPayload = JSON.parse(fs.readFileSync(injectJsonPath, 'utf8'));
+// Synthesis JSON import parser & normalizer verification (inline fixture)
+const injectPayload = {
+  meta: {
+    projectSlug: 'mini-web-app-gamifikasi-belajar-untuk-pelajar',
+    version: 'v1',
+    generatedAt: '2026-12-15T11:26:00+07:00',
+    sourceCsv: 'signal-temuan-v1-2026-12-15.csv',
+  },
+  resume: {
+    judul_project: 'Mini Web App Gamifikasi Belajar untuk Pelajar',
+    versi: 'v1',
+    ringkasan_data: {
+      total_data_mentah: 4,
+      total_noise_diarsipkan: 1,
+      total_bahan_analisa_valid: 3,
+      pain_point: 1,
+      workaround: 1,
+      positif: 1,
+    },
+    pernyataan_masalah: 'Pelajar mandiri sering gagal konsisten karena distraksi.',
+    arah_solusi_mvp: 'Micro-Quest 15-25 menit dengan progres XP tanpa reset streak.',
+  },
+  clusters: [
+    {
+      id: 'CL-01',
+      nama: 'Paradoks Gamifikasi & Kerapuhan Streak',
+      kategori_dominan: 'Pain Point & Positif',
+      jumlah_temuan: 2,
+      skor_dampak: 9.2,
+      akar_masalah: 'Streak reset memicu rasa bersalah.',
+      solusi_produk: 'Gunakan XP kumulatif dan Streak Freeze.',
+      kode_terkait: ['FND-199', 'FND-323'],
+    },
+  ],
+  empathyMap: {
+    Feels: [
+      {
+        kode: 'FND-199',
+        penulis: '@tulisananala',
+        sumber: 'Threads',
+        status: 'Pain Point',
+        kutipan: 'Hilang fokus jadinya malas belajar.',
+        ringkasan: 'Kehilangan semangat setelah distraksi.',
+      },
+    ],
+    Says: [
+      {
+        kode: 'FND-323',
+        penulis: '@gigizigma',
+        sumber: 'X / Twitter',
+        status: 'Positif',
+        kutipan: "'@bangsoalcoid ada mini games biar ga boring.",
+        ringkasan: 'Mini games membantu belajar tidak membosankan.',
+      },
+    ],
+    Does: [
+      {
+        kode: 'FND-196',
+        penulis: '@zenkoedu',
+        sumber: 'Threads',
+        status: 'Workaround',
+        kutipan: 'Tulis satu target kecil sebelum buka HP.',
+        ringkasan: 'Target kecil mengatasi scroll tanpa arah.',
+      },
+    ],
+  },
+  humanTalk: [
+    {
+      kode: 'FND-196',
+      sumber: 'Threads',
+      penulis: '@zenkoedu',
+      status: 'Workaround',
+      kuadran: 'Does',
+      kutipan: 'Tulis satu target kecil sebelum buka HP.',
+      insight: 'Target kecil mengatasi scroll tanpa arah.',
+    },
+    {
+      kode: 'FND-323',
+      sumber: 'X / Twitter',
+      penulis: '@gigizigma',
+      status: 'Positif',
+      kuadran: 'Says',
+      kutipan: "'@bangsoalcoid ada mini games biar ga boring.",
+      insight: 'Mini games membantu belajar tidak membosankan.',
+    },
+  ],
+  moscow: {
+    'Must Have': [
+      {
+        fitur: 'Micro-Quest & Focus Sprint Timer',
+        alasan: 'Mengatasi kelumpuhan memulai.',
+        bukti_kode: ['FND-196'],
+      },
+    ],
+    'Should Have': [
+      {
+        fitur: 'Streak Freeze Otomatis',
+        alasan: 'Mencegah demotivasi saat absen 1 hari.',
+        bukti_kode: ['FND-199'],
+      },
+    ],
+  },
+  findings: [
+    {
+      Kode: 'FND-316',
+      Status: 'Diarsipkan',
+      Kuadran: "'-",
+      'Sumber Data': 'X / Twitter',
+      Penulis: "'@lovestudyforptn",
+      Skor: 0,
+      Interaksi: 1,
+      Tag: 'Noise / Tidak Relevan',
+      'Kata Kunci': 'aplikasi belajar bosan',
+      Kutipan: 'Coba cek promo bimbel umum.',
+      Tautan: 'https://x.com/lovestudyforptn/status/1',
+      Tanggal: '2026-12-15',
+      Bahan_Analisa: false,
+      Alasan_Analisa: 'Di luar konteks riset pelajar.',
+    },
+    {
+      Kode: 'FND-199',
+      Status: 'Pain Point',
+      Kuadran: 'Feels',
+      'Sumber Data': 'Threads',
+      Penulis: "'@tulisananala",
+      Skor: 7,
+      Interaksi: 1,
+      Tag: 'Bahan Analisa | Paradoks Gamifikasi & Kerapuhan Streak',
+      'Kata Kunci': 'malas belajar',
+      Kutipan: 'Hilang fokus jadinya malas belajar.',
+      Tautan: 'https://www.threads.com/@tulisananala/post/1',
+      Tanggal: '2026-12-14',
+      Bahan_Analisa: true,
+      Alasan_Analisa: 'Kehilangan semangat setelah distraksi.',
+    },
+    {
+      Kode: 'FND-323',
+      Status: 'Positif',
+      Kuadran: 'Says',
+      'Sumber Data': 'X / Twitter',
+      Penulis: "'@gigizigma",
+      Skor: 2,
+      Interaksi: 1,
+      Tag: 'Bahan Analisa | Paradoks Gamifikasi & Kerapuhan Streak',
+      'Kata Kunci': 'aplikasi belajar bosan',
+      Kutipan: "'@bangsoalcoid ada mini games biar ga boring.",
+      Tautan: 'https://x.com/gigizigma/status/1',
+      Tanggal: '2026-12-11',
+      Bahan_Analisa: true,
+      Alasan_Analisa: 'Mini games membantu belajar tidak membosankan.',
+    },
+  ],
+};
 const parsedInject = parseSynthesisImportPayload(injectPayload);
 
 assert.equal(parsedInject.meta.projectSlug, 'mini-web-app-gamifikasi-belajar-untuk-pelajar');
 assert.equal(parsedInject.meta.version, 'v1');
-assert.equal(parsedInject.clusters.length, 5);
-assert.equal(parsedInject.empathyMappedCount, 55);
-assert.equal(parsedInject.moscowPoints.length, 8);
-assert.equal(parsedInject.humanTalkCount, 10);
+assert.equal(parsedInject.clusters.length, 1);
+assert.equal(parsedInject.empathyMappedCount, 3);
+assert.equal(parsedInject.moscowPoints.length, 2);
+assert.equal(parsedInject.humanTalkCount, 2);
 assert.equal(
   parsedInject.findings.filter((f) => f.isIncludedInAnalysis && f.status !== 'noise').length,
-  55
+  3
 );
 assert.equal(
   parsedInject.findings.filter((f) => f.status === 'noise').length,
-  injectPayload.findings.length - 55
+  1
 );
 const fnd199 = parsedInject.findings.find((f) => f.code === 'FND-199');
 assert.ok(fnd199);
@@ -901,6 +1044,10 @@ assert.equal(fnd199.author, '@tulisananala');
 assert.equal(fnd199.empathyQuadrant, 'Feels');
 assert.equal(fnd199.isIncludedInAnalysis, true);
 assert.equal(fnd199.status, 'pain');
+const fnd196 = parsedInject.findings.find((f) => f.code === 'FND-196');
+assert.ok(fnd196);
+assert.equal(fnd196.empathyQuadrant, 'Does');
+assert.equal(fnd196.status, 'workaround');
 const fnd316 = parsedInject.findings.find((f) => f.code === 'FND-316');
 assert.ok(fnd316);
 assert.equal(fnd316.author, '@lovestudyforptn');
@@ -916,7 +1063,7 @@ assert.ok(parsedInject.brief?.problemStatement.includes('Pelajar mandiri'));
 assert.ok(parsedInject.researchNotes?.includes('Arah Solusi MVP:'));
 assert.equal(
   parsedInject.moscowPoints.reduce((sum, pt) => sum + pt.notes.length, 0),
-  10
+  2
 );
 assert.throws(() => parseSynthesisImportPayload({}), /Struktur JSON tidak dikenali/);
 

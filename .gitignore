@@ -23,3 +23,7 @@ next-env.d.ts
 # misc
 .DS_Store
 *.pem
+
+# temporary research exports / imports
+signal-temuan-*.csv
+signal-synthesis-inject-*.json
