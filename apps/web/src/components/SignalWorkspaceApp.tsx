@@ -3999,18 +3999,30 @@ export function SignalWorkspaceApp({
                             <span>Hentikan Semua</span>
                           </button>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={handleReScrape}
-                            title="Tarik data ulang semua keyword pada versi ini"
-                            className="hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] text-xs font-semibold transition-colors cursor-pointer shrink-0"
-                          >
-                            <RefreshCw
-                              aria-hidden="true"
-                              className="w-3.5 h-3.5 text-[#5B5A6E]"
-                            />
-                            <span>Tarik Semua Data</span>
-                          </button>
+                          <div className="hidden sm:inline-flex relative group/sync-all shrink-0">
+                            <button
+                              type="button"
+                              onClick={handleReScrape}
+                              title="Mode default: menambahkan temuan baru untuk semua keyword tanpa menimpa hasil sebelumnya."
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] hover:border-[#C7BDA8] text-[#121224] text-xs font-semibold transition-colors cursor-pointer shrink-0"
+                            >
+                              <RefreshCw
+                                aria-hidden="true"
+                                className="w-3.5 h-3.5 text-[#5B5A6E]"
+                              />
+                              <span>Tarik Semua Data</span>
+                              <span className="hidden lg:inline text-[10px] font-medium text-[#5B5A6E] bg-[#F1ECE0] px-1.5 py-0.5 rounded">
+                                Tambah Baru
+                              </span>
+                            </button>
+                            <span
+                              role="tooltip"
+                              className="pointer-events-none opacity-0 group-hover/sync-all:opacity-100 group-focus-within/sync-all:opacity-100 transition-opacity duration-150 absolute top-full right-0 mt-1.5 z-30 w-64 rounded-lg bg-[#FCFBF7] text-[#121224] border border-[#DFD7C5] shadow-[0_8px_20px_rgba(18,18,36,0.12)] px-2.5 py-1.5 text-[11px] leading-snug font-medium"
+                            >
+                              Mode default menambahkan data baru tanpa menimpa
+                              atau menghapus temuan sebelumnya.
+                            </span>
+                          </div>
                         )}
                         <button
                           type="button"

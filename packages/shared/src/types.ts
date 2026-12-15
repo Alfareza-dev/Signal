@@ -447,6 +447,9 @@ export interface WorkspaceSettings {
     threads?: string;
     facebook?: string;
   };
+  socialAccountStates?: Partial<
+    Record<SocialPlatformKey, SocialPlatformStateSummary>
+  >;
   maxItemsPerScrape: number;
   requestDelayMs: number;
   maxRetries: number;
@@ -824,6 +827,12 @@ export type SocialAccountStatus =
   | 'needs_login'
   | 'rate_limited'
   | 'disabled';
+
+export interface SocialPlatformStateSummary {
+  status: 'active' | 'rate_limited' | 'needs_login' | 'unauthenticated';
+  cooldownUntil?: string | null;
+  lastError?: string | null;
+}
 
 export interface SocialScraperAccountDto {
   id: string;

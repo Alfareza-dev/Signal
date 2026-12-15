@@ -11,6 +11,7 @@ const {
   detectStructuralSpam,
   extractCoreQueryTerms,
   getAllowedSourcesForScope,
+  getChannelReadiness,
   getDefaultSelectedSources,
   isWithinDateRange,
   matchesCoreQueryTerms,
@@ -166,6 +167,33 @@ assert.deepEqual(
   ),
   ['Play Store', 'TikTok']
 );
+
+const tiktokRateLimited = getChannelReadiness('TikTok', {
+  enabledSources: { tiktok: true, playStore: true, openAlex: true, twitter: true, instagram: true, threads: true },
+  sessionCookies: { tiktok: '' },
+  socialAccountStates: {
+    tiktok: {
+      status: 'rate_limited',
+      cooldownUntil: new Date(Date.now() + 15 * 60_000).toISOString(),
+    },
+  },
+});
+assert.equal(tiktokRateLimited.ready, false);
+assert.equal(tiktokRateLimited.reason, 'rate_limited');
+assert.equal(tiktokRateLimited.badgeLabel, 'Jeda Rate-Limit');
+
+const tiktokRecovered = getChannelReadiness('TikTok', {
+  enabledSources: { tiktok: true, playStore: true, openAlex: true, twitter: true, instagram: true, threads: true },
+  sessionCookies: { tiktok: '' },
+  socialAccountStates: {
+    tiktok: {
+      status: 'rate_limited',
+      cooldownUntil: new Date(Date.now() - 60_000).toISOString(),
+    },
+  },
+});
+assert.equal(tiktokRecovered.ready, true);
+assert.equal(tiktokRecovered.reason, 'session_active');
 
 // 5. Scoped keyword config, exclude filter & date range checks
 const defaultScope = normalizeKeywordScopeConfig(null);

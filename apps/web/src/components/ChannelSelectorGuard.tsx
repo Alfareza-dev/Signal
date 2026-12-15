@@ -6,7 +6,7 @@ import {
   SourcePlatform,
   WorkspaceSettings,
 } from '@signal/shared';
-import { AlertTriangle, CheckCircle2, Sliders } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Sliders } from 'lucide-react';
 import { SourceIcon } from './SourceBadge';
 
 export const SCRAPABLE_CHANNELS: SourcePlatform[] = [
@@ -102,11 +102,15 @@ export function ChannelSelectorGuard({
                 className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-semibold border shrink-0 whitespace-nowrap ${
                   item.ready
                     ? 'bg-[#EAF7EF] text-[#166534] border border-[#BCE3CA]'
+                    : item.reason === 'rate_limited'
+                    ? 'bg-sky-50 text-sky-800 border border-sky-200'
                     : 'bg-[#F4EFE2] text-[#6B645C] border border-[#DFD7C5]'
                 }`}
               >
                 {item.ready ? (
                   <CheckCircle2 className="w-3 h-3" />
+                ) : item.reason === 'rate_limited' ? (
+                  <Clock className="w-3 h-3" />
                 ) : (
                   <AlertTriangle className="w-3 h-3" />
                 )}

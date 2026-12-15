@@ -28,6 +28,7 @@ import {
   SocialScraperAccountDto,
   SocialTestSessionResponseDto,
   TestLlmResponseDto,
+  SocialPlatformStateSummary,
   ThresholdConfig,
   WorkspaceSettings,
 } from '@signal/shared';
@@ -751,7 +752,11 @@ export class ConfigService implements OnModuleInit {
       deleted: true,
       id,
       accounts,
-      settings: this.maskSettings(settings, monthlyTokensUsed),
+      settings: this.maskSettings(
+        settings,
+        monthlyTokensUsed,
+        this.buildSocialAccountStates(accounts)
+      ),
     };
   }
 
@@ -781,9 +786,106 @@ export class ConfigService implements OnModuleInit {
     return (aggTokens._sum.tokensUsed ?? 0) + synthesisTokensThisMonth;
   }
 
+  private buildSocialAccountStates(
+    rows: Array<{
+      platform: string;
+      active: boolean;
+      status: string;
+      hasSession?: boolean;
+      sessionEnc?: string;
+      cooldownUntil?: Date | string | null;
+      lastError?: string | null;
+    }>
+  ): WorkspaceSettings['socialAccountStates'] {
+    const now = Date.now();
+    const states: WorkspaceSettings['socialAccountStates'] = {};
+
+    for (const platform of VALID_SOCIAL_PLATFORMS) {
+      const platformRows = rows.filter(
+        (r) => r.platform === platform && r.active
+      );
+      if (platformRows.length === 0) continue;
+
+      const withCookie = platformRows.filter((r) =>
+        typeof r.hasSession === 'boolean'
+          ? r.hasSession
+          : Boolean(r.sessionEnc && r.sessionEnc.trim().length > 0)
+      );
+
+      const hasReadyAccount = withCookie.some((r) => {
+        if (r.status === 'active') return true;
+        if (r.status === 'rate_limited' && r.cooldownUntil) {
+          const ms = new Date(r.cooldownUntil).getTime();
+          return Number.isFinite(ms) && ms <= now;
+        }
+        return false;
+      });
+      if (hasReadyAccount) {
+        states[platform] = { status: 'active' };
+        continue;
+      }
+
+      const rateLimitedRows = withCookie.filter((r) => {
+        if (r.status !== 'rate_limited') return false;
+        if (!r.cooldownUntil) return true;
+        const ms = new Date(r.cooldownUntil).getTime();
+        return !Number.isFinite(ms) || ms > now;
+      });
+      if (rateLimitedRows.length > 0) {
+        const sorted = [...rateLimitedRows].sort((a, b) => {
+          const aMs = a.cooldownUntil
+            ? new Date(a.cooldownUntil).getTime()
+            : Number.POSITIVE_INFINITY;
+          const bMs = b.cooldownUntil
+            ? new Date(b.cooldownUntil).getTime()
+            : Number.POSITIVE_INFINITY;
+          return aMs - bMs;
+        });
+        const earliest = sorted[0];
+        const summary: SocialPlatformStateSummary = {
+          status: 'rate_limited',
+          cooldownUntil: earliest.cooldownUntil
+            ? new Date(earliest.cooldownUntil).toISOString()
+            : null,
+          lastError: earliest.lastError ?? null,
+        };
+        states[platform] = summary;
+        continue;
+      }
+
+      const needsLoginRow = platformRows.find((r) => r.status === 'needs_login');
+      if (needsLoginRow) {
+        states[platform] = {
+          status: 'needs_login',
+          lastError: needsLoginRow.lastError ?? null,
+        };
+      }
+    }
+
+    return states;
+  }
+
+  private async getSocialAccountStates(
+    userId: string
+  ): Promise<WorkspaceSettings['socialAccountStates']> {
+    const rows = await this.prisma.socialScraperAccount.findMany({
+      where: { userId, active: true },
+      select: {
+        platform: true,
+        active: true,
+        status: true,
+        sessionEnc: true,
+        cooldownUntil: true,
+        lastError: true,
+      },
+    });
+    return this.buildSocialAccountStates(rows);
+  }
+
   private maskSettings(
     row: WorkspaceSetting,
-    monthlyTokensUsed = 0
+    monthlyTokensUsed = 0,
+    socialAccountStates?: WorkspaceSettings['socialAccountStates']
   ): WorkspaceSettings {
     const rawCookies =
       row.sessionCookies && typeof row.sessionCookies === 'object'
@@ -854,6 +956,7 @@ export class ConfigService implements OnModuleInit {
       maxOutputTokens: row.maxOutputTokens ?? 1500,
       apiKey: maskedApiKey,
       sessionCookies: maskedCookies,
+      socialAccountStates: socialAccountStates ?? {},
       monthlyTokensUsed,
     };
   }
@@ -890,11 +993,12 @@ export class ConfigService implements OnModuleInit {
   }
 
   async getSettings(userId: string) {
-    const [row, monthlyTokensUsed] = await Promise.all([
+    const [row, monthlyTokensUsed, socialAccountStates] = await Promise.all([
       this.getOrCreateRawSettings(userId),
       this.getCurrentMonthTokensUsed(userId),
+      this.getSocialAccountStates(userId),
     ]);
-    return this.maskSettings(row, monthlyTokensUsed);
+    return this.maskSettings(row, monthlyTokensUsed, socialAccountStates);
   }
 
   async updateSettings(userId: string, dto: UpdateSettingsDto) {
@@ -1036,16 +1140,17 @@ export class ConfigService implements OnModuleInit {
       pdfSections: pdfSections as Prisma.InputJsonValue | undefined,
     };
 
-    const [updated, monthlyTokensUsed] = await Promise.all([
+    const [updated, monthlyTokensUsed, socialAccountStates] = await Promise.all([
       this.prisma.workspaceSetting.update({
         where: { userId },
         data,
       }),
       this.getCurrentMonthTokensUsed(userId),
+      this.getSocialAccountStates(userId),
     ]);
 
     this.emitSettingsUpdated(userId);
-    return this.maskSettings(updated, monthlyTokensUsed);
+    return this.maskSettings(updated, monthlyTokensUsed, socialAccountStates);
   }
 
   private async persistConnectedSocialSession(
@@ -1155,7 +1260,11 @@ export class ConfigService implements OnModuleInit {
     return {
       account: this.toSocialAccountDto(savedAccount),
       accounts: allAccounts,
-      settings: this.maskSettings(updatedSettings, monthlyTokensUsed),
+      settings: this.maskSettings(
+        updatedSettings,
+        monthlyTokensUsed,
+        this.buildSocialAccountStates(allAccounts)
+      ),
     };
   }
 
@@ -1329,7 +1438,11 @@ export class ConfigService implements OnModuleInit {
       accountId,
       message: `Sesi ${PLATFORM_NAMES[platform]} telah diputuskan.`,
       accounts,
-      settings: this.maskSettings(updated, monthlyTokensUsed),
+      settings: this.maskSettings(
+        updated,
+        monthlyTokensUsed,
+        this.buildSocialAccountStates(accounts)
+      ),
     };
   }
 
@@ -1549,17 +1662,19 @@ export class ConfigService implements OnModuleInit {
 
   async clearAiCache(userId: string) {
     await this.getOrCreateRawSettings(userId);
-    const [[, updated], monthlyTokensUsed] = await Promise.all([
-      this.prisma.$transaction([
-        this.prisma.aiInsightCache.deleteMany({ where: { userId } }),
-        this.prisma.workspaceSetting.update({
-          where: { userId },
-          data: { cacheHits: 0 },
-        }),
-      ]),
-      this.getCurrentMonthTokensUsed(userId),
-    ]);
-    return this.maskSettings(updated, monthlyTokensUsed);
+    const [[, updated], monthlyTokensUsed, socialAccountStates] =
+      await Promise.all([
+        this.prisma.$transaction([
+          this.prisma.aiInsightCache.deleteMany({ where: { userId } }),
+          this.prisma.workspaceSetting.update({
+            where: { userId },
+            data: { cacheHits: 0 },
+          }),
+        ]),
+        this.getCurrentMonthTokensUsed(userId),
+        this.getSocialAccountStates(userId),
+      ]);
+    return this.maskSettings(updated, monthlyTokensUsed, socialAccountStates);
   }
 
   private async rescoreAllFindings(userId: string) {

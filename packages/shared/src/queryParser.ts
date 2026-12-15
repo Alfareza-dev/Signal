@@ -2,6 +2,7 @@ import {
   KeywordScopeConfig,
   KeywordScopeTargetAccount,
   KeywordScopeType,
+  SocialPlatformKey,
   SourcePlatform,
   WorkspaceSettings,
 } from './types';
@@ -635,9 +636,23 @@ export function matchesExpandedContext(
 
 export interface ChannelReadinessInfo {
   ready: boolean;
-  reason: 'free_ready' | 'session_active' | 'unauthenticated' | 'disabled';
+  reason:
+    | 'free_ready'
+    | 'session_active'
+    | 'rate_limited'
+    | 'unauthenticated'
+    | 'disabled';
   badgeLabel: string;
+  cooldownUntil?: string | null;
 }
+
+const SOCIAL_CHANNEL_KEYS: Partial<Record<SourcePlatform, SocialPlatformKey>> = {
+  'X / Twitter': 'twitter',
+  Instagram: 'instagram',
+  TikTok: 'tiktok',
+  Threads: 'threads',
+  Facebook: 'facebook',
+};
 
 export function getChannelReadiness(
   source: SourcePlatform,
@@ -657,48 +672,41 @@ export function getChannelReadiness(
     return { ready: true, reason: 'free_ready', badgeLabel: 'Publik' };
   }
 
-  const cookies = settings?.sessionCookies || {};
-  const hasApify = Boolean(settings?.apifyApiToken?.trim());
+  const socialKey = SOCIAL_CHANNEL_KEYS[source];
+  if (socialKey) {
+    if (enabled && enabled[socialKey] === false) {
+      return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
+    }
+    const cookies = settings?.sessionCookies || {};
+    const hasApify = Boolean(settings?.apifyApiToken?.trim());
+    const acctState = settings?.socialAccountStates?.[socialKey];
 
-  if (source === 'X / Twitter') {
-    if (enabled && enabled.twitter === false) {
-      return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
+    if (
+      cookies[socialKey]?.trim() ||
+      hasApify ||
+      acctState?.status === 'active'
+    ) {
+      return { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' };
     }
-    return cookies.twitter?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
-  }
-  if (source === 'Instagram') {
-    if (enabled && enabled.instagram === false) {
-      return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
+    if (acctState?.status === 'rate_limited') {
+      const cooldownMs = acctState.cooldownUntil
+        ? Date.parse(acctState.cooldownUntil)
+        : NaN;
+      if (!Number.isFinite(cooldownMs) || cooldownMs > Date.now()) {
+        return {
+          ready: false,
+          reason: 'rate_limited',
+          badgeLabel: 'Jeda Rate-Limit',
+          cooldownUntil: acctState.cooldownUntil ?? null,
+        };
+      }
+      return { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' };
     }
-    return cookies.instagram?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
-  }
-  if (source === 'TikTok') {
-    if (enabled && enabled.tiktok === false) {
-      return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
-    }
-    return cookies.tiktok?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
-  }
-  if (source === 'Threads') {
-    if (enabled && enabled.threads === false) {
-      return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
-    }
-    return cookies.threads?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
-  }
-  if (source === 'Facebook') {
-    if (enabled && enabled.facebook === false) {
-      return { ready: false, reason: 'disabled', badgeLabel: 'Nonaktif' };
-    }
-    return cookies.facebook?.trim() || hasApify
-      ? { ready: true, reason: 'session_active', badgeLabel: 'Terhubung' }
-      : { ready: false, reason: 'unauthenticated', badgeLabel: 'Perlu Login' };
+    return {
+      ready: false,
+      reason: 'unauthenticated',
+      badgeLabel: 'Perlu Login',
+    };
   }
 
   return { ready: true, reason: 'free_ready', badgeLabel: 'Tersedia' };

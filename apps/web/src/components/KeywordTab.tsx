@@ -7,6 +7,7 @@ import {
   ArrowRight,
   CalendarClock,
   ChevronDown,
+  Clock,
   Hash,
   Loader2,
   RefreshCw,
@@ -50,20 +51,42 @@ interface KeywordTabProps {
   onSelectStatusFilter: (status: FindingStatus) => void;
 }
 
+function formatCooldownRemaining(cooldownUntil?: string | null): string | null {
+  if (!cooldownUntil) return null;
+  const targetMs = Date.parse(cooldownUntil);
+  if (!Number.isFinite(targetMs)) return null;
+  const diffMs = targetMs - Date.now();
+  if (diffMs <= 0) return null;
+  const totalMins = Math.max(1, Math.ceil(diffMs / 60_000));
+  if (totalMins < 60) return `${totalMins} mnt`;
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  return mins > 0 ? `${hours} jam ${mins} mnt` : `${hours} jam`;
+}
+
 function getChannelScanTooltip(
   src: string,
   ready: boolean,
   reason: string,
   isRunning: boolean,
-  badgeLabel: string
+  badgeLabel: string,
+  cooldownUntil?: string | null
 ): string {
+  const remaining = formatCooldownRemaining(cooldownUntil);
   if (!isRunning) {
+    if (reason === 'rate_limited') {
+      return `${src} · Jeda Rate-Limit${remaining ? ` (~${remaining} lagi)` : ''}`;
+    }
     return `${src} · ${badgeLabel}`;
   }
   if (!ready) {
-    return reason === 'disabled'
-      ? `${src} · Nonaktif di pengaturan (akan dilewati)`
-      : `${src} · Belum terhubung (akan dilewati)`;
+    if (reason === 'disabled') {
+      return `${src} · Nonaktif di pengaturan (akan dilewati)`;
+    }
+    if (reason === 'rate_limited') {
+      return `${src} · Sedang jeda rate-limit (dilewati sementara)`;
+    }
+    return `${src} · Belum terhubung (akan dilewati)`;
   }
   if (src === 'Play Store') return 'Play Store · Sedang memindai ulasan';
   if (src === 'Jurnal (OpenAlex)') {
@@ -772,7 +795,8 @@ export function KeywordTab({
                             readiness.ready,
                             readiness.reason,
                             isRowSyncing,
-                            readiness.badgeLabel
+                            readiness.badgeLabel,
+                            readiness.cooldownUntil
                           );
                           return (
                             <span
@@ -823,29 +847,72 @@ export function KeywordTab({
                             )
                           )
                         );
-                        const unauthenticatedSocials = checkedChannels.filter(
-                          (src) =>
-                            getChannelReadiness(
-                              src as SourcePlatform,
-                              settings
-                            ).reason === 'unauthenticated'
+                        const channelStates = checkedChannels.map((src) => ({
+                          source: src,
+                          readiness: getChannelReadiness(
+                            src as SourcePlatform,
+                            settings
+                          ),
+                        }));
+                        const unauthenticatedSocials = channelStates
+                          .filter((c) => c.readiness.reason === 'unauthenticated')
+                          .map((c) => c.source);
+                        const rateLimitedSocials = channelStates.filter(
+                          (c) => c.readiness.reason === 'rate_limited'
                         );
-                        if (unauthenticatedSocials.length === 0) return null;
-                        const label =
+                        if (
+                          unauthenticatedSocials.length === 0 &&
+                          rateLimitedSocials.length === 0
+                        ) {
+                          return null;
+                        }
+                        const unauthLabel =
                           unauthenticatedSocials.length === 1
                             ? `Akun ${unauthenticatedSocials[0]} belum terhubung`
                             : `Akun medsos belum terhubung (${unauthenticatedSocials.length})`;
+                        const singleRateLimited = rateLimitedSocials[0];
+                        const singleRemaining = singleRateLimited
+                          ? formatCooldownRemaining(
+                              singleRateLimited.readiness.cooldownUntil
+                            )
+                          : null;
+                        const rateLimitedLabel =
+                          rateLimitedSocials.length === 1
+                            ? `Akun ${singleRateLimited.source} jeda rate-limit${
+                                singleRemaining ? ` (${singleRemaining})` : ''
+                              }`
+                            : `Akun medsos jeda rate-limit (${rateLimitedSocials.length})`;
                         return (
-                          <span
-                            title={`Hubungkan akun di Pengaturan > Sumber Data (${unauthenticatedSocials.join(', ')}) agar penarikan medsos menghasilkan data.`}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-medium"
-                          >
-                            <AlertTriangle
-                              className="w-3 h-3 text-amber-600 shrink-0"
-                              aria-hidden="true"
-                            />
-                            <span>{label}</span>
-                          </span>
+                          <>
+                            {rateLimitedSocials.length > 0 && (
+                              <span
+                                title={`Akun ${rateLimitedSocials
+                                  .map((c) => c.source)
+                                  .join(
+                                    ', '
+                                  )} tetap terhubung, namun sedang terkena jeda rate-limit sementara. Penarikan otomatis dilanjutkan setelah cooldown berakhir.`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-50 text-sky-800 border border-sky-200 text-[10.5px] font-medium"
+                              >
+                                <Clock
+                                  className="w-3 h-3 text-sky-600 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>{rateLimitedLabel}</span>
+                              </span>
+                            )}
+                            {unauthenticatedSocials.length > 0 && (
+                              <span
+                                title={`Hubungkan akun di Pengaturan > Sumber Data (${unauthenticatedSocials.join(', ')}) agar penarikan medsos menghasilkan data.`}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10.5px] font-medium"
+                              >
+                                <AlertTriangle
+                                  className="w-3 h-3 text-amber-600 shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span>{unauthLabel}</span>
+                              </span>
+                            )}
+                          </>
                         );
                       })()}
                       {!isRowSyncing &&
