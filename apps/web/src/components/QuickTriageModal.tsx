@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ChevronDown,
   AlertCircle,
   Archive,
   CheckCircle2,
@@ -16,6 +17,7 @@ import {
   calculateFindingScore,
   Finding,
   FindingStatus,
+  hasContentMention,
   SourcePlatform,
   ThresholdConfig,
 } from '@signal/shared';
@@ -30,6 +32,7 @@ interface QuickTriageModalProps {
   rawFindings: Finding[];
   thresholdConfig: ThresholdConfig;
   monitoredHandles?: string[];
+  authorFreqMap?: Record<string, number>;
   onClose: () => void;
   onTriageItem: (findingId: string, nextStatus: FindingStatus) => void;
   onBulkTriage?: (findingIds: string[], nextStatus: FindingStatus) => void;
@@ -40,6 +43,7 @@ export function QuickTriageModal({
   rawFindings,
   thresholdConfig,
   monitoredHandles = [],
+  authorFreqMap,
   onClose,
   onTriageItem,
   onBulkTriage,
@@ -50,22 +54,31 @@ export function QuickTriageModal({
   const scoredQueue = useMemo(() => {
     return rawFindings.map((f) => ({
       finding: f,
-      score: calculateFindingScore(f, thresholdConfig, monitoredHandles),
+      hasMention: hasContentMention(f.quote),
+      score: calculateFindingScore(f, thresholdConfig, monitoredHandles, authorFreqMap),
     }));
-  }, [rawFindings, thresholdConfig, monitoredHandles]);
+  }, [rawFindings, thresholdConfig, monitoredHandles, authorFreqMap]);
 
   const priorityCount = useMemo(
-    () => scoredQueue.filter((x) => x.score.isMentionCollection).length,
+    () => scoredQueue.filter((x) => x.hasMention).length,
     [scoredQueue]
   );
 
   const lowScoreIds = useMemo(
     () =>
       scoredQueue
-        .filter((x) => !x.score.isMentionCollection)
+        .filter((x) => !x.hasMention && !x.score.passedThreshold)
         .map((x) => x.finding.id),
     [scoredQueue]
   );
+
+  const sourceCounts = useMemo(() => {
+    const counts = new Map<SourcePlatform, number>();
+    for (const f of rawFindings) {
+      counts.set(f.source, (counts.get(f.source) ?? 0) + 1);
+    }
+    return counts;
+  }, [rawFindings]);
 
   const availableSources = useMemo(
     () => Array.from(new Set(rawFindings.map((f) => f.source))),
@@ -75,7 +88,7 @@ export function QuickTriageModal({
   const filteredQueue = useMemo(() => {
     return scoredQueue
       .filter((x) => {
-        if (focusMode === 'priority' && !x.score.isMentionCollection) {
+        if (focusMode === 'priority' && !x.hasMention) {
           return false;
         }
         if (sourceFilter !== 'All' && x.finding.source !== sourceFilter) {
@@ -171,6 +184,7 @@ export function QuickTriageModal({
               <button
                 type="button"
                 onClick={() => setFocusMode('priority')}
+                title="Temuan belum berlabel yang memuat @username di isi kutipan (diurutkan dari skor tertinggi)"
                 className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold cursor-pointer ${
                   focusMode === 'priority'
                     ? 'bg-[#1A1AFF] text-white'
@@ -180,21 +194,27 @@ export function QuickTriageModal({
                 Prioritas &amp; Mention ({priorityCount})
               </button>
               {availableSources.length > 1 && (
-                <select
-                  value={sourceFilter}
-                  onChange={(e) =>
-                    setSourceFilter(e.target.value as 'All' | SourcePlatform)
-                  }
-                  aria-label="Filter sumber triage"
-                  className="h-7 px-2 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] text-[11px] font-medium text-[#121224]"
-                >
-                  <option value="All">Semua Sumber</option>
-                  {availableSources.map((src) => (
-                    <option key={src} value={src}>
-                      {src}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative inline-flex items-center shrink-0">
+                  <select
+                    value={sourceFilter}
+                    onChange={(e) =>
+                      setSourceFilter(e.target.value as 'All' | SourcePlatform)
+                    }
+                    aria-label="Filter sumber triage"
+                    className="appearance-none h-7 pl-2.5 pr-7 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] hover:border-[#B9B6CC] text-[11px] font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[195px] truncate transition-colors"
+                  >
+                    <option value="All">Semua Sumber ({rawFindings.length})</option>
+                    {availableSources.map((src) => (
+                      <option key={src} value={src}>
+                        {src} ({sourceCounts.get(src) ?? 0})
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#5B5A6E]"
+                  />
+                </div>
               )}
             </div>
 

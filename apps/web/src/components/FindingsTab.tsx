@@ -47,11 +47,12 @@ import {
   calculateFindingScore,
   classifyFindingHeuristic,
   decodeHtmlEntities,
-  findVerifiedMentionHandle,
+  extractContentMentions,
   fromSentimentLabelToStatus,
   getFindingDisplayStatusLabel,
   getFindingShortStatusLabel,
   getQuadrantDisplayLabel,
+  hasContentMention,
   isFindingIncludedInAnalysis,
   isGenericNoiseFinding,
   toSentimentLabel,
@@ -346,6 +347,8 @@ export function FindingsTab({
   const positiveCount = findings.filter(
     (f) => f.status === 'Positif / Delighter'
   ).length;
+  const activeCount = findings.length - archivedCount;
+  const labeledCount = painCount + workaroundCount + positiveCount;
   const analysisIncludedCount = findings.filter((f) =>
     isFindingIncludedInAnalysis(f)
   ).length;
@@ -419,20 +422,34 @@ export function FindingsTab({
     [findings]
   );
 
-  const mentionCollectionCount = useMemo(
-    () =>
-      findings.filter(
-        (f) =>
-          f.status !== 'Noise / Archived' &&
-          calculateFindingScore(
-            f,
-            thresholdConfig,
-            monitoredHandles,
-            authorFreqMap
-          ).isMentionCollection
-      ).length,
-    [findings, thresholdConfig, monitoredHandles, authorFreqMap]
-  );
+  const { activeMentionCount, rawMentionCount, archivedMentionCount } = useMemo(() => {
+    let active = 0;
+    let raw = 0;
+    let archived = 0;
+    for (const f of findings) {
+      if (!hasContentMention(f.quote)) continue;
+      if (f.status === 'Noise / Archived') {
+        archived += 1;
+      } else {
+        active += 1;
+        if (f.status === 'Raw / Perlu Triage') {
+          raw += 1;
+        }
+      }
+    }
+    return {
+      activeMentionCount: active,
+      rawMentionCount: raw,
+      archivedMentionCount: archived,
+    };
+  }, [findings]);
+
+  const displayedMentionCount =
+    statusFilter === 'Raw / Perlu Triage'
+      ? rawMentionCount
+      : statusFilter === 'Noise / Archived'
+        ? archivedMentionCount
+        : activeMentionCount;
 
   const baseFindingsForChannels = useMemo(() => {
     const q = searchQuery.toLowerCase().trim();
@@ -512,15 +529,8 @@ export function FindingsTab({
   const filteredFindings = useMemo(() => {
     const base = baseFindingsForChannels.filter((f) => {
       const matchesSource = sourceFilter === 'All' || f.source === sourceFilter;
-      const scoreInfo = calculateFindingScore(
-        f,
-        thresholdConfig,
-        monitoredHandles,
-        authorFreqMap
-      );
       const matchesMention =
-        !mentionCollectionOnly ||
-        (f.status !== 'Noise / Archived' && scoreInfo.isMentionCollection);
+        !mentionCollectionOnly || hasContentMention(f.quote);
       return matchesSource && matchesMention;
     });
 
@@ -962,7 +972,7 @@ export function FindingsTab({
   return (
     <div className="flex flex-col h-full bg-[#F4EFE2]">
       {/* Baris 1: Search, Sumber, Keyword, Sort, View Toggle & Main Actions */}
-      <div className="px-5 sm:px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/85 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+      <div className="px-5 sm:px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/85 flex flex-wrap 2xl:flex-nowrap items-center justify-between gap-2">
         {/* Left: Search + Compact Dropdowns */}
         <div className="flex flex-wrap lg:flex-nowrap items-center gap-1.5 min-w-0">
           <div className="relative w-full sm:w-[155px] xl:w-[175px] shrink-0">
@@ -976,14 +986,14 @@ export function FindingsTab({
             />
           </div>
 
-          <div className="relative shrink-0">
+          <div className="relative inline-flex items-center shrink-0">
             <select
               value={sourceFilter}
               onChange={(e) =>
                 setSourceFilter(e.target.value as 'All' | SourcePlatform)
               }
               aria-label="Filter sumber"
-              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-2.5 pr-7 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[140px] xl:max-w-[155px] truncate"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] hover:border-[#B9B6CC] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[210px] truncate transition-colors"
             >
               <option value="All">
                 Semua Sumber ({baseFindingsForChannels.length})
@@ -996,16 +1006,16 @@ export function FindingsTab({
             </select>
             <ChevronDown
               aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5B5A6E]"
             />
           </div>
 
-          <div className="relative shrink-0">
+          <div className="relative inline-flex items-center shrink-0">
             <select
               value={selectedKeywordId}
               onChange={(e) => onSelectKeywordId(e.target.value)}
               aria-label="Filter keyword"
-              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-2.5 pr-7 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[145px] xl:max-w-[165px] truncate"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] hover:border-[#B9B6CC] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[220px] truncate transition-colors"
             >
               <option value="All">Semua Keyword ({findings.length})</option>
               {versionKeywords.map((kw) => {
@@ -1019,13 +1029,13 @@ export function FindingsTab({
             </select>
             <ChevronDown
               aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5B5A6E]"
             />
           </div>
 
           {/* Sort Dropdown */}
-          <div className="relative flex items-center shrink-0">
-            <ArrowUpDown className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2 pointer-events-none" />
+          <div className="relative inline-flex items-center shrink-0">
+            <ArrowUpDown className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <select
               value={sortBy}
               onChange={(e) =>
@@ -1034,7 +1044,7 @@ export function FindingsTab({
                 )
               }
               aria-label="Urutkan Temuan"
-              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-7 pr-6 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[125px] truncate"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] hover:border-[#B9B6CC] rounded-lg pl-8 pr-8 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[180px] truncate transition-colors"
             >
               <option value="newest">Terbaru</option>
               <option value="score">Skor Tertinggi</option>
@@ -1043,7 +1053,7 @@ export function FindingsTab({
             </select>
             <ChevronDown
               aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5B5A6E]"
             />
           </div>
         </div>
@@ -1234,6 +1244,7 @@ export function FindingsTab({
               setSentimentFilter('All');
               onStatusFilterChange?.('All');
             }}
+            title={`Semua temuan belum diarsipkan (${labeledCount} sudah berlabel, ${rawCount} belum berlabel)`}
             className={`inline-flex items-center h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
               statusFilter !== 'Raw / Perlu Triage' &&
               statusFilter !== 'Noise / Archived' &&
@@ -1242,7 +1253,7 @@ export function FindingsTab({
                 : 'bg-[#FCFBF7] text-[#4A4754] border-[#DFD7C5] hover:bg-[#EFE9DA]'
             }`}
           >
-            Aktif ({findings.length - archivedCount})
+            Aktif ({activeCount})
           </button>
 
           <button
@@ -1254,6 +1265,7 @@ export function FindingsTab({
                 statusFilter === 'Raw / Perlu Triage' ? 'All' : 'Raw / Perlu Triage'
               );
             }}
+            title="Temuan aktif yang belum diberi label sentimen (Pain Point, Workaround, atau Positif)"
             className={`inline-flex items-center h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
               statusFilter === 'Raw / Perlu Triage'
                 ? 'bg-[#1D28F2] text-white border-[#1D28F2]'
@@ -1262,6 +1274,15 @@ export function FindingsTab({
           >
             Perlu Label ({rawCount})
           </button>
+
+          {activeCount > 0 && (
+            <span
+              title={`${labeledCount} dari ${activeCount} temuan aktif sudah memiliki label sentimen (${painCount} Pain, ${workaroundCount} Workaround, ${positiveCount} Positif)`}
+              className="inline-flex items-center h-8 px-2.5 rounded-lg bg-[#EFE9DA] border border-[#DFD7C5] text-[11px] font-medium text-[#5B5A6E] tabular-nums"
+            >
+              Berlabel: {labeledCount}/{activeCount}
+            </span>
+          )}
 
           <button
             type="button"
@@ -1307,7 +1328,7 @@ export function FindingsTab({
         </div>
 
         <div className="flex items-center gap-2 shrink-0 flex-wrap">
-          <div className="relative shrink-0">
+          <div className="relative inline-flex items-center shrink-0">
             <select
               value={
                 statusFilter === 'Raw / Perlu Triage' ||
@@ -1327,12 +1348,12 @@ export function FindingsTab({
                 setSentimentFilter(nextVal);
               }}
               aria-label="Filter sentimen"
-              className={`appearance-none h-8 bg-[#FCFBF7] border rounded-lg pl-2.5 pr-7 text-xs font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer ${
+              className={`appearance-none h-8 bg-[#FCFBF7] border rounded-lg pl-3 pr-8 text-xs font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer transition-colors ${
                 activeSentimentFilter !== 'All' &&
                 statusFilter !== 'Raw / Perlu Triage' &&
                 statusFilter !== 'Noise / Archived'
                   ? 'border-[#1D28F2] text-[#1D28F2] font-semibold bg-[#EEF0FF]'
-                  : 'border-[#D5CCB8] text-[#121224]'
+                  : 'border-[#D5CCB8] hover:border-[#B9B6CC] text-[#121224]'
               }`}
             >
               <option value="All">Sentimen: Semua</option>
@@ -1342,7 +1363,7 @@ export function FindingsTab({
             </select>
             <ChevronDown
               aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#5B5A6E]"
             />
           </div>
 
@@ -1350,7 +1371,7 @@ export function FindingsTab({
             type="button"
             onClick={() => setMentionCollectionOnly((prev) => !prev)}
             aria-pressed={mentionCollectionOnly}
-            title="Saring temuan prioritas yang menyebut akun/aplikasi terdaftar"
+            title="Saring temuan yang memuat @username di dalam isi teks kutipan"
             className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
               mentionCollectionOnly
                 ? 'bg-[#1D28F2] text-white border-[#1D28F2] shadow-xs'
@@ -1363,7 +1384,7 @@ export function FindingsTab({
                 mentionCollectionOnly ? 'text-white/90' : 'text-[#5B5A6E]'
               }`}
             >
-              {mentionCollectionCount}
+              {displayedMentionCount}
             </span>
           </button>
         </div>
@@ -1398,10 +1419,8 @@ export function FindingsTab({
                 monitoredHandles,
                 authorFreqMap
               );
-              const verifiedMentionHandle = findVerifiedMentionHandle(
-                finding,
-                monitoredHandles
-              );
+              const contentMentionHandle =
+                extractContentMentions(finding.quote)[0] ?? null;
               const decodedQuoteText = decodeHtmlEntities(finding.quote);
               const suggestions = allProjectLabels.filter(
                 (lbl) => !finding.labels.includes(lbl)
@@ -1723,10 +1742,10 @@ export function FindingsTab({
                             );
                           })()
                         ) : null}
-                        {verifiedMentionHandle && (
+                        {contentMentionHandle && (
                           <span className="inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 text-[10.5px] font-bold bg-[#F4EFE2] text-[#1A1AFF] border border-[#1A1AFF]">
                             <AtSign className="w-2.5 h-2.5" />
-                            {verifiedMentionHandle.replace(/^@/, '')}
+                            {contentMentionHandle.replace(/^@/, '')}
                           </span>
                         )}
 
@@ -2066,6 +2085,7 @@ export function FindingsTab({
         rawFindings={rawFindings}
         thresholdConfig={thresholdConfig}
         monitoredHandles={monitoredHandles}
+        authorFreqMap={authorFreqMap}
         onClose={() => setIsQuickTriageOpen(false)}
         onTriageItem={(id, status) => onUpdateFinding(id, { status })}
         onBulkTriage={(ids, status) => {

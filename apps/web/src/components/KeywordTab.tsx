@@ -30,6 +30,7 @@ import {
   calculateFindingScore,
   formatScrapeBreakdown,
   getChannelReadiness,
+  hasContentMention,
   normalizeKeywordScopeConfig,
 } from '@signal/shared';
 import { SourceIcon } from './SourceBadge';
@@ -726,14 +727,7 @@ export function KeywordTab({
               ).length;
               const kwValidCount = kwPain + kwWork + kwPos;
               const kwMentions = kwFindings.filter(
-                (f) =>
-                  f.status !== 'Noise / Archived' &&
-                  calculateFindingScore(
-                    f,
-                    thresholdConfig,
-                    monitoredHandles,
-                    authorFreqMap
-                  ).isMentionCollection
+                (f) => f.status !== 'Noise / Archived' && hasContentMention(f.quote)
               ).length;
 
               const isRowSyncing = isRowRunningState(kw);

@@ -9,10 +9,13 @@ const {
   classifyFindingHeuristic,
   deduplicateFindings,
   detectStructuralSpam,
+  extractContentMentions,
   extractCoreQueryTerms,
+  findVerifiedMentionHandle,
   getAllowedSourcesForScope,
   getChannelReadiness,
   getDefaultSelectedSources,
+  hasContentMention,
   isFindingMappedToEmpathy,
   isWithinDateRange,
   matchesCoreQueryTerms,
@@ -832,5 +835,36 @@ const evidenceLookupReply = await orchestrator.generateHumanTalkReply({
   researcherMessage: 'Cek bukti terkait',
 });
 assert.match(evidenceLookupReply.replyText, /FND-101/);
+
+// Content-only @mention extraction & author/email/URL exclusion checks
+assert.deepEqual(extractContentMentions('Halo @halobca tolong cek transaksi @budi_01.'), [
+  '@halobca',
+  '@budi_01',
+]);
+assert.equal(hasContentMention('Halo @halobca tolong cek'), true);
+assert.equal(hasContentMention('Hubungi cs@bca.co.id atau admin@halobca.com'), false);
+assert.equal(hasContentMention('Lihat https://www.tiktok.com/@akun_resmi/video/123'), false);
+assert.equal(hasContentMention('Cek www.threads.net/@halobca sekarang'), false);
+assert.equal(
+  findVerifiedMentionHandle(
+    { quote: 'Aplikasi tidak bisa buka menu transfer', author: '@halobca', mentionedAccount: '@halobca' },
+    ['@halobca']
+  ),
+  null
+);
+assert.equal(
+  findVerifiedMentionHandle(
+    { quote: 'Email cs@bca.co.id atau buka https://threads.net/@bca', author: '@user1' },
+    ['@bca', 'bca']
+  ),
+  null
+);
+assert.equal(
+  findVerifiedMentionHandle(
+    { quote: 'Min @halobca kok OTP tidak masuk', author: '@user1' },
+    ['@halobca']
+  ),
+  '@halobca'
+);
 
 console.log('[verify-core] All core production assertions passed.');

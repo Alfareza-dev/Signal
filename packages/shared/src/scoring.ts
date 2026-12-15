@@ -32,9 +32,39 @@ function hasWordBoundaryMatch(haystack: string, needle: string): boolean {
   return re.test(haystack);
 }
 
+function stripUrlsAndEmails(text: string): string {
+  return decodeHtmlEntities(text || '')
+    .replace(/(?:https?:\/\/|www\.)\S+|\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\/\S*/gi, ' ')
+    .replace(/\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b/g, ' ');
+}
+
+export function extractContentMentions(quote: string): string[] {
+  const sanitized = stripUrlsAndEmails(quote);
+  if (!sanitized) return [];
+
+  const mentions: string[] = [];
+  const seen = new Set<string>();
+  const re = /(?<![a-zA-Z0-9._%+/\-])@([a-zA-Z0-9_][a-zA-Z0-9_.]{1,29})/g;
+
+  for (const match of sanitized.matchAll(re)) {
+    const rawHandle = (match[1] || '').replace(/\.+$/, '');
+    if (rawHandle.length < 2 || !/[a-zA-Z0-9]/.test(rawHandle)) continue;
+    const lower = rawHandle.toLowerCase();
+    if (seen.has(lower)) continue;
+    seen.add(lower);
+    mentions.push(`@${rawHandle}`);
+  }
+
+  return mentions;
+}
+
+export function hasContentMention(quote: string): boolean {
+  return extractContentMentions(quote).length > 0;
+}
+
 /**
  * Verifies whether a finding genuinely mentions one of the target handles/brands
- * in its quote text or author field (never blindly trusting unverified flags).
+ * inside its quote text (never matching author username, emails, or URLs).
  */
 export function findVerifiedMentionHandle(
   input: {
@@ -44,11 +74,12 @@ export function findVerifiedMentionHandle(
   },
   targetTerms: string[] = []
 ): string | null {
-  const lowerQuote = decodeHtmlEntities(input.quote || '').toLowerCase();
-  const cleanAuthor = decodeHtmlEntities(input.author || '')
-    .trim()
-    .replace(/^@+/, '')
-    .toLowerCase();
+  const sanitizedQuote = stripUrlsAndEmails(input.quote || '');
+  const sanitizedLowerQuote = sanitizedQuote.toLowerCase();
+  const contentMentions = extractContentMentions(input.quote || '');
+  const contentMentionSet = new Set(
+    contentMentions.map((m) => m.replace(/^@+/, '').toLowerCase())
+  );
   const rawMentioned = (input.mentionedAccount || '').trim();
   const cleanMentioned = rawMentioned.replace(/^@+/, '').toLowerCase();
 
@@ -61,29 +92,28 @@ export function findVerifiedMentionHandle(
 
     if (isAtHandle) {
       if (
-        hasWordBoundaryMatch(lowerQuote, `@${clean}`) ||
-        lowerQuote.includes(`@${clean}`) ||
-        cleanAuthor === clean ||
-        (clean.length >= 4 && hasWordBoundaryMatch(lowerQuote, clean))
+        contentMentionSet.has(clean) ||
+        hasWordBoundaryMatch(sanitizedLowerQuote, `@${clean}`) ||
+        (clean.length >= 4 && hasWordBoundaryMatch(sanitizedLowerQuote, clean))
       ) {
-        return rawMentioned || trimmed;
+        return contentMentions.find((m) => m.toLowerCase() === `@${clean}`) || rawMentioned || trimmed;
       }
-    } else if (
-      cleanAuthor === clean ||
-      hasWordBoundaryMatch(lowerQuote, clean)
-    ) {
-      return rawMentioned || trimmed;
+    } else if (hasWordBoundaryMatch(sanitizedLowerQuote, clean)) {
+      return contentMentions.find((m) => m.toLowerCase() === `@${clean}`) || rawMentioned || trimmed;
     }
   }
 
   if (cleanMentioned.length >= 3 && !MENTION_STOP_WORDS.has(cleanMentioned)) {
     if (
-      lowerQuote.includes(`@${cleanMentioned}`) ||
-      cleanAuthor === cleanMentioned ||
+      contentMentionSet.has(cleanMentioned) ||
+      hasWordBoundaryMatch(sanitizedLowerQuote, `@${cleanMentioned}`) ||
       (cleanMentioned.length >= 4 &&
-        hasWordBoundaryMatch(lowerQuote, cleanMentioned))
+        hasWordBoundaryMatch(sanitizedLowerQuote, cleanMentioned))
     ) {
-      return rawMentioned;
+      return (
+        contentMentions.find((m) => m.toLowerCase() === `@${cleanMentioned}`) ||
+        rawMentioned
+      );
     }
   }
 
