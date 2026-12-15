@@ -13,9 +13,8 @@ import {
   ListChecks,
   MessageSquare,
   Plug,
-  Rocket,
+  Plus,
   Sliders,
-  Sparkles,
   Tags,
   X,
 } from 'lucide-react';
@@ -154,7 +153,7 @@ const WORKSPACE_STEPS: TourStep[] = [
       tab: 'Empathy Map',
       openSidebar: false,
     },
-    Icon: Sparkles,
+    Icon: Layers,
   },
   {
     id: 'workspace-synthesis',
@@ -681,7 +680,7 @@ export function AppTourModal({
                     onClick={onStartNewProject}
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors shadow-xs"
                   >
-                    <Rocket className="w-3.5 h-3.5" aria-hidden={true} />
+                    <Plus className="w-3.5 h-3.5" aria-hidden={true} />
                     <span>Buat Project Sekarang</span>
                   </button>
                 )}

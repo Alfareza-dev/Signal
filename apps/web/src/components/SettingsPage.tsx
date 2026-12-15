@@ -85,7 +85,7 @@ const SECTIONS: {
 }[] = [
   {
     id: 'ai-engine',
-    label: 'AI Engine',
+    label: 'Koneksi AI',
     desc: 'Mode lokal, pengelompokan & model AI',
     icon: Cpu,
   },
@@ -3017,7 +3017,7 @@ export function SettingsPage({
               </p>
               <p className="text-[11px] text-[#5B5A6E] mt-0.5">
                 {pendingImportBackup?.hasSettings
-                  ? 'Perbarui pengaturan AI Engine, Sumber Data, dan Metodologi Riset sesuai file.'
+                  ? 'Perbarui pengaturan Koneksi AI, Sumber Data, dan Metodologi Riset sesuai file.'
                   : 'File cadangan ini tidak menyertakan konfigurasi workspace.'}
               </p>
             </div>

@@ -481,7 +481,7 @@ export function EmpathyMapTab({
               targetEligibleCount === 0
                 ? 'Belum ada temuan aktif yang bisa dipetakan oleh AI.'
                 : selectedExternalBadge.isUnconfigured
-                ? 'LLM Eksternal belum dikonfigurasi — atur di Pengaturan > Mesin AI'
+                ? 'LLM Eksternal belum dikonfigurasi. Atur di Pengaturan > Koneksi AI'
                 : isRemapMode
                 ? `Petakan ulang ${aiMappedEligibleCount} draf AI (penempatan manual tetap aman).`
                 : undefined
@@ -580,7 +580,7 @@ export function EmpathyMapTab({
                 onClick={onOpenSettings}
                 className="underline font-bold text-rose-900 cursor-pointer"
               >
-                Atur AI →
+                Atur AI
               </button>
             )}
             <button

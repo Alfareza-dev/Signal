@@ -446,10 +446,10 @@ export function AISynthesisTab({
     setSynthesisError(offlineMessage);
     notify({
       type: 'error',
-      title: 'Koneksi AI Engine Bermasalah',
+      title: 'Koneksi AI Bermasalah',
       source: 'AI Synthesis',
       message: offlineMessage,
-      actionLabel: 'Cek AI Engine →',
+      actionLabel: 'Cek Pengaturan AI',
       actionTarget: 'settings_ai',
     });
   };
@@ -1016,7 +1016,7 @@ export function AISynthesisTab({
                                 }
                                 title="Hapus kutipan dari cluster"
                                 aria-label={`Hapus ${cf.id} dari cluster`}
-                                className="p-0.5 rounded text-[#8C8798] hover:text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer transition-colors disabled:opacity-50"
+                                className="p-0.5 rounded text-[#5B5A6E] hover:text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer transition-colors disabled:opacity-50"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>

@@ -173,10 +173,10 @@ export function getAiModeTooltips(settings?: WorkspaceSettings): {
 } {
   const ext = resolveActualExternalConfig(settings);
   return {
-    local: 'Engine Lokal — MiniLM-L12-v2 & Smart Pre-Filter (Anti-Spam, CS Filter & Clustering)',
+    local: 'Engine Lokal: MiniLM-L12-v2 & Smart Pre-Filter (Anti-Spam, CS Filter & Clustering)',
     external: ext.isConfigured
       ? `LLM Eksternal · ${ext.model}`
-      : 'LLM Eksternal belum diatur — buka Pengaturan > Mesin AI',
+      : 'LLM Eksternal belum diatur. Buka Pengaturan > Koneksi AI',
   };
 }
 

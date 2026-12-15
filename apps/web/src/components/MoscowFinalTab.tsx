@@ -501,7 +501,7 @@ export function MoscowFinalTab({
                                   }
                                   className="w-full px-2 py-1 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-[10.5px] font-medium text-[#121224] cursor-pointer"
                                 >
-                                  <option value="">Impact: —</option>
+                                  <option value="">Impact: -</option>
                                   <option value="High">Impact: Tinggi</option>
                                   <option value="Medium">Impact: Sedang</option>
                                   <option value="Low">Impact: Rendah</option>
@@ -518,7 +518,7 @@ export function MoscowFinalTab({
                                   }
                                   className="w-full px-2 py-1 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] text-[10.5px] font-medium text-[#121224] cursor-pointer"
                                 >
-                                  <option value="">Effort: —</option>
+                                  <option value="">Effort: -</option>
                                   <option value="Small">Effort: Kecil</option>
                                   <option value="Medium">Effort: Sedang</option>
                                   <option value="Large">Effort: Besar</option>

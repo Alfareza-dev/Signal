@@ -129,7 +129,7 @@ export function formatGatewayOrHtmlError(
     /504\s+gateway\s+timeout|gateway\s+time-?out|error\s+524/i.test(trimmed)
   ) {
     const codeLabel = status && GATEWAY_HTTP_STATUSES.has(status) ? status : 504;
-    return `Waktu tunggu server habis (${codeLabel} Gateway Timeout). Proses sedang berat — tunggu beberapa saat lalu coba lagi.`;
+    return `Waktu tunggu server habis (${codeLabel} Gateway Timeout). Proses sedang berat, tunggu beberapa saat lalu coba lagi.`;
   }
 
   if (status === 429 || /429\s+too\s+many\s+requests/i.test(trimmed)) {

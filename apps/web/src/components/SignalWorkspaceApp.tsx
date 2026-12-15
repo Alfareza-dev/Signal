@@ -447,7 +447,7 @@ export function SignalWorkspaceApp({
               ? `Sesi ${sessionExpiredSources[0]} Berakhir`
               : `${sessionExpiredSources.length} Sesi Akun Berakhir`,
           source: sessionExpiredSources.join(', '),
-          message: `Sesi login berakhir pada ${sessionExpiredSources.join(', ')} — silakan hubungkan ulang di Pengaturan Sumber Data.`,
+          message: `Sesi login berakhir pada ${sessionExpiredSources.join(', ')}. Silakan hubungkan ulang di Pengaturan Sumber Data.`,
           actionLabel: hasSocial ? 'Buka Pengaturan Sumber Data' : undefined,
           actionTarget: hasSocial ? 'settings_channels' : undefined,
         });
@@ -462,7 +462,7 @@ export function SignalWorkspaceApp({
               ? `${unconfiguredSources[0]} Dilewati`
               : `${unconfiguredSources.length} Platform Dilewati`,
           source: unconfiguredSources.join(', '),
-          message: `${unconfiguredSources.length} platform dilewati (${unconfiguredSources.join(', ')}) — belum ada akun aktif di Pengaturan Sumber Data.`,
+          message: `${unconfiguredSources.length} platform dilewati (${unconfiguredSources.join(', ')}) karena belum ada akun aktif di Pengaturan Sumber Data.`,
           actionLabel: hasSocial ? 'Buka Pengaturan Sumber Data' : undefined,
           actionTarget: hasSocial ? 'settings_channels' : undefined,
         });
@@ -477,7 +477,7 @@ export function SignalWorkspaceApp({
               ? `Kendala ${rateLimitedSources[0]}`
               : `Kendala ${rateLimitedSources.length} Platform`,
           source: rateLimitedSources.join(', '),
-          message: `Kendala penarikan pada ${rateLimitedSources.join(', ')} — akun atau akses sedang dibatasi sementara oleh platform.`,
+          message: `Kendala penarikan pada ${rateLimitedSources.join(', ')}. Akun atau akses sedang dibatasi sementara oleh platform.`,
           actionLabel: hasSocial ? 'Buka Pengaturan Sumber Data' : undefined,
           actionTarget: hasSocial ? 'settings_channels' : undefined,
         });
@@ -611,7 +611,7 @@ export function SignalWorkspaceApp({
             title: `${priorityMatches.length} Temuan Prioritas / Mention Baru`,
             source: 'Triage & Prioritas',
             message: `${priorityMatches.length} temuan baru pada "${label}" memenuhi skor threshold atau menyebut akun Deteksi Mention.`,
-            actionLabel: 'Tinjau Temuan →',
+            actionLabel: 'Tinjau Temuan',
             actionTarget: 'findings',
           });
         }
@@ -1226,7 +1226,7 @@ export function SignalWorkspaceApp({
             message: incoming.error || incoming.message,
             ...(incoming.kind !== 'findings_auto_triage'
               ? {
-                  actionLabel: 'Cek AI Engine →',
+                  actionLabel: 'Cek Pengaturan AI',
                   actionTarget: 'settings_ai' as const,
                 }
               : {}),
@@ -3264,7 +3264,7 @@ export function SignalWorkspaceApp({
         title: 'Auto-Isi Empathy Map Gagal',
         source: 'Empathy Map',
         message,
-        actionLabel: 'Cek Pengaturan AI →',
+        actionLabel: 'Cek Pengaturan AI',
         actionTarget: 'settings_ai',
       });
       throw err;
@@ -3366,7 +3366,7 @@ export function SignalWorkspaceApp({
           err,
           'Gagal menjalankan ekstraksi sintesis AI'
         ),
-        actionLabel: 'Cek AI Engine →',
+        actionLabel: 'Cek Pengaturan AI',
         actionTarget: 'settings_ai',
       });
       throw err;
@@ -5012,12 +5012,12 @@ export function SignalWorkspaceApp({
                                     message: extractApiErrorMessage(
                                       err,
                                       payload.messageType === 'ai_chat'
-                                        ? 'Gagal menghubungi AI Engine.'
+                                        ? 'Gagal menghubungi layanan AI.'
                                         : 'Gagal menyimpan catatan poin.'
                                     ),
                                     ...(payload.messageType === 'ai_chat'
                                       ? {
-                                          actionLabel: 'Cek AI Engine →',
+                                          actionLabel: 'Cek Pengaturan AI',
                                           actionTarget: 'settings_ai',
                                         }
                                       : {}),

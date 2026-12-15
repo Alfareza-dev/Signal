@@ -442,7 +442,7 @@ export function ResumeTab({
                       }}
                       className="font-semibold text-[#1D28F2] hover:underline cursor-pointer"
                     >
-                      Cetak PDF →
+                      Cetak PDF
                     </button>
                   </div>
                 </div>

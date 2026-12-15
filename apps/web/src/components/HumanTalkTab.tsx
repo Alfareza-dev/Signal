@@ -522,7 +522,7 @@ export function HumanTalkTab({
         setAiError(
           err instanceof Error
             ? err.message
-            : 'Gagal menghubungi Signal AI. Periksa pengaturan AI Engine lalu coba lagi.'
+            : 'Gagal menghubungi Signal AI. Periksa pengaturan Koneksi AI lalu coba lagi.'
         );
       } finally {
         setIsAIThinking(false);
@@ -761,7 +761,7 @@ export function HumanTalkTab({
             onClick={onOpenSettings}
             className="underline font-bold cursor-pointer shrink-0"
           >
-            Atur Koneksi AI Engine
+            Atur Koneksi AI
           </button>
         </div>
       )}
@@ -1197,7 +1197,7 @@ export function HumanTalkTab({
                 onClick={onGoToMoscow}
                 className="font-semibold underline cursor-pointer shrink-0"
               >
-                Lihat di MoSCoW →
+                Lihat di MoSCoW
               </button>
             </div>
           )}
@@ -1548,7 +1548,7 @@ export function HumanTalkTab({
                     onClick={onOpenSettings}
                     className="underline font-semibold cursor-pointer shrink-0"
                   >
-                    Atur AI →
+                    Atur AI
                   </button>
                 </div>
               )}

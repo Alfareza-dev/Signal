@@ -12,6 +12,7 @@ import {
   CheckSquare,
   ChevronDown,
   ChevronRight,
+  Clock,
   Download,
   Heart,
   Info,
@@ -24,7 +25,6 @@ import {
   RotateCcw,
   Search,
   Share2,
-  Sparkles,
   Square,
   Wrench,
   X,
@@ -962,17 +962,17 @@ export function FindingsTab({
   return (
     <div className="flex flex-col h-full bg-[#F4EFE2]">
       {/* Baris 1: Search, Sumber, Keyword, Sort, View Toggle & Main Actions */}
-      <div className="px-5 sm:px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/85 flex flex-wrap items-center justify-between gap-2">
+      <div className="px-5 sm:px-6 py-2.5 border-b border-[#DFD7C5] bg-[#EFE9DA]/85 flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
         {/* Left: Search + Compact Dropdowns */}
-        <div className="flex flex-wrap items-center gap-2 min-w-0 flex-1">
-          <div className="relative flex-1 min-w-[165px] sm:max-w-[220px]">
-            <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 min-w-0">
+          <div className="relative w-full sm:w-[155px] xl:w-[175px] shrink-0">
+            <Search className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={searchQuery}
               onChange={(e) => onSearchQueryChange(e.target.value)}
               placeholder="Cari temuan..."
-              className="w-full h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-3 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2]"
+              className="w-full h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-2.5 text-xs text-[#121224] placeholder:text-[#5B5A6E] focus:outline-none focus:border-[#1D28F2]"
             />
           </div>
 
@@ -983,7 +983,7 @@ export function FindingsTab({
                 setSourceFilter(e.target.value as 'All' | SourcePlatform)
               }
               aria-label="Filter sumber"
-              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[175px] truncate"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-2.5 pr-7 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[140px] xl:max-w-[155px] truncate"
             >
               <option value="All">
                 Semua Sumber ({baseFindingsForChannels.length})
@@ -996,7 +996,7 @@ export function FindingsTab({
             </select>
             <ChevronDown
               aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
             />
           </div>
 
@@ -1005,7 +1005,7 @@ export function FindingsTab({
               value={selectedKeywordId}
               onChange={(e) => onSelectKeywordId(e.target.value)}
               aria-label="Filter keyword"
-              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-3 pr-8 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[190px] truncate"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-2.5 pr-7 text-xs font-semibold text-[#121224] focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[145px] xl:max-w-[165px] truncate"
             >
               <option value="All">Semua Keyword ({findings.length})</option>
               {versionKeywords.map((kw) => {
@@ -1019,13 +1019,13 @@ export function FindingsTab({
             </select>
             <ChevronDown
               aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
             />
           </div>
 
           {/* Sort Dropdown */}
           <div className="relative flex items-center shrink-0">
-            <ArrowUpDown className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2.5 pointer-events-none" />
+            <ArrowUpDown className="w-3.5 h-3.5 text-[#5B5A6E] absolute left-2 pointer-events-none" />
             <select
               value={sortBy}
               onChange={(e) =>
@@ -1034,7 +1034,7 @@ export function FindingsTab({
                 )
               }
               aria-label="Urutkan Temuan"
-              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-8 pr-7 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer"
+              className="appearance-none h-9 bg-[#FCFBF7] border border-[#D5CCB8] rounded-lg pl-7 pr-6 text-xs text-[#121224] font-medium focus:outline-none focus:border-[#1D28F2] cursor-pointer max-w-[125px] truncate"
             >
               <option value="newest">Terbaru</option>
               <option value="score">Skor Tertinggi</option>
@@ -1043,13 +1043,13 @@ export function FindingsTab({
             </select>
             <ChevronDown
               aria-hidden="true"
-              className="w-3.5 h-3.5 pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[#6B645C]"
+              className="w-3.5 h-3.5 pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 text-[#6B645C]"
             />
           </div>
         </div>
 
-        {/* Right: Reclustering badge + Kartu|Daftar + Aksi & AI Dropdown + Labeli Otomatis CTA */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        {/* Right: Reclustering badge + Kartu|Daftar + Aksi Lainnya Dropdown + Pilah Manual + Labeli Otomatis */}
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 shrink-0">
           {isReclustering && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2]">
               <Loader2 className="w-3 h-3 animate-spin" />
@@ -1062,7 +1062,7 @@ export function FindingsTab({
             <button
               type="button"
               onClick={() => setViewMode('cards')}
-              className={`inline-flex items-center gap-1 h-full px-2.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 h-full px-2 rounded-md text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'cards'
                   ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
                   : 'text-[#4A4754] border border-transparent hover:text-[#121224]'
@@ -1074,7 +1074,7 @@ export function FindingsTab({
             <button
               type="button"
               onClick={() => setViewMode('list')}
-              className={`inline-flex items-center gap-1 h-full px-2.5 rounded-md text-xs font-semibold transition-all cursor-pointer ${
+              className={`inline-flex items-center gap-1 h-full px-2 rounded-md text-xs font-semibold transition-all cursor-pointer ${
                 viewMode === 'list'
                   ? 'bg-[#EEF0FF] text-[#1D28F2] border border-[#CFD6FF]'
                   : 'text-[#4A4754] border border-transparent hover:text-[#121224]'
@@ -1085,17 +1085,17 @@ export function FindingsTab({
             </button>
           </div>
 
-          {/* Dropdown Aksi & AI + Labeli Otomatis */}
-          <div data-tour="findings-primary-action" className="inline-flex items-center gap-2">
+          {/* Dropdown Aksi Lainnya + Pilah Manual + Labeli Otomatis */}
+          <div data-tour="findings-primary-action" className="inline-flex items-center gap-1.5">
           <div className="relative" ref={actionsMenuRef}>
             <button
               type="button"
               aria-haspopup="menu"
               aria-expanded={isActionsMenuOpen}
               onClick={() => setIsActionsMenuOpen((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 h-9 px-3 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-lg border border-[#D5CCB8] bg-[#FCFBF7] hover:bg-[#F4EFE2] text-xs font-semibold text-[#121224] transition-colors cursor-pointer"
             >
-              <span>Aksi &amp; AI</span>
+              <span>Aksi Lainnya</span>
               <ChevronDown
                 aria-hidden="true"
                 className={`w-3.5 h-3.5 text-[#5B5A6E] transition-transform ${
@@ -1107,7 +1107,7 @@ export function FindingsTab({
             {isActionsMenuOpen && (
               <div
                 role="menu"
-                className="absolute right-0 top-full mt-1.5 z-40 w-72 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_14px_34px_rgba(18,18,36,0.16)] p-1.5 space-y-0.5"
+                className="absolute right-0 top-full mt-1.5 z-40 w-64 rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] shadow-[0_14px_34px_rgba(18,18,36,0.16)] p-1.5 space-y-0.5"
               >
                 <button
                   type="button"
@@ -1124,84 +1124,12 @@ export function FindingsTab({
                 >
                   <span className="inline-flex items-center gap-2 min-w-0">
                     <Archive className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0" />
-                    <span className="truncate">Saring Noise, CS &amp; Spam (Instan)</span>
+                    <span className="truncate">Saring Noise, CS &amp; Spam</span>
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
                     ({genericNoiseCount})
                   </span>
                 </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={
-                    isBulkProcessing ||
-                    isAiTriageRunning ||
-                    rawCount === 0 ||
-                    !hasExternalAi
-                  }
-                  title={
-                    !hasExternalAi
-                      ? 'LLM Eksternal belum dikonfigurasi — klik "Atur LLM Eksternal" di bawah untuk mengisi API Key/Endpoint'
-                      : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@4/batch) dengan LLM Eksternal'
-                  }
-                  onClick={() => {
-                    setIsActionsMenuOpen(false);
-                    void handleAutoTriageAction('ai_classify');
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <Sparkles
-                      className="w-3.5 h-3.5 text-[#1D28F2] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">Labeli Otomatis AI (LLM)</span>
-                  </span>
-                  <span className="font-mono text-[11px] font-semibold text-[#5B5A6E] tabular-nums">
-                    ({rawCount})
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  role="menuitem"
-                  disabled={rawCount === 0}
-                  title="Pilah manual satu per satu menggunakan shortcut keyboard 1-4 (tanpa AI)"
-                  onClick={() => {
-                    setIsActionsMenuOpen(false);
-                    setIsQuickTriageOpen(true);
-                  }}
-                  className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-medium text-[#121224] hover:bg-[#F4EFE2] flex items-center justify-between gap-2 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
-                >
-                  <span className="inline-flex items-center gap-2 min-w-0">
-                    <Keyboard
-                      className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0"
-                      aria-hidden="true"
-                    />
-                    <span className="truncate">Mode Pilah Manual (Shortcut 1-4)</span>
-                  </span>
-                  <span className="font-mono text-[11px] text-[#5B5A6E] tabular-nums">
-                    ({rawCount})
-                  </span>
-                </button>
-
-                {!hasExternalAi && onOpenSettings && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setIsActionsMenuOpen(false);
-                      onOpenSettings();
-                    }}
-                    className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 border border-amber-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
-                  >
-                    <span>LLM Eksternal belum diatur</span>
-                    <span className="underline shrink-0">Atur AI →</span>
-                  </button>
-                )}
-
-                <div className="my-1 border-t border-[#EFE9DA]" />
 
                 <button
                   type="button"
@@ -1264,7 +1192,7 @@ export function FindingsTab({
                 disabled={isBulkProcessing || isAiTriageRunning || !hasExternalAi}
                 title={
                   !hasExternalAi
-                    ? 'LLM Eksternal belum dikonfigurasi — buka Pengaturan > Mesin AI untuk mengisi API Key atau Endpoint'
+                    ? 'LLM Eksternal belum dikonfigurasi. Buka Pengaturan > Koneksi AI untuk mengisi API Key atau Endpoint'
                     : 'Jalankan Smart Pre-Filter noise/CS lalu labeli sisa temuan (@4/batch) dengan LLM Eksternal'
                 }
                 onClick={() => void handleAutoTriageAction('ai_classify')}
@@ -1522,7 +1450,7 @@ export function FindingsTab({
                         className={`p-0.5 rounded cursor-pointer transition-colors ${
                           selectedFindingIds.has(finding.id)
                             ? 'text-[#1D28F2]'
-                            : 'text-[#8C8798] hover:text-[#121224]'
+                            : 'text-[#5B5A6E] hover:text-[#121224]'
                         }`}
                       >
                         {selectedFindingIds.has(finding.id) ? (
@@ -1594,7 +1522,7 @@ export function FindingsTab({
                             onClick={() =>
                               triggerTriageUpdate(finding.id, s.suggestedStatus)
                             }
-                            title={`${s.reason} — klik untuk terapkan (${Math.round(s.confidence * 100)}%)`}
+                            title={`${s.reason}. Klik untuk terapkan (${Math.round(s.confidence * 100)}%)`}
                             className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer hover:opacity-85 ${badgeCls}`}
                           >
                             Saran:{' '}
@@ -1615,7 +1543,7 @@ export function FindingsTab({
 
                       {isQueuedForAi && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[10px] font-medium text-[#1D28F2]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#1D28F2] animate-pulse" />
+                          <Clock className="w-3 h-3 text-[#1D28F2] shrink-0" aria-hidden="true" />
                           <span>Menunggu AI...</span>
                         </span>
                       )}
@@ -2076,7 +2004,7 @@ export function FindingsTab({
                                   className={`p-0.5 rounded cursor-pointer shrink-0 ${
                                     selectedFindingIds.has(finding.id)
                                       ? 'text-[#1D28F2]'
-                                      : 'text-[#8C8798] hover:text-[#121224]'
+                                      : 'text-[#5B5A6E] hover:text-[#121224]'
                                   }`}
                                 >
                                   {selectedFindingIds.has(finding.id) ? (

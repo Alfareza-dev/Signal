@@ -496,8 +496,8 @@ export function KeywordDetailDrawer({
               />
               <p className="text-[11px] text-[#5B5A6E] leading-snug">
                 {operator === 'OR'
-                  ? 'Mode OR: pisahkan istilah dengan koma (,) atau OR — hasil cocok jika salah satu kata muncul.'
-                  : 'Mode AND: pisahkan istilah dengan koma (,) atau AND — hasil wajib memuat semua kata.'}
+                  ? 'Mode OR: pisahkan istilah dengan koma (,) atau OR. Hasil cocok jika salah satu kata muncul.'
+                  : 'Mode AND: pisahkan istilah dengan koma (,) atau AND. Hasil wajib memuat semua kata.'}
               </p>
               {!queryValidation.isValid && (
                 <p className="text-[11.5px] text-rose-700 font-medium leading-snug pt-0.5">

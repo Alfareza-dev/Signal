@@ -63,7 +63,7 @@ export function AiActionControl({
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border bg-amber-50 hover:bg-amber-100 border-amber-200 text-[11px] font-semibold text-amber-800 max-w-[260px] truncate cursor-pointer transition-colors"
             >
               <Settings2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-              <span className="truncate">Atur LLM Eksternal →</span>
+              <span className="truncate">Atur Koneksi AI</span>
             </button>
           ) : (
             <span

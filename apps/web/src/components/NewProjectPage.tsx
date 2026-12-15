@@ -1004,7 +1004,7 @@ export function NewProjectPage({
                                         }}
                                         className="text-[10.5px] font-semibold text-[#1D28F2] hover:underline cursor-pointer"
                                       >
-                                        Hubungkan →
+                                        Hubungkan
                                       </button>
                                     )}
                                   </div>
