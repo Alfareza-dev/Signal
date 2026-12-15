@@ -130,6 +130,8 @@ export interface SynthesisClusterContextInput {
     score?: number | null;
     interactions?: number;
     isDirectTag?: boolean;
+    quadrant?: string | null;
+    empathyInsight?: string | null;
   }[];
 }
 
@@ -1054,6 +1056,15 @@ export class AiOrchestratorService {
           evidenceQuotes: c.evidenceQuotes.map((q) => ({
             code: q.id,
             text: q.quote.replace(/\s+/g, ' ').trim().slice(0, 280),
+            quadrant: q.quadrant ?? null,
+            ...(q.empathyInsight
+              ? {
+                  empathyInsight: q.empathyInsight
+                    .replace(/\s+/g, ' ')
+                    .trim()
+                    .slice(0, 180),
+                }
+              : {}),
             sentimentLabel: q.sentimentLabel ?? null,
             score: q.score ?? 0,
           })),

@@ -5,6 +5,7 @@ import {
   extractAuthorRating,
   fromSentimentLabelToStatus,
   isGenericNoiseFinding,
+  isValidEmpathyQuadrant,
   toSentimentLabel,
 } from '@signal/shared';
 import { prisma } from '../prisma';
@@ -564,9 +565,12 @@ export async function runLocalSemanticClustering(
     options?.similarityThreshold ?? settings?.clusteringSimilarityThreshold ?? 0.52
   );
 
-  // Strictly include ONLY findings opted into active analysis (isIncludedInAnalysis === true and not archived)
+  // Strictly include ONLY findings mapped to Empathy Map and opted into active analysis
   const candidateFindings = version.findings.filter(
-    (f) => Boolean(f.isIncludedInAnalysis) && f.status !== FindingStatusEnum.noise
+    (f) =>
+      Boolean(f.isIncludedInAnalysis) &&
+      f.status !== FindingStatusEnum.noise &&
+      isValidEmpathyQuadrant(f.empathyQuadrant)
   );
   const activeCodes = new Set(candidateFindings.map((f) => f.code));
 
@@ -627,7 +631,7 @@ export async function runLocalSemanticClustering(
         : statusMap[f.status];
       return {
         code: f.code,
-        quote: f.quote,
+        quote: f.empathyCleanedQuote?.trim() || f.quote,
         author: f.author,
         source: f.source,
         status: resolvedStatus,

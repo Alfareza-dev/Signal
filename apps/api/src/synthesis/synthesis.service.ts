@@ -11,6 +11,7 @@ import {
   AutoPopulateEmpathyMapResponseDto,
   classifyFindingHeuristic,
   ClusteringScope,
+  isValidEmpathyQuadrant,
 } from '@signal/shared';
 import { createHash } from 'crypto';
 import { AiBackgroundJobService } from '../ai/ai-background-job.service';
@@ -138,9 +139,12 @@ export class SynthesisService {
       };
     }
 
-    // Offline / fallback clustering: ONLY process findings flagged isIncludedInAnalysis === true
+    // Offline / fallback clustering: ONLY process findings mapped to Empathy Map & included in analysis
     const eligibleFindings = version.findings.filter(
-      (f) => Boolean(f.isIncludedInAnalysis) && f.status !== FindingStatusEnum.noise
+      (f) =>
+        Boolean(f.isIncludedInAnalysis) &&
+        f.status !== FindingStatusEnum.noise &&
+        isValidEmpathyQuadrant(f.empathyQuadrant)
     );
     const activeCodes = new Set(eligibleFindings.map((f) => f.code));
 
@@ -537,14 +541,19 @@ export class SynthesisService {
       );
     }
 
-    const activeAnalysisFindings = version.findings.filter(
-      (f) => Boolean(f.isIncludedInAnalysis) && f.status !== FindingStatusEnum.noise
+    const empathyMappedFindings = version.findings.filter(
+      (f) =>
+        Boolean(f.isIncludedInAnalysis) &&
+        f.status !== FindingStatusEnum.noise &&
+        isValidEmpathyQuadrant(f.empathyQuadrant)
     );
-    const activeAnalysisCodes = new Set(activeAnalysisFindings.map((f) => f.code));
+    const empathyMappedCodes = new Set(
+      empathyMappedFindings.map((f) => f.code)
+    );
 
-    if (activeAnalysisFindings.length === 0) {
+    if (empathyMappedFindings.length === 0) {
       throw new BadRequestException(
-        'Belum ada temuan yang dicentang sebagai "Sertakan menjadi bahan analisa". Centang minimal 1 temuan di tab Hasil Temuan.'
+        'Empathy Map belum terisi. Petakan minimal 1 kutipan ke kuadran Says, Thinks, Feels, atau Does di tab Empathy Map sebelum menjalankan Generate Sintesis AI.'
       );
     }
 
@@ -557,18 +566,18 @@ export class SynthesisService {
       selectedClusters = version.clusters;
     }
 
-    // Keep only clusters that still hold at least 1 active analysis finding
+    // Keep only clusters that still hold at least 1 Empathy Map mapped finding
     selectedClusters = selectedClusters.filter((c) => {
       const ids = Array.isArray(c.findingIds) ? (c.findingIds as string[]) : [];
-      return ids.some((id) => activeAnalysisCodes.has(id));
+      return ids.some((id) => empathyMappedCodes.has(id));
     });
 
     if (selectedClusters.length === 0) {
-      const eligible = activeAnalysisFindings;
+      const eligible = empathyMappedFindings;
 
       if (eligible.length === 0) {
         throw new BadRequestException(
-          'Belum ada temuan riset yang disertakan sebagai bahan analisa. Centang temuan di Hasil Temuan terlebih dahulu.'
+          'Empathy Map belum terisi. Petakan minimal 1 kutipan ke kuadran Says, Thinks, Feels, atau Does di tab Empathy Map sebelum menjalankan Generate Sintesis AI.'
         );
       }
 
@@ -662,6 +671,9 @@ export class SynthesisService {
                 : [],
             }))
             .sort((a, b) => a.id.localeCompare(b.id)),
+          empathyMap: empathyMappedFindings
+            .map((f) => `${f.code}:${f.empathyQuadrant}`)
+            .sort(),
           objective: dto.objective || '',
           extraContext: dto.extraContext || '',
           lang,
@@ -748,14 +760,14 @@ export class SynthesisService {
       ? Number.MAX_SAFE_INTEGER
       : resolvedConfig.maxQuotesPerRun;
     const findingByCode = new Map(
-      activeAnalysisFindings.map((f) => [f.code, f])
+      empathyMappedFindings.map((f) => [f.code, f])
     );
 
     let quoteBudget = maxQuotes;
     const clustersContext = selectedClusters.map((c) => {
       const codes = (
         Array.isArray(c.findingIds) ? (c.findingIds as string[]) : []
-      ).filter((code) => activeAnalysisCodes.has(code));
+      ).filter((code) => empathyMappedCodes.has(code));
       const quotes: {
         id: string;
         quote: string;
@@ -766,6 +778,8 @@ export class SynthesisService {
         score?: number | null;
         interactions?: number;
         isDirectTag?: boolean;
+        quadrant?: string | null;
+        empathyInsight?: string | null;
       }[] = [];
       for (const code of codes) {
         if (quoteBudget <= 0) break;
@@ -781,6 +795,8 @@ export class SynthesisService {
             score: found.score,
             interactions: found.interactions,
             isDirectTag: found.isDirectTag,
+            quadrant: found.empathyQuadrant ?? null,
+            empathyInsight: found.empathyInsight ?? null,
           });
           quoteBudget -= 1;
         }

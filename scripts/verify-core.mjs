@@ -13,6 +13,7 @@ const {
   getAllowedSourcesForScope,
   getChannelReadiness,
   getDefaultSelectedSources,
+  isFindingMappedToEmpathy,
   isWithinDateRange,
   matchesCoreQueryTerms,
   matchesExcludeKeywords,
@@ -194,6 +195,31 @@ const tiktokRecovered = getChannelReadiness('TikTok', {
 });
 assert.equal(tiktokRecovered.ready, true);
 assert.equal(tiktokRecovered.reason, 'session_active');
+
+assert.equal(
+  isFindingMappedToEmpathy({
+    quadrant: 'Says',
+    status: 'Pain Point',
+    isIncludedInAnalysis: true,
+  }),
+  true
+);
+assert.equal(
+  isFindingMappedToEmpathy({
+    quadrant: undefined,
+    status: 'Pain Point',
+    isIncludedInAnalysis: true,
+  }),
+  false
+);
+assert.equal(
+  isFindingMappedToEmpathy({
+    quadrant: 'Feels',
+    status: 'Noise / Archived',
+    isIncludedInAnalysis: true,
+  }),
+  false
+);
 
 // 5. Scoped keyword config, exclude filter & date range checks
 const defaultScope = normalizeKeywordScopeConfig(null);

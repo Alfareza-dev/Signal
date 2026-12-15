@@ -44,7 +44,11 @@ export function createScrapeWorker(
         });
         if (!res.cancelled && res.addedCount > 0 && clusterQueue) {
           const activeAnalysisCount = await prisma.finding.count({
-            where: { versionId: res.versionId, isIncludedInAnalysis: true },
+            where: {
+              versionId: res.versionId,
+              isIncludedInAnalysis: true,
+              empathyQuadrant: { in: ['Says', 'Thinks', 'Feels', 'Does'] },
+            },
           });
           if (activeAnalysisCount > 0) {
             await clusterQueue.add(
@@ -112,7 +116,11 @@ export function createScrapeWorker(
         }
         if (totalAdded > 0 && clusterQueue) {
           const activeAnalysisCount = await prisma.finding.count({
-            where: { versionId: job.data.versionId, isIncludedInAnalysis: true },
+            where: {
+              versionId: job.data.versionId,
+              isIncludedInAnalysis: true,
+              empathyQuadrant: { in: ['Says', 'Thinks', 'Feels', 'Does'] },
+            },
           });
           if (activeAnalysisCount > 0) {
             await clusterQueue.add(

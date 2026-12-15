@@ -486,6 +486,40 @@ export function isFindingIncludedInAnalysis(f: {
   );
 }
 
+export const VALID_EMPATHY_QUADRANTS = new Set<EmpathyQuadrant>([
+  'Says',
+  'Thinks',
+  'Feels',
+  'Does',
+]);
+
+export function isValidEmpathyQuadrant(
+  value?: string | null
+): value is EmpathyQuadrant {
+  return Boolean(
+    value && VALID_EMPATHY_QUADRANTS.has(value as EmpathyQuadrant)
+  );
+}
+
+export function isFindingMappedToEmpathy(f: {
+  quadrant?: string | null;
+  empathyQuadrant?: string | null;
+  status?: FindingStatus | string | null;
+  isIncludedInAnalysis?: boolean | null;
+}): boolean {
+  const quad = f.quadrant ?? f.empathyQuadrant;
+  if (!isValidEmpathyQuadrant(quad)) {
+    return false;
+  }
+  return isFindingIncludedInAnalysis({
+    status: f.status ?? undefined,
+    isIncludedInAnalysis:
+      typeof f.isIncludedInAnalysis === 'boolean'
+        ? f.isIncludedInAnalysis
+        : undefined,
+  });
+}
+
 export function getFindingDisplayStatusLabel(status: FindingStatus): string {
   switch (status) {
     case 'Raw / Perlu Triage':

@@ -1063,8 +1063,8 @@ export function SignalWorkspaceApp({
   );
   const aiReadyCount = useMemo(
     () =>
-      (activeVersion?.findings || []).filter((f) =>
-        isFindingIncludedInAnalysis(f)
+      (activeVersion?.findings || []).filter(
+        (f) => Boolean(f.quadrant) && isFindingIncludedInAnalysis(f)
       ).length,
     [activeVersion]
   );
@@ -4863,6 +4863,7 @@ export function SignalWorkspaceApp({
                           setFindingsStatusFilter('All');
                           setActiveTab('Hasil Temuan');
                         }}
+                        onGoToEmpathyMap={() => setActiveTab('Empathy Map')}
                         onGoToHumanTalk={() => setActiveTab('Human Talk')}
                       />
                     )}

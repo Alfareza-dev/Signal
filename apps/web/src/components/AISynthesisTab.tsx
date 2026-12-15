@@ -30,6 +30,7 @@ import {
   getFindingDisplayStatusLabel,
   getMoscowDisplayLabel,
   isFindingIncludedInAnalysis,
+  isFindingMappedToEmpathy,
 } from '@signal/shared';
 import {
   buildLocalClusters,
@@ -82,6 +83,7 @@ interface AISynthesisTabProps {
   onSendClusterToHumanTalk?: (cluster: LocalCluster) => Promise<void> | void;
   onOpenSettings: () => void;
   onGoToFindings?: () => void;
+  onGoToEmpathyMap?: () => void;
   onGoToHumanTalk: () => void;
 }
 
@@ -140,6 +142,7 @@ export function AISynthesisTab({
   onSendClusterToHumanTalk,
   onOpenSettings,
   onGoToFindings,
+  onGoToEmpathyMap,
   onGoToHumanTalk,
 }: AISynthesisTabProps) {
   const { notify } = useNotifications();
@@ -190,14 +193,19 @@ export function AISynthesisTab({
   const activeAnalysisFindings = findings.filter((f) =>
     isFindingIncludedInAnalysis(f)
   );
-  const activeAnalysisIdSet = new Set(activeAnalysisFindings.map((f) => f.id));
+  const empathyMappedFindings = findings.filter((f) =>
+    isFindingMappedToEmpathy(f)
+  );
+  const empathyIdSet = new Set(empathyMappedFindings.map((f) => f.id));
+  const quadrantCounts = {
+    Says: empathyMappedFindings.filter((f) => f.quadrant === 'Says').length,
+    Thinks: empathyMappedFindings.filter((f) => f.quadrant === 'Thinks').length,
+    Feels: empathyMappedFindings.filter((f) => f.quadrant === 'Feels').length,
+    Does: empathyMappedFindings.filter((f) => f.quadrant === 'Does').length,
+  };
   const allActiveFindings = findings.filter(
     (f) => f.status !== 'Noise / Archived'
   );
-  const cleanFindings = activeAnalysisFindings;
-  const nonNoiseFindings = activeAnalysisFindings;
-  const cleanCount = activeAnalysisFindings.length;
-  const nonNoiseCount = activeAnalysisFindings.length;
   const totalRaw = allActiveFindings.length;
   const [clusteringThreshold, setClusteringThreshold] = useState<number>(() =>
     Math.min(
@@ -225,18 +233,12 @@ export function AISynthesisTab({
     );
   }, [settings.clusteringSimilarityThreshold]);
 
-  useEffect(() => {
-    // Kept for clean hook symmetry; active analysis pool is governed by isFindingIncludedInAnalysis
-  }, [cleanCount, nonNoiseCount]);
-
-  const scopeEligibleFindings = activeAnalysisFindings;
+  const scopeEligibleFindings = empathyMappedFindings;
   const eligibleCount = scopeEligibleFindings.length;
 
-  // Hide legacy/stale clusters that hold 0 active analysis findings
+  // Hide legacy/stale clusters that hold 0 Empathy Map mapped findings
   const visibleClusters = clusters.filter((c) => {
-    const activeInCluster = c.findingIds.filter((id) =>
-      activeAnalysisIdSet.has(id)
-    );
+    const activeInCluster = c.findingIds.filter((id) => empathyIdSet.has(id));
     if (activeInCluster.length > 0) return true;
     return Boolean(c.isManual && c.findingIds.length === 0);
   });
@@ -245,7 +247,7 @@ export function AISynthesisTab({
     visibleClusters.filter((c) => !c.isManual).length > 0 &&
     visibleClusters
       .filter((c) => !c.isManual)
-      .flatMap((c) => c.findingIds.filter((id) => activeAnalysisIdSet.has(id)))
+      .flatMap((c) => c.findingIds.filter((id) => empathyIdSet.has(id)))
       .sort()
       .join(',') !==
       scopeEligibleFindings
@@ -257,8 +259,8 @@ export function AISynthesisTab({
 
   const manualPoolBase =
     manualSourcePool === 'analysis'
-      ? activeAnalysisFindings
-      : allActiveFindings;
+      ? empathyMappedFindings
+      : activeAnalysisFindings;
   const manualSearchTerm = manualQuoteSearch.trim().toLowerCase();
   const filteredManualPool = manualPoolBase.filter(
     (f) =>
@@ -272,8 +274,8 @@ export function AISynthesisTab({
     visibleClusters.find((c) => c.id === addQuotesClusterId) || null;
   const clusterModalPoolBase =
     clusterQuotePool === 'analysis'
-      ? activeAnalysisFindings
-      : allActiveFindings;
+      ? empathyMappedFindings
+      : activeAnalysisFindings;
   const clusterSearchTerm = clusterQuoteSearch.trim().toLowerCase();
   const filteredClusterModalPool = targetAddQuotesCluster
     ? clusterModalPoolBase.filter(
@@ -333,7 +335,9 @@ export function AISynthesisTab({
     }
 
     setTimeout(() => {
-      const generated = buildLocalClusters(findings, { scope: clusteringScope });
+      const generated = buildLocalClusters(empathyMappedFindings, {
+        scope: clusteringScope,
+      });
       const manualOnes = clusters.filter((c) => c.isManual);
       onUpdateClusters([...manualOnes, ...generated]);
       setIsClustering(false);
@@ -394,7 +398,12 @@ export function AISynthesisTab({
   };
 
   const handleExtractAndSynthesize = async () => {
-    if (selectedClusters.length === 0 && nonNoiseFindings.length === 0) return;
+    if (empathyMappedFindings.length === 0) {
+      setSynthesisError(
+        'Empathy Map belum terisi. Petakan minimal 1 kutipan ke kuadran Says, Thinks, Feels, atau Does di tab Empathy Map sebelum menjalankan Generate Sintesis AI.'
+      );
+      return;
+    }
     if (needsLlmCredentials) {
       setSynthesisError(
         'Generate Sintesis AI membutuhkan LLM Eksternal. Silakan atur API Key atau Endpoint di Pengaturan > Mesin AI.'
@@ -492,7 +501,7 @@ export function AISynthesisTab({
                   <DotMatrixPenguin mode="morphing" size={24} />
                   <span className="text-xs font-semibold text-[#121224]">
                     {progressStep === 1 &&
-                      `Membaca ${eligibleCount} temuan (${clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Valid'}) & Empathy Map...`}
+                      `Membaca ${eligibleCount} temuan terpetakan di Empathy Map...`}
                     {progressStep === 2 &&
                       'Mendeteksi pola masalah & keterlacakan bukti (FND)...'}
                     {progressStep === 3 &&
@@ -530,7 +539,7 @@ export function AISynthesisTab({
               1. Pengelompokan Topik Lokal
             </h3>
             <p className="text-xs text-[#5B5A6E]">
-              Kelompokkan {eligibleCount} temuan ({clusteringScope === 'valid_and_raw' ? 'Valid + Raw' : 'Hanya Valid'}) dengan ambang{' '}
+              Kelompokkan {eligibleCount} temuan dari Empathy Map dengan ambang{' '}
               <span className="font-mono font-semibold text-[#121224]">
                 {clusteringThreshold.toFixed(2)}
               </span>{' '}
@@ -553,8 +562,8 @@ export function AISynthesisTab({
               disabled={isClustering || eligibleCount === 0}
               title={
                 eligibleCount === 0
-                  ? 'Belum ada temuan aktif pada cakupan yang dipilih.'
-                  : `Kelompokkan ${eligibleCount} temuan dengan ${
+                  ? 'Empathy Map belum terisi. Petakan kutipan di tab Empathy Map terlebih dahulu.'
+                  : `Kelompokkan ${eligibleCount} temuan Empathy Map dengan ${
                       settings.localClusteringModel === 'minilm-l12-v2'
                         ? 'MiniLM-L12-v2'
                         : 'TF-IDF Fast'
@@ -576,11 +585,27 @@ export function AISynthesisTab({
         <div className="px-5 py-3 border-b border-[#DFD7C5] bg-[#F4EFE2]/70 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] font-semibold text-[#5B5A6E]">
-              Sumber Clustering:
+              Sumber Utama:
             </span>
             <span className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2]">
-              Bahan Analisa Aktif ({eligibleCount} temuan)
+              Empathy Map ({eligibleCount} temuan)
             </span>
+            {eligibleCount > 0 && (
+              <div className="inline-flex items-center gap-1.5 flex-wrap text-[10.5px] font-mono text-[#5B5A6E]">
+                <span className="px-1.5 py-0.5 rounded bg-[#FCFBF7] border border-[#DFD7C5]">
+                  Says: {quadrantCounts.Says}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-[#FCFBF7] border border-[#DFD7C5]">
+                  Thinks: {quadrantCounts.Thinks}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-[#FCFBF7] border border-[#DFD7C5]">
+                  Feels: {quadrantCounts.Feels}
+                </span>
+                <span className="px-1.5 py-0.5 rounded bg-[#FCFBF7] border border-[#DFD7C5]">
+                  Does: {quadrantCounts.Does}
+                </span>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-3 min-w-[260px] flex-1 max-w-sm">
@@ -610,23 +635,34 @@ export function AISynthesisTab({
                 <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                 <div className="space-y-0.5 leading-relaxed">
                   <p className="font-semibold">
-                    Belum ada temuan yang dicentang sebagai “Sertakan menjadi bahan analisa” (dari {totalRaw} temuan aktif).
+                    Empathy Map belum terisi ({activeAnalysisFindings.length} dari {totalRaw} temuan sudah menjadi Bahan Analisa).
                   </p>
                   <p className="text-amber-800">
-                    Buka tab <strong>Hasil Temuan</strong>, lalu centang <strong>Sertakan menjadi bahan analisa</strong> pada temuan yang ingin dikelompokkan.
+                    Pengelompokan topik dan Generate Sintesis AI mengambil data dari <strong>Empathy Map</strong> (kuadran Says, Thinks, Feels, Does). Petakan kutipan di tab Empathy Map terlebih dahulu.
                   </p>
                 </div>
               </div>
-              {onGoToFindings && (
-                <button
-                  type="button"
-                  onClick={onGoToFindings}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold shrink-0 cursor-pointer transition-colors"
-                >
-                  <span>Pilah di Hasil Temuan</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </button>
-              )}
+              <div className="flex items-center gap-2 shrink-0">
+                {onGoToEmpathyMap && (
+                  <button
+                    type="button"
+                    onClick={onGoToEmpathyMap}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D28F2] hover:bg-[#1520D6] text-white text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <span>Buka Empathy Map</span>
+                    <ArrowRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                {activeAnalysisFindings.length === 0 && onGoToFindings && (
+                  <button
+                    type="button"
+                    onClick={onGoToFindings}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-amber-300 text-amber-900 text-xs font-semibold cursor-pointer transition-colors"
+                  >
+                    <span>Pilah di Hasil Temuan</span>
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {isAddingCluster && (
@@ -695,7 +731,7 @@ export function AISynthesisTab({
                           : 'text-[#5B5A6E] hover:text-[#121224]'
                       }`}
                     >
-                      Bahan Analisa Aktif ({activeAnalysisFindings.length})
+                      Empathy Map ({empathyMappedFindings.length})
                     </button>
                     <button
                       type="button"
@@ -706,7 +742,7 @@ export function AISynthesisTab({
                           : 'text-[#5B5A6E] hover:text-[#121224]'
                       }`}
                     >
-                      Semua Temuan Aktif ({allActiveFindings.length})
+                      Bahan Analisa Aktif ({activeAnalysisFindings.length})
                     </button>
                   </div>
                 </div>
@@ -726,18 +762,18 @@ export function AISynthesisTab({
                   <div className="p-3 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] text-center space-y-2">
                     <p className="text-[11.5px] text-[#5B5A6E]">
                       {manualSourcePool === 'analysis' &&
-                      activeAnalysisFindings.length === 0
-                        ? 'Belum ada temuan berstatus Bahan Analisa Aktif.'
+                      empathyMappedFindings.length === 0
+                        ? 'Belum ada temuan terpetakan di Empathy Map.'
                         : 'Tidak ada kutipan yang cocok dengan pencarian.'}
                     </p>
                     {manualSourcePool === 'analysis' &&
-                      allActiveFindings.length > 0 && (
+                      activeAnalysisFindings.length > 0 && (
                         <button
                           type="button"
                           onClick={() => setManualSourcePool('all_active')}
                           className="inline-flex items-center px-2.5 py-1 rounded-lg bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2] cursor-pointer"
                         >
-                          Tampilkan Semua Temuan Aktif ({allActiveFindings.length})
+                          Tampilkan Bahan Analisa Aktif ({activeAnalysisFindings.length})
                         </button>
                       )}
                   </div>
@@ -817,13 +853,13 @@ export function AISynthesisTab({
           {visibleClusters.length === 0 ? (
             <p className="py-6 text-center text-xs text-[#5B5A6E]">
               {eligibleCount === 0
-                ? 'Belum ada temuan berstatus Bahan Analisa Aktif untuk membentuk cluster.'
-                : `Klik “Jalankan Clustering Lokal” untuk mengelompokkan ${eligibleCount} temuan Bahan Analisa Aktif.`}
+                ? 'Belum ada temuan di Empathy Map (Says, Thinks, Feels, Does) untuk membentuk cluster.'
+                : `Klik “Jalankan Clustering Lokal” untuk mengelompokkan ${eligibleCount} temuan dari Empathy Map.`}
             </p>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               {visibleClusters.map((cluster) => {
-                const clusterFindings = activeAnalysisFindings.filter((f) =>
+                const clusterFindings = empathyMappedFindings.filter((f) =>
                   cluster.findingIds.includes(f.id)
                 );
                 const rawInCluster = clusterFindings.filter(
@@ -962,6 +998,11 @@ export function AISynthesisTab({
                                 <span className="font-mono font-semibold text-[#121224] mr-1.5">
                                   {cf.id}
                                 </span>
+                                {cf.quadrant && (
+                                  <span className="inline-block font-mono text-[9.5px] font-semibold px-1.5 py-0.2 rounded bg-[#EFE9DA] text-[#5B5A6E] mr-1.5">
+                                    {cf.quadrant}
+                                  </span>
+                                )}
                                 {cf.quote}
                               </div>
                               <button
@@ -1124,7 +1165,7 @@ export function AISynthesisTab({
                 </span>
               </div>
               <p className="text-xs text-[#5B5A6E] mt-0.5">
-                Buat ringkasan masalah, matriks dampak, dan kandidat poin prioritas otomatis ke Human Talk, MoSCoW, &amp; Resume.
+                Sintesis ringkasan masalah, matriks dampak, dan kandidat poin prioritas otomatis berbasis data Empathy Map.
               </p>
             </div>
           </div>
@@ -1137,7 +1178,7 @@ export function AISynthesisTab({
               buttonLabel="Generate Sintesis AI"
               loadingLabel="Menyintesis…"
               isLoading={isProcessingSynthesis}
-              disabled={selectedClusters.length === 0 && nonNoiseFindings.length === 0}
+              disabled={empathyMappedFindings.length === 0}
               variant="primary"
             />
           </div>
@@ -1231,11 +1272,23 @@ export function AISynthesisTab({
               </div>
             </div>
           ) : (
-            <p className="text-xs text-[#5B5A6E] text-center py-4">
-              {eligibleCount === 0
-                ? 'Centang minimal 1 temuan sebagai Bahan Analisa di tab Hasil Temuan sebelum menjalankan Sintesis AI.'
-                : 'Centang minimal 1 cluster di atas lalu klik “Generate Sintesis AI”.'}
-            </p>
+            <div className="text-xs text-[#5B5A6E] text-center py-4 space-y-2">
+              <p>
+                {eligibleCount === 0
+                  ? 'Empathy Map belum terisi. Isi minimal 1 kutipan ke kuadran Says, Thinks, Feels, atau Does sebelum menjalankan Generate Sintesis AI.'
+                  : 'Centang minimal 1 cluster di atas lalu klik “Generate Sintesis AI”.'}
+              </p>
+              {eligibleCount === 0 && onGoToEmpathyMap && (
+                <button
+                  type="button"
+                  onClick={onGoToEmpathyMap}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-xs font-semibold text-[#121224] cursor-pointer transition-colors"
+                >
+                  <span>Isi Empathy Map Terlebih Dahulu</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           )}
 
           {/* Extracted Candidate Points */}
@@ -1310,7 +1363,7 @@ export function AISynthesisTab({
                       : 'text-[#5B5A6E] hover:text-[#121224]'
                   }`}
                 >
-                  Bahan Analisa Aktif ({activeAnalysisFindings.length})
+                  Empathy Map ({empathyMappedFindings.length})
                 </button>
                 <button
                   type="button"
@@ -1321,7 +1374,7 @@ export function AISynthesisTab({
                       : 'text-[#5B5A6E] hover:text-[#121224]'
                   }`}
                 >
-                  Semua Temuan Aktif ({allActiveFindings.length})
+                  Bahan Analisa Aktif ({activeAnalysisFindings.length})
                 </button>
               </div>
             </div>
@@ -1338,18 +1391,18 @@ export function AISynthesisTab({
                 <div className="p-4 rounded-xl border border-[#DFD7C5] bg-[#F4EFE2]/70 text-center space-y-2">
                   <p className="text-xs text-[#5B5A6E]">
                     {clusterQuotePool === 'analysis' &&
-                    activeAnalysisFindings.length === 0
-                      ? 'Belum ada temuan berstatus Bahan Analisa Aktif.'
+                    empathyMappedFindings.length === 0
+                      ? 'Belum ada temuan terpetakan di Empathy Map.'
                       : 'Semua temuan yang cocok sudah berada di cluster ini atau tidak ditemukan.'}
                   </p>
                   {clusterQuotePool === 'analysis' &&
-                    allActiveFindings.length > 0 && (
+                    activeAnalysisFindings.length > 0 && (
                       <Button
                         variant="secondary"
                         size="sm"
                         onClick={() => setClusterQuotePool('all_active')}
                       >
-                        Tampilkan Semua Temuan Aktif ({allActiveFindings.length})
+                        Tampilkan Bahan Analisa Aktif ({activeAnalysisFindings.length})
                       </Button>
                     )}
                 </div>
