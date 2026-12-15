@@ -79,7 +79,7 @@ export function startKeywordScheduler(
           sched.enabled === true || sched.scheduleStatus === 'active';
         if (!isActive) continue;
 
-        if (kw.syncStatus === 'running') continue;
+        if (kw.syncStatus === 'running' || kw.syncStatus === 'queued') continue;
 
         const userSetting = settingsByUserId.get(kw.version.project.ownerId);
         const timeZone = resolveIanaTimeZone(userSetting?.schedulerTimezone);

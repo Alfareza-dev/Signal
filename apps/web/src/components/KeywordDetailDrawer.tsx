@@ -249,7 +249,11 @@ export function KeywordDetailDrawer({
 
   if (!keyword) return null;
 
-  const running = isSyncing || keyword.syncStatus === 'running';
+  const running =
+    keyword.syncStatus === 'running' ||
+    (isSyncing && keyword.syncStatus !== 'queued');
+  const queued = keyword.syncStatus === 'queued';
+  const inFlight = running || queued;
   const reports = keyword.lastSyncReport || [];
   const hasAuthIssueInReport = reports.some(
     (r) =>
@@ -402,16 +406,23 @@ export function KeywordDetailDrawer({
               <h2 className="disp text-sm font-bold text-[#121224]">
                 Detail &amp; Konfigurasi Keyword
               </h2>
-              {(running || keyword.syncStatus === 'error') && (
+              {(inFlight || keyword.syncStatus === 'error') && (
                 <span
                   className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full border text-[10px] font-semibold ${
                     running
                       ? 'bg-[#FCFBF7] text-[#1D28F2] border-[#1D28F2]/35'
-                      : 'bg-rose-50 text-rose-800 border-rose-200'
+                      : queued
+                        ? 'bg-[#F4EFE2] text-[#5B5A6E] border-[#D5CCB8]'
+                        : 'bg-rose-50 text-rose-800 border-rose-200'
                   }`}
                 >
                   {running ? (
                     <span>Mengambil Data...</span>
+                  ) : queued ? (
+                    <>
+                      <Clock className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Dalam Antrean</span>
+                    </>
                   ) : (
                     <>
                       <AlertTriangle className="w-2.5 h-2.5" />
@@ -420,7 +431,7 @@ export function KeywordDetailDrawer({
                   )}
                 </span>
               )}
-              {running && onStopKeyword && (
+              {inFlight && onStopKeyword && (
                 <button
                   type="button"
                   onClick={() => void onStopKeyword(keyword.id)}
@@ -462,7 +473,7 @@ export function KeywordDetailDrawer({
                     <button
                       key={op}
                       type="button"
-                      disabled={isSaving || running}
+                      disabled={isSaving || inFlight}
                       onClick={() => setOperator(op)}
                       className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold transition-colors cursor-pointer ${
                         operator === op
@@ -478,7 +489,7 @@ export function KeywordDetailDrawer({
               <input
                 type="text"
                 value={query}
-                disabled={isSaving || running}
+                disabled={isSaving || inFlight}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder='Contoh: "biaya admin", "potongan saldo"'
                 className="w-full rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-3 py-2 font-mono text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none transition-all"
@@ -510,7 +521,7 @@ export function KeywordDetailDrawer({
                     </span>
                     <button
                       type="button"
-                      disabled={isSaving || running}
+                      disabled={isSaving || inFlight}
                       onClick={() => setQuery(queryValidation.cleanedQuery)}
                       className="px-2.5 py-1 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#E6C685] text-[11px] font-semibold text-[#5C3B09] cursor-pointer transition-colors shrink-0 disabled:opacity-50"
                     >
@@ -531,7 +542,7 @@ export function KeywordDetailDrawer({
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 <select
                   value={scheduleMode}
-                  disabled={isSaving || running}
+                  disabled={isSaving || inFlight}
                   onChange={(e) =>
                     setScheduleMode(e.target.value as ScheduleMode)
                   }
@@ -548,7 +559,7 @@ export function KeywordDetailDrawer({
                   <input
                     type="time"
                     value={scheduleTime}
-                    disabled={isSaving || running}
+                    disabled={isSaving || inFlight}
                     onChange={(e) => setScheduleTime(e.target.value)}
                     aria-label="Jam eksekusi"
                     className="rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-2.5 py-2 text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
@@ -559,7 +570,7 @@ export function KeywordDetailDrawer({
                   <input
                     type="date"
                     value={scheduleDate}
-                    disabled={isSaving || running}
+                    disabled={isSaving || inFlight}
                     onChange={(e) => setScheduleDate(e.target.value)}
                     aria-label="Tanggal jadwal"
                     className="rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] px-2.5 py-2 text-xs text-[#121224] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
@@ -579,7 +590,7 @@ export function KeywordDetailDrawer({
                       type="number"
                       min={1}
                       max={500}
-                      disabled={isSaving || running}
+                      disabled={isSaving || inFlight}
                       value={targetPerChannel}
                       onChange={(e) =>
                         setTargetPerChannel(
@@ -594,7 +605,7 @@ export function KeywordDetailDrawer({
                         <button
                           key={preset}
                           type="button"
-                          disabled={isSaving || running}
+                          disabled={isSaving || inFlight}
                           onClick={() => setTargetPerChannel(preset)}
                           className={`px-2 py-1 rounded-md border text-[11px] font-mono font-semibold cursor-pointer transition-colors ${
                             targetPerChannel === preset
@@ -618,7 +629,7 @@ export function KeywordDetailDrawer({
                       <button
                         key={sec}
                         type="button"
-                        disabled={isSaving || running}
+                        disabled={isSaving || inFlight}
                         onClick={() => setTimeoutSeconds(sec)}
                         className={`px-2.5 py-1.5 rounded-md border text-[11px] font-semibold cursor-pointer transition-colors ${
                           timeoutSeconds === sec
@@ -650,7 +661,7 @@ export function KeywordDetailDrawer({
                 onChange={setSources}
                 settings={settings}
                 allowedSources={drawerAllowedSources}
-                disabled={isSaving || running}
+                disabled={isSaving || inFlight}
                 isScanning={running}
                 onOpenSettings={() => {
                   onOpenSettings();
@@ -737,7 +748,7 @@ export function KeywordDetailDrawer({
                         {!isSystemEntry && onRetrySource && (
                           <button
                             type="button"
-                            disabled={running || retryingSource !== null}
+                            disabled={inFlight || retryingSource !== null}
                             onClick={async () => {
                               const targetSource = rep.source as SourcePlatform;
                               setRetryingSource(targetSource);
@@ -872,7 +883,7 @@ export function KeywordDetailDrawer({
                 type="radio"
                 name="rescrape-mode"
                 checked={!clearRaw}
-                disabled={isSaving || running}
+                disabled={isSaving || inFlight}
                 onChange={() => setClearRaw(false)}
                 className="accent-[#1D28F2]"
               />
@@ -888,7 +899,7 @@ export function KeywordDetailDrawer({
                 type="radio"
                 name="rescrape-mode"
                 checked={clearRaw}
-                disabled={isSaving || running}
+                disabled={isSaving || inFlight}
                 onChange={() => setClearRaw(true)}
                 className="accent-[#1D28F2]"
               />
@@ -902,14 +913,14 @@ export function KeywordDetailDrawer({
           </div>
 
           <div className="flex flex-wrap items-center justify-end gap-2.5">
-            {running && onStopKeyword && (
+            {inFlight && onStopKeyword && (
               <button
                 type="button"
                 onClick={() => void onStopKeyword(keyword.id)}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-xs font-semibold cursor-pointer transition-colors"
               >
                 <Square className="w-3 h-3 fill-current" />
-                <span>Hentikan</span>
+                <span>{queued ? 'Batalkan Antrean' : 'Hentikan'}</span>
               </button>
             )}
             <button
@@ -925,22 +936,28 @@ export function KeywordDetailDrawer({
               type="button"
               disabled={
                 isSaving ||
-                running ||
+                inFlight ||
                 sources.length === 0 ||
                 !queryValidation.isValid
               }
               onClick={handleSaveAndSync}
               className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1D28F2] hover:bg-[#1520D6] text-xs font-semibold text-white cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
             >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${running || isSaving ? 'animate-spin' : ''}`}
-              />
+              {queued ? (
+                <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+              ) : (
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${running || isSaving ? 'animate-spin' : ''}`}
+                />
+              )}
               <span>
                 {running
                   ? 'Mengambil Data...'
-                  : isSaving
-                  ? 'Memproses...'
-                  : 'Simpan & Tarik Data'}
+                  : queued
+                    ? 'Dalam Antrean...'
+                    : isSaving
+                      ? 'Memproses...'
+                      : 'Simpan & Tarik Data'}
               </span>
             </button>
           </div>

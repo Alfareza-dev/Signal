@@ -131,17 +131,58 @@ export function KeywordTab({
   const findings = version.findings;
   const keywords = version.keywords || [];
 
-  const hasActiveSync = useMemo(
-    () =>
-      keywords.some((kw) => {
-        const st = kw.syncStatus as string | undefined;
-        return syncingKeywordIds.has(kw.id) || st === 'running' || st === 'queued';
-      }),
+  const isRowRunningState = (kw: KeywordEntry) =>
+    kw.syncStatus === 'running' ||
+    (syncingKeywordIds.has(kw.id) && kw.syncStatus !== 'queued');
+
+  const isRowQueuedState = (kw: KeywordEntry) => kw.syncStatus === 'queued';
+
+  const runningSyncCount = useMemo(
+    () => keywords.filter((kw) => isRowRunningState(kw)).length,
     [keywords, syncingKeywordIds]
   );
 
+  const queuedSyncCount = useMemo(
+    () => keywords.filter((kw) => isRowQueuedState(kw)).length,
+    [keywords]
+  );
+
+  const hasRunningKeyword = runningSyncCount > 0;
+
+  const queuedPositionMap = useMemo(() => {
+    const queued = keywords
+      .map((kw, index) => ({ kw, index }))
+      .filter(({ kw }) => kw.syncStatus === 'queued')
+      .sort((a, b) => {
+        const aTime = a.kw.syncStartedAt
+          ? Date.parse(a.kw.syncStartedAt)
+          : NaN;
+        const bTime = b.kw.syncStartedAt
+          ? Date.parse(b.kw.syncStartedAt)
+          : NaN;
+        if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+          return aTime - bTime;
+        }
+        const aCreated = a.kw.createdAt ? Date.parse(a.kw.createdAt) : NaN;
+        const bCreated = b.kw.createdAt ? Date.parse(b.kw.createdAt) : NaN;
+        if (
+          Number.isFinite(aCreated) &&
+          Number.isFinite(bCreated) &&
+          aCreated !== bCreated
+        ) {
+          return aCreated - bCreated;
+        }
+        return a.index - b.index;
+      });
+    const map = new Map<string, { position: number; total: number }>();
+    queued.forEach(({ kw }, idx) => {
+      map.set(kw.id, { position: idx + 1, total: queued.length });
+    });
+    return map;
+  }, [keywords]);
+
   useEffect(() => {
-    if (!hasActiveSync) {
+    if (!hasRunningKeyword) {
       setStageTick(0);
       return;
     }
@@ -149,13 +190,12 @@ export function KeywordTab({
       setStageTick((prev) => (prev + 1) % 4);
     }, 2500);
     return () => window.clearInterval(timer);
-  }, [hasActiveSync]);
+  }, [hasRunningKeyword]);
 
   useEffect(() => {
     for (const kw of keywords) {
       const prevTotal = prevTotalScrapedRef.current[kw.id];
-      const isRunning =
-        syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running';
+      const isRunning = isRowRunningState(kw);
       const trackedRunning = isRunning || wasRunningRef.current.has(kw.id);
 
       if (prevTotal !== undefined && kw.totalScraped > prevTotal && trackedRunning) {
@@ -290,14 +330,7 @@ export function KeywordTab({
     });
   }, [keywords, findings, searchQuery, quickFilter, channelFilter]);
 
-  const activeSyncCount = useMemo(
-    () =>
-      keywords.filter((kw) => {
-        const st = kw.syncStatus as string | undefined;
-        return syncingKeywordIds.has(kw.id) || st === 'running' || st === 'queued';
-      }).length,
-    [keywords, syncingKeywordIds]
-  );
+  const activeSyncCount = runningSyncCount + queuedSyncCount;
 
   const hasKeywords = keywords.length > 0;
 
@@ -557,9 +590,25 @@ export function KeywordTab({
                 Daftar Keyword Riset ({filteredKeywords.length})
               </h3>
               {activeSyncCount > 0 && (
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-[#EEF0FF] border border-[#CFD6FF] text-[11px] font-semibold text-[#1D28F2]">
-                  <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
-                  <span>Menarik {activeSyncCount} keyword...</span>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-[11px] font-semibold ${
+                    runningSyncCount > 0
+                      ? 'bg-[#EEF0FF] border-[#CFD6FF] text-[#1D28F2]'
+                      : 'bg-[#F4EFE2] border-[#D5CCB8] text-[#5B5A6E]'
+                  }`}
+                >
+                  {runningSyncCount > 0 ? (
+                    <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Clock className="w-3 h-3" aria-hidden="true" />
+                  )}
+                  <span>
+                    {runningSyncCount > 0 && queuedSyncCount > 0
+                      ? `Menarik ${runningSyncCount} aktif · ${queuedSyncCount} antrean`
+                      : runningSyncCount > 0
+                        ? `Menarik ${runningSyncCount} keyword...`
+                        : `${queuedSyncCount} keyword dalam antrean`}
+                  </span>
                 </span>
               )}
             </div>
@@ -626,7 +675,7 @@ export function KeywordTab({
           </div>
         )}
 
-        {hasKeywords && activeSyncCount > 0 && (
+        {hasKeywords && hasRunningKeyword && (
           <div
             aria-hidden="true"
             className="h-[2px] w-full bg-[#1D28F2]/15 overflow-hidden"
@@ -687,12 +736,13 @@ export function KeywordTab({
                   ).isMentionCollection
               ).length;
 
-              const kwStatus = kw.syncStatus as string | undefined;
-              const isRowSyncing =
-                syncingKeywordIds.has(kw.id) ||
-                kwStatus === 'running' ||
-                kwStatus === 'queued';
-              const hasSyncError = kw.syncStatus === 'error' && !isRowSyncing;
+              const isRowSyncing = isRowRunningState(kw);
+              const isRowQueued = isRowQueuedState(kw);
+              const isRowInFlight = isRowSyncing || isRowQueued;
+              const queueInfo = isRowQueued
+                ? queuedPositionMap.get(kw.id)
+                : undefined;
+              const hasSyncError = kw.syncStatus === 'error' && !isRowInFlight;
               const deltaCount =
                 liveDeltas[kw.id] || keywordDeltas[kw.id] || 0;
               const rowRipples = clickRipples.filter(
@@ -710,7 +760,9 @@ export function KeywordTab({
                   className={`relative px-4 py-3.5 transition-colors duration-150 cursor-pointer grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_255px_auto] gap-3 items-center ${
                     isRowSyncing
                       ? 'border-l-2 border-l-[#1D28F2] bg-[#FAF9FF]'
-                      : 'hover:bg-[#F4EFE2]'
+                      : isRowQueued
+                        ? 'border-l-2 border-l-[#C7BDA8] bg-[#FAF8F2]'
+                        : 'hover:bg-[#F4EFE2]'
                   }`}
                 >
                   <div
@@ -766,6 +818,26 @@ export function KeywordTab({
                               {currentStage}
                             </span>
                           </div>
+                        );
+                      })()}
+                      {isRowQueued && (() => {
+                        const pos = queueInfo?.position ?? 1;
+                        const total = queueInfo?.total ?? 1;
+                        const queueLabel =
+                          total > 1
+                            ? `Dalam Antrean · #${pos}/${total}`
+                            : `Dalam Antrean · #${pos}`;
+                        return (
+                          <span
+                            title={`Menunggu giliran di antrean penarikan data (urutan #${pos}). Akan diproses otomatis setelah keyword aktif selesai.`}
+                            className="shrink-0 whitespace-nowrap inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-mono text-[10px] font-semibold bg-[#F4EFE2] text-[#5B5A6E] border border-[#D5CCB8]"
+                          >
+                            <Clock
+                              className="w-3 h-3 text-[#6B645C] shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>{queueLabel}</span>
+                          </span>
                         );
                       })()}
                       {hasSyncError && (
@@ -1170,23 +1242,31 @@ export function KeywordTab({
                     onClick={(e) => e.stopPropagation()}
                     className="relative z-[1] flex items-center gap-1.5 justify-end shrink-0"
                   >
-                    {isRowSyncing && onStopKeyword ? (
+                    {isRowInFlight && onStopKeyword ? (
                       <button
                         type="button"
                         onClick={() => onStopKeyword(kw.id)}
-                        title="Hentikan penarikan data keyword ini"
+                        title={
+                          isRowQueued
+                            ? 'Batalkan keyword ini dari antrean penarikan data'
+                            : 'Hentikan penarikan data keyword ini'
+                        }
                         className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#FDF2F2] text-[#991B1B] border border-[#E5B8B8] hover:bg-[#FCE6E6] text-[11px] font-semibold transition-colors cursor-pointer"
                       >
                         <Square className="w-2.5 h-2.5 fill-current" />
-                        <span>Hentikan</span>
+                        <span>{isRowQueued ? 'Batalkan' : 'Hentikan'}</span>
                       </button>
                     ) : (
                       <button
                         type="button"
-                        disabled={isRowSyncing}
+                        disabled={isRowInFlight}
                         onClick={() => onReScrapeKeyword(kw)}
                         title={
-                          isRowSyncing ? 'Mengambil Data...' : 'Tarik Data'
+                          isRowSyncing
+                            ? 'Mengambil Data...'
+                            : isRowQueued
+                              ? 'Dalam Antrean'
+                              : 'Tarik Data'
                         }
                         className="p-2 rounded-lg text-[#5B5A6E] hover:text-[#121224] hover:bg-[#EAE5D6] transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                       >

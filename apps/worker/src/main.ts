@@ -11,7 +11,7 @@ import { startKeywordScheduler } from './scheduler';
 async function resetStaleRunningKeywordsOnStartup() {
   try {
     const stuckKeywords = await prisma.keyword.findMany({
-      where: { syncStatus: 'running' },
+      where: { syncStatus: { in: ['running', 'queued'] } },
       select: { id: true, lastSyncReport: true },
     });
     await prisma.scrapeLog
@@ -43,7 +43,7 @@ async function resetStaleRunningKeywordsOnStartup() {
         syncedAt,
       };
       await prisma.keyword.updateMany({
-        where: { id: kw.id, syncStatus: 'running' },
+        where: { id: kw.id, syncStatus: { in: ['running', 'queued'] } },
         data: {
           syncStatus: 'idle',
           syncStartedAt: null,

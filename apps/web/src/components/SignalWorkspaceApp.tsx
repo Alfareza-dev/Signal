@@ -1433,12 +1433,14 @@ export function SignalWorkspaceApp({
   const empathyAiJob = getVersionAiJob('empathy_auto_populate');
   const synthesisAiJob = getVersionAiJob('synthesis_generate');
 
-  // Lightweight fallback polling ONLY while any keyword has active background scrape
+  // Lightweight fallback polling ONLY while any keyword has active or queued background scrape
   const hasAnyRunningKeyword = useMemo(
     () =>
       projects.some((p) =>
         p.versions.some((v) =>
-          (v.keywords || []).some((k) => k.syncStatus === 'running')
+          (v.keywords || []).some(
+            (k) => k.syncStatus === 'running' || k.syncStatus === 'queued'
+          )
         )
       ),
     [projects]
@@ -1758,7 +1760,29 @@ export function SignalWorkspaceApp({
         try {
           const kw = await apiFetch<KeywordEntry>(`/keywords/${keywordId}`);
           latest = kw;
-          if (kw.syncStatus !== 'running') {
+          setProjects((prev) =>
+            prev.map((proj) => ({
+              ...proj,
+              versions: proj.versions.map((ver) =>
+                (ver.keywords || []).some((k) => k.id === keywordId)
+                  ? {
+                      ...ver,
+                      keywords: (ver.keywords || []).map((k) =>
+                        k.id === keywordId
+                          ? {
+                              ...k,
+                              syncStatus: kw.syncStatus ?? k.syncStatus,
+                              syncStartedAt:
+                                kw.syncStartedAt ?? k.syncStartedAt,
+                            }
+                          : k
+                      ),
+                    }
+                  : ver
+              ),
+            }))
+          );
+          if (kw.syncStatus !== 'running' && kw.syncStatus !== 'queued') {
             break;
           }
         } catch {
@@ -2018,12 +2042,29 @@ export function SignalWorkspaceApp({
     clearRaw = false
   ) => {
     if (!activeProject || !activeVersion) return;
-    if (syncingKeywordIds.has(kw.id) || kw.syncStatus === 'running') {
-      showToast(`Keyword "${kw.query}" sedang mengambil data.`);
+    if (
+      syncingKeywordIds.has(kw.id) ||
+      kw.syncStatus === 'running' ||
+      kw.syncStatus === 'queued'
+    ) {
+      showToast(
+        kw.syncStatus === 'queued'
+          ? `Keyword "${kw.query}" sudah masuk antrean penarikan.`
+          : `Keyword "${kw.query}" sedang mengambil data.`
+      );
       return;
     }
 
     cancelledKeywordIdsRef.current.delete(kw.id);
+    const optimisticStartedAt = new Date().toISOString();
+    updateActiveVersion((ver) => ({
+      ...ver,
+      keywords: (ver.keywords || []).map((k) =>
+        k.id === kw.id
+          ? { ...k, syncStatus: 'queued', syncStartedAt: optimisticStartedAt }
+          : k
+      ),
+    }));
     setSyncingKeywordIds((prev) => new Set(prev).add(kw.id));
 
     if (DATA_MODE === 'api') {
@@ -2034,6 +2075,7 @@ export function SignalWorkspaceApp({
           alreadyRunning?: boolean;
           workerOffline?: boolean;
           warning?: string;
+          syncStatus?: KeywordEntry['syncStatus'];
           lastSyncReport?: KeywordChannelSyncReport[];
         }>(`/keywords/${kw.id}/sync`, {
           method: 'POST',
@@ -2043,6 +2085,14 @@ export function SignalWorkspaceApp({
         let reports: KeywordChannelSyncReport[] = res.lastSyncReport || [];
         let fresh: Project[];
         if (res.queued) {
+          if (res.syncStatus === 'running' || res.syncStatus === 'queued') {
+            updateActiveVersion((ver) => ({
+              ...ver,
+              keywords: (ver.keywords || []).map((k) =>
+                k.id === kw.id ? { ...k, syncStatus: res.syncStatus } : k
+              ),
+            }));
+          }
           const pollAttempts = Math.ceil(
             Math.max(
               45,
@@ -2099,6 +2149,7 @@ export function SignalWorkspaceApp({
           });
         }
       } catch (err) {
+        await refreshProjectsFromApi().catch(() => undefined);
         notify({
           type: 'error',
           title: 'Pengambilan Data Keyword Gagal',
@@ -2407,7 +2458,32 @@ export function SignalWorkspaceApp({
 
     const kwIds = new Set(allKeywords.map((k) => k.id));
     for (const id of kwIds) cancelledKeywordIdsRef.current.delete(id);
-    setSyncingKeywordIds(kwIds);
+
+    const baseNow = Date.now();
+    const orderIndexById = new Map(allKeywords.map((k, idx) => [k.id, idx]));
+    setProjects((prev) =>
+      prev.map((proj) => ({
+        ...proj,
+        versions: proj.versions.map((ver) =>
+          ver.id === versionId
+            ? {
+                ...ver,
+                keywords: (ver.keywords || []).map((k) =>
+                  kwIds.has(k.id)
+                    ? {
+                        ...k,
+                        syncStatus: 'queued',
+                        syncStartedAt: new Date(
+                          baseNow + (orderIndexById.get(k.id) ?? 0)
+                        ).toISOString(),
+                      }
+                    : k
+                ),
+              }
+            : ver
+        ),
+      }))
+    );
 
     if (DATA_MODE === 'api') {
       try {
@@ -2433,15 +2509,15 @@ export function SignalWorkspaceApp({
           for (let attempt = 0; attempt < maxAttempts; attempt++) {
             await sleep(1500);
             fresh = await apiFetch<Project[]>('/projects');
+            setProjects(fresh);
             const targetVer = fresh
               .flatMap((p) => p.versions)
               .find((v) => v.id === versionId);
-            const stillRunning = (targetVer?.keywords || []).some(
-              (k) => k.syncStatus === 'running'
+            const stillActive = (targetVer?.keywords || []).some(
+              (k) => k.syncStatus === 'running' || k.syncStatus === 'queued'
             );
-            if (!stillRunning) break;
+            if (!stillActive) break;
           }
-          setProjects(fresh);
           void queryClient.invalidateQueries({ queryKey: ['workspace'] });
         } else {
           if (syncRes.workerOffline && syncRes.warning) {
@@ -2503,6 +2579,7 @@ export function SignalWorkspaceApp({
           });
         }
       } catch (err) {
+        await refreshProjectsFromApi().catch(() => undefined);
         notify({
           type: 'error',
           title: 'Tarik Semua Data Gagal',
@@ -2528,7 +2605,12 @@ export function SignalWorkspaceApp({
 
   const handleReScrape = async () => {
     if (!activeProject || !activeVersion) return;
-    if (syncingKeywordIds.size > 0) return;
+    const hasInFlight =
+      syncingKeywordIds.size > 0 ||
+      (activeVersion.keywords || []).some(
+        (k) => k.syncStatus === 'running' || k.syncStatus === 'queued'
+      );
+    if (hasInFlight) return;
     const allKeywords = activeVersion.keywords || [];
     if (allKeywords.length === 0) {
       setIsIntakeOpen(true);
@@ -3768,7 +3850,9 @@ export function SignalWorkspaceApp({
   const hasActiveProject = Boolean(activeProject && activeVersion);
   const hasRunningKeywords =
     syncingKeywordIds.size > 0 ||
-    (activeVersion?.keywords || []).some((k) => k.syncStatus === 'running');
+    (activeVersion?.keywords || []).some(
+      (k) => k.syncStatus === 'running' || k.syncStatus === 'queued'
+    );
   const showFullReader =
     isReaderMode &&
     activeAdminView === null &&

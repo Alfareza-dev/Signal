@@ -85,7 +85,7 @@ export type ChannelSyncStatus =
   | 'error'
   | 'cancelled';
 
-export type KeywordSyncStatus = 'idle' | 'running' | 'error';
+export type KeywordSyncStatus = 'idle' | 'queued' | 'running' | 'error';
 
 export interface KeywordChannelSyncReport {
   source: SourcePlatform | 'system';

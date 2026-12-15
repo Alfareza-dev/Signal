@@ -1008,7 +1008,7 @@ export async function executeKeywordScrape(
       }
       await prisma.keyword
         .updateMany({
-          where: { id: kw.id, syncStatus: 'running' },
+          where: { id: kw.id, syncStatus: { in: ['running', 'queued'] } },
           data: { syncStatus: 'idle', syncStartedAt: null },
         })
         .catch(() => undefined);

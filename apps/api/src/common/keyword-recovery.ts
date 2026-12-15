@@ -34,16 +34,19 @@ export async function recoverStaleRunningKeywords<
   const nowMs = Date.now();
   const staleUpdates: Promise<unknown>[] = [];
 
+  const isInFlight = (st?: string | null) =>
+    st === 'running' || st === 'queued';
+
   const runningPerVersion = new Map<string, number>();
   for (const kw of keywords) {
-    if (kw.syncStatus === 'running') {
+    if (isInFlight(kw.syncStatus)) {
       const vKey = kw.versionId || '__single__';
       runningPerVersion.set(vKey, (runningPerVersion.get(vKey) || 0) + 1);
     }
   }
 
   const next = keywords.map((kw) => {
-    if (kw.syncStatus !== 'running') return kw;
+    if (!isInFlight(kw.syncStatus)) return kw;
 
     const sourcesList = Array.isArray(kw.sources) ? kw.sources : [];
     const activeSourcesCount = Math.max(1, sourcesList.length);
@@ -91,7 +94,7 @@ export async function recoverStaleRunningKeywords<
     staleUpdates.push(
       prisma.keyword
         .updateMany({
-          where: { id: kw.id, syncStatus: 'running' },
+          where: { id: kw.id, syncStatus: { in: ['running', 'queued'] } },
           data: {
             syncStatus: 'idle',
             syncStartedAt: null,

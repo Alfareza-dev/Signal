@@ -60,6 +60,7 @@ export function createScrapeWorker(
       if (job.data.type === 'sync-version') {
         const keywords = await prisma.keyword.findMany({
           where: { versionId: job.data.versionId },
+          orderBy: [{ syncStartedAt: 'asc' }, { createdAt: 'asc' }],
         });
         let totalAdded = 0;
         const sessionPool = createPlaywrightSessionPool();
@@ -79,6 +80,12 @@ export function createScrapeWorker(
               await connection
                 .del(`signal:cancel:keyword:${kw.id}`)
                 .catch(() => undefined);
+              await prisma.keyword
+                .updateMany({
+                  where: { id: kw.id, syncStatus: { in: ['running', 'queued'] } },
+                  data: { syncStatus: 'idle', syncStartedAt: null },
+                })
+                .catch(() => undefined);
               continue;
             }
             try {
@@ -92,6 +99,12 @@ export function createScrapeWorker(
                 `[scrape-queue] Keyword ${kw.id} failed in sync-version:`,
                 err instanceof Error ? err.message : ''
               );
+              await prisma.keyword
+                .updateMany({
+                  where: { id: kw.id, syncStatus: { in: ['running', 'queued'] } },
+                  data: { syncStatus: 'error', syncStartedAt: null },
+                })
+                .catch(() => undefined);
             }
           }
         } finally {

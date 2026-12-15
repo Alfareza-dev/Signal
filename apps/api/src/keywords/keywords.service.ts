@@ -527,13 +527,16 @@ export class KeywordsService {
       kw.id,
       kw.versionId
     );
-    if (activeJobId && kw.syncStatus === 'running') {
+    if (
+      activeJobId &&
+      (kw.syncStatus === 'running' || kw.syncStatus === 'queued')
+    ) {
       return {
         keywordId: kw.id,
         queued: true,
         alreadyRunning: true,
         jobId: activeJobId,
-        syncStatus: 'running' as const,
+        syncStatus: kw.syncStatus as 'running' | 'queued',
       };
     }
 
@@ -551,7 +554,7 @@ export class KeywordsService {
       if (!enqueueRes.alreadyRunning) {
         await this.prisma.keyword.update({
           where: { id: kw.id },
-          data: { syncStatus: 'running', syncStartedAt: new Date() },
+          data: { syncStatus: 'queued', syncStartedAt: new Date() },
         });
         await this.events.emitWorkspaceEvent({
           type: 'keyword-updated',
@@ -566,7 +569,9 @@ export class KeywordsService {
         queued: true,
         alreadyRunning: Boolean(enqueueRes.alreadyRunning),
         jobId: enqueueRes.jobId,
-        syncStatus: 'running' as const,
+        syncStatus: (enqueueRes.alreadyRunning && kw.syncStatus === 'running'
+          ? 'running'
+          : 'queued') as 'running' | 'queued',
       };
     }
 
@@ -1121,7 +1126,7 @@ export class KeywordsService {
       for (const kw of ver.keywords) {
         await this.workerBridge.setCancelKeywordFlag(kw.id, 600);
         await this.workerBridge.cancelQueuedKeywordJobs(kw.id);
-        if (kw.syncStatus === 'running') {
+        if (kw.syncStatus === 'running' || kw.syncStatus === 'queued') {
           const existingReports = Array.isArray(kw.lastSyncReport)
             ? (kw.lastSyncReport as unknown as KeywordChannelSyncReport[])
             : [];
@@ -1179,6 +1184,7 @@ export class KeywordsService {
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
     const versionKeywords = await this.prisma.keyword.findMany({
       where: { versionId },
+      orderBy: { createdAt: 'asc' },
       select: { id: true },
     });
     for (const kw of versionKeywords) {
@@ -1187,11 +1193,19 @@ export class KeywordsService {
 
     const enqueueRes = await this.workerBridge.enqueueScrapeVersion(versionId);
     if (enqueueRes.queued) {
-      if (!enqueueRes.alreadyRunning) {
-        await this.prisma.keyword.updateMany({
-          where: { versionId },
-          data: { syncStatus: 'running', syncStartedAt: new Date() },
-        });
+      if (!enqueueRes.alreadyRunning && versionKeywords.length > 0) {
+        const baseNow = Date.now();
+        await this.prisma.$transaction(
+          versionKeywords.map((kw, idx) =>
+            this.prisma.keyword.update({
+              where: { id: kw.id },
+              data: {
+                syncStatus: 'queued',
+                syncStartedAt: new Date(baseNow + idx),
+              },
+            })
+          )
+        );
         await this.events.emitWorkspaceEvent({
           type: 'keyword-updated',
           ownerId: userId,
