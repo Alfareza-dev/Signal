@@ -33,6 +33,8 @@ const {
   AiOrchestratorService,
   AI_BATCH_SIZE,
   AI_INTER_BATCH_DELAY_MS,
+  AI_TRIAGE_BATCH_SIZE,
+  AI_TRIAGE_INTER_BATCH_DELAY_MS,
 } = require('../apps/api/dist/ai/ai-orchestrator.service.js');
 
 // 1. Scoring & mention radar check
@@ -267,6 +269,38 @@ assert.equal(DEFAULT_LLM_TIMEOUT_MS, 150_000);
 assert.deepEqual([...DEFAULT_LLM_RETRY_DELAYS_MS], [4000, 8000, 14000, 20000]);
 assert.equal(AI_BATCH_SIZE, 8);
 assert.equal(AI_INTER_BATCH_DELAY_MS, 2000);
+assert.equal(AI_TRIAGE_BATCH_SIZE, 12);
+assert.equal(AI_TRIAGE_INTER_BATCH_DELAY_MS, 1200);
+
+// 6b. Context-aware local triage & "Tidak Relevan" check using project title/description
+const gojekCtx = {
+  name: 'Riset Gojek GoPay',
+  description: 'Keluhan gagal transfer, OTP lambat, dan topup saldo GoPay.',
+};
+const offTopicSocialTriage = classifyFindingHeuristic({
+  quote: 'Mabar free fire rank push malam ini gasss terus!',
+  author: '@gamer99',
+  source: 'TikTok',
+  projectContext: gojekCtx,
+});
+assert.equal(offTopicSocialTriage.suggestedStatus, 'Noise / Archived');
+assert.ok(offTopicSocialTriage.reason.startsWith('Tidak Relevan:'));
+
+const onTopicSocialTriage = classifyFindingHeuristic({
+  quote: 'Saldo GoPay gue kepotong dua kali pas topup gagal error terus',
+  author: '@user_id',
+  source: 'X / Twitter',
+  projectContext: gojekCtx,
+});
+assert.equal(onTopicSocialTriage.suggestedStatus, 'Pain Point');
+
+const playStoreWithoutBrand = classifyFindingHeuristic({
+  quote: 'Gagal login terus tiap mau buka aplikasinya parah banget',
+  author: 'Budi (Rating 1/5)',
+  source: 'Play Store',
+  projectContext: gojekCtx,
+});
+assert.equal(playStoreWithoutBrand.suggestedStatus, 'Pain Point');
 
 assert.equal(parseRetryAfterMs(new Headers({ 'retry-after': '8' }), ''), 9500);
 assert.equal(

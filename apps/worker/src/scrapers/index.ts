@@ -1063,12 +1063,15 @@ export async function executeKeywordScrape(
               quote: f.quote,
               author: f.author,
               source: f.source,
+              isDirectTag: f.isDirectTag,
             })),
             settings?.localClusteringModel || 'minilm-l12-v2',
             {
               noiseKeywords: thresholdConfig.noiseKeywords,
               scopeType: scopeConfig.scopeType,
               projectAnchorText,
+              projectName: kw.version.project.name,
+              projectDescription: kw.version.project.description,
               targetTerms: targetTermsForTriage,
             }
           )

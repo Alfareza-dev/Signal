@@ -14,6 +14,7 @@ import {
   ChevronRight,
   Download,
   Heart,
+  Info,
   LayoutGrid,
   List,
   Loader2,
@@ -70,6 +71,8 @@ import {
 interface FindingsTabProps {
   versionId?: string;
   versionLabel?: string;
+  projectName?: string;
+  projectDescription?: string;
   findings: Finding[];
   keywords: KeywordEntry[];
   selectedKeywordId: string | 'All';
@@ -180,6 +183,8 @@ function getStatusStripColor(status: FindingStatus): string {
 export function FindingsTab({
   versionId,
   versionLabel,
+  projectName,
+  projectDescription,
   findings,
   keywords: versionKeywords,
   selectedKeywordId,
@@ -368,6 +373,11 @@ export function FindingsTab({
       author: f.author,
       source: f.source,
       noiseKeywords: thresholdConfig.noiseKeywords,
+      projectContext: {
+        name: projectName,
+        description: projectDescription,
+      },
+      isDirectTag: f.isDirectTag,
     });
   };
 
@@ -380,7 +390,7 @@ export function FindingsTab({
           isGenericNoiseFinding(f, thresholdConfig.noiseKeywords)
         );
       }).length,
-    [rawFindings, thresholdConfig.noiseKeywords]
+    [rawFindings, thresholdConfig.noiseKeywords, projectName, projectDescription]
   );
 
   const monitoredHandles = useMemo(
@@ -655,13 +665,19 @@ export function FindingsTab({
                 s.confidence >= 0.85) ||
               isGenericNoiseFinding(f)
             ) {
-              onUpdateFinding(f.id, { status: 'Noise / Archived' });
+              onUpdateFinding(f.id, {
+                status: 'Noise / Archived',
+                suggestionReason: s.reason,
+              });
             }
           } else if (
             s.suggestedStatus !== 'Raw / Perlu Triage' &&
             s.confidence >= 0.72
           ) {
-            onUpdateFinding(f.id, { status: s.suggestedStatus });
+            onUpdateFinding(f.id, {
+              status: s.suggestedStatus,
+              suggestionReason: s.reason,
+            });
           }
         }
       }
@@ -1494,11 +1510,23 @@ export function FindingsTab({
                         </span>
                       )}
 
+                      {finding.status === 'Noise / Archived' &&
+                        finding.suggestionReason
+                          ?.toLowerCase()
+                          .startsWith('tidak relevan') && (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-semibold">
+                            Tidak Relevan
+                          </span>
+                        )}
+
                       {finding.status === 'Raw / Perlu Triage' && (() => {
                         const s = getSuggestionForFinding(finding);
                         if (s.confidence < 0.72 || s.suggestedStatus === 'Raw / Perlu Triage') {
                           return null;
                         }
+                        const isIrrelevantSuggestion =
+                          s.suggestedStatus === 'Noise / Archived' &&
+                          s.reason.toLowerCase().startsWith('tidak relevan');
                         const badgeCls =
                           s.suggestedStatus === 'Pain Point'
                             ? 'bg-rose-50 text-rose-700 border-rose-200'
@@ -1506,6 +1534,8 @@ export function FindingsTab({
                             ? 'bg-amber-50 text-amber-800 border-amber-200'
                             : s.suggestedStatus === 'Positif / Delighter'
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : isIrrelevantSuggestion
+                            ? 'bg-slate-100 text-slate-700 border-slate-200'
                             : 'bg-[#EFE9DA] text-[#5B5A6E] border-[#D5CCB8]';
                         return (
                           <button
@@ -1516,7 +1546,12 @@ export function FindingsTab({
                             title={`${s.reason} — klik untuk terapkan (${Math.round(s.confidence * 100)}%)`}
                             className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold cursor-pointer hover:opacity-85 ${badgeCls}`}
                           >
-                            Saran: {s.suggestedStatus === 'Noise / Archived' ? 'Noise Generik' : getFindingShortStatusLabel(s.suggestedStatus)}
+                            Saran:{' '}
+                            {isIrrelevantSuggestion
+                              ? 'Tidak Relevan'
+                              : s.suggestedStatus === 'Noise / Archived'
+                              ? 'Noise Generik'
+                              : getFindingShortStatusLabel(s.suggestedStatus)}
                           </button>
                         );
                       })()}
@@ -1627,6 +1662,16 @@ export function FindingsTab({
                       )}
                       ”
                     </p>
+                    {finding.status !== 'Raw / Perlu Triage' &&
+                      finding.suggestionReason && (
+                        <div className="flex items-start gap-1.5 rounded-lg bg-[#F4EFE2]/80 border border-[#DFD7C5] px-2.5 py-1.5 text-[11.5px] leading-snug text-[#4A4754]">
+                          <Info
+                            className="w-3.5 h-3.5 text-[#5B5A6E] shrink-0 mt-0.5"
+                            aria-hidden="true"
+                          />
+                          <span>{finding.suggestionReason}</span>
+                        </div>
+                      )}
                     <p
                       className="text-[11px] text-[#5B5A6E] font-mono"
                       title={

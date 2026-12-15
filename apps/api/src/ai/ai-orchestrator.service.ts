@@ -44,6 +44,8 @@ export interface ResolvedAiExecutionConfig {
 
 export const AI_BATCH_SIZE = 8;
 export const AI_INTER_BATCH_DELAY_MS = 2000;
+export const AI_TRIAGE_BATCH_SIZE = 12;
+export const AI_TRIAGE_INTER_BATCH_DELAY_MS = 1200;
 const MAX_QUOTES_PER_LLM_BATCH = AI_BATCH_SIZE;
 
 function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
@@ -105,6 +107,7 @@ export interface FindingBatchTriageInput {
   suggestedStatus?: FindingStatusEnum | null;
   suggestionConfidence?: number | null;
   isIncludedInAnalysis?: boolean;
+  isDirectTag?: boolean;
 }
 
 export interface FindingBatchTriageDecision {
@@ -666,6 +669,7 @@ export class AiOrchestratorService {
     items: FindingBatchTriageInput[];
     mode: 'apply_suggestions' | 'archive_generic_noise' | 'ai_classify';
     noiseKeywords: string[];
+    projectContext?: { title?: string; description?: string };
     config?: ResolvedAiExecutionConfig;
     lang?: 'id' | 'en';
     signal?: AbortSignal;
@@ -683,41 +687,73 @@ export class AiOrchestratorService {
       items,
       mode,
       noiseKeywords,
+      projectContext,
       config,
       lang = 'id',
       signal,
-      interBatchDelayMs = AI_INTER_BATCH_DELAY_MS,
+      interBatchDelayMs = AI_TRIAGE_INTER_BATCH_DELAY_MS,
       onStageChange,
       onBatchComplete,
     } = input;
     const allDecisions: FindingBatchTriageDecision[] = [];
     if (items.length === 0) return allDecisions;
 
-    const batchSize = AI_BATCH_SIZE;
+    const batchSize = AI_TRIAGE_BATCH_SIZE;
     const totalBatches = Math.max(1, Math.ceil(items.length / batchSize));
     const useExternalLlm =
       (mode === 'ai_classify' || mode === 'apply_suggestions') &&
       config?.mode === 'cloud_token' &&
       this.llmClient.canCallProvider(config.runtimeConfig);
 
-    const normalizeTargetStatus = (raw?: string): FindingStatus | null => {
+    const normalizeTargetDecision = (
+      raw?: string
+    ): { status: FindingStatus; isIrrelevant?: boolean } | null => {
       const val = (raw || '').trim().toLowerCase();
       if (!val) return null;
-      if (val.includes('pain') || val.includes('kendala')) return 'Pain Point';
-      if (val.includes('work') || val.includes('solusi')) return 'Workaround';
+      if (
+        val.includes('tidak relevan') ||
+        val.includes('irrelevant') ||
+        val.includes('off-topic') ||
+        val.includes('off topic')
+      ) {
+        return { status: 'Noise / Archived', isIrrelevant: true };
+      }
+      if (val.includes('pain') || val.includes('kendala')) {
+        return { status: 'Pain Point' };
+      }
+      if (val.includes('work') || val.includes('solusi')) {
+        return { status: 'Workaround' };
+      }
       if (val.includes('pos') || val.includes('delight') || val.includes('apresiasi')) {
-        return 'Positif / Delighter';
+        return { status: 'Positif / Delighter' };
       }
       if (val.includes('noise') || val.includes('spam') || val.includes('archiv')) {
-        return 'Noise / Archived';
+        return { status: 'Noise / Archived' };
       }
       return null;
     };
 
+    const formatTriageReason = (
+      rawReason?: string,
+      isIrrelevant?: boolean
+    ): string | undefined => {
+      const cleaned = (rawReason || '').replace(/\s+/g, ' ').trim();
+      if (!cleaned) {
+        return isIrrelevant
+          ? 'Tidak Relevan: Di luar topik dan konteks project riset.'
+          : undefined;
+      }
+      const normalized =
+        isIrrelevant && !cleaned.toLowerCase().startsWith('tidak relevan')
+          ? `Tidak Relevan: ${cleaned}`
+          : cleaned;
+      return normalized.slice(0, 220);
+    };
+
     const systemPrompt =
       lang === 'en'
-        ? 'Classify each raw UXR finding into 1 label ("Pain Point", "Workaround", "Positif / Delighter", or "Noise / Archived"). Reply ONLY with valid JSON: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"max 6 words"}]}.'
-        : 'Klasifikasikan tiap temuan UXR ke 1 label ("Pain Point", "Workaround", "Positif / Delighter", atau "Noise / Archived"). Balas HANYA JSON valid: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Noise / Archived","reason":"alasan max 6 kata"}]}.';
+        ? 'You are a senior UX researcher. Use project.title and project.description as the PRIMARY reference to judge each quote relevance. Classify each finding into 1 status: "Pain Point", "Workaround", "Positif / Delighter", "Tidak Relevan" (off-topic, different brand/product/domain outside project context), or "Noise / Archived" (spam, promo, official CS reply, scam, generic filler). Write reason as 1 concise sentence (6-18 words) explaining why that label applies or why it is off-topic. Reply ONLY with valid JSON: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Tidak Relevan|Noise / Archived","reason":"1 concise sentence"}]}.'
+        : 'Anda adalah peneliti UXR senior. Gunakan project.title dan project.description sebagai ACUAN UTAMA untuk menilai relevansi setiap kutipan. Klasifikasikan tiap temuan ke 1 label: "Pain Point" (keluhan/kendala nyata terkait konteks project), "Workaround" (cara akali/saran fitur terkait project), "Positif / Delighter" (apresiasi spesifik terkait project), "Tidak Relevan" (topik nyasar, bahas brand/produk/topik lain di luar judul & deskripsi project), atau "Noise / Archived" (spam, iklan/promo, balasan CS resmi, penipuan, pujian generik). Wajib sertakan reason berupa 1 kalimat singkat yang jelas (6-18 kata) mengapa label itu dipilih atau mengapa tidak relevan. Balas HANYA JSON valid: {"items":[{"code":"FND-101","status":"Pain Point|Workaround|Positif / Delighter|Tidak Relevan|Noise / Archived","reason":"1 kalimat singkat"}]}.';
 
     const activeModelName =
       useExternalLlm && config
@@ -746,11 +782,15 @@ export class AiOrchestratorService {
 
       if (useExternalLlm && config) {
         const userPrompt = JSON.stringify({
+          project: {
+            title: (projectContext?.title || '').trim(),
+            description: (projectContext?.description || '').trim().slice(0, 400),
+          },
           findings: batch.map((b) => ({
             code: b.code,
-            text: b.quote.replace(/\s+/g, ' ').trim().slice(0, 280),
-            sentimentLabel: b.sentimentLabel ?? null,
-            score: b.score ?? 0,
+            text: b.quote.replace(/\s+/g, ' ').trim().slice(0, 240),
+            source: b.source,
+            author: (b.author || '').slice(0, 60),
           })),
         });
         const findingsRuntimeConfig: LlmRuntimeConfig = {
@@ -795,11 +835,11 @@ export class AiOrchestratorService {
         >();
         for (const row of Array.isArray(res.data?.items) ? res.data.items : []) {
           const code = (row.code || row.findingId || '').trim();
-          const mapped = normalizeTargetStatus(row.status || row.label);
+          const mapped = normalizeTargetDecision(row.status || row.label);
           if (code && mapped) {
             llmByCode.set(code, {
-              targetStatus: toFindingStatusEnum(mapped),
-              reason: (row.reason || '').trim() || undefined,
+              targetStatus: toFindingStatusEnum(mapped.status),
+              reason: formatTriageReason(row.reason, mapped.isIrrelevant),
             });
           }
         }
@@ -820,12 +860,18 @@ export class AiOrchestratorService {
             author: row.author,
             source: row.source,
             noiseKeywords,
+            projectContext: {
+              name: projectContext?.title,
+              description: projectContext?.description,
+            },
+            isDirectTag: row.isDirectTag,
           });
           if (h.suggestedStatus !== 'Raw / Perlu Triage' && h.confidence >= 0.72) {
             batchDecisions.push({
               id: row.id,
               code: row.code,
               targetStatus: toFindingStatusEnum(h.suggestedStatus),
+              reason: h.reason,
             });
           }
         }
@@ -847,12 +893,18 @@ export class AiOrchestratorService {
             author: row.author,
             source: row.source,
             noiseKeywords,
+            projectContext: {
+              name: projectContext?.title,
+              description: projectContext?.description,
+            },
+            isDirectTag: row.isDirectTag,
           });
           if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
             batchDecisions.push({
               id: row.id,
               code: row.code,
               targetStatus: FindingStatusEnum.noise,
+              reason: h.reason,
             });
           }
         }
@@ -860,15 +912,22 @@ export class AiOrchestratorService {
         for (const row of batch) {
           let targetStatus = row.suggestedStatus ?? null;
           let confidence = row.suggestionConfidence ?? 0;
+          let reason: string | undefined;
           if (!targetStatus) {
             const h = classifyFindingHeuristic({
               quote: row.quote,
               author: row.author,
               source: row.source,
               noiseKeywords,
+              projectContext: {
+                name: projectContext?.title,
+                description: projectContext?.description,
+              },
+              isDirectTag: row.isDirectTag,
             });
             targetStatus = toFindingStatusEnum(h.suggestedStatus);
             confidence = h.confidence;
+            reason = h.reason;
           }
           if (targetStatus === FindingStatusEnum.raw || confidence < 0.72) {
             continue;
@@ -877,6 +936,7 @@ export class AiOrchestratorService {
             id: row.id,
             code: row.code,
             targetStatus,
+            ...(reason ? { reason } : {}),
           });
         }
       }

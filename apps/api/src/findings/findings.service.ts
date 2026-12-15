@@ -22,7 +22,7 @@ import {
 } from '@signal/shared';
 import { AiBackgroundJobService } from '../ai/ai-background-job.service';
 import {
-  AI_BATCH_SIZE,
+  AI_TRIAGE_BATCH_SIZE,
   AiOrchestratorService,
 } from '../ai/ai-orchestrator.service';
 import {
@@ -742,7 +742,11 @@ export class FindingsService {
     const mode = dto.mode;
     const owned = await this.ownership.assertVersionOwner(versionId, userId);
 
-    const [rawFindings, thresholdRow, settings] = await Promise.all([
+    const [versionMeta, rawFindings, thresholdRow, settings] = await Promise.all([
+      this.prisma.researchVersion.findUnique({
+        where: { id: versionId },
+        select: { project: { select: { name: true, description: true } } },
+      }),
       this.prisma.finding.findMany({
         where: { versionId, status: FindingStatusEnum.raw },
         select: {
@@ -757,12 +761,15 @@ export class FindingsService {
           suggestionConfidence: true,
           suggestionReason: true,
           isIncludedInAnalysis: true,
+          isDirectTag: true,
         },
         orderBy: [{ score: 'desc' }, { createdAt: 'desc' }],
       }),
       this.prisma.thresholdConfig.findUnique({ where: { userId } }),
       this.prisma.workspaceSetting.findUnique({ where: { userId } }),
     ]);
+    const projectName = versionMeta?.project?.name || '';
+    const projectDescription = versionMeta?.project?.description || '';
 
     const noiseKeywords = Array.isArray(thresholdRow?.noiseKeywords)
       ? (thresholdRow?.noiseKeywords as string[])
@@ -800,7 +807,11 @@ export class FindingsService {
     let workingFindings = rawFindings;
     let preFilteredNoiseCount = 0;
     if (mode === 'ai_classify' || dto.providerMode === 'external') {
-      const preFilteredIds: string[] = [];
+      const preFilteredItems: {
+        id: string;
+        confidence: number;
+        reason: string;
+      }[] = [];
       const keptFindings: typeof rawFindings = [];
       for (const row of rawFindings) {
         const h = classifyFindingHeuristic({
@@ -808,23 +819,38 @@ export class FindingsService {
           author: row.author,
           source: row.source,
           noiseKeywords,
+          projectContext: {
+            name: projectName,
+            description: projectDescription,
+          },
+          isDirectTag: row.isDirectTag,
         });
         if (h.suggestedStatus === 'Noise / Archived' && h.confidence >= 0.85) {
-          preFilteredIds.push(row.id);
+          preFilteredItems.push({
+            id: row.id,
+            confidence: h.confidence,
+            reason: h.reason,
+          });
         } else {
           keptFindings.push(row);
         }
       }
-      if (preFilteredIds.length > 0) {
-        const archivedRes = await this.prisma.finding.updateMany({
-          where: { id: { in: preFilteredIds } },
-          data: {
-            status: FindingStatusEnum.noise,
-            suggestedStatus: FindingStatusEnum.noise,
-            isIncludedInAnalysis: false,
-          },
-        });
-        preFilteredNoiseCount = archivedRes.count;
+      if (preFilteredItems.length > 0) {
+        const archivedRes = await this.prisma.$transaction(
+          preFilteredItems.map((item) =>
+            this.prisma.finding.update({
+              where: { id: item.id },
+              data: {
+                status: FindingStatusEnum.noise,
+                suggestedStatus: FindingStatusEnum.noise,
+                suggestionConfidence: item.confidence,
+                suggestionReason: item.reason,
+                isIncludedInAnalysis: false,
+              },
+            })
+          )
+        );
+        preFilteredNoiseCount = archivedRes.length;
         if (preFilteredNoiseCount > 0) {
           await this.events.emitWorkspaceEvent({
             type: 'finding-updated',
@@ -846,7 +872,7 @@ export class FindingsService {
 
     const totalBatches = Math.max(
       1,
-      Math.ceil(workingFindings.length / AI_BATCH_SIZE)
+      Math.ceil(workingFindings.length / AI_TRIAGE_BATCH_SIZE)
     );
     const lang = settings?.synthesisLanguage === 'en' ? 'en' : 'id';
     const useExternalAi =
@@ -871,6 +897,10 @@ export class FindingsService {
         items: workingFindings,
         mode,
         noiseKeywords,
+        projectContext: {
+          title: projectName,
+          description: projectDescription,
+        },
         config:
           mode === 'ai_classify' || dto.providerMode === 'external'
             ? resolvedConfig
@@ -894,12 +924,8 @@ export class FindingsService {
           if (signal?.aborted) {
             return;
           }
-          const buckets = new Map<FindingStatusEnum, string[]>();
           const updatedCodesInBatch: string[] = [];
           for (const d of batch.decisions) {
-            const arr = buckets.get(d.targetStatus) || [];
-            arr.push(d.id);
-            buckets.set(d.targetStatus, arr);
             updatedCodesInBatch.push(d.code);
             const orig = rowById.get(d.id);
             if (
@@ -911,22 +937,27 @@ export class FindingsService {
           }
 
           let batchUpdated = 0;
-          for (const [targetStatus, ids] of buckets.entries()) {
-            if (ids.length === 0) continue;
-            const nextSentiment = toSentimentLabel(
-              fromFindingStatusEnum(targetStatus)
+          if (batch.decisions.length > 0) {
+            const persistedRows = await this.prisma.$transaction(
+              batch.decisions.map((d) => {
+                const nextSentiment = toSentimentLabel(
+                  fromFindingStatusEnum(d.targetStatus)
+                );
+                return this.prisma.finding.update({
+                  where: { id: d.id },
+                  data: {
+                    status: d.targetStatus,
+                    suggestedStatus: d.targetStatus,
+                    ...(d.reason ? { suggestionReason: d.reason } : {}),
+                    ...(nextSentiment ? { sentimentLabel: nextSentiment } : {}),
+                    ...(d.targetStatus === FindingStatusEnum.noise
+                      ? { isIncludedInAnalysis: false }
+                      : {}),
+                  },
+                });
+              })
             );
-            const res = await this.prisma.finding.updateMany({
-              where: { id: { in: ids } },
-              data: {
-                status: targetStatus,
-                ...(nextSentiment ? { sentimentLabel: nextSentiment } : {}),
-                ...(targetStatus === FindingStatusEnum.noise
-                  ? { isIncludedInAnalysis: false }
-                  : {}),
-              },
-            });
-            batchUpdated += res.count;
+            batchUpdated = persistedRows.length;
           }
           updatedCount += batchUpdated;
 
@@ -940,7 +971,7 @@ export class FindingsService {
           }
 
           const remainingQueuedCodes = workingFindings
-            .slice((batch.batchIndex + 1) * AI_BATCH_SIZE)
+            .slice((batch.batchIndex + 1) * AI_TRIAGE_BATCH_SIZE)
             .map((r) => r.code);
 
           await updateProgress?.({
@@ -1009,7 +1040,7 @@ export class FindingsService {
       kind: 'findings_auto_triage',
       totalItems: workingFindings.length,
       totalBatches,
-      batchSize: AI_BATCH_SIZE,
+      batchSize: AI_TRIAGE_BATCH_SIZE,
       provider: activeProviderName,
       model: activeModelName,
       modelName: activeModelName,

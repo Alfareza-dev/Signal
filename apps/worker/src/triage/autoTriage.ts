@@ -88,6 +88,8 @@ export interface PreTriageContextOptions {
   noiseKeywords?: string[];
   scopeType?: string;
   projectAnchorText?: string;
+  projectName?: string;
+  projectDescription?: string;
   targetTerms?: string[];
 }
 
@@ -97,7 +99,12 @@ export interface PreTriageContextOptions {
  * Suggestions never overwrite explicit researcher status decisions.
  */
 export async function classifyFindingsForPreTriage(
-  items: { quote: string; author?: string; source?: string }[],
+  items: {
+    quote: string;
+    author?: string;
+    source?: string;
+    isDirectTag?: boolean;
+  }[],
   modelPreference = 'minilm-l12-v2',
   context?: PreTriageContextOptions
 ): Promise<TriageSuggestionResult[]> {
@@ -105,6 +112,11 @@ export async function classifyFindingsForPreTriage(
     classifyFindingHeuristic({
       ...item,
       noiseKeywords: context?.noiseKeywords,
+      projectContext: {
+        name: context?.projectName,
+        description: context?.projectDescription,
+      },
+      isDirectTag: item.isDirectTag,
     })
   );
   if (modelPreference !== 'minilm-l12-v2' || items.length === 0) {

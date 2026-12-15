@@ -4500,6 +4500,8 @@ export function SignalWorkspaceApp({
                       <FindingsTab
                         versionId={activeVersion.id}
                         versionLabel={activeVersion.label}
+                        projectName={activeProject.name}
+                        projectDescription={activeProject.description}
                         findings={activeVersion.findings}
                         keywords={activeVersion.keywords || []}
                         selectedKeywordId={selectedKeywordId}

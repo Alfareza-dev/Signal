@@ -11,6 +11,12 @@ export interface TriageSuggestionResult {
   confidence: number;
   reason: string;
   lane: 'pain' | 'workaround' | 'positive' | 'noise';
+  isIrrelevant?: boolean;
+}
+
+export interface ProjectRelevanceContext {
+  name?: string | null;
+  description?: string | null;
 }
 
 export interface SpamDetectionResult {
@@ -289,6 +295,76 @@ const WORKAROUND_RE =
 const POSITIVE_FEATURE_RE =
   /(membantu|memudahkan|mudah\s+digunakan|gampang\s+dipakai|fiturnya\s+lengkap|proses\s+cepat|cepat\s+dan\s+aman|transaksi\s+lancar|tampilan\s+bersih|ui\s+bagus|gratis\s+admin|tanpa\s+biaya|bebas\s+admin|hemat\s+waktu|efisien|responsif|sat\s*set)/i;
 
+const PROJECT_CONTEXT_STOPWORDS = new Set([
+  'aplikasi',
+  'analisis',
+  'riset',
+  'project',
+  'proyek',
+  'pengguna',
+  'keluhan',
+  'masalah',
+  'fitur',
+  'layanan',
+  'sistem',
+  'user',
+  'app',
+  'uxr',
+  'data',
+  'hasil',
+  'studi',
+  'kasus',
+  'tentang',
+  'untuk',
+  'yang',
+  'dan',
+  'dari',
+  'pada',
+  'dengan',
+  'mobile',
+  'digital',
+  'produk',
+  'versi',
+  'baru',
+  'utama',
+  'evaluasi',
+  'audit',
+  'uji',
+  'coba',
+  'review',
+  'ulasan',
+  'feedback',
+  'kendala',
+  'sentimen',
+  'social',
+  'media',
+  'platform',
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'this',
+  'that',
+]);
+
+const OFF_TOPIC_SOCIAL_NOISE_RE =
+  /\b(free\s*fire|mlbb|pubg|valorant|genshin|drakor|anime|sepak\s+bola|timnas|pilpres|pilkada|pemilu|resep\s+masak|skincare|ootd|giveaway|slot\s*gacor|judi\s+online|togel)\b/i;
+
+export function extractProjectContextTokens(
+  context?: ProjectRelevanceContext
+): string[] {
+  if (!context) return [];
+  const raw = `${context.name || ''} ${context.description || ''}`
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ');
+  const tokens = raw
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 3 && !PROJECT_CONTEXT_STOPWORDS.has(t));
+  return Array.from(new Set(tokens));
+}
+
 export function extractAuthorRating(author?: string): number | null {
   if (!author) return null;
   const m = author.match(/Rating\s+(\d+(?:\.\d+)?)\s*\/\s*5/i);
@@ -305,6 +381,8 @@ export function classifyFindingHeuristic(input: {
   author?: string;
   source?: string;
   noiseKeywords?: string[];
+  projectContext?: ProjectRelevanceContext;
+  isDirectTag?: boolean;
 }): TriageSuggestionResult {
   const quote = decodeHtmlEntities(input.quote || '').trim();
   const author = decodeHtmlEntities(input.author || '').trim();
@@ -337,9 +415,46 @@ export function classifyFindingHeuristic(input: {
     };
   }
 
+  // 1b. Project context relevance check for social/public sources (non-Play Store, non-direct-tag)
+  const projectTokens = extractProjectContextTokens(input.projectContext);
   const hasPain = PAIN_RE.test(lower);
   const hasWorkaround = WORKAROUND_RE.test(lower);
   const hasPositiveFeature = POSITIVE_FEATURE_RE.test(lower);
+
+  if (
+    input.source !== 'Play Store' &&
+    !input.isDirectTag &&
+    projectTokens.length > 0
+  ) {
+    const combinedText = `${lower} ${author.toLowerCase()}`;
+    const matchesProjectContext = projectTokens.some((tok) =>
+      combinedText.includes(tok)
+    );
+    if (!matchesProjectContext) {
+      const projectLabel =
+        (input.projectContext?.name || '').trim() || 'project ini';
+      if (
+        OFF_TOPIC_SOCIAL_NOISE_RE.test(lower) ||
+        words.length <= 4 ||
+        (!hasPain && !hasWorkaround && !hasPositiveFeature)
+      ) {
+        return {
+          suggestedStatus: 'Noise / Archived',
+          confidence: 0.89,
+          reason: `Tidak Relevan: Di luar konteks riset "${projectLabel}".`,
+          lane: 'noise',
+          isIrrelevant: true,
+        };
+      }
+      return {
+        suggestedStatus: 'Raw / Perlu Triage',
+        confidence: 0.48,
+        reason: `Belum menyebut konteks "${projectLabel}", perlu verifikasi relevansi.`,
+        lane: 'pain',
+      };
+    }
+  }
+
   const isAcademicSource = input.source === 'Jurnal (OpenAlex)';
   const hasMethodJargon = ACADEMIC_METHOD_RE.test(lower);
 
