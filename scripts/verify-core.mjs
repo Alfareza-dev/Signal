@@ -78,6 +78,19 @@ const evalDisabled = calculateFindingScore(
 );
 assert.equal(evalDisabled.totalScore, 0);
 assert.equal(evalDisabled.passedThreshold, false);
+
+// Kata kunci kosong/spasi tidak boleh memberi poin ke semua temuan
+const evalBlankKeyword = calculateFindingScore(
+  { quote: 'Aplikasinya bagus sekali', author: '@budi' },
+  {
+    scoreThreshold: 10,
+    parameters: [
+      { id: 'k', type: 'keyword', title: 'kw', description: '', points: 5, active: true, keywords: ['', '  ', 'OTP'] },
+    ],
+  },
+  []
+);
+assert.equal(evalBlankKeyword.totalScore, 0);
 assert.equal(evalDisabled.isMentionCollection, true);
 
 // 2. Deduplication & FND-xxx collision resolution check

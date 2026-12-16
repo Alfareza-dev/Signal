@@ -149,6 +149,12 @@ export class AdminUsersService {
         passwordResetCodeExpiresAt: null,
       },
     });
+    // Password direset Admin: cabut semua sesi lama agar user wajib login ulang.
+    await this.prisma.userSession.updateMany({
+      where: { userId: targetId, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    invalidateAuthUserCache(targetId);
 
     return {
       ...this.toDto(updated),

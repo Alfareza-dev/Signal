@@ -196,8 +196,12 @@ export function calculateFindingScore(
       if (!param.active) continue;
 
       if (param.type === 'keyword') {
-        const kws = param.keywords || [];
-        const matched = kws.filter((k) => lowerText.includes(k.toLowerCase()));
+        // Abaikan kata kunci kosong: ''.includes selalu true sehingga semua
+        // temuan akan mendapat poin (mis. dari backup JSON lama).
+        const kws = (param.keywords || [])
+          .map((k) => String(k ?? '').trim().toLowerCase())
+          .filter(Boolean);
+        const matched = kws.filter((k) => lowerText.includes(k));
         if (matched.length > 0) {
           breakdown.push({
             label: `Kata kunci (${matched.slice(0, 2).join(', ')})`,

@@ -243,6 +243,9 @@ export class AvatarProxyController {
     res.setHeader('Content-Type', result.contentType);
     res.setHeader('Cache-Control', 'public, max-age=3600');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    // Konten dari CDN pihak ketiga (bisa image/svg+xml): jangan izinkan skrip
+    // berjalan jika URL proxy dibuka langsung di origin API.
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.send(result.buffer);
   }
 }

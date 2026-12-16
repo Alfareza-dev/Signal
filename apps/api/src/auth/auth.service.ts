@@ -31,6 +31,8 @@ import {
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const MAX_FAILED_ATTEMPTS = 5;
 const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+// Batas salah tebak per kode OTP (lintas IP). Setelah tercapai kode dibatalkan.
+const MAX_RESET_CODE_FAILURES = 5;
 const DUMMY_BCRYPT_HASH =
   '$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy';
 
@@ -100,6 +102,8 @@ export function parseUserAgent(userAgent?: string): {
 export class AuthService {
   private readonly logger = new Logger(AuthService.name);
   private readonly failedAttempts = new Map<string, number[]>();
+  // Hitungan salah tebak per email untuk kode OTP aktif, tidak tergantung IP.
+  private readonly resetCodeFailures = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -332,6 +336,7 @@ export class AuthService {
           passwordResetCodeExpiresAt: expiresAt,
         },
       });
+      this.resetCodeFailures.delete(normalizedEmail);
 
       if (smtpConfigured) {
         try {
@@ -416,6 +421,22 @@ export class AuthService {
       !timingSafeEqual(expectedBuf, actualBuf)
     ) {
       this.recordAttempt(rateKey);
+      const failures = (this.resetCodeFailures.get(normalizedEmail) || 0) + 1;
+      if (failures >= MAX_RESET_CODE_FAILURES) {
+        this.resetCodeFailures.delete(normalizedEmail);
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: {
+            passwordResetCodeHash: null,
+            passwordResetCodeExpiresAt: null,
+          },
+        });
+        throw new BadRequestException(
+          'Kode verifikasi salah terlalu banyak dan telah dibatalkan. Silakan minta kode baru.'
+        );
+      }
+      if (this.resetCodeFailures.size > 1000) this.resetCodeFailures.clear();
+      this.resetCodeFailures.set(normalizedEmail, failures);
       throw new BadRequestException('Kode verifikasi 6 digit tidak sesuai.');
     }
 
@@ -435,7 +456,14 @@ export class AuthService {
         passwordResetCodeExpiresAt: null,
       },
     });
+    // Password direset: cabut semua sesi perangkat lama agar token lama tidak berlaku.
+    await this.prisma.userSession.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    invalidateAuthUserCache(user.id);
 
+    this.resetCodeFailures.delete(normalizedEmail);
     this.failedAttempts.delete(rateKey);
     return {
       ok: true,

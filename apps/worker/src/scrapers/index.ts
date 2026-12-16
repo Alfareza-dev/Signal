@@ -1112,6 +1112,20 @@ export async function executeKeywordScrape(
           )
         : [];
 
+    // Kode FND dihitung pipeline dari snapshot sebelum scraping (bisa beberapa
+    // menit lalu). Temuan lain yang masuk ke versi ini selama scraping bisa
+    // memakai kode yang sama, dan createMany({ skipDuplicates }) akan
+    // membuang baris bentrok secara diam-diam. Hitung ulang dari DB terkini.
+    let freshMaxCode = 100;
+    const currentCodes = await prisma.finding.findMany({
+      where: { versionId: kw.versionId },
+      select: { code: true },
+    });
+    for (const row of currentCodes) {
+      const m = row.code.match(/FND-(\d+)/);
+      if (m) freshMaxCode = Math.max(freshMaxCode, parseInt(m[1], 10));
+    }
+
     const rowsToInsert = pipelineRes.findings.map((item, idx) => {
       const matchedBlockedKw = findMatchedNoiseKeyword(
         item.quote,
@@ -1124,7 +1138,7 @@ export async function executeKeywordScrape(
           !item.isMentionCollection);
       const suggestion = triageSuggestions[idx];
       return {
-        code: item.id,
+        code: `FND-${freshMaxCode + idx + 1}`,
         versionId: kw.versionId,
         keywordId: kw.id,
         keywordLabel: kw.query,

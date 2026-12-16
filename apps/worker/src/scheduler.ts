@@ -88,6 +88,15 @@ export function startKeywordScheduler(
         const { dateStr, hourStr } = formatNowInTimeZone(now, timeZone);
         const currentHourKey = `${dateStr}T${hourStr}`;
 
+        // Dedupe BullMQ via jobId hanya bertahan selama job selesai masih
+        // tersimpan (removeOnComplete: 50). Saat job lain menggesernya, tick
+        // berikutnya di jam yang sama akan menjadwalkan ulang keyword ini.
+        // Lewati keyword yang sudah selesai sinkron pada jam berjalan.
+        if (kw.lastSyncedAt) {
+          const last = formatNowInTimeZone(kw.lastSyncedAt, timeZone);
+          if (`${last.dateStr}T${last.hourStr}` === currentHourKey) continue;
+        }
+
         const targetTime = sched.time || defaultTime;
         const freq = sched.frequency || 'Harian';
         if (freq !== 'Per Jam' && hourStr !== targetTime.slice(0, 2)) continue;
