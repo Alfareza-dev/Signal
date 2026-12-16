@@ -3,7 +3,7 @@
 import { WorkspaceRealtimeEvent } from '@signal/shared';
 import { API_BASE_URL, DATA_MODE, getAuthToken } from './apiClient';
 
-function parseSseFrames(
+export function parseSseFrames(
   chunkText: string,
   onFrame: (dataText: string) => void
 ): string {

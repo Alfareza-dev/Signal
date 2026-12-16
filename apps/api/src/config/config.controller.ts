@@ -23,6 +23,7 @@ import {
   CreateAccountDto,
   CreateSocialAccountSlotDto,
   ListLlmModelsDto,
+  RemoteLoginStartDto,
   SocialConnectDto,
   TestLlmDto,
   UpdateAccountDto,
@@ -31,11 +32,15 @@ import {
   UpdateThresholdDto,
 } from './config.dto';
 import { ConfigService } from './config.service';
+import { RemoteLoginService } from './remote-login.service';
 
 @UseGuards(JwtAuthGuard)
 @Controller()
 export class ConfigController {
-  constructor(private readonly configService: ConfigService) {}
+  constructor(
+    private readonly configService: ConfigService,
+    private readonly remoteLogin: RemoteLoginService
+  ) {}
 
   @Get('settings')
   getSettings(@Req() req: AuthenticatedRequest) {
@@ -135,6 +140,79 @@ export class ConfigController {
     @Body() dto: SocialConnectDto
   ) {
     return this.configService.connectSocialAccount(requireActorId(req), dto);
+  }
+
+  @Post('settings/social-remote-login')
+  startRemoteLogin(
+    @Req() req: AuthenticatedRequest,
+    @Body() dto: RemoteLoginStartDto
+  ) {
+    return this.remoteLogin.start(requireActorId(req), dto.platform, {
+      accountId: dto.accountId,
+      label: dto.label,
+    });
+  }
+
+  @Get('settings/social-remote-login/:sessionId/stream')
+  async streamRemoteLogin(
+    @Req() req: AuthenticatedRequest,
+    @Param('sessionId') sessionId: string,
+    @Res() res: Response
+  ) {
+    const userId = requireActorId(req);
+    // 404 before any SSE headers when the caller does not own the session.
+    await this.remoteLogin.requireOwnedMeta(userId, sessionId);
+
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
+    res.flushHeaders?.();
+
+    const safeWrite = (chunk: string) => {
+      if (res.writableEnded || res.destroyed) return;
+      res.write(chunk);
+    };
+    safeWrite(`: connected\n\n`);
+    let unsubscribe: (() => void) | null = null;
+    try {
+      unsubscribe = await this.remoteLogin.subscribe(userId, sessionId, (raw) => {
+        safeWrite(`data: ${raw}\n\n`);
+      });
+    } catch {
+      if (!res.writableEnded) res.end();
+      return;
+    }
+
+    const keepalive = setInterval(() => safeWrite(`: ping\n\n`), 15_000);
+    // res 'close' fires when the client disconnects; req 'close' can fire as
+    // soon as the (empty) GET body has been read.
+    res.on('close', () => {
+      clearInterval(keepalive);
+      unsubscribe?.();
+      if (!res.writableEnded) res.end();
+    });
+  }
+
+  @Post('settings/social-remote-login/:sessionId/input')
+  sendRemoteLoginInput(
+    @Req() req: AuthenticatedRequest,
+    @Param('sessionId') sessionId: string,
+    @Body() body: { events?: unknown }
+  ) {
+    return this.remoteLogin.sendInput(
+      requireActorId(req),
+      sessionId,
+      body?.events
+    );
+  }
+
+  @Post('settings/social-remote-login/:sessionId/cancel')
+  cancelRemoteLogin(
+    @Req() req: AuthenticatedRequest,
+    @Param('sessionId') sessionId: string
+  ) {
+    return this.remoteLogin.cancel(requireActorId(req), sessionId);
   }
 
   @Post('settings/social-disconnect/:platform')

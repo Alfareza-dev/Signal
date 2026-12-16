@@ -13,6 +13,7 @@ import {
   Link2,
   Loader2,
   Lock,
+  MonitorPlay,
   RefreshCw,
   ShieldCheck,
   X,
@@ -24,6 +25,7 @@ import {
   SocialScraperAccountDto,
   WorkspaceSettings,
 } from '@/types/problemhub';
+import { RemoteBrowserLoginPanel } from './RemoteBrowserLoginPanel';
 
 export interface ConnectSocialAccountModalProps {
   isOpen: boolean;
@@ -98,9 +100,10 @@ export function ConnectSocialAccountModal({
   onClose,
   onConnected,
 }: ConnectSocialAccountModalProps) {
-  const [activeTab, setActiveTab] = useState<'extension' | 'auto' | 'manual'>(
-    'extension'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'extension' | 'remote' | 'auto' | 'manual'
+  >('extension');
+  const [isRemoteBusy, setIsRemoteBusy] = useState(false);
   const [accountLabel, setAccountLabel] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -137,6 +140,7 @@ export function ConnectSocialAccountModal({
       setManualCookie('');
       setIsSubmitting(false);
       setIsCheckingSync(false);
+      setIsRemoteBusy(false);
       setFeedback(null);
     } else {
       setPassword('');
@@ -148,11 +152,12 @@ export function ConnectSocialAccountModal({
   useEffect(() => {
     if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      // A live server-browser session ends only through its cancel button.
+      if (e.key === 'Escape' && !isRemoteBusy) onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, onClose]);
+  }, [isOpen, onClose, isRemoteBusy]);
 
   const meta = platform ? PLATFORM_META[platform] : null;
 
@@ -380,7 +385,9 @@ export function ConnectSocialAccountModal({
     <AnimatePresence>
       {isOpen && platform && meta && (
         <div
-          onClick={onClose}
+          onClick={() => {
+            if (!isRemoteBusy) onClose();
+          }}
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#121224]/35 backdrop-blur-[2px]"
         >
         <motion.div
@@ -389,7 +396,9 @@ export function ConnectSocialAccountModal({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.97, y: 6 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          className="w-full max-w-lg max-h-[90vh] flex flex-col rounded-2xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden"
+          className={`w-full ${
+            activeTab === 'remote' ? 'max-w-2xl' : 'max-w-lg'
+          } max-h-[90vh] flex flex-col rounded-2xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden`}
         >
           {/* Modal Header */}
           <div className="px-6 py-4 bg-[#EFE9DA] border-b border-[#DFD7C5] flex items-center justify-between gap-3">
@@ -418,12 +427,12 @@ export function ConnectSocialAccountModal({
             </button>
           </div>
 
-          {/* 3 Clean Tabs */}
+          {/* Connect mode tabs */}
           <div className="px-6 pt-4">
-            <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#EFE9DA] border border-[#DFD7C5]">
               <button
                 type="button"
-                disabled={isSubmitting || isCheckingSync}
+                disabled={isSubmitting || isCheckingSync || isRemoteBusy}
                 onClick={() => {
                   setActiveTab('extension');
                   setFeedback(null);
@@ -439,7 +448,23 @@ export function ConnectSocialAccountModal({
               </button>
               <button
                 type="button"
-                disabled={isSubmitting || isCheckingSync}
+                disabled={isSubmitting || isCheckingSync || isRemoteBusy}
+                onClick={() => {
+                  setActiveTab('remote');
+                  setFeedback(null);
+                }}
+                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                  activeTab === 'remote'
+                    ? 'bg-[#1D28F2] text-white shadow-xs'
+                    : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
+                }`}
+              >
+                <MonitorPlay className="w-3.5 h-3.5 shrink-0" />
+                <span>Login di Browser Server</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting || isCheckingSync || isRemoteBusy}
                 onClick={() => {
                   setActiveTab('auto');
                   setFeedback(null);
@@ -455,7 +480,7 @@ export function ConnectSocialAccountModal({
               </button>
               <button
                 type="button"
-                disabled={isSubmitting || isCheckingSync}
+                disabled={isSubmitting || isCheckingSync || isRemoteBusy}
                 onClick={() => {
                   setActiveTab('manual');
                   setFeedback(null);
@@ -561,6 +586,24 @@ export function ConnectSocialAccountModal({
                   </button>
                 </div>
               </div>
+            ) : activeTab === 'remote' ? (
+              <RemoteBrowserLoginPanel
+                platform={platform}
+                platformName={meta.name}
+                accountId={targetAccount?.id || undefined}
+                label={accountLabel.trim() || undefined}
+                onBusyChange={setIsRemoteBusy}
+                onClose={onClose}
+                onConnected={(settings, accounts) => {
+                  onConnected(
+                    platform,
+                    '••••••••',
+                    settings,
+                    accounts && accounts.length > 0 ? accounts : undefined
+                  );
+                  onClose();
+                }}
+              />
             ) : activeTab === 'auto' ? (
               <form onSubmit={handleAutoConnect} className="space-y-4">
                 <div>

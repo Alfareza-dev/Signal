@@ -4,7 +4,16 @@ import {
   OnModuleDestroy,
   OnModuleInit,
 } from '@nestjs/common';
-import { ClusteringScope, SocialPlatformKey, SourcePlatform } from '@signal/shared';
+import {
+  ClusteringScope,
+  REMOTE_LOGIN_JOB_NAME,
+  REMOTE_LOGIN_QUEUE_TIMEOUT_MS,
+  REMOTE_LOGIN_SESSION_TIMEOUT_MS,
+  RemoteLoginJobPayload,
+  RemoteLoginJobResult,
+  SocialPlatformKey,
+  SourcePlatform,
+} from '@signal/shared';
 import { Queue, QueueEvents } from 'bullmq';
 import IORedis from 'ioredis';
 
@@ -438,6 +447,72 @@ export class WorkerBridgeService implements OnModuleInit, OnModuleDestroy {
       }
     );
     return { queued: true, jobId: String(job.id) };
+  }
+
+  /** A fresh connection for pub/sub or key access, or null when Redis is offline. */
+  duplicateRedis(): IORedis | null {
+    if (!this.redis || this.redis.status !== 'ready') return null;
+    const dup = this.redis.duplicate({ maxRetriesPerRequest: null });
+    dup.on('error', () => {
+      // Handled gracefully
+    });
+    return dup;
+  }
+
+  get redisClient(): IORedis | null {
+    return this.redis && this.redis.status === 'ready' ? this.redis : null;
+  }
+
+  /**
+   * Enqueues a remote ("Login di Browser Server") session on the social-auth
+   * queue and resolves with the worker's result when it ends. Returns null
+   * when no worker is available.
+   */
+  async enqueueRemoteLogin(
+    payload: RemoteLoginJobPayload
+  ): Promise<{ jobId: string; finished: Promise<RemoteLoginJobResult> } | null> {
+    if (
+      !this.socialAuthQueue ||
+      !this.socialAuthEvents ||
+      !this.redis ||
+      this.redis.status !== 'ready'
+    ) {
+      return null;
+    }
+    const workers = await this.socialAuthQueue.getWorkers().catch(() => []);
+    if (!workers || workers.length === 0) return null;
+
+    const job = await this.socialAuthQueue.add(REMOTE_LOGIN_JOB_NAME, payload, {
+      jobId: `remote-login-${payload.sessionId}`,
+      attempts: 1,
+      removeOnComplete: true,
+      removeOnFail: true,
+    });
+    // Queue wait for the social-auth worker + Playwright slot + live session + slack.
+    const waitMs =
+      REMOTE_LOGIN_QUEUE_TIMEOUT_MS * 2 + REMOTE_LOGIN_SESSION_TIMEOUT_MS + 90_000;
+    const finished = job.waitUntilFinished(
+      this.socialAuthEvents,
+      waitMs
+    ) as Promise<RemoteLoginJobResult>;
+    return { jobId: String(job.id), finished };
+  }
+
+  /** Removes a remote login job that has not started yet. */
+  async removeWaitingRemoteLogin(jobId: string): Promise<boolean> {
+    if (!this.socialAuthQueue) return false;
+    try {
+      const job = await this.socialAuthQueue.getJob(jobId);
+      if (!job) return false;
+      const state = await job.getState();
+      if (state === 'waiting' || state === 'delayed') {
+        await job.remove();
+        return true;
+      }
+    } catch {
+      // ignore
+    }
+    return false;
   }
 
   async captureSocialSession(

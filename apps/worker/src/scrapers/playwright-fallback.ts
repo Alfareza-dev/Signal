@@ -2210,7 +2210,7 @@ export function getActivePlaywrightSessionCount(): number {
   return activePlaywrightSessions;
 }
 
-async function acquirePlaywrightSlot(signal?: AbortSignal): Promise<void> {
+export async function acquirePlaywrightSlot(signal?: AbortSignal): Promise<void> {
   if (signal?.aborted) {
     throw new AdapterTimeoutError();
   }
@@ -2235,7 +2235,7 @@ async function acquirePlaywrightSlot(signal?: AbortSignal): Promise<void> {
   activePlaywrightSessions += 1;
 }
 
-function releasePlaywrightSlot(): void {
+export function releasePlaywrightSlot(): void {
   activePlaywrightSessions = Math.max(0, activePlaywrightSessions - 1);
   const next = playwrightWaiters.shift();
   if (next) next();

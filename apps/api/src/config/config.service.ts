@@ -1394,6 +1394,32 @@ export class ConfigService implements OnModuleInit {
     }
   }
 
+  /**
+   * Saves cookies captured by the remote ("Login di Browser Server") flow
+   * through the same encrypted path as the extension/manual cookie mode.
+   */
+  async saveRemoteLoginSession(
+    userId: string,
+    platform: SocialPlatformKey,
+    cookieString: string,
+    options: { accountId?: string; label?: string; detectedUsername?: string }
+  ) {
+    const normalized = normalizeManualCookie(platform, cookieString);
+    if (!normalized) {
+      throw new BadRequestException('Sesi yang ditangkap tidak memuat token login.');
+    }
+    const explicitLabel = options.label?.trim();
+    const resolvedLabel =
+      explicitLabel ||
+      options.detectedUsername?.trim() ||
+      (await probeUsernameFromCookie(platform, normalized));
+    return this.persistConnectedSocialSession(userId, platform, normalized, {
+      accountId: options.accountId,
+      label: resolvedLabel,
+      explicitLabel: Boolean(explicitLabel),
+    });
+  }
+
   async disconnectSocialAccount(
     userId: string,
     platformParam: string,

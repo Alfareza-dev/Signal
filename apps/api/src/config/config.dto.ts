@@ -287,3 +287,16 @@ export class SocialConnectDto {
   @IsString()
   manualCookie?: string;
 }
+
+export class RemoteLoginStartDto {
+  @IsIn(['twitter', 'instagram', 'tiktok', 'threads', 'facebook'])
+  platform!: SocialPlatformKey;
+
+  @IsOptional()
+  @IsString()
+  accountId?: string;
+
+  @IsOptional()
+  @IsString()
+  label?: string;
+}

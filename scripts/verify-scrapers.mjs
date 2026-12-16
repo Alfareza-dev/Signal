@@ -595,4 +595,57 @@ assert.ok(MAX_CONCURRENT_PLAYWRIGHT_SESSIONS >= 1 && MAX_CONCURRENT_PLAYWRIGHT_S
 assert.equal(MAX_CONCURRENT_PLAYWRIGHT_SESSIONS, 1);
 assert.equal(getActivePlaywrightSessionCount(), 0);
 
+// 14. Remote login ("Login di Browser Server"): input validation, navigation
+// allowlist, auth-cookie detection, and the shared Playwright slot.
+{
+  const {
+    hasRemoteLoginAuthCookie,
+    isRemoteLoginNavigationAllowed,
+    REMOTE_LOGIN_SESSION_TIMEOUT_MS,
+    sanitizeRemoteLoginInput,
+  } = require('../packages/shared/dist/index.js');
+  const {
+    acquirePlaywrightSlot,
+    releasePlaywrightSlot,
+  } = require('../apps/worker/dist/scrapers/playwright-fallback.js');
+
+  assert.equal(REMOTE_LOGIN_SESSION_TIMEOUT_MS, 180_000);
+
+  assert.deepEqual(
+    sanitizeRemoteLoginInput({ type: 'mouse', action: 'down', x: 5000, y: -3, button: 'left', clickCount: 9 }),
+    { type: 'mouse', action: 'down', x: 1024, y: 0, button: 'left', clickCount: 3 }
+  );
+  assert.equal(sanitizeRemoteLoginInput({ type: 'mouse', action: 'drag', x: 1, y: 1 }), null);
+  assert.deepEqual(sanitizeRemoteLoginInput({ type: 'text', text: 'pa\u0000ss' }), { type: 'text', text: 'pass' });
+  assert.equal(sanitizeRemoteLoginInput({ type: 'text', text: 'x'.repeat(600) }), null);
+  assert.deepEqual(sanitizeRemoteLoginInput({ type: 'key', key: 'Enter' }), { type: 'key', key: 'Enter' });
+  assert.equal(sanitizeRemoteLoginInput({ type: 'key', key: 'Control+l' }), null);
+  assert.equal(sanitizeRemoteLoginInput({ type: 'cancel' }), null);
+
+  assert.equal(isRemoteLoginNavigationAllowed('twitter', 'https://x.com/i/flow/login'), true);
+  assert.equal(isRemoteLoginNavigationAllowed('twitter', 'https://accounts.google.com/o/oauth2'), true);
+  assert.equal(isRemoteLoginNavigationAllowed('instagram', 'https://www.instagram.com/accounts/login/'), true);
+  assert.equal(isRemoteLoginNavigationAllowed('twitter', 'https://evil.example.com/'), false);
+  assert.equal(isRemoteLoginNavigationAllowed('twitter', 'http://x.com/'), false);
+  assert.equal(isRemoteLoginNavigationAllowed('twitter', 'https://127.0.0.1:4000/api'), false);
+  assert.equal(isRemoteLoginNavigationAllowed('twitter', 'https://x.com.evil.io/'), false);
+
+  assert.equal(hasRemoteLoginAuthCookie('twitter', [{ name: 'ct0', value: 'a' }]), false);
+  assert.equal(hasRemoteLoginAuthCookie('twitter', [{ name: 'auth_token', value: 'a' }]), true);
+  assert.equal(hasRemoteLoginAuthCookie('instagram', [{ name: 'sessionid', value: 'a' }]), true);
+  assert.equal(hasRemoteLoginAuthCookie('facebook', [{ name: 'c_user', value: '1' }]), false);
+
+  // A held slot (e.g. a running scrape) makes a remote login wait, and the
+  // wait aborts cleanly instead of launching a second browser.
+  await acquirePlaywrightSlot();
+  assert.equal(getActivePlaywrightSessionCount(), 1);
+  const ctrl = new AbortController();
+  const waiting = acquirePlaywrightSlot(ctrl.signal);
+  setTimeout(() => ctrl.abort(), 20);
+  await assert.rejects(waiting);
+  assert.equal(getActivePlaywrightSessionCount(), 1);
+  releasePlaywrightSlot();
+  assert.equal(getActivePlaywrightSessionCount(), 0);
+}
+
 console.log('[verify-scrapers] All offline scraper parser, cookie V2, cooldown & metric assertions passed.');
