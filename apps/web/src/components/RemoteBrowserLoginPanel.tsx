@@ -381,7 +381,7 @@ export function RemoteBrowserLoginPanel({
     <div className="space-y-4">
       {!showSurface && (
         <div className="p-3.5 rounded-xl bg-[#EEF0FF] border border-[#CFD6FF] text-xs text-[#121224] leading-relaxed">
-          <p className="font-bold text-[#1D28F2]">Tanpa ekstensi, dari perangkat apa pun</p>
+          <p className="font-bold text-[#1D28F2]">Login di Browser Server, tanpa ekstensi</p>
           <p className="text-[11.5px] text-[#4A4754] mt-1">
             Server membuka laman login resmi <strong>{platformName}</strong> dan menampilkannya di sini. Anda
             mengetik password dan menyelesaikan verifikasi (OTP/CAPTCHA) sendiri. Begitu login berhasil,
@@ -453,11 +453,13 @@ export function RemoteBrowserLoginPanel({
             )}
           </div>
           <p className="text-[11px] text-[#5B5A6E]">
-            Klik layar untuk fokus, lalu ketik seperti biasa. Tempel (Ctrl/Cmd+V) juga didukung.
+            Klik layar untuk fokus, lalu ketik seperti biasa. Tempel (Ctrl/Cmd+V) juga didukung. Password tidak
+            disimpan Signal, dan hanya Anda yang melihat layar ini.
           </p>
         </div>
       )}
 
+      {!showSurface && (
       <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] flex items-start gap-2.5">
         <ShieldCheck className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
         <p className="text-[11.5px] text-[#5B5A6E] leading-relaxed">
@@ -465,6 +467,7 @@ export function RemoteBrowserLoginPanel({
           Hanya Anda yang dapat melihat layar ini.
         </p>
       </div>
+      )}
 
       <div className="flex items-center justify-end gap-2.5 pt-1">
         {showSurface ? (

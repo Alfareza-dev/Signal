@@ -396,9 +396,7 @@ export function ConnectSocialAccountModal({
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.97, y: 6 }}
           transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          className={`w-full ${
-            activeTab === 'remote' ? 'max-w-2xl' : 'max-w-lg'
-          } max-h-[90vh] flex flex-col rounded-2xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden`}
+          className={`w-full max-w-2xl max-h-[90vh] flex flex-col rounded-2xl bg-[#F4EFE2] border border-[#DFD7C5] shadow-[0_16px_40px_rgba(18,18,36,0.14)] overflow-hidden`}
         >
           {/* Modal Header */}
           <div className="px-6 py-4 bg-[#EFE9DA] border-b border-[#DFD7C5] flex items-center justify-between gap-3">
@@ -437,7 +435,7 @@ export function ConnectSocialAccountModal({
                   setActiveTab('extension');
                   setFeedback(null);
                 }}
-                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`min-h-9 py-2 px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:cursor-not-allowed ${
                   activeTab === 'extension'
                     ? 'bg-[#1D28F2] text-white shadow-xs'
                     : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
@@ -449,18 +447,19 @@ export function ConnectSocialAccountModal({
               <button
                 type="button"
                 disabled={isSubmitting || isCheckingSync || isRemoteBusy}
+                title="Login di Browser Server"
                 onClick={() => {
                   setActiveTab('remote');
                   setFeedback(null);
                 }}
-                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`min-h-9 py-2 px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:cursor-not-allowed ${
                   activeTab === 'remote'
                     ? 'bg-[#1D28F2] text-white shadow-xs'
                     : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
                 }`}
               >
                 <MonitorPlay className="w-3.5 h-3.5 shrink-0" />
-                <span>Login di Browser Server</span>
+                <span>Browser Server</span>
               </button>
               <button
                 type="button"
@@ -469,7 +468,7 @@ export function ConnectSocialAccountModal({
                   setActiveTab('auto');
                   setFeedback(null);
                 }}
-                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`min-h-9 py-2 px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:cursor-not-allowed ${
                   activeTab === 'auto'
                     ? 'bg-[#1D28F2] text-white shadow-xs'
                     : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
@@ -485,7 +484,7 @@ export function ConnectSocialAccountModal({
                   setActiveTab('manual');
                   setFeedback(null);
                 }}
-                className={`py-2 px-2 rounded-lg text-[11px] font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                className={`min-h-9 py-2 px-2.5 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all cursor-pointer flex items-center justify-center gap-1.5 disabled:cursor-not-allowed ${
                   activeTab === 'manual'
                     ? 'bg-[#1D28F2] text-white shadow-xs'
                     : 'text-[#4A4754] hover:text-[#121224] hover:bg-[#FCFBF7]/80'
