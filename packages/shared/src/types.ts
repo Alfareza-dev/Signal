@@ -556,6 +556,8 @@ export interface Project {
   id: string;
   name: string;
   description: string;
+  /** Produk / brand target, comma separated aliases (e.g. "DANA, @danawallet"). */
+  brandKeywords?: string;
   createdAt: string;
   activeVersionId: string;
   versions: ResearchVersion[];

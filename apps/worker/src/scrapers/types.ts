@@ -188,6 +188,27 @@ export function pickUserAgent(rotate: boolean, index = 0): string {
 }
 
 const GENERIC_PROJECT_TOKENS = new Set([
+  'halo',
+  'hello',
+  'hai',
+  'keluhan',
+  'komplain',
+  'kepuasan',
+  'pengalaman',
+  'persepsi',
+  'perilaku',
+  'kebutuhan',
+  'pengguna',
+  'pelanggan',
+  'customer',
+  'review',
+  'ulasan',
+  'feedback',
+  'insight',
+  'discovery',
+  'saat',
+  'tentang',
+  'terhadap',
   'riset',
   'research',
   'project',
@@ -312,6 +333,13 @@ export function extractSmartBrandAnchors(input: {
   targetAccounts?: KeywordScopeTargetAccount[];
   monitoredHandles?: string[];
   projectTitle?: string;
+  /** Explicit "Produk / brand target" aliases from the project; always first. */
+  brandKeywords?: string[];
+  /**
+   * Project text (title, description, keyword). Workspace-wide monitored handles are only used
+   * when their brand appears here, so @gojekindonesia never steers a DANA project.
+   */
+  relevanceText?: string;
 }): string[] {
   const anchors: string[] = [];
   const seen = new Set<string>();
@@ -325,6 +353,15 @@ export function extractSmartBrandAnchors(input: {
     }
   };
 
+  for (const brand of input.brandKeywords || []) {
+    const clean = brand.replace(/^@+/, '').trim();
+    if (clean.length < 2) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      anchors.push(clean);
+    }
+  }
   for (const acc of input.targetAccounts || []) {
     if (acc.displayName) pushAnchor(acc.displayName);
     if (acc.identifier) pushAnchor(acc.identifier);
@@ -339,7 +376,17 @@ export function extractSmartBrandAnchors(input: {
       pushAnchor(tok);
     }
   }
+  const relevanceText =
+    input.relevanceText !== undefined
+      ? input.relevanceText.toLowerCase().replace(/[^a-z0-9\s]/g, ' ')
+      : null;
   for (const h of input.monitoredHandles || []) {
+    if (relevanceText !== null) {
+      const anchor = normalizeBrandHandleToAnchor(h).toLowerCase();
+      if (!anchor || !new RegExp(`(?:^|\\s)${anchor.replace(/[^a-z0-9]/g, '')}`).test(relevanceText)) {
+        continue;
+      }
+    }
     pushAnchor(h);
   }
 

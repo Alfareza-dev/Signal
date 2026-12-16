@@ -18,8 +18,13 @@ const {
   getChannelReadiness,
   getDefaultSelectedSources,
   hasContentMention,
+  deriveBrandTermsFromHandles,
+  isBrandOwnedAuthor,
   isFindingMappedToEmpathy,
   isWithinDateRange,
+  mentionsBrandTerm,
+  parseBrandKeywords,
+  resolveRequiredBrandTerms,
   matchesCoreQueryTerms,
   matchesExcludeKeywords,
   normalizeKeywordScopeConfig,
@@ -180,10 +185,7 @@ assert.equal(
   getAllowedSourcesForScope('account_mentions').includes('Play Store'),
   false
 );
-assert.deepEqual(getDefaultSelectedSources(null, 'global'), [
-  'Play Store',
-  'Jurnal (OpenAlex)',
-]);
+assert.deepEqual(getDefaultSelectedSources(null, 'global'), ['Play Store']);
 assert.deepEqual(
   getDefaultSelectedSources(
     {
@@ -1151,5 +1153,64 @@ const noiseTriage = classifyFindingHeuristic({
 });
 assert.equal(noiseTriage.suggestedStatus, 'Noise / Archived');
 assert.equal(noiseTriage.isIrrelevant, true);
+
+// Project brand requirement: explicit aliases win; otherwise only a title brand the user also typed.
+assert.deepEqual(parseBrandKeywords(' DANA, @danawallet ;dana '), ['dana', 'danawallet']);
+assert.deepEqual(
+  resolveRequiredBrandTerms({ explicitBrandKeywords: 'DANA, @danawallet', titleBrandAnchors: ['keluhan'], queryTerms: [] }),
+  ['dana', 'danawallet']
+);
+assert.deepEqual(
+  resolveRequiredBrandTerms({ titleBrandAnchors: ['DANA'], queryTerms: extractCoreQueryTerms('dana top up gagal') }),
+  ['dana']
+);
+assert.deepEqual(
+  resolveRequiredBrandTerms({ titleBrandAnchors: ['Pembayaran'], queryTerms: extractCoreQueryTerms('qris gagal') }),
+  []
+);
+assert.equal(mentionsBrandTerm('top up di gopay gagal terus', ['dana']), false);
+assert.equal(mentionsBrandTerm('@danawallet saldo ga masuk', ['dana']), true);
+assert.equal(mentionsBrandTerm('Top up DANA gagal', ['dana']), true);
+assert.equal(mentionsBrandTerm('bank danamon error', ['dana']), false);
+assert.equal(mentionsBrandTerm('balas aja', ['dana'], { mentionedAccount: '@dana' }), true);
+// Own accounts and CS replies are not user voice.
+assert.equal(isBrandOwnedAuthor('@danawallet', ['dana']), true);
+assert.equal(isBrandOwnedAuthor('@HaloBCA', [], ['@HaloBCA']), true);
+assert.equal(isBrandOwnedAuthor('@halodana', ['dana']), true);
+assert.equal(isBrandOwnedAuthor('@danaputri88', ['dana']), false);
+assert.equal(isBrandOwnedAuthor('@LeskaDela', ['dana']), false);
+// Generic project words and short stems are no longer domain anchors.
+const danaAnchors = extractProjectDomainAnchors({
+  projectTitle: 'Riset keluhan aplikasi DANA',
+  projectDescription: 'Keluhan pengguna e-wallet DANA saat top up saldo dan transfer',
+});
+assert.equal(danaAnchors.primaryAnchors.includes('keluhan'), false);
+assert.equal(danaAnchors.expandedAnchors.includes('luh'), false);
+assert.equal(danaAnchors.primaryAnchors.includes('dana'), true);
+
+assert.equal(
+  detectStructuralSpam('@Uppside_down Hai Kak Uppside_down, maaf atas kendalanya ya. Saat ini belum ada informasi gangguan', [], '@BNI')?.kind,
+  'official_cs'
+);
+assert.equal(
+  detectStructuralSpam('top up dana gagal, maaf ya curhat dikit, saldo kepotong', [], '@user123'),
+  null
+);
+
+assert.deepEqual(deriveBrandTermsFromHandles(['@HaloBCA', 'com.bca.mybca']), ['bca']);
+assert.equal(isBrandOwnedAuthor('@Bank BCA', deriveBrandTermsFromHandles(['@HaloBCA'])), true);
+assert.equal(isBrandOwnedAuthor('@bca_lover', deriveBrandTermsFromHandles(['@HaloBCA'])), false);
+assert.equal(
+  detectStructuralSpam('Sudah 3 hari pesen gofood, gak pake promo pun tidak ada yang accept drivernya', [], 'Dwi'),
+  null
+);
+assert.equal(
+  passesDomainAnchorGate('Whyy knapa ini eror kah gabisa masuk dari tadi pante#bca #bankbca', {
+    projectTitle: 'riset kendala login',
+    projectDescription: 'mybca gagal login',
+    targetBrands: ['@HaloBCA'],
+  }),
+  true
+);
 
 console.log('[verify-core] All core production assertions passed.');

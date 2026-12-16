@@ -126,6 +126,7 @@ export class ProjectsService {
       id: p.id,
       name: p.name,
       description: p.description,
+      brandKeywords: p.brandKeywords || '',
       createdAt:
         p.createdAt instanceof Date
           ? p.createdAt.toISOString().slice(0, 10)
@@ -412,6 +413,7 @@ export class ProjectsService {
         ownerId: userId,
         name: dto.name.trim(),
         description: dto.description?.trim() || '',
+        brandKeywords: dto.brandKeywords?.trim() || '',
       },
     });
 
@@ -462,6 +464,8 @@ export class ProjectsService {
       data: {
         name: dto.name,
         description: dto.description,
+        brandKeywords:
+          dto.brandKeywords === undefined ? undefined : dto.brandKeywords.trim(),
         activeVersionId: dto.activeVersionId,
         farmingPresets: dto.farmingPresets as Prisma.InputJsonValue | undefined,
       },
@@ -534,6 +538,10 @@ export class ProjectsService {
               description:
                 typeof rawProj.description === 'string'
                   ? rawProj.description
+                  : '',
+              brandKeywords:
+                typeof rawProj.brandKeywords === 'string'
+                  ? rawProj.brandKeywords.slice(0, 300)
                   : '',
               farmingPresets: Array.isArray(rawProj.farmingPresets)
                 ? (rawProj.farmingPresets as Prisma.InputJsonValue)

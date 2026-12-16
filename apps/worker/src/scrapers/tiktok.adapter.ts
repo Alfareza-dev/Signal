@@ -94,13 +94,21 @@ export class TikTokAdapter implements SourceAdapter {
       return fb;
     }
 
-    const items = fb.items.slice(0, limit).map((item) => ({
-      ...item,
-      isDirectTag: item.isDirectTag ?? scopeType !== 'global',
-      mentionedAccount:
-        item.mentionedAccount ||
-        (targetHandles[0] ? `@${targetHandles[0]}` : undefined),
-    }));
+    // Search results for "@handle keyword" often do not mention the handle at all (tutorials,
+    // unrelated videos). Flag a direct tag only when the caption names the target account.
+    const items = fb.items.slice(0, limit).map((item) => {
+      const lowerQuote = (item.quote || '').toLowerCase();
+      const matchedHandle = targetHandles.find((h) =>
+        lowerQuote.includes(h.replace(/^@+/, '').toLowerCase())
+      );
+      return {
+        ...item,
+        isDirectTag:
+          item.isDirectTag ?? (scopeType !== 'global' && Boolean(matchedHandle)),
+        mentionedAccount:
+          item.mentionedAccount || (matchedHandle ? `@${matchedHandle.replace(/^@+/, '')}` : undefined),
+      };
+    });
 
     return {
       items,

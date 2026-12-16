@@ -19,6 +19,11 @@ export class CreateProjectDto {
   @IsString()
   @MaxLength(1000)
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  brandKeywords?: string;
 }
 
 export class UpdateProjectDto {
@@ -32,6 +37,11 @@ export class UpdateProjectDto {
   @IsString()
   @MaxLength(1000)
   description?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  brandKeywords?: string;
 
   @IsOptional()
   @IsString()

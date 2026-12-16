@@ -381,14 +381,14 @@ export class FacebookAdapter implements SourceAdapter {
             const matchedAnchor = relevanceBrands.find((b) =>
               lowerQuote.includes(b.replace(/^@+/, '').toLowerCase())
             );
-            const fallbackMention = matchedAnchor || relevanceBrands[0] || targetHandles[0] || '';
-            return scopeType === 'account_mentions' && fallbackMention
+            // Only a post that actually names the target account counts as a direct mention.
+            return scopeType === 'account_mentions' && matchedAnchor
               ? {
                   ...item,
                   isDirectTag: true,
                   mentionedAccount:
                     item.mentionedAccount ||
-                    `@${fallbackMention.replace(/^@+/, '')}`,
+                    `@${matchedAnchor.replace(/^@+/, '')}`,
                 }
               : item;
           })

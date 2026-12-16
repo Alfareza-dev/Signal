@@ -144,7 +144,7 @@ const OFFICIAL_CS_AUTHOR_RE =
   /^@?(?:halobca|bankbca|goodlifebca|cs[_-]?[a-z0-9]+|[a-z0-9_]+(?:care|help|official|support|cs))$/i;
 
 const OFFICIAL_CS_TEMPLATE_RE =
-  /(?:turut\s+prihatin\s+atas\s+kendala|mohon\s+maaf\s+atas\s+ketidaknyamanan(?:nya)?|bapak\/?ibu\s+pelanggan|sahabat\s+(?:bca|bri|mandiri|bni|dana|ovo|gopay|grab|gojek|shopee|[a-z0-9]+)|terima\s+kasih\s+telah\s+menghubungi|dapat\s+kami\s+bantu|silakan\s+(?:dm|hubungi\s+kami|informasikan)|tidak\s+ada\s+(?:informasi\s+)?kendala\s+pada)/i;
+  /(?:turut\s+prihatin\s+atas\s+kendala|mohon\s+maaf\s+atas\s+ketidaknyamanan(?:nya)?|bapak\/?ibu\s+pelanggan|sahabat\s+(?:bca|bri|mandiri|bni|dana|ovo|gopay|grab|gojek|shopee|[a-z0-9]+)|terima\s+kasih\s+telah\s+menghubungi|dapat\s+kami\s+bantu|silakan\s+(?:dm|hubungi\s+kami|informasikan)|tidak\s+ada\s+(?:informasi\s+)?kendala\s+pada|(?:mohon\s+)?maaf\s+(?:atas|buat|untuk)\s+(?:kendala|ketidaknyamanan)(?:nya)?\s+(?:ya\s+)?kak|guna\s+menindaklanjuti\s+kendala|kami\s+(?:paham|mengerti)\s+(?:rasa\s+)?(?:khawatir|kekhawatiran)|belum\s+ada\s+informasi\s+gangguan)/i;
 
 const CS_SCAM_PHONE_RE = /(?:\+62|62|0)\s*8\d{7,12}|wa\.me\/628/i;
 
@@ -198,7 +198,10 @@ export function detectStructuralSpam(
   if (
     COMMERCIAL_DIRECT_RE.test(decoded) ||
     (PRICE_PATTERN_RE.test(decoded) && COMMERCIAL_CUE_RE.test(decoded)) ||
-    /\bpromo\b/i.test(decoded) && !PAIN_RE.test(decoded) && !WORKAROUND_RE.test(decoded)
+    (/\bpromo\b/i.test(decoded) &&
+      !/\b(?:gak|ga|gk|nggak|ngga|enggak|tidak|tdk|tanpa|bukan)\s+(?:pake\s+|pakai\s+|ada\s+|mode\s+)?promo\b/i.test(decoded) &&
+      !PAIN_RE.test(decoded) &&
+      !WORKAROUND_RE.test(decoded))
   ) {
     return {
       isSpam: true,
@@ -815,5 +818,5 @@ export function formatScrapeBreakdown(params: {
     0,
     Math.round(params.filteredOutCount ?? fetched - passed)
   );
-  return `Ditarik ${fetched} mentah · ${passed} lolos filter · ${filtered} dibuang spam`;
+  return `Ditarik ${fetched} mentah · ${passed} lolos filter · ${filtered} dilewati (spam / di luar konteks)`;
 }

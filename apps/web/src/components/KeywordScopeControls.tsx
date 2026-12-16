@@ -36,7 +36,8 @@ export const INITIAL_KEYWORD_SCOPE_DRAFT: KeywordScopeDraft = {
   targetAccounts: [],
   postUrls: [],
   maxRating: null,
-  dateRangeDays: null,
+  // Recent voice is what product teams act on; "Semua" pulls in posts from years ago.
+  dateRangeDays: 90,
   excludeKeywords: [],
 };
 

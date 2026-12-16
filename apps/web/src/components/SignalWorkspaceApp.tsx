@@ -88,6 +88,7 @@ import {
 } from '@/types/problemhub';
 import { AdminView, Sidebar } from '@/components/Sidebar';
 import { KeywordTab } from '@/components/KeywordTab';
+import { ProjectBrandBar } from '@/components/ProjectBrandBar';
 import { FindingsTab } from '@/components/FindingsTab';
 import { EmpathyMapTab } from '@/components/EmpathyMapTab';
 import { AISynthesisTab } from '@/components/AISynthesisTab';
@@ -2792,6 +2793,38 @@ export function SignalWorkspaceApp({
     showToast('Versi dihapus dari project');
   };
 
+  const handleSaveProjectBrand = async (value: string) => {
+    if (!activeProject) return;
+    const projectId = activeProject.id;
+    const previous = activeProject.brandKeywords || '';
+    setProjects((prev) =>
+      prev.map((proj) =>
+        proj.id === projectId ? { ...proj, brandKeywords: value } : proj
+      )
+    );
+    if (DATA_MODE === 'api') {
+      try {
+        await apiFetch(`/projects/${projectId}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ brandKeywords: value }),
+        });
+      } catch {
+        setProjects((prev) =>
+          prev.map((proj) =>
+            proj.id === projectId ? { ...proj, brandKeywords: previous } : proj
+          )
+        );
+        showToast('Gagal menyimpan brand. Coba lagi.');
+        return;
+      }
+    }
+    showToast(
+      value
+        ? 'Brand disimpan. Berlaku untuk penarikan data berikutnya.'
+        : 'Brand dikosongkan.'
+    );
+  };
+
   const handleSavePreset = (preset: FarmingPreset) => {
     if (!activeProject) return;
     const nextPresets = [preset, ...(activeProject.farmingPresets || [])];
@@ -3552,6 +3585,7 @@ export function SignalWorkspaceApp({
     const {
       name,
       description,
+      brandKeywords,
       initialKeywords,
       sources,
       autoSync,
@@ -3568,7 +3602,7 @@ export function SignalWorkspaceApp({
       try {
         const created = await apiFetch<Project>('/projects', {
           method: 'POST',
-          body: JSON.stringify({ name, description }),
+          body: JSON.stringify({ name, description, brandKeywords }),
         });
 
         const targetVersionId =
@@ -3655,6 +3689,7 @@ export function SignalWorkspaceApp({
       id: `proj-${Date.now()}`,
       name,
       description,
+      brandKeywords: brandKeywords || '',
       createdAt: nowDate,
       activeVersionId: initialVersionId,
       farmingPresets: [],
@@ -4540,6 +4575,12 @@ export function SignalWorkspaceApp({
                   </div>
                 ) : (
                   <>
+                    {activeTab === 'Keyword' && activeProject && (
+                      <ProjectBrandBar
+                        brandKeywords={activeProject.brandKeywords || ''}
+                        onSave={handleSaveProjectBrand}
+                      />
+                    )}
                     {activeTab === 'Keyword' && (
                       <KeywordTab
                         version={activeVersion}

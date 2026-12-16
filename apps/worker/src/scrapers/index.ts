@@ -7,6 +7,12 @@ import {
   decodeHtmlEntities,
   deduplicateFindings,
   detectCrossDomainNoise,
+  deriveBrandTermsFromHandles,
+  detectStructuralSpam,
+  isBrandOwnedAuthor,
+  mentionsBrandTerm,
+  parseBrandKeywords,
+  resolveRequiredBrandTerms,
   extractCoreQueryTerms,
   Finding,
   findMatchedNoiseKeyword,
@@ -122,6 +128,8 @@ export interface ScrapePipelineOptions {
   keywordFilter?: string;
   projectTitle?: string;
   projectDescription?: string;
+  /** Project "Produk / brand target" field: comma separated brand aliases. */
+  projectBrandKeywords?: string;
   sessionPool?: PlaywrightSessionPool;
   existingFindings?: {
     code: string;
@@ -159,6 +167,28 @@ function isSourceEnabledInSettings(
   return true;
 }
 
+function filterMonitoredHandlesForProject(
+  handles: string[],
+  projectText: string
+): string[] {
+  const text = projectText.replace(/[^a-z0-9\s]/g, ' ');
+  return handles.filter((raw) => {
+    const clean = raw.trim().replace(/^@+/, '').toLowerCase();
+    if (!clean) return false;
+    const segments = /^[a-z0-9_]+(\.[a-z0-9_]+)+$/.test(clean)
+      ? clean.split('.').filter((seg) => !['com', 'id', 'co', 'app', 'android', 'mobile', 'apps', 'www'].includes(seg))
+      : [
+          clean
+            .replace(/[_.-]+/g, '')
+            .replace(/(?:indonesia|official|support|helpdesk|care|app|id)$/i, '')
+            .replace(/^(?:halo|hello)/, ''),
+        ];
+    return segments.some(
+      (seg) => seg.length >= 3 && new RegExp(`(?:^|\\s)${seg}`).test(text)
+    );
+  });
+}
+
 export async function runScrapePipeline(
   options: ScrapePipelineOptions
 ): Promise<ScrapePipelineResult> {
@@ -191,7 +221,23 @@ export async function runScrapePipeline(
     scoreThreshold: 10,
     parameters: [],
   };
-  const handles = options.monitoredHandles || [];
+  const explicitBrandKeywords = parseBrandKeywords(options.projectBrandKeywords);
+  const projectRelevanceText = [
+    options.projectTitle || '',
+    options.projectDescription || '',
+    options.query || '',
+    options.keywordFilter || '',
+    explicitBrandKeywords.join(' '),
+    ...(options.targetAccounts || []).flatMap((t) => [t.identifier || '', t.displayName || '']),
+  ]
+    .join(' ')
+    .toLowerCase();
+  // Monitored accounts are workspace-wide. Only keep the ones that belong to this project's
+  // brand, otherwise @gojekindonesia / com.gojek.gopay leak into every other project.
+  const handles = filterMonitoredHandlesForProject(
+    options.monitoredHandles || [],
+    projectRelevanceText
+  );
   const existingFindings = options.existingFindings || [];
   const kwSources =
     options.onlySources && options.onlySources.length > 0
@@ -262,7 +308,36 @@ export async function runScrapePipeline(
     targetAccounts,
     monitoredHandles: handles,
     projectTitle: options.projectTitle,
+    brandKeywords: explicitBrandKeywords,
+    relevanceText: projectRelevanceText,
   });
+  // Global scope: every social post must name the researched product, otherwise "top up gagal"
+  // pulls in GoPay, ShopeePay and bank complaints.
+  const requiredBrandTerms =
+    scopeType === 'global'
+      ? resolveRequiredBrandTerms({
+          explicitBrandKeywords: options.projectBrandKeywords,
+          titleBrandAnchors: brandAnchors,
+          queryTerms: coreTerms,
+        })
+      : [];
+  const ownAccountHandles = Array.from(
+    new Set(
+      [
+        ...handles,
+        ...targetAccounts.map((acc) => acc.identifier || ''),
+      ]
+        .map((h) => h.trim())
+        .filter((h) => h.length >= 3 && !/^[a-z0-9_]+(\.[a-z0-9_]+)+$/i.test(h.replace(/^@+/, '')))
+    )
+  );
+  const ownBrandTerms = Array.from(
+    new Set([
+      ...requiredBrandTerms,
+      ...explicitBrandKeywords,
+      ...deriveBrandTermsFromHandles(targetAccounts.map((acc) => acc.identifier || '')),
+    ])
+  );
   const ownSessionPool = options.sessionPool
     ? null
     : createPlaywrightSessionPool();
@@ -503,9 +578,31 @@ export async function runScrapePipeline(
 
     const cappedItems = res.items.slice(0, perChannelTarget);
     const rawFetchedCount = cappedItems.length;
+    const isUserVoiceSource =
+      adapter.platform !== 'Play Store' && adapter.platform !== 'Jurnal (OpenAlex)';
     const relevantItems = cappedItems.filter((item) => {
+      // Posts and replies written by the brand / researched account itself are not user voice.
       if (
-        !item.isDirectTag &&
+        isUserVoiceSource &&
+        scopeType !== 'account_content' &&
+        isBrandOwnedAuthor(item.author, ownBrandTerms, ownAccountHandles)
+      ) {
+        return false;
+      }
+      // Structural spam: fake CS numbers, official CS templates, promos, giveaways, tutorials.
+      // Custom noise keywords are kept and auto-archived later, as before.
+      if (adapter.platform !== 'Jurnal (OpenAlex)') {
+        const spam = detectStructuralSpam(item.quote, undefined, item.author);
+        // Store reviews are written by app users; a "promo" mention there is usually a complaint.
+        const reviewCommercial = spam?.kind === 'commercial' && adapter.platform === 'Play Store';
+        if (spam?.isSpam && spam.kind !== 'custom_keyword' && !reviewCommercial) {
+          return false;
+        }
+      }
+      // Adapters flag account-scope items as direct tags; global scope never gets that bypass.
+      const trustedDirectTag = Boolean(item.isDirectTag) && scopeType !== 'global';
+      if (
+        !trustedDirectTag &&
         detectCrossDomainNoise(item.quote, {
           projectTitle: options.projectTitle,
           projectDescription: options.projectDescription,
@@ -534,9 +631,18 @@ export async function runScrapePipeline(
           },
           {
             source: adapter.platform,
-            isDirectTag: item.isDirectTag,
+            isDirectTag: trustedDirectTag,
           }
         )
+      ) {
+        return false;
+      }
+      if (
+        isUserVoiceSource &&
+        requiredBrandTerms.length > 0 &&
+        !mentionsBrandTerm(item.quote, requiredBrandTerms, {
+          mentionedAccount: item.mentionedAccount,
+        })
       ) {
         return false;
       }
@@ -855,7 +961,7 @@ export async function executeKeywordScrape(
       version: {
         select: {
           projectId: true,
-          project: { select: { ownerId: true, name: true, description: true } },
+          project: { select: { ownerId: true, name: true, description: true, brandKeywords: true } },
         },
       },
     },
@@ -1009,6 +1115,7 @@ export async function executeKeywordScrape(
       keywordFilter: scopeConfig.keywordFilter,
       projectTitle: kw.version.project.name,
       projectDescription: kw.version.project.description,
+      projectBrandKeywords: kw.version.project.brandKeywords,
       sessionPool: options?.sessionPool,
       existingFindings,
       isCancelled,
@@ -1071,16 +1178,32 @@ export async function executeKeywordScrape(
       .filter(Boolean)
       .join('. ');
 
+    const triageRelevanceText = [
+      kw.version.project.name,
+      kw.version.project.description,
+      kw.version.project.brandKeywords,
+      kw.query,
+      scopeConfig.keywordFilter || '',
+      ...(scopeConfig.targetAccounts || []).map((t) => `${t.identifier || ''} ${t.displayName || ''}`),
+    ]
+      .join(' ')
+      .toLowerCase();
+    const projectMonitoredHandles = filterMonitoredHandlesForProject(
+      accounts.map((a) => a.handle),
+      triageRelevanceText
+    );
     const triageBrandAnchors = extractSmartBrandAnchors({
       targetAccounts: scopeConfig.targetAccounts,
-      monitoredHandles: accounts.map((a) => a.handle),
+      monitoredHandles: projectMonitoredHandles,
       projectTitle: kw.version.project.name,
+      brandKeywords: parseBrandKeywords(kw.version.project.brandKeywords),
+      relevanceText: triageRelevanceText,
     });
     const targetTermsForTriage = Array.from(
       new Set(
         [
           ...triageBrandAnchors,
-          ...accounts.map((a) => a.handle),
+          ...projectMonitoredHandles,
           ...(scopeConfig.targetAccounts || []).flatMap((t) => [
             t.identifier || '',
             t.displayName || '',

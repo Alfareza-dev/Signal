@@ -33,6 +33,7 @@ import { SourceIcon } from './SourceBadge';
 export interface CreateProjectWizardPayload {
   name: string;
   description: string;
+  brandKeywords?: string;
   initialKeywords: string[];
   sources: SourcePlatform[];
   autoSync: boolean;
@@ -92,6 +93,7 @@ interface StoredNewProjectDraft {
   step: 1 | 2;
   name: string;
   description: string;
+  brandKeywords?: string;
   scopeConfig: KeywordScopeDraft;
   keywords: string[];
   keywordDraft?: string;
@@ -162,6 +164,7 @@ export function NewProjectPage({
   const [step, setStep] = useState<1 | 2>(1);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [brandKeywords, setBrandKeywords] = useState('');
 
   const [scopeDraft, setScopeDraft] = useState<KeywordScopeDraft>(
     INITIAL_KEYWORD_SCOPE_DRAFT
@@ -222,6 +225,7 @@ export function NewProjectPage({
         setStep(1);
         setName('');
         setDescription('');
+        setBrandKeywords('');
         setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
         setInitialKeywords([]);
         setKeywordDraft('');
@@ -237,6 +241,9 @@ export function NewProjectPage({
           if (typeof parsed.name === 'string') setName(parsed.name);
           if (typeof parsed.description === 'string') {
             setDescription(parsed.description);
+          }
+          if (typeof parsed.brandKeywords === 'string') {
+            setBrandKeywords(parsed.brandKeywords);
           }
           if (parsed.scopeConfig && typeof parsed.scopeConfig === 'object') {
             setScopeDraft({
@@ -329,6 +336,7 @@ export function NewProjectPage({
       step === 2 ||
       name.trim().length > 0 ||
       description.trim().length > 0 ||
+      brandKeywords.trim().length > 0 ||
       initialKeywords.length > 0 ||
       keywordDraft.trim().length > 0 ||
       scopedFilterKeywords.length > 0 ||
@@ -338,7 +346,7 @@ export function NewProjectPage({
       scopeDraft.postUrls.length > 0 ||
       scopeDraft.excludeKeywords.length > 0 ||
       scopeDraft.maxRating !== null ||
-      scopeDraft.dateRangeDays !== null;
+      scopeDraft.dateRangeDays !== INITIAL_KEYWORD_SCOPE_DRAFT.dateRangeDays;
 
     const timer = window.setTimeout(() => {
       try {
@@ -351,6 +359,7 @@ export function NewProjectPage({
           step,
           name,
           description,
+          brandKeywords,
           scopeConfig: scopeDraft,
           keywords: initialKeywords,
           keywordDraft,
@@ -375,6 +384,7 @@ export function NewProjectPage({
     step,
     name,
     description,
+    brandKeywords,
     scopeDraft,
     initialKeywords,
     keywordDraft,
@@ -396,6 +406,7 @@ export function NewProjectPage({
     setStep(1);
     setName('');
     setDescription('');
+    setBrandKeywords('');
     setScopeDraft(INITIAL_KEYWORD_SCOPE_DRAFT);
     setInitialKeywords([]);
     setKeywordDraft('');
@@ -619,6 +630,7 @@ export function NewProjectPage({
       await onCreateProject({
         name: cleanName,
         description: description.trim(),
+        brandKeywords: brandKeywords.trim(),
         initialKeywords: keywordsToSubmit,
         sources: effectiveSelectedSources,
         autoSync: shouldCreateKeyword && autoSync,
@@ -779,19 +791,52 @@ export function NewProjectPage({
 
                 <div>
                   <label
+                    htmlFor="new-project-brand"
+                    className="block text-xs font-semibold text-[#121224] mb-1.5"
+                  >
+                    Produk / Brand yang Diriset
+                  </label>
+                  <input
+                    id="new-project-brand"
+                    type="text"
+                    value={brandKeywords}
+                    onChange={(e) => setBrandKeywords(e.target.value)}
+                    placeholder="Contoh: DANA, @danawallet"
+                    aria-describedby="new-project-brand-hint"
+                    className="w-full h-10 bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none"
+                  />
+                  <p
+                    id="new-project-brand-hint"
+                    className="mt-1.5 text-[11px] leading-relaxed text-[#6B645C]"
+                  >
+                    Postingan media sosial hanya disimpan kalau menyebut salah satu nama ini, dan
+                    aplikasi Play Store dipilih yang cocok dengan nama ini. Pisahkan dengan koma.
+                    Kosongkan untuk riset topik umum tanpa brand.
+                  </p>
+                </div>
+
+                <div>
+                  <label
                     htmlFor="new-project-desc"
                     className="block text-xs font-semibold text-[#121224] mb-1.5"
                   >
-                    Deskripsi Singkat (Opsional)
+                    Deskripsi Singkat (Disarankan)
                   </label>
                   <textarea
                     id="new-project-desc"
                     rows={4}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    placeholder="Jelaskan fokus riset, pertanyaan utama, atau segmen pengguna yang ingin dipelajari..."
+                    placeholder="Jelaskan fokus riset dan istilah domainnya, misal: keluhan top up saldo, transfer, dan QRIS di aplikasi e-wallet."
+                    aria-describedby="new-project-desc-hint"
                     className="w-full bg-[#FCFBF7] border border-[#D5CCB8] rounded-xl px-3.5 py-2.5 text-xs text-[#121224] placeholder:text-[#6B645C] focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15 focus:outline-none resize-none leading-relaxed"
                   />
+                  <p
+                    id="new-project-desc-hint"
+                    className="mt-1.5 text-[11px] leading-relaxed text-[#6B645C]"
+                  >
+                    Istilah di sini dipakai untuk menyaring konten di luar konteks riset.
+                  </p>
                 </div>
 
                 {submitError && (

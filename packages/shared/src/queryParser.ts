@@ -563,7 +563,10 @@ export function matchesExpandedContext(
     const clean = (b || '').trim().toLowerCase().replace(/^@+/, '');
     if (clean.length >= 2) {
       brandSet.add(clean);
-      const stripped = clean.replace(/(?:indonesia|official|_id|\.id|care|support|app)$/i, '').trim();
+      const stripped = clean
+        .replace(/(?:indonesia|official|_id|\.id|care|support|app)$/i, '')
+        .replace(/^(?:halo|hello|ask|cs)(?=[a-z0-9]{3,}$)/i, '')
+        .trim();
       if (stripped.length >= 3) brandSet.add(stripped);
     }
   }
@@ -765,6 +768,10 @@ export function getDefaultSelectedSources(
         readiness.reason === 'session_active')
     );
   });
+  // Academic papers rarely contain consumer complaints; keep OpenAlex opt-in so it does not
+  // add off-topic results (e.g. "Dana Alokasi Khusus" for a DANA e-wallet study).
+  const userVoice = ready.filter((src) => src !== 'Jurnal (OpenAlex)');
+  if (userVoice.length > 0) return userVoice;
   if (ready.length > 0) return ready;
   return allowed.includes('Play Store') ? ['Play Store'] : [allowed[0]];
 }
@@ -1007,6 +1014,49 @@ const DOMAIN_ANCHOR_STOPWORDS = new Set([
   'demo',
   'sample',
   'live',
+  // Generic Indonesian words that appear in almost any post; as anchors they let unrelated content through.
+  'keluhan',
+  'mengeluh',
+  'komplain',
+  'kendala',
+  'saat',
+  'ketika',
+  'waktu',
+  'lama',
+  'sering',
+  'selalu',
+  'banyak',
+  'sedikit',
+  'datang',
+  'pesan',
+  'mau',
+  'ingin',
+  'harus',
+  'masih',
+  'sudah',
+  'belum',
+  'juga',
+  'yang',
+  'untuk',
+  'dengan',
+  'atau',
+  'serta',
+  'para',
+  'orang',
+  'hari',
+  'apa',
+  'top',
+  'cara',
+  'proses',
+  'pakai',
+  'menggunakan',
+  'penggunaan',
+  'pelanggan',
+  'customer',
+  'konsumen',
+  'aplikasi',
+  'app',
+  'apps',
 ]);
 
 const DOMAIN_SYNONYM_CLUSTERS: Record<string, string[]> = {
@@ -1201,6 +1251,7 @@ export function extractProjectDomainAnchors(
       primarySet.add(clean);
       const stripped = clean
         .replace(/(?:indonesia|official|_id|\.id|care|support|app)$/i, '')
+        .replace(/^(?:halo|hello|ask|cs)(?=[a-z0-9]{3,}$)/i, '')
         .trim();
       if (stripped.length >= 3 && !DOMAIN_ANCHOR_STOPWORDS.has(stripped)) {
         primarySet.add(stripped);
@@ -1214,7 +1265,8 @@ export function extractProjectDomainAnchors(
 
   for (const anchor of primaryAnchors) {
     const stem = stripIndonesianAffix(anchor);
-    if (stem.length >= 3 && !DOMAIN_ANCHOR_STOPWORDS.has(stem)) {
+    // Short stems ("luh" from "keluhan", "pes" from "pesan") match inside unrelated words.
+    if (stem.length >= 4 && stem !== anchor && !DOMAIN_ANCHOR_STOPWORDS.has(stem)) {
       expandedSet.add(stem);
     }
   }
