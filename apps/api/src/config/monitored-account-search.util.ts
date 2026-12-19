@@ -170,17 +170,31 @@ export async function fetchAvatarBuffer(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(rawUrl, {
-      method: 'GET',
-      redirect: 'follow',
-      signal: controller.signal,
-      headers: {
-        'User-Agent': DEFAULT_USER_AGENT,
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        ...(referer ? { Referer: referer } : {}),
-      },
-    });
-    if (!res.ok) return null;
+    // Follow redirects by hand so every hop stays on the CDN allowlist: a
+    // redirector on an allowed host must not steer this public endpoint
+    // to internal addresses (SSRF).
+    let currentUrl = rawUrl;
+    let res: Response | null = null;
+    for (let hop = 0; hop <= 3; hop++) {
+      res = await fetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        signal: controller.signal,
+        headers: {
+          'User-Agent': DEFAULT_USER_AGENT,
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          ...(referer ? { Referer: referer } : {}),
+        },
+      });
+      if (res.status < 300 || res.status >= 400) break;
+      const location = res.headers.get('location');
+      if (!location) return null;
+      const nextUrl = new URL(location, currentUrl).toString();
+      if (!isAllowedAvatarCdnUrl(nextUrl)) return null;
+      currentUrl = nextUrl;
+      res = null;
+    }
+    if (!res || !res.ok) return null;
 
     const rawCt = (res.headers.get('content-type') || '').toLowerCase();
     const contentType = rawCt.split(';')[0].trim();

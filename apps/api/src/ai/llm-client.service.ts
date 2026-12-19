@@ -493,6 +493,7 @@ export class LlmClientService {
         const endpoint = `${base}/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
         const res = await fetch(endpoint, {
+          redirect: 'error',
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -563,6 +564,7 @@ export class LlmClientService {
         const endpoint = base.endsWith('/messages') ? base : `${base}/messages`;
 
         const res = await fetch(endpoint, {
+          redirect: 'error',
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -678,6 +680,7 @@ export class LlmClientService {
       let useJsonFormat = shouldForceJsonObject;
 
       let res = await fetch(endpoint, {
+        redirect: 'error',
         method: 'POST',
         headers,
         signal: controller.signal,
@@ -707,6 +710,7 @@ export class LlmClientService {
       ) {
         useJsonFormat = false;
         res = await fetch(endpoint, {
+          redirect: 'error',
           method: 'POST',
           headers,
           signal: controller.signal,
@@ -725,6 +729,7 @@ export class LlmClientService {
         );
         useTemp = false;
         res = await fetch(endpoint, {
+          redirect: 'error',
           method: 'POST',
           headers,
           signal: controller.signal,
@@ -771,6 +776,7 @@ export class LlmClientService {
         const retryTimer = setTimeout(() => retryController.abort(), timeoutMs);
         try {
           res = await fetch(endpoint, {
+            redirect: 'error',
             method: 'POST',
             headers,
             signal: retryController.signal,
@@ -961,6 +967,7 @@ export class LlmClientService {
       const timer = setTimeout(() => controller.abort(), 12000);
       try {
         const res = await fetch(`${cleanBase}/models`, {
+          redirect: 'error',
           method: 'GET',
           headers: {
             Accept: 'application/json',
@@ -1060,6 +1067,7 @@ export class LlmClientService {
     const timer = setTimeout(() => controller.abort(), 12000);
     try {
       const res = await fetch(endpoint, {
+        redirect: 'error',
         method: 'GET',
         headers,
         signal: controller.signal,

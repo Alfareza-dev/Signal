@@ -874,7 +874,11 @@ export async function runScrapePipeline(
           addedCount,
           message:
             addedCount > 0
-              ? `${addedCount} kutipan baru tersimpan.${breakdown ? ` ${breakdown}.` : ''}`
+              ? `${addedCount} kutipan baru tersimpan.${breakdown ? ` ${breakdown}.` : ''}${
+                  passedFilterCount > addedCount
+                    ? ` ${passedFilterCount - addedCount} sudah ada sebelumnya (duplikat).`
+                    : ''
+                }`
               : storedInChannel > 0
                 ? `0 kutipan baru (${storedInChannel} sudah tersimpan sebelumnya).${breakdown ? ` ${breakdown}.` : ''}`
                 : `0 kutipan baru (duplikat/tidak valid).${breakdown ? ` ${breakdown}.` : ''}`,

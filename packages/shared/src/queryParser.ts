@@ -390,6 +390,7 @@ const UXR_CONTEXT_SYNONYM_GROUPS: string[][] = [
   ['update', 'pembaruan', 'upgrade', 'versi', 'terbaru'],
   ['iklan', 'ads', 'advertisement', 'adverts', 'promosi iklan'],
   ['streak', 'beruntun', 'runtunan', 'day streak'],
+  ['energi', 'energy', 'baterai', 'batre', 'battery'],
 ];
 
 function stripIndonesianAffix(token: string): string {
@@ -519,6 +520,8 @@ const GENERIC_PROBLEM_MODIFIERS = new Set([
   'sendirian',
   'konsisten',
   // Quantity / intensity words: "iklan terlalu banyak" is about ads, not about "banyak".
+  'habis',
+  'abis',
   'terlalu',
   'banyak',
   'sedikit',
