@@ -223,6 +223,25 @@ export function AISynthesisTab({
     null
   );
   const [sendingClusterId, setSendingClusterId] = useState<string | null>(null);
+  const [pendingDeleteCluster, setPendingDeleteCluster] =
+    useState<LocalCluster | null>(null);
+  const [deletingClusterId, setDeletingClusterId] = useState<string | null>(
+    null
+  );
+
+  const handleDeleteCluster = async (cluster: LocalCluster) => {
+    const prevClusters = clusters;
+    setDeletingClusterId(cluster.id);
+    onUpdateClusters(clusters.filter((c) => c.id !== cluster.id));
+    if (addQuotesClusterId === cluster.id) setAddQuotesClusterId(null);
+    try {
+      await onDeleteClusterApi?.(cluster.id);
+    } catch {
+      onUpdateClusters(prevClusters);
+    } finally {
+      setDeletingClusterId(null);
+    }
+  };
   const activePointTitles = new Set(
     extractedPoints
       .filter((pt) => pt.validationStatus !== 'rejected')
@@ -248,17 +267,18 @@ export function AISynthesisTab({
     return Boolean(c.isManual && c.findingIds.length === 0);
   });
 
-  const isClusterStale =
-    visibleClusters.filter((c) => !c.isManual).length > 0 &&
-    visibleClusters
-      .filter((c) => !c.isManual)
-      .flatMap((c) => c.findingIds.filter((id) => empathyIdSet.has(id)))
-      .sort()
-      .join(',') !==
-      scopeEligibleFindings
-        .map((f) => f.id)
-        .sort()
-        .join(',');
+  // Stale = auto clusters still reference quotes that left the Empathy Map.
+  const autoClusterIds = visibleClusters
+    .filter((c) => !c.isManual)
+    .flatMap((c) => c.findingIds);
+  const isClusterStale = autoClusterIds.some((id) => !empathyIdSet.has(id));
+  // Quotes on the Empathy Map that sit in no cluster (new findings, a deleted
+  // cluster or a removed quote). Informational, not an error.
+  const clusteredIdSet = new Set(visibleClusters.flatMap((c) => c.findingIds));
+  const unclusteredCount =
+    visibleClusters.length > 0
+      ? scopeEligibleFindings.filter((f) => !clusteredIdSet.has(f.id)).length
+      : 0;
 
   const selectedClusters = visibleClusters.filter((c) => c.selected);
 
@@ -890,10 +910,16 @@ export function AISynthesisTab({
             </form>
           )}
 
-          {isClusterStale && (
+          {isClusterStale ? (
             <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
-              Data temuan berubah sejak clustering terakhir. Klik "Jalankan Clustering Lokal" untuk menyegarkan.
+              Sebagian kutipan di cluster otomatis sudah tidak ada di Empathy Map. Klik “Jalankan Clustering Lokal” untuk menyegarkan (cluster manual tetap aman).
             </div>
+          ) : (
+            unclusteredCount > 0 && (
+              <div className="p-3 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] text-xs text-[#4A4754]">
+                {unclusteredCount} kutipan Empathy Map belum masuk cluster mana pun. Tambahkan lewat “+ Tambah Kutipan” atau klik “Jalankan Clustering Lokal” untuk mengelompokkan ulang cluster otomatis.
+              </div>
+            )
           )}
 
           {visibleClusters.length === 0 ? (
@@ -1001,26 +1027,16 @@ export function AISynthesisTab({
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-[#FCFBF7] border border-[#DFD7C5] tabular-nums">
                             {clusterFindings.length} kutipan
                           </span>
-                          {cluster.isManual && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const prevClusters = clusters;
-                                onUpdateClusters(
-                                  clusters.filter((c) => c.id !== cluster.id)
-                                );
-                                void onDeleteClusterApi
-                                  ?.(cluster.id)
-                                  .catch(() => {
-                                    onUpdateClusters(prevClusters);
-                                  });
-                              }}
-                              aria-label={`Hapus cluster ${cluster.theme}`}
-                              className="p-1 text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            disabled={deletingClusterId === cluster.id}
+                            onClick={() => setPendingDeleteCluster(cluster)}
+                            aria-label={`Hapus cluster ${cluster.theme}`}
+                            title="Hapus cluster (kutipan tetap aman)"
+                            className="p-1 rounded-md text-[#5B5A6E] hover:text-rose-600 hover:bg-rose-50 cursor-pointer transition-colors disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
                       <p className="text-xs text-[#5B5A6E] pl-6 mb-2.5">
@@ -1112,39 +1128,60 @@ export function AISynthesisTab({
                           ))}
                         {onTriageCluster && clusterFindings.length > 0 && (
                           <>
-                            <button
-                              type="button"
-                              disabled={isTriagingThis}
-                              onClick={async () => {
-                                setTriagingClusterId(cluster.id);
-                                try {
-                                  await onTriageCluster(cluster.id, 'Pain Point');
-                                } finally {
-                                  setTriagingClusterId(null);
-                                }
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 border border-rose-200 text-[10.5px] font-semibold text-rose-800 cursor-pointer disabled:opacity-50"
-                            >
-                              Konfirmasi Semua sebagai Pain Point
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isTriagingThis}
-                              onClick={async () => {
-                                setTriagingClusterId(cluster.id);
-                                try {
-                                  await onTriageCluster(
-                                    cluster.id,
-                                    'Positif / Delighter'
-                                  );
-                                } finally {
-                                  setTriagingClusterId(null);
-                                }
-                              }}
-                              className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-[10.5px] font-semibold text-emerald-800 cursor-pointer disabled:opacity-50"
-                            >
-                              Tandai Positif
-                            </button>
+                            {(() => {
+                              // Lead with the label that matches this cluster's lane.
+                              const laneStatus: FindingStatus = isPositiveCluster
+                                ? 'Positif / Delighter'
+                                : isWorkaroundCluster
+                                ? 'Workaround'
+                                : 'Pain Point';
+                              const options: {
+                                status: FindingStatus;
+                                label: string;
+                                cls: string;
+                              }[] = [
+                                {
+                                  status: 'Pain Point',
+                                  label: 'Pain Point',
+                                  cls: 'bg-rose-50 hover:bg-rose-100 border-rose-200 text-rose-800',
+                                },
+                                {
+                                  status: 'Workaround',
+                                  label: 'Workaround',
+                                  cls: 'bg-amber-50 hover:bg-amber-100 border-amber-200 text-amber-800',
+                                },
+                                {
+                                  status: 'Positif / Delighter',
+                                  label: 'Positif',
+                                  cls: 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800',
+                                },
+                              ];
+                              const ordered = [
+                                ...options.filter((o) => o.status === laneStatus),
+                                ...options.filter((o) => o.status !== laneStatus),
+                              ];
+                              return ordered.map((o, idx) => (
+                                <button
+                                  key={o.status}
+                                  type="button"
+                                  disabled={isTriagingThis}
+                                  title={`Beri label ${o.label} ke semua ${clusterFindings.length} kutipan di cluster ini`}
+                                  onClick={async () => {
+                                    setTriagingClusterId(cluster.id);
+                                    try {
+                                      await onTriageCluster(cluster.id, o.status);
+                                    } finally {
+                                      setTriagingClusterId(null);
+                                    }
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg border text-[10.5px] font-semibold cursor-pointer disabled:opacity-50 ${o.cls}`}
+                                >
+                                  {idx === 0
+                                    ? `Konfirmasi Semua sebagai ${o.label}`
+                                    : `Ubah ke ${o.label}`}
+                                </button>
+                              ));
+                            })()}
                             <button
                               type="button"
                               disabled={isTriagingThis}
@@ -1159,9 +1196,10 @@ export function AISynthesisTab({
                                   setTriagingClusterId(null);
                                 }
                               }}
+                              title="Ubah status semua kutipan di cluster ini menjadi Noise / Archived. Bisa dipulihkan dari tab Hasil Temuan."
                               className="px-2.5 py-1 rounded-lg bg-[#FCFBF7] hover:bg-[#EFE9DA] border border-[#DFD7C5] text-[10.5px] font-semibold text-[#5B5A6E] hover:text-[#121224] cursor-pointer disabled:opacity-50"
                             >
-                              Buang Klaster ke Noise
+                              Arsipkan Kutipan ke Noise
                             </button>
                           </>
                         )}
@@ -1531,6 +1569,53 @@ export function AISynthesisTab({
             </div>
           </div>
         )}
+      </Dialog>
+      <Dialog
+        open={pendingDeleteCluster !== null}
+        onClose={() => setPendingDeleteCluster(null)}
+        title="Hapus cluster ini?"
+        subtitle={
+          pendingDeleteCluster
+            ? `“${pendingDeleteCluster.theme}”`
+            : undefined
+        }
+        maxWidthClass="max-w-md"
+        bodyClassName="px-6 py-4 space-y-2"
+        footer={
+          <>
+            <Button
+              variant="secondary"
+              onClick={() => setPendingDeleteCluster(null)}
+            >
+              Batal
+            </Button>
+            <Button
+              variant="destructive"
+              onClick={() => {
+                const target = pendingDeleteCluster;
+                setPendingDeleteCluster(null);
+                if (target) void handleDeleteCluster(target);
+              }}
+            >
+              Hapus Cluster
+            </Button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed text-[#4A4754]">
+          Hanya pengelompokannya yang dihapus. Kutipan di dalamnya tetap ada di
+          Empathy Map dan statusnya tidak berubah.
+        </p>
+        {pendingDeleteCluster && !pendingDeleteCluster.isManual && (
+          <p className="text-xs leading-relaxed text-[#5B5A6E]">
+            Cluster otomatis bisa terbentuk lagi saat Anda menjalankan
+            “Jalankan Clustering Lokal”.
+          </p>
+        )}
+        <p className="text-xs leading-relaxed text-[#5B5A6E]">
+          Ingin menyingkirkan kutipannya juga? Gunakan “Arsipkan Kutipan ke
+          Noise”.
+        </p>
       </Dialog>
     </div>
   );

@@ -68,13 +68,6 @@ async function main() {
     console.log(`[seed] Akun Super Admin diperbarui (${adminEmail}).`);
   }
 
-  if (adminId) {
-    await prisma.project.updateMany({
-      where: { ownerId: null as unknown as string },
-      data: { ownerId: adminId },
-    });
-  }
-
   await prisma.workspaceSetting.upsert({
     where: { userId: adminId },
     update: {},

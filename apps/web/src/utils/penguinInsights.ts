@@ -83,6 +83,8 @@ export function generateTabInsights(
   const validCount = findings.filter((f) =>
     isFindingIncludedInAnalysis(f)
   ).length;
+  // Findings that carry a sentiment label; "included in analysis" alone is not a label.
+  const labeledCount = painCount + workCount + posCount;
 
   const mentionCount = findings.filter(
     (f) =>
@@ -164,8 +166,12 @@ export function generateTabInsights(
         mood: 'alert',
         statusLabel: 'ANALISIS SIGNAL · PERLU LABEL SENTIMEN',
         parts: [
-          { text: `${rawCount} temuan perlu label sentimen. Mayoritas mengarah ke ` },
-          { text: `Pain Point (${painPct}%)`, bold: true },
+          ...(painCount > 0
+            ? [
+                { text: `${rawCount} temuan perlu label sentimen. Pain Point sejauh ini ` },
+                { text: `${painPct}% dari semua temuan`, bold: true },
+              ]
+            : [{ text: `${rawCount} temuan perlu label sentimen sebelum bisa dianalisis` }]),
           ...(topPainKw && topPainKw.pain > 0
             ? [
                 { text: ' pada keyword ' },
@@ -279,7 +285,7 @@ export function generateTabInsights(
     }).length;
 
     const sentimentParts: Array<{ text: string; bold?: boolean }> =
-      validCount === 0 && rawCount > 0
+      labeledCount === 0 && rawCount > 0
         ? [
             { text: `${rawCount} temuan perlu label sentimen`, bold: true },
             ...(indicatedPainCount > 0
@@ -687,6 +693,8 @@ export function generateTabInsights(
         mood: isScopeCreep ? 'alert' : 'ready',
         statusLabel: isScopeCreep
           ? 'ANALISIS SIGNAL · RISIKO SCOPE CREEP'
+          : items.length < 3
+          ? 'ANALISIS SIGNAL · PAPAN AWAL'
           : 'ANALISIS SIGNAL · DISTRIBUSI SEHAT',
         parts: noScopeBoundary
           ? [
@@ -705,6 +713,14 @@ export function generateTabInsights(
               },
               {
                 text: ' menumpuk di Must-Have. Pindahkan sebagian ke Should-Have agar beban rilis tetap realistis.',
+              },
+            ]
+          : items.length < 3
+          ? [
+              { text: 'Baru ' },
+              { text: `${items.length} poin prioritas`, bold: true },
+              {
+                text: ' di papan. Tambahkan poin lain atau validasi kandidat di Human Talk agar distribusi prioritas bisa dinilai.',
               },
             ]
           : [
@@ -740,8 +756,10 @@ export function generateTabInsights(
         { text: `${keywords.length} keyword`, bold: true },
         { text: ', ' },
         { text: `${validCount} temuan valid`, bold: true },
-        { text: ', akurasi ' },
-        { text: `${accPct}%`, bold: true },
+        // Accuracy only means something once AI points were reviewed in Human Talk.
+        ...(aiPts.length > 0
+          ? [{ text: ', akurasi ' }, { text: `${accPct}%`, bold: true }]
+          : []),
         { text: ', dan ' },
         { text: `${mustCount} prioritas Must-Have`, bold: true },
         { text: '.' },

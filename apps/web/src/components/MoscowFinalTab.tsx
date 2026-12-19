@@ -6,7 +6,7 @@ import {
   AlertTriangle,
   ArrowRight,
   FileEdit,
-  ListChecks,
+  Pencil,
   Plus,
   Trash2,
 } from 'lucide-react';
@@ -24,7 +24,7 @@ import {
   normalizeMoscowSourceType,
 } from '@/lib/workspaceDefaults';
 import { AiActionControl } from './AiActionControl';
-import { Button, InfoTooltip } from '@/components/ui';
+import { Button, Dialog, InfoTooltip } from '@/components/ui';
 
 interface MoscowFinalTabProps {
   version: ResearchVersion;
@@ -37,19 +37,31 @@ interface MoscowFinalTabProps {
   onUpdateMoscowItems: (items: MoscowItem[]) => void;
   onAddItemApi?: (payload: {
     title: string;
+    notes: string;
     category: MoscowCategory;
   }) => Promise<void>;
-  onUpdateItemApi?: (
-    id: string,
-    payload: {
-      category?: MoscowCategory;
-      impactLevel?: MoscowImpactLevel | null;
-      effortLevel?: MoscowEffortLevel | null;
-    }
-  ) => Promise<void>;
+  onUpdateItemApi?: (id: string, payload: MoscowItemPatch) => Promise<void>;
   onDeleteItemApi?: (id: string) => Promise<void>;
   onUpdateResearchNotes: (notes: string) => void;
   onGoToResume: () => void;
+}
+
+interface MoscowItemPatch {
+  title?: string;
+  notes?: string;
+  category?: MoscowCategory;
+  impactLevel?: MoscowImpactLevel | null;
+  effortLevel?: MoscowEffortLevel | null;
+}
+
+const TITLE_MAX = 240;
+const NOTES_MAX = 3000;
+
+function autoGrow(el: HTMLTextAreaElement | null, maxPx = 520) {
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.min(el.scrollHeight + 2, maxPx)}px`;
+  el.style.overflowY = el.scrollHeight + 2 > maxPx ? 'auto' : 'hidden';
 }
 
 const MOSCOW_COLUMNS: {
@@ -106,9 +118,15 @@ export function MoscowFinalTab({
 }: MoscowFinalTabProps) {
   const [addingCol, setAddingCol] = useState<MoscowCategory | null>(null);
   const [draftTitle, setDraftTitle] = useState('');
+  const [draftNotes, setDraftNotes] = useState('');
   const [movedItemId, setMovedItemId] = useState<string | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [boardError, setBoardError] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editNotes, setEditNotes] = useState('');
+  const [isSavingEdit, setIsSavingEdit] = useState(false);
+  const [pendingDelete, setPendingDelete] = useState<MoscowItem | null>(null);
 
   const moscowItems = useMemo(
     () => getEffectiveMoscowItems(version),
@@ -118,25 +136,63 @@ export function MoscowFinalTab({
   const [notesDraft, setNotesDraft] = useState(researchNotes);
   const notesDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSavedNotesRef = useRef(researchNotes);
+  const notesDraftRef = useRef(researchNotes);
+  const onUpdateNotesRef = useRef(onUpdateResearchNotes);
+  const notesAreaRef = useRef<HTMLTextAreaElement>(null);
+  onUpdateNotesRef.current = onUpdateResearchNotes;
+
+  const notesVersionRef = useRef(version.id);
 
   useEffect(() => {
+    if (notesVersionRef.current !== version.id) {
+      // Version switched: a pending save would land on the wrong version, so drop it.
+      notesVersionRef.current = version.id;
+      if (notesDebounceRef.current) {
+        clearTimeout(notesDebounceRef.current);
+        notesDebounceRef.current = null;
+      }
+      setNotesDraft(researchNotes);
+      notesDraftRef.current = researchNotes;
+      lastSavedNotesRef.current = researchNotes;
+      return;
+    }
+    // Ignore echoes of our own save while the user is still typing.
+    if (researchNotes === notesDraftRef.current) {
+      lastSavedNotesRef.current = researchNotes;
+      return;
+    }
+    if (notesDebounceRef.current) return;
     setNotesDraft(researchNotes);
+    notesDraftRef.current = researchNotes;
     lastSavedNotesRef.current = researchNotes;
   }, [version.id, researchNotes]);
 
   useEffect(() => {
+    autoGrow(notesAreaRef.current);
+  }, [notesDraft]);
+
+  useEffect(() => {
     return () => {
-      if (notesDebounceRef.current) clearTimeout(notesDebounceRef.current);
+      // Flush pending edits on unmount (tab switch) instead of dropping them.
+      if (notesDebounceRef.current) {
+        clearTimeout(notesDebounceRef.current);
+        notesDebounceRef.current = null;
+        if (notesDraftRef.current !== lastSavedNotesRef.current) {
+          onUpdateNotesRef.current(notesDraftRef.current);
+        }
+      }
     };
   }, []);
 
   const handleNotesChange = (val: string) => {
     setNotesDraft(val);
+    notesDraftRef.current = val;
     if (notesDebounceRef.current) clearTimeout(notesDebounceRef.current);
     notesDebounceRef.current = setTimeout(() => {
+      notesDebounceRef.current = null;
       if (val !== lastSavedNotesRef.current) {
         lastSavedNotesRef.current = val;
-        onUpdateResearchNotes(val);
+        onUpdateNotesRef.current(val);
       }
     }, 450);
   };
@@ -146,23 +202,32 @@ export function MoscowFinalTab({
       clearTimeout(notesDebounceRef.current);
       notesDebounceRef.current = null;
     }
-    if (notesDraft !== lastSavedNotesRef.current) {
-      lastSavedNotesRef.current = notesDraft;
-      onUpdateResearchNotes(notesDraft);
+    if (notesDraftRef.current !== lastSavedNotesRef.current) {
+      lastSavedNotesRef.current = notesDraftRef.current;
+      onUpdateNotesRef.current(notesDraftRef.current);
     }
   };
 
+  const closeAddForm = () => {
+    setAddingCol(null);
+    setDraftTitle('');
+    setDraftNotes('');
+  };
+
+  const canSubmitDraft =
+    draftTitle.trim().length > 0 && draftNotes.trim().length > 0 && !isAdding;
+
   const handleAddItem = async (category: MoscowCategory) => {
-    if (!draftTitle.trim() || isAdding) return;
+    if (!canSubmitDraft) return;
     const title = draftTitle.trim();
+    const notes = draftNotes.trim();
     setBoardError(null);
 
     if (onAddItemApi) {
       setIsAdding(true);
       try {
-        await onAddItemApi({ title, category });
-        setDraftTitle('');
-        setAddingCol(null);
+        await onAddItemApi({ title, notes, category });
+        closeAddForm();
       } catch (err) {
         setBoardError(
           err instanceof Error
@@ -175,11 +240,11 @@ export function MoscowFinalTab({
       return;
     }
 
-    setDraftTitle('');
-    setAddingCol(null);
+    closeAddForm();
     const newItem: MoscowItem = {
       id: `msc-${Date.now()}`,
       title,
+      notes,
       sourceType: 'Manual',
       category,
       validationStatus: 'manual',
@@ -189,34 +254,30 @@ export function MoscowFinalTab({
     onUpdateMoscowItems([newItem, ...moscowItems]);
   };
 
-  const handleUpdateItem = (
-    id: string,
-    payload: {
-      category?: MoscowCategory;
-      impactLevel?: MoscowImpactLevel | null;
-      effortLevel?: MoscowEffortLevel | null;
-    }
-  ) => {
+  const applyPatch = (id: string, payload: MoscowItemPatch) =>
+    moscowItems.map((item) =>
+      item.id === id
+        ? {
+            ...item,
+            title: payload.title ?? item.title,
+            notes: payload.notes === undefined ? item.notes : payload.notes,
+            category: payload.category ?? item.category,
+            impactLevel:
+              payload.impactLevel === undefined
+                ? item.impactLevel
+                : payload.impactLevel || undefined,
+            effortLevel:
+              payload.effortLevel === undefined
+                ? item.effortLevel
+                : payload.effortLevel || undefined,
+          }
+        : item
+    );
+
+  const handleUpdateItem = (id: string, payload: MoscowItemPatch) => {
     const prevItems = moscowItems;
     setBoardError(null);
-    onUpdateMoscowItems(
-      moscowItems.map((item) =>
-        item.id === id
-          ? {
-              ...item,
-              category: payload.category ?? item.category,
-              impactLevel:
-                payload.impactLevel === undefined
-                  ? item.impactLevel
-                  : payload.impactLevel || undefined,
-              effortLevel:
-                payload.effortLevel === undefined
-                  ? item.effortLevel
-                  : payload.effortLevel || undefined,
-            }
-          : item
-      )
-    );
+    onUpdateMoscowItems(applyPatch(id, payload));
     if (onUpdateItemApi) {
       void onUpdateItemApi(id, payload).catch((err) => {
         onUpdateMoscowItems(prevItems);
@@ -235,9 +296,53 @@ export function MoscowFinalTab({
     }
   };
 
+  const startEdit = (item: MoscowItem) => {
+    setEditingId(item.id);
+    setEditTitle(item.title);
+    setEditNotes(item.notes || '');
+    setBoardError(null);
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditTitle('');
+    setEditNotes('');
+  };
+
+  const handleSaveEdit = async (item: MoscowItem) => {
+    const title = editTitle.trim();
+    const notes = editNotes.trim();
+    if (!title || !notes || isSavingEdit) return;
+    if (title === item.title && notes === (item.notes || '').trim()) {
+      cancelEdit();
+      return;
+    }
+    const payload: MoscowItemPatch = { title, notes };
+    const prevItems = moscowItems;
+    setBoardError(null);
+    onUpdateMoscowItems(applyPatch(item.id, payload));
+    if (!onUpdateItemApi) {
+      cancelEdit();
+      return;
+    }
+    setIsSavingEdit(true);
+    try {
+      await onUpdateItemApi(item.id, payload);
+      cancelEdit();
+    } catch (err) {
+      onUpdateMoscowItems(prevItems);
+      setBoardError(
+        err instanceof Error ? err.message : 'Gagal menyimpan perubahan poin.'
+      );
+    } finally {
+      setIsSavingEdit(false);
+    }
+  };
+
   const handleDeleteItem = (id: string) => {
     const prevItems = moscowItems;
     setBoardError(null);
+    if (editingId === id) cancelEdit();
     onUpdateMoscowItems(moscowItems.filter((item) => item.id !== id));
     if (onDeleteItemApi) {
       void onDeleteItemApi(id).catch((err) => {
@@ -295,7 +400,7 @@ export function MoscowFinalTab({
         </div>
 
         {/* 4-Column Priority Board */}
-        <section className="space-y-3 print-avoid-break">
+        <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-5 space-y-4 print:border-0 print:p-0">
           <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E]">
             Papan Prioritas MoSCoW ({moscowItems.length} Poin)
           </h3>
@@ -345,50 +450,110 @@ export function MoscowFinalTab({
 
                   <button
                     type="button"
+                    aria-expanded={isAddingCol}
+                    disabled={isAdding}
                     onClick={() => {
-                      setAddingCol(isAdding ? null : col.category);
+                      if (isAddingCol) {
+                        closeAddForm();
+                        return;
+                      }
+                      setAddingCol(col.category);
                       setDraftTitle('');
+                      setDraftNotes('');
                     }}
-                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer print:hidden"
+                    className="w-full inline-flex items-center justify-center gap-1.5 py-1.5 rounded-lg bg-[#FCFBF7] hover:bg-[#F4EFE2] border border-[#DFD7C5] text-[11px] font-semibold text-[#121224] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed print:hidden"
                   >
-                    <Plus className="w-3 h-3 text-[#121224]" />
-                    <span>Tambah Poin</span>
+                    <Plus
+                      className={`w-3 h-3 text-[#121224] transition-transform ${
+                        isAddingCol ? 'rotate-45' : ''
+                      }`}
+                    />
+                    <span>{isAddingCol ? 'Tutup Form' : 'Tambah Poin'}</span>
                   </button>
 
                   {isAddingCol && (
-                    <div className="p-2.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2 print:hidden">
-                      <input
-                        type="text"
-                        autoFocus
-                        value={draftTitle}
-                        onChange={(e) => setDraftTitle(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            void handleAddItem(col.category);
-                          }
-                        }}
-                        placeholder={`Judul poin ${col.title}...`}
-                        className="w-full px-2.5 py-1.5 rounded-xl bg-[#FCFBF7] border border-[#D5CCB8] text-xs focus:border-[#1D28F2] focus:outline-none"
-                      />
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setAddingCol(null)}
-                          className="px-2 py-1 text-[11px] text-[#5B5A6E] cursor-pointer"
-                        >
-                          Batal
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isAdding || !draftTitle.trim()}
-                          onClick={() => handleAddItem(col.category)}
-                          className="px-3 py-1 rounded-lg bg-[#1A1AFF] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          {isAdding ? 'Menyimpan...' : 'Simpan'}
-                        </button>
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void handleAddItem(col.category);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          e.preventDefault();
+                          closeAddForm();
+                        }
+                      }}
+                      className="p-2.5 rounded-xl bg-[#FCFBF7] border border-[#DFD7C5] space-y-2 print:hidden"
+                    >
+                      <label className="block space-y-1">
+                        <span className="text-[10.5px] font-semibold text-[#4A4754]">
+                          Judul poin
+                        </span>
+                        <input
+                          type="text"
+                          autoFocus
+                          required
+                          maxLength={TITLE_MAX}
+                          value={draftTitle}
+                          onChange={(e) => setDraftTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              const next = e.currentTarget.form?.querySelector('textarea');
+                              next?.focus();
+                            }
+                          }}
+                          placeholder="Contoh: Pengingat sesi fokus harian"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] text-xs focus:border-[#1D28F2] focus:outline-none"
+                        />
+                      </label>
+                      <label className="block space-y-1">
+                        <span className="text-[10.5px] font-semibold text-[#4A4754]">
+                          Deskripsi / alasan
+                        </span>
+                        <textarea
+                          required
+                          rows={3}
+                          maxLength={NOTES_MAX}
+                          value={draftNotes}
+                          onChange={(e) => {
+                            setDraftNotes(e.target.value);
+                            autoGrow(e.currentTarget, 220);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                              e.preventDefault();
+                              void handleAddItem(col.category);
+                            }
+                          }}
+                          placeholder="Masalah apa yang diselesaikan dan kenapa masuk prioritas ini?"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] text-xs leading-relaxed resize-none focus:border-[#1D28F2] focus:outline-none"
+                        />
+                      </label>
+                      <p className="text-[10px] leading-snug text-[#5B5A6E]">
+                        {!draftTitle.trim() || !draftNotes.trim()
+                          ? 'Judul dan deskripsi wajib diisi.'
+                          : 'Ctrl/⌘ + Enter untuk simpan.'}
+                      </p>
+                      <div className="flex items-center justify-end gap-1.5">
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={closeAddForm}
+                            className="px-2 py-1 text-[11px] text-[#5B5A6E] cursor-pointer"
+                          >
+                            Batal
+                          </button>
+                          <button
+                            type="submit"
+                            disabled={!canSubmitDraft}
+                            className="px-3 py-1 rounded-lg bg-[#1A1AFF] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {isAdding ? 'Menyimpan...' : 'Simpan'}
+                          </button>
+                        </div>
                       </div>
-                    </div>
+                    </form>
                   )}
 
                   <div className="space-y-2">
@@ -442,24 +607,112 @@ export function MoscowFinalTab({
                               </div>
                             )}
 
-                            <div className="flex items-start justify-between gap-2">
-                              <p className="text-xs font-bold text-[#121224] leading-snug">
-                                {item.title}
-                              </p>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteItem(item.id)}
-                                aria-label={`Hapus ${item.title}`}
-                                title="Hapus poin"
-                                className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer shrink-0 print:hidden"
+                            {editingId === item.id ? (
+                              <form
+                                onSubmit={(e) => {
+                                  e.preventDefault();
+                                  void handleSaveEdit(item);
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') {
+                                    e.preventDefault();
+                                    cancelEdit();
+                                  }
+                                }}
+                                className="space-y-1.5 print:hidden"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                            {item.notes && (
-                              <p className="text-[10.5px] text-[#5B5A6E]">
-                                {item.notes}
-                              </p>
+                                <input
+                                  type="text"
+                                  autoFocus
+                                  required
+                                  maxLength={TITLE_MAX}
+                                  aria-label="Judul poin"
+                                  value={editTitle}
+                                  onChange={(e) => setEditTitle(e.target.value)}
+                                  className="w-full px-2 py-1 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] text-xs font-bold text-[#121224] focus:border-[#1D28F2] focus:outline-none"
+                                />
+                                <textarea
+                                  required
+                                  rows={3}
+                                  maxLength={NOTES_MAX}
+                                  aria-label="Deskripsi poin"
+                                  value={editNotes}
+                                  ref={(el) => autoGrow(el, 220)}
+                                  onChange={(e) => {
+                                    setEditNotes(e.target.value);
+                                    autoGrow(e.currentTarget, 220);
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+                                      e.preventDefault();
+                                      void handleSaveEdit(item);
+                                    }
+                                  }}
+                                  placeholder="Deskripsi / alasan poin ini"
+                                  className="w-full px-2 py-1 rounded-lg bg-[#FCFBF7] border border-[#D5CCB8] text-[10.5px] leading-relaxed text-[#121224] resize-none focus:border-[#1D28F2] focus:outline-none"
+                                />
+                                <div className="flex justify-end gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={cancelEdit}
+                                    className="px-2 py-1 text-[11px] text-[#5B5A6E] cursor-pointer"
+                                  >
+                                    Batal
+                                  </button>
+                                  <button
+                                    type="submit"
+                                    disabled={
+                                      isSavingEdit ||
+                                      !editTitle.trim() ||
+                                      !editNotes.trim()
+                                    }
+                                    className="px-3 py-1 rounded-lg bg-[#1A1AFF] text-white text-[11px] font-bold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                                  >
+                                    {isSavingEdit ? 'Menyimpan...' : 'Simpan'}
+                                  </button>
+                                </div>
+                              </form>
+                            ) : (
+                              <>
+                                <div className="flex items-start justify-between gap-2">
+                                  <p className="text-xs font-bold text-[#121224] leading-snug break-words min-w-0">
+                                    {item.title}
+                                  </p>
+                                  <div className="flex items-center gap-1.5 shrink-0 print:hidden">
+                                    <button
+                                      type="button"
+                                      onClick={() => startEdit(item)}
+                                      aria-label={`Ubah ${item.title}`}
+                                      title="Ubah judul & deskripsi"
+                                      className="text-[#5B5A6E] hover:text-[#1D28F2] cursor-pointer"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setPendingDelete(item)}
+                                      aria-label={`Hapus ${item.title}`}
+                                      title="Hapus poin"
+                                      className="text-[#5B5A6E] hover:text-rose-600 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </div>
+                                {item.notes?.trim() ? (
+                                  <p className="text-[10.5px] text-[#5B5A6E] whitespace-pre-line break-words">
+                                    {item.notes}
+                                  </p>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => startEdit(item)}
+                                    className="w-full text-left text-[10.5px] italic text-amber-800 bg-amber-50 border border-dashed border-amber-200 rounded-md px-2 py-1 cursor-pointer hover:bg-amber-100 print:hidden"
+                                  >
+                                    Belum ada deskripsi. Klik untuk melengkapi.
+                                  </button>
+                                )}
+                              </>
                             )}
                             {item.decisionNote && (
                               <p className="text-[10.5px] text-[#121224] bg-[#F4EFE2] border-l-2 border-[#1A1AFF] px-2 py-1 rounded-r-md">
@@ -550,33 +803,65 @@ export function MoscowFinalTab({
               );
             })}
           </div>
+
+          {/* Catatan Riset Versi: part of the board so the decision context sits with its priorities */}
+          <div className="pt-4 border-t border-[#DFD7C5] space-y-2.5 print-avoid-break">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-0.5">
+                <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E] flex items-center gap-1.5">
+                  <FileEdit className="w-3.5 h-3.5 text-[#121224]" />
+                  <span>CATATAN RISET VERSI · {version.label.toUpperCase()}</span>
+                </h3>
+                <p className="text-[11px] text-[#5B5A6E]">
+                  Rangkuman kesimpulan diskusi dan konteks riset yang otomatis disertakan ke Resume.
+                </p>
+              </div>
+              <span className="text-[11px] text-[#5B5A6E] print:hidden">
+                Tersimpan otomatis
+              </span>
+            </div>
+            <textarea
+              ref={notesAreaRef}
+              rows={4}
+              value={notesDraft}
+              onChange={(e) => handleNotesChange(e.target.value)}
+              onBlur={flushNotesNow}
+              placeholder="Tulis catatan keputusan produk, kesimpulan rapat, atau hal yang perlu dipantau pada versi berikutnya..."
+              className="w-full min-h-[112px] rounded-xl border border-[#D5CCB8] bg-[#F4EFE2]/40 p-3.5 text-xs text-[#121224] leading-relaxed resize-none focus:outline-none focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15"
+            />
+          </div>
         </section>
 
-        {/* Catatan Riset Versi */}
-        <section className="rounded-xl border border-[#DFD7C5] bg-[#FCFBF7] p-5 space-y-2.5 print-avoid-break">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-0.5">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-[#5B5A6E] flex items-center gap-1.5">
-                <FileEdit className="w-3.5 h-3.5 text-[#121224]" />
-                <span>CATATAN RISET VERSI · {version.label.toUpperCase()}</span>
-              </h3>
-              <p className="text-[11px] text-[#5B5A6E]">
-                Rangkuman kesimpulan diskusi dan konteks riset yang otomatis disertakan ke Resume.
-              </p>
-            </div>
-            <span className="text-[11px] text-[#5B5A6E] print:hidden">
-              Tersimpan otomatis
-            </span>
-          </div>
-          <textarea
-            rows={4}
-            value={notesDraft}
-            onChange={(e) => handleNotesChange(e.target.value)}
-            onBlur={flushNotesNow}
-            placeholder="Tulis catatan keputusan produk, kesimpulan rapat, atau hal yang perlu dipantau pada versi berikutnya..."
-            className="w-full rounded-xl border border-[#D5CCB8] bg-[#FCFBF7] p-3.5 text-xs text-[#121224] leading-relaxed focus:outline-none focus:border-[#1D28F2] focus:ring-2 focus:ring-[#1D28F2]/15"
-          />
-        </section>
+        <Dialog
+          open={pendingDelete !== null}
+          onClose={() => setPendingDelete(null)}
+          title="Hapus poin prioritas?"
+          subtitle={pendingDelete ? `“${pendingDelete.title}” akan dihapus dari papan MoSCoW dan Resume.` : undefined}
+          maxWidthClass="max-w-md"
+          bodyClassName="px-6 py-4"
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setPendingDelete(null)}>
+                Batal
+              </Button>
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  if (pendingDelete) handleDeleteItem(pendingDelete.id);
+                  setPendingDelete(null);
+                }}
+              >
+                Hapus Poin
+              </Button>
+            </>
+          }
+        >
+          <p className="text-xs leading-relaxed text-[#4A4754]">
+            {pendingDelete?.sourcePointId
+              ? 'Poin ini berasal dari AI Synthesis / Human Talk. Kutipan bukti tetap aman, tetapi poin bisa muncul lagi bila Anda menjalankan Generate / Perbarui.'
+              : 'Poin manual yang dihapus tidak bisa dikembalikan.'}
+          </p>
+        </Dialog>
       </div>
     </div>
   );

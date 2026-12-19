@@ -1134,7 +1134,7 @@ export function IntakeModal({
           {isLoading && (sourceTab === 'all' || sourceTab === 'social') && (
             <div className="p-3.5 rounded-xl bg-[#F4EFE2] border border-[#DFD7C5] space-y-2">
               <p className="text-xs font-semibold text-[#121224]">
-                Menarik data untuk “{builtQuery || effectiveSingleKeyword}”...
+                Menarik data untuk “{(builtQuery || effectiveSingleKeyword).replace(/^"(.*)"$/, '$1')}”...
               </p>
               <div className="grid grid-cols-2 gap-2">
                 {selectedChannels.map((src, idx) => {

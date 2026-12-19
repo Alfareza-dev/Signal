@@ -641,6 +641,46 @@ export function FindingsTab({
     }
   };
 
+  // Selected raw findings whose local suggestion is confident enough to show a "Saran" badge.
+  const selectedSuggestionGroups = (() => {
+    const groups = new Map<FindingStatus, string[]>();
+    for (const id of selectedFindingIds) {
+      const finding = findings.find((f) => f.id === id);
+      if (!finding || finding.status !== 'Raw / Perlu Triage') continue;
+      const s = getSuggestionForFinding(finding);
+      if (s.confidence < 0.72 || s.suggestedStatus === 'Raw / Perlu Triage') continue;
+      groups.set(s.suggestedStatus, [...(groups.get(s.suggestedStatus) || []), id]);
+    }
+    return groups;
+  })();
+  const selectedSuggestionCount = Array.from(
+    selectedSuggestionGroups.values()
+  ).reduce((sum, ids) => sum + ids.length, 0);
+
+  const handleBulkAcceptSuggestions = async () => {
+    if (selectedSuggestionCount === 0 || isBulkProcessing) return;
+    setIsBulkProcessing(true);
+    try {
+      for (const [status, ids] of selectedSuggestionGroups) {
+        if (onBulkUpdateFindingsStatus) {
+          await onBulkUpdateFindingsStatus(ids, status);
+        } else {
+          for (const id of ids) {
+            onUpdateFinding(id, {
+              status,
+              ...(status === 'Noise / Archived'
+                ? { isIncludedInAnalysis: false }
+                : { sentimentLabel: toSentimentLabel(status) }),
+            });
+          }
+        }
+      }
+      setSelectedFindingIds(new Set());
+    } finally {
+      setIsBulkProcessing(false);
+    }
+  };
+
   const handleBulkAnalysis = async (include: boolean) => {
     const ids = Array.from(selectedFindingIds);
     if (ids.length === 0 || isBulkProcessing) return;
@@ -2159,6 +2199,17 @@ export function FindingsTab({
           <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-[#FCFBF7] border border-[#DFD7C5] text-[#121224] tabular-nums">
             {selectedFindingIds.size} dipilih
           </span>
+          {selectedSuggestionCount > 0 && (
+            <button
+              type="button"
+              disabled={isBulkProcessing}
+              onClick={() => void handleBulkAcceptSuggestions()}
+              title="Terapkan label dari badge Saran (filter lokal, tanpa AI eksternal). Temuan tanpa saran tidak berubah."
+              className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11.5px] font-semibold cursor-pointer disabled:opacity-50"
+            >
+              Terima Saran Label ({selectedSuggestionCount})
+            </button>
+          )}
           <button
             type="button"
             disabled={isBulkProcessing}
