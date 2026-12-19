@@ -231,6 +231,8 @@ interface SpotlightRect {
 interface PopoverCoords {
   top: number;
   left: number;
+  /** Set when the card must shrink to fit beside the target without covering it. */
+  maxHeight?: number;
 }
 
 const SPOTLIGHT_PADDING = 8;
@@ -250,6 +252,34 @@ function findVisibleTargetElement(selectors: string[]): HTMLElement | null {
     }
   }
   return null;
+}
+
+function isRectInViewport(r: DOMRect): boolean {
+  return r.bottom > 0 && r.top < window.innerHeight;
+}
+
+/**
+ * Scroll the target into view. When the card cannot sit beside the target
+ * (narrow viewport or a wide target), park the target near the top so the
+ * card fits below it instead of being clamped on top of the highlight.
+ */
+function scrollTargetIntoView(
+  el: HTMLElement,
+  popWidth: number,
+  behavior: ScrollBehavior
+): void {
+  const r = el.getBoundingClientRect();
+  const sideFits =
+    r.width + SPOTLIGHT_PADDING * 2 + POPOVER_GAP + popWidth + VIEWPORT_MARGIN * 2 <=
+    window.innerWidth;
+  if (!sideFits) {
+    el.style.scrollMarginTop = '88px';
+  }
+  el.scrollIntoView({
+    behavior,
+    block: sideFits ? 'center' : 'start',
+    inline: 'center',
+  });
 }
 
 function clamp(val: number, min: number, max: number): number {
@@ -309,6 +339,7 @@ function computePopoverCoords(
     }
     if (
       placement === 'bottom' &&
+      spotBottom >= 0 &&
       spotBottom + POPOVER_GAP + popHeight + VIEWPORT_MARGIN <= viewportH
     ) {
       return {
@@ -318,6 +349,7 @@ function computePopoverCoords(
     }
     if (
       placement === 'top' &&
+      spot.top <= viewportH &&
       spot.top - POPOVER_GAP - popHeight >= VIEWPORT_MARGIN
     ) {
       return {
@@ -329,6 +361,20 @@ function computePopoverCoords(
 
   // Fallback when target is tall/near edge: place below or above with strict viewport clamping
   const preferBelow = viewportH - spotBottom >= spot.top;
+  const MIN_CARD_HEIGHT = 220;
+  const spaceBelow = viewportH - spotBottom - POPOVER_GAP - VIEWPORT_MARGIN;
+  const spaceAbove = spot.top - POPOVER_GAP - VIEWPORT_MARGIN;
+  const space = preferBelow ? spaceBelow : spaceAbove;
+  if (spot.top < viewportH && spotBottom > 0 && space >= MIN_CARD_HEIGHT) {
+    // Shrink the card (its body scrolls) rather than cover the highlight.
+    return {
+      left: clamp(Math.round(spotCenterX - popWidth / 2), VIEWPORT_MARGIN, maxLeft),
+      top: preferBelow
+        ? Math.round(spotBottom + POPOVER_GAP)
+        : Math.round(Math.max(VIEWPORT_MARGIN, spot.top - POPOVER_GAP - popHeight)),
+      maxHeight: Math.floor(space),
+    };
+  }
   const rawTop = preferBelow
     ? spotBottom + POPOVER_GAP
     : spot.top - POPOVER_GAP - popHeight;
@@ -406,7 +452,14 @@ export function AppTourModal({
 
     const popEl = popoverRef.current;
     const popWidth = popEl?.offsetWidth || Math.min(368, window.innerWidth - 32);
-    const popHeight = popEl?.offsetHeight || 290;
+    // Natural height, not the possibly shrunk one: a shrunk card would
+    // otherwise "fit" next time, grow back and cover the target again.
+    const popHeight = popEl
+      ? Array.from(popEl.children).reduce(
+          (sum, child) => sum + (child as HTMLElement).scrollHeight,
+          0
+        ) + 2 || popEl.offsetHeight
+      : 290;
 
     setPopoverCoords(
       computePopoverCoords(
@@ -437,17 +490,24 @@ export function AppTourModal({
       if (el) {
         if (lastScrolledTargetRef.current !== step.id) {
           lastScrolledTargetRef.current = step.id;
-          el.scrollIntoView({
-            behavior: 'smooth',
-            block: 'center',
-            inline: 'nearest',
-          });
+          scrollTargetIntoView(el, popoverRef.current?.offsetWidth || 380, 'smooth');
         }
         measureAndPosition();
-        // Re-measure after smooth scroll settles
-        setTimeout(() => {
-          if (!cancelled) measureAndPosition();
-        }, 260);
+        // Re-measure after the smooth scroll settles. A tab switch can reset
+        // the scroll position mid-animation and leave the target off screen,
+        // so jump to it directly if that happened.
+        // Re-query each time: the tab's content can re-mount once its data
+        // loads, leaving the element found above detached from the page.
+        for (const delayMs of [260, 700, 1400]) {
+          setTimeout(() => {
+            if (cancelled) return;
+            const current = findVisibleTargetElement(step.targets);
+            if (current && !isRectInViewport(current.getBoundingClientRect())) {
+              scrollTargetIntoView(current, popoverRef.current?.offsetWidth || 380, 'auto');
+            }
+            measureAndPosition();
+          }, delayMs);
+        }
         return;
       }
       attempts += 1;
@@ -574,11 +634,12 @@ export function AppTourModal({
         style={{
           top: popoverCoords.top,
           left: popoverCoords.left,
+          ...(popoverCoords.maxHeight ? { maxHeight: popoverCoords.maxHeight } : {}),
         }}
-        className="fixed z-[75] pointer-events-auto w-[356px] sm:w-[380px] max-w-[calc(100vw-32px)] bg-[#FCFBF7] border border-[#DFD7C5] rounded-2xl shadow-[0_22px_50px_rgba(18,18,36,0.24)] overflow-hidden transition-[top,left] duration-200 ease-out"
+        className="fixed z-[75] pointer-events-auto flex flex-col w-[356px] sm:w-[380px] max-w-[calc(100vw-32px)] max-h-[calc(100dvh-32px)] bg-[#FCFBF7] border border-[#DFD7C5] rounded-2xl shadow-[0_22px_50px_rgba(18,18,36,0.24)] overflow-hidden transition-[top,left] duration-200 ease-out"
       >
         {/* Header */}
-        <div className="px-4 py-3 bg-[#EFE9DA] border-b border-[#DFD7C5] flex items-center justify-between gap-2.5">
+        <div className="shrink-0 px-4 py-3 bg-[#EFE9DA] border-b border-[#DFD7C5] flex items-center justify-between gap-2.5">
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-flex items-center justify-center w-8 h-8 rounded-xl bg-[#1D28F2] text-white shrink-0 shadow-xs">
               <StepIcon className="w-4 h-4" aria-hidden={true} />
@@ -607,7 +668,7 @@ export function AppTourModal({
         </div>
 
         {/* Body */}
-        <div className="p-4 sm:p-5 space-y-3.5">
+        <div className="min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3.5">
           {/* Step Progress Pills */}
           <div className="flex items-center gap-1.5">
             {steps.map((s, idx) => (
@@ -643,7 +704,7 @@ export function AppTourModal({
         </div>
 
         {/* Footer */}
-        <div className="px-4 py-3 bg-[#EFE9DA] border-t border-[#DFD7C5] flex flex-wrap items-center justify-between gap-2">
+        <div className="shrink-0 px-4 py-3 bg-[#EFE9DA] border-t border-[#DFD7C5] flex flex-wrap items-center justify-between gap-2">
           <button
             type="button"
             onClick={onClose}
